@@ -871,6 +871,41 @@ def test_single_page_fit_does_not_create_scrollbar_resize_loop(window, input_app
         assert (view.viewport().size(), view.transform().m11()) == stable
 
 
+def test_reopening_recent_multi_page_pdf_keeps_fit_width_stable(window, tmp_path):
+    source = tmp_path / 'recent-wide-pages.pdf'
+    page_width = 1000
+    with pymupdf.open() as doc:
+        for _ in range(2):
+            doc.new_page(width=page_width, height=350)
+        doc.save(source)
+    window._window_settings.setValue('reading/defaultZoomMode', 'width')
+    assert window.open_files_in_tabs([str(source)])
+    QTest.qWait(160)
+
+    view = window.preview_view
+    full_viewport = view.maximumViewportSize()
+    scrollbar_width = view.verticalScrollBar().sizeHint().width()
+    # Place the document height between the two fit sizes produced when the scrollbar toggles.
+    available_width = full_viewport.width() - 24 - scrollbar_width / 2
+    threshold = round(view.scene().sceneRect().height() * available_width / page_width + 24)
+    target_height = window.height() - full_viewport.height() + threshold
+    window.close_current_file()
+    window.resize(window.width(), target_height)
+    QTest.qWait(35)
+
+    recent = window.recent_files.files
+    QTest.mouseClick(recent.viewport(), Qt.MouseButton.LeftButton,
+                     pos=recent.visualItemRect(recent.item(0)).center())
+    assert window.ws.path == str(source)
+    assert window._zoom_mode == 'width'
+    QTest.qWait(320)
+    stable = (view.viewport().size(), view.transform().m11())
+    for _ in range(10):
+        QTest.qWait(11)
+        assert (view.viewport().size(), view.transform().m11()) == stable
+    assert not window._view_zoom_timer.isActive()
+
+
 @pytest.mark.parametrize('mode', ('page', 'width', 'custom'))
 def test_sidebar_resize_defers_zoom_until_qt_finishes_layout(loaded_window, monkeypatch, mode):
     from app.ui import PDF_LOGICAL_SCALE

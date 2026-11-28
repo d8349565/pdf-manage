@@ -5037,10 +5037,13 @@ class MainWindow(QMainWindow):
         rect = view._scene.sceneRect() if view.spread and self._zoom_mode == 'width' else view.spread_rect(index)
         # Continuous pages share a scale; changing the current page must not zoom the viewport.
         width, height = (rect.width(), rect.height()) if view.spread else view.fit_page_size
-        available_width = view.viewport().width() - 24
-        if self._zoom_mode == 'width' and len(view.page_rects) == 1 and not view.verticalScrollBar().isVisible():
-            available_width -= view.verticalScrollBar().sizeHint().width()
-        factor = max(1, available_width) / max(1, width)
+        available_width = view.viewport().width()
+        if self._zoom_mode == 'width':
+            # 固定预留竖向滚动条空间，避免滚动条显隐反复改变适宽倍率。
+            available_width = view.maximumViewportSize().width()
+            if not view.borderless:
+                available_width -= view.verticalScrollBar().sizeHint().width()
+        factor = max(1, available_width - 24) / max(1, width)
         if self._zoom_mode == 'page':
             factor = min(factor, max(1, view.viewport().height() - 24) / max(1, height))
         return factor
