@@ -110,7 +110,7 @@ def extract_drawings(page: pymupdf.Page) -> tuple[list[dict], list[dict]]:
         
         for item in items:
             op = item[0]
-            if op == 'l':
+            if op == 'l' and color is not None:
                 p1, p2 = item[1], item[2]
                 x0, x1 = min(p1.x, p2.x), max(p1.x, p2.x)
                 y0, y1 = min(p1.y, p2.y), max(p1.y, p2.y)

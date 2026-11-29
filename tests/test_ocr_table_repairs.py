@@ -132,6 +132,32 @@ def test_one_bad_table_does_not_discard_a_valid_table(tmp_path,monkeypatch):
     assert all(value in text for value in ('Valid A','Valid B','Keep A','Keep B','56','78'))
 
 
+def test_ocr_word_export_keeps_table_next_to_fill_only_path(tmp_path):
+    source = tmp_path / 'recognized.pdf'
+    output = tmp_path / 'recognized.docx'
+    values = ('Item', 'Count', 'Paper', '12')
+    with p.open() as doc:
+        page = doc.new_page(width=300, height=240)
+        page.draw_polyline([(40, 60), (240, 60), (140, 90)],
+                           color=None, fill=(.9, .9, .9), closePath=True)
+        for x in (40, 140, 240):
+            page.draw_line((x, 60), (x, 160))
+        for y in (60, 110, 160):
+            page.draw_line((40, y), (240, y))
+        for index, value in enumerate(values):
+            row, column = divmod(index, 2)
+            page.insert_text((50 + column * 100, 85 + row * 50), value, render_mode=3)
+        doc.save(source)
+
+    state, message, _ = convert_ocr_pdf_to_docx(source, output, False, None, lambda: False,
+                                                preserve_layout=True)
+    assert state == 'success', message
+    table, = read_document(output).iter(f'{{{W}}}tbl')
+    cells = [''.join(node.text or '' for node in cell.iter(f'{{{W}}}t'))
+             for cell in table.iter(f'{{{W}}}tc')]
+    assert cells == list(values)
+
+
 def test_dense_unconfirmed_grid_uses_source_positions_instead_of_tabbed_prose(tmp_path,monkeypatch):
     source=tmp_path/'no-grid.pdf'; output=tmp_path/'no-grid.docx'
     expected=dense_scan(source,columns=4,rows=12,width=500,height=650)
