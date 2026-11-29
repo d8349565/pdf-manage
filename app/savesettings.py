@@ -93,7 +93,7 @@ class SaveSettingsDialog(QDialog):
 
 
 class OverwriteDialog(QDialog):
-    def __init__(self, parent, paths, *, show_reminder=True):
+    def __init__(self, parent, paths, *, show_reminder=True, message=None):
         super().__init__(parent)
         self.setWindowTitle(tr('确认覆盖源文件'))
         self.setMinimumWidth(520)
@@ -101,7 +101,7 @@ class OverwriteDialog(QDialog):
         set_theme_style(self, COMPACT_QSS)
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
-        hint(layout, tr('此次保存将覆盖源文件，原文件内容将被修改。其他源文件保留。'))
+        hint(layout, message or tr('此次保存将覆盖源文件，原文件内容将被修改。其他源文件保留。'))
         self.target = QComboBox(self)
         self.target.setAccessibleName(tr('要覆盖的源文件'))
         self.target.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)

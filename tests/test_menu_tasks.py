@@ -43,7 +43,7 @@ EXPECTED={
     ('视图','界面主题'):['石墨（默认）','原版绿','远山','赤陶','夜航（深色）'],
     ('阅读悬浮球',):['手形拖动','选择文字','单页连续','双页对开','四页预览（2×2）','适合页面','适合宽度','手动缩放','将当前视图设为默认',
                   '阅读配色','恢复文档原色','全屏阅读','无边框模式','侧栏自动隐藏','本次运行隐藏悬浮球'],
-    ('帮助',):['操作指南','贡献者致谢','关于纸序 PDF'],
+    ('帮助',):['操作指南','功能全览','贡献者致谢','关于纸序 PDF'],
 }
 
 
@@ -147,7 +147,7 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         menus={action.text():action.menu() for action in root if action.menu()}
         assert window.help_button.menu() is window.help_menu
         assert [a for a in window.help_menu.actions() if not a.isSeparator()] == [
-            window.quick_start_action, window.contribution_action, window.about_action]
+            window.quick_start_action, window.feature_overview_action, window.contribution_action, window.about_action]
         assert window.copy_pages_action in menus['编辑'].actions()
         assert window.paste_pages_action in menus['编辑'].actions()
         assert window.insert_action in menus['页面'].actions()
@@ -164,3 +164,21 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         assert window.arrange_size_button.defaultAction() is window.page_size_action
     finally:
         window.ws.reset();window.store.close_all();window.close();qapp.processEvents()
+
+
+def test_feature_overview_opens_the_standalone_html(qapp, monkeypatch):
+    from pathlib import Path
+    from PyQt6.QtGui import QDesktopServices
+
+    opened = []
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(url) or True)
+    window = MainWindow()
+    try:
+        window.feature_overview_action.trigger()
+        assert len(opened) == 1 and opened[0].isLocalFile()
+        target = Path(opened[0].toLocalFile())
+        assert target == Path(__file__).resolve().parents[1] / 'docs' / 'features.html'
+        assert target.is_file() and target.stat().st_size <= 250 * 1024
+    finally:
+        window.close()
+        qapp.processEvents()

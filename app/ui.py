@@ -3325,11 +3325,12 @@ class MainWindow(QMainWindow):
         help_menu = self.help_menu
         self.quick_start_action = self._act(tr('操作指南'), self.show_quick_start)
         self.quick_start_action.setStatusTip(tr('查看拖入文件、缩放、移动页面与侧栏的常用操作'))
+        self.feature_overview_action = self._act(tr('功能全览'), self.show_feature_overview)
         self.contribution_action = self._act(tr('贡献者致谢'), self.show_contributions)
         self.contribution_action.setStatusTip(tr('感谢为项目提供建议和问题反馈的朋友'))
         self.about_action = self._act(tr('关于{p0}', p0=tr(APP_NAME)), self.show_about)
         self.about_action.setStatusTip(tr('查看版本、检查更新、项目地址与赞赏信息'))
-        help_menu.addActions([self.quick_start_action, self.contribution_action])
+        help_menu.addActions([self.quick_start_action, self.feature_overview_action, self.contribution_action])
         help_menu.addSeparator()
         help_menu.addAction(self.about_action)
         root = QWidget()
@@ -3406,6 +3407,14 @@ class MainWindow(QMainWindow):
         self._window_settings.sync()
         self._quick_start_dialog.deleteLater()
         self._quick_start_dialog = None
+
+    def show_feature_overview(self) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+
+        overview = Path(__file__).resolve().parents[1] / 'docs' / 'features.html'
+        if not overview.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(overview))):
+            QMessageBox.warning(self, tr('功能全览'), tr('无法打开功能全览。请检查安装文件和默认浏览器设置。'))
 
     def show_contributions(self) -> None:
         from app.contributionui import ContributionDialog

@@ -1668,6 +1668,25 @@ class PdfStore:
                 progress_callback(index + 1, len(dests), f"已写出 · {os.path.basename(dest)}")
         return tuple(results)
 
+    def commit_pdf_replacement(self, staged, dest, expected, page_count, *, cancel=None):
+        """Load and validate the new pages before replacing the file backing an open tab."""
+        key = _path_key(dest)
+        with cancellable_lock(self._native_lock, cancel):
+            pages = self._load(staged, cancel=cancel)
+            sid = pages[0].source_id
+            source = self._source(sid)
+            try:
+                if len(pages) != page_count or source.doc.is_repaired:
+                    raise PdfError("待保存文件校验失败，原文件未改动。")
+                pages = [replace(page, source_path=dest) for page in pages]
+                commit_file(staged, dest, expected, cancel=cancel)
+            except Exception:
+                self._sources.pop(sid).close()
+                raise
+            source.path = dest
+            self._written_stamps[key] = source.disk_stamp
+            return pages
+
 
 def is_encrypted_file(path: str) -> bool:
     if not path or not os.path.exists(path):

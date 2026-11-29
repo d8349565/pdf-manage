@@ -4,9 +4,9 @@ import pymupdf as p
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from app.annotcrop import (AnnotationCropError, collect_markers, layout_flow,
-                           layout_per_region, export_annotation_crop)
-from app.pdfio import PdfStore
+from app.annotcrop import (AnnotationCropError, collect_markers, crop_regions, crop_sheets, layout_flow,
+                           layout_per_region, export_annotation_crop, render_crop_sheet)
+from app.pdfio import PdfStore, _to_qimage
 from app.workspace import PageEdit
 
 # 批注 /Rect 会按边框宽度向外扩约 1 磅，裁剪取整条边框，因此断言留 2 磅容差
@@ -172,6 +172,37 @@ def test_export_flow_layout_puts_region_on_a4(tmp_path):
         assert page.rect.height == pytest.approx(842, abs=1)
         assert "TARGET" in page.get_text()
         assert result["regions"] == 1
+
+
+@pytest.mark.parametrize('source,layout,merge', [
+    ('regions', 'flow', False), ('annot', 'per', False), ('annot', 'flow', True), ('margin', 'per', False),
+])
+def test_rendered_crop_matches_the_saved_pdf(tmp_path, source, layout, merge):
+    original = make_annotated_pdf(tmp_path / 'scan.pdf', rotation=90, two_marks=True, pages=2)
+    dest = tmp_path / 'result.pdf'
+    store = PdfStore()
+    try:
+        pages = store.load(str(original))
+        pages[1] = pages[1].rotated(90)
+        manual = {i: crop_regions(store, ref, i, 'annot') for i, ref in enumerate(pages)}
+        rows = (1, 0, 1)
+        regions = [(i, crop_regions(store, pages[i], i, source, manual[i])) for i in rows]
+        sheets = crop_sheets(regions, layout, merge, source)
+        positions = {(0, 0): (100, 490), (1, 0): (135, 92)}
+        if layout == 'flow':
+            sheets = [sheet.with_positions(positions) for sheet in sheets]
+        previews = [render_crop_sheet(store, pages, sheet, 430) for sheet in sheets]
+        assert not dest.exists() and len(store._sources) == 1
+        export_annotation_crop(store, pages, dict(source=source, layout=layout, expand=merge,
+                               regions=manual, positions=positions, range='2,1,2'), str(dest))
+        with p.open(dest) as result:
+            assert len(result) == len(previews) > 0
+            for page, preview in zip(result, previews):
+                scale = min(430 / page.rect.width, 2400 / max(page.rect.width, page.rect.height))
+                saved = _to_qimage(page.get_pixmap(matrix=p.Matrix(scale, scale), alpha=False))
+                assert preview == saved
+    finally:
+        store.close_all()
 
 
 def test_export_margin_source_needs_no_annotations(tmp_path):

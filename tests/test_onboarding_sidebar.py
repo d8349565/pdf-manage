@@ -204,9 +204,9 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
     window.show_first_run_guide()
     qapp.processEvents()
     dialog = window._quick_start_dialog
-    assert dialog.isVisible() and dialog.progress.text() == '1 / 7'
+    assert dialog.isVisible() and dialog.progress.text() == '1 / 9'
     assert not dialog.back_button.isEnabled()
-    for index in range(7):
+    for index in range(len(dialog.steps)):
         assert dialog.step == index
         assert not dialog.preview.source.isNull(), 'Each step needs a packaged current-UI capture'
         pixmap = dialog.preview.pixmap()
@@ -215,6 +215,7 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
         assert pixmap.width() <= dialog.preview.source.width()
         assert dialog.import_ocr_button.isVisible() == (index in (0, 5))
         assert dialog.ocr_download.isVisible() == (index == 5)
+        assert dialog.feature_overview_button.isVisible()
         if index == 5:
             assert '工具 → 文字识别（OCR）' in dialog.description.text()
             assert '安装本地 OCR 增强包' in dialog.description.text()
@@ -222,6 +223,12 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
             assert 'ZhiXuPDF-OCR-win-x64.zip' in dialog.ocr_download.text()
         if index == 6:
             assert '识别范围' in dialog.description.text() and '开始识别' in dialog.description.text()
+        if index == 7:
+            assert '编辑 → 区域摘录' in dialog.description.text() and 'Ctrl+Shift+R' in dialog.description.text()
+            assert dialog.steps[index][1] == 'crop-select.png'
+        if index == 8:
+            assert all(term in dialog.description.text() for term in ('成品预览', '上半页', '下半页', '另存为', '覆盖当前 PDF'))
+            assert dialog.steps[index][1] == 'crop-place.png' and dialog.next_button.text() == '开始使用'
         dialog.next_button.click()
     assert window._quick_start_dialog is None
     window.close()
@@ -232,6 +239,49 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
     restarted.quick_start_action.trigger()
     assert restarted._quick_start_dialog is not None
     restarted._quick_start_dialog.skip_button.click()
+
+
+@pytest.mark.parametrize('assigned', [['F7'], []])
+def test_region_guide_uses_current_shortcut(windows, assigned):
+    window = windows()
+    values = window.shortcut_manager.values()
+    values['document.crop'] = assigned
+    assert not window.shortcut_manager.apply(values)
+    window.quick_start_action.trigger()
+    guide = window._quick_start_dialog
+    guide._show_step(7)
+    text = guide.description.text()
+    assert '编辑 → 区域摘录' in text and 'Ctrl+Shift+R' not in text
+    assert ('F7' in text) == bool(assigned)
+
+
+@pytest.mark.parametrize('method, assigned', [('click', []), ('key', []), ('key', ['F7'])])
+def test_open_overview_from_guide(windows, qapp, monkeypatch, method, assigned):
+    from pathlib import Path
+    from PyQt6.QtGui import QDesktopServices, QKeySequence
+    from PyQt6.QtTest import QSignalSpy
+
+    opened = []
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: opened.append(url) or True)
+    window = windows()
+    values = window.shortcut_manager.values()
+    values['app.feature_overview'] = assigned
+    assert not window.shortcut_manager.apply(values)
+    window.quick_start_action.trigger()
+    qapp.processEvents()
+    guide = window._quick_start_dialog
+    shortcut = QKeySequence(assigned[0] if assigned else 'Alt+F')
+    assert guide.feature_overview_button.shortcut() == shortcut
+    if method == 'click':
+        guide.feature_overview_button.click()
+    else:
+        clicked = QSignalSpy(guide.feature_overview_button.clicked)
+        QTest.keySequence(guide.next_button, shortcut)
+        assert len(clicked) or clicked.wait(1000)
+    qapp.processEvents()
+    assert len(opened) == 1 and opened[0].isLocalFile()
+    assert Path(opened[0].toLocalFile()) == Path(__file__).resolve().parents[1] / 'docs' / 'features.html'
+    assert guide.isVisible() and guide.step == 0
 
 
 @pytest.mark.parametrize('step', [0, 5])

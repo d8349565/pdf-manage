@@ -3,7 +3,7 @@ from app.i18n import tr
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QKeySequence, QPixmap
 from PyQt6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
 )
@@ -65,6 +65,7 @@ class QuickStartDialog(QDialog):
         ''')
         drag = (tr('按住 Alt，再按住鼠标左键拖动') if parent.shortcut_manager.uses_reader_space()
                 else tr('按住空格或 Alt，再按住鼠标左键拖动'))
+        crop_entry = parent.shortcut_manager.hint('document.crop', f'{tr("编辑")} → {tr("区域摘录")}')
         # Each image is a 3× capture of the illustrated controls using a generated document.
         self.steps = (
             (tr('拖入文件，开始阅读'), 'home.png',
@@ -81,6 +82,10 @@ class QuickStartDialog(QDialog):
              tr('点下方“导入 OCR 增强包…”，直接选择下载好的 ZIP，无需解压，再点“安装到此位置”。打开 PDF 后，也可从“工具 → 文字识别（OCR）”点“安装本地 OCR 增强包…”。')),
             (tr('识别扫描件，让文字可以搜索和复制'), 'ocr-run.png',
              tr('打开扫描 PDF，点“工具 → 文字识别（OCR）”。选好“识别范围”和副本的保存位置，点“开始识别”。完成后点“打开识别后的 PDF”，即可搜索和复制文字，原 PDF 会保留。')),
+            (tr('分别框选身份证正反面'), 'crop-select.png',
+             tr('打开包含正反面的两页扫描件，通过 {entry} 进入。输出排版选“拼到 A4 上，便于打印”，再沿两页上的证件边缘各画一个框。', entry=crop_entry)),
+            (tr('把正反面拖到同一张 A4 上'), 'crop-place.png',
+             tr('在“成品预览”里把正面拖到上半页，反面拖到下半页。点缩略图可放大检查。“另存为”会保留原件，保存后可打开副本。“覆盖当前 PDF”会在确认后用摘录结果替换整份文件。')),
         )
         self.step = 0
         root = QVBoxLayout(self)
@@ -103,6 +108,21 @@ class QuickStartDialog(QDialog):
         self.ocr_download.setOpenExternalLinks(True)
         self.ocr_download.setWordWrap(True)
         root.addWidget(self.ocr_download)
+        overview = QHBoxLayout()
+        blurb = QLabel(tr('本指南介绍常用操作。更多功能和演示可在功能全览中查看。'))
+        blurb.setWordWrap(True)
+        overview.addWidget(blurb, 1)
+        overview_action = parent.feature_overview_action
+        shortcut = overview_action.shortcut()
+        if shortcut.isEmpty():
+            shortcut = QKeySequence('Alt+F')
+        self.feature_overview_button = QPushButton(tr(
+            '查看功能全览（{p0}）', p0=shortcut.toString(QKeySequence.SequenceFormat.NativeText)))
+        self.feature_overview_button.setShortcut(shortcut)
+        self.feature_overview_button.setAutoDefault(False)
+        self.feature_overview_button.clicked.connect(overview_action.trigger)
+        overview.addWidget(self.feature_overview_button)
+        root.addLayout(overview)
         hint = QLabel(tr('关闭后，可从右上角“帮助与关于 → 操作指南”重新查看。'))
         hint.setObjectName('quickStartHint')
         hint.setWordWrap(True)

@@ -1,13 +1,17 @@
 """Independent region extraction; selections never become document edits."""
 from __future__ import annotations
+from collections import defaultdict
+from pathlib import Path
+
 from app.i18n import tr
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPen
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
-    QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget)
+    QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from app.annotcrop import MARGIN, collect_markers, layout_flow, visible_matrix
+from app.annotcrop import crop_overwrite_reason, crop_regions, crop_sheets, export_annotation_crop, needs_output_protection
+from app.annotcroppreview import CropOutputPreview
 from app.output import OperationCancelled, check_cancel
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import ClearComboBox, PageScope
@@ -18,10 +22,13 @@ from app.themes import ui_color
 
 class RegionPreview(ScrollablePagePreview):
     changed = pyqtSignal()
+    draft_changed = pyqtSignal()
+    before_edit = pyqtSignal()
+    region_removed = pyqtSignal(int, int)
 
     def __init__(self, store, pages, parent=None):
         super().__init__(store, pages, parent, draw_content=self.draw_regions)
-        self.regions, self.reference_regions, self.history = {}, {}, []
+        self.regions, self.reference_regions = {}, {}
         self.selected = self.drag = self.draft = None
         self.editable = True
         self.click_selection = False
@@ -128,17 +135,16 @@ class RegionPreview(ScrollablePagePreview):
             area.moveTop(max(0, min(height - area.height(), area.top())))
         else:
             area = QRectF(anchor, point).normalized()
-        self.draft = area
-        self.viewport().update()
+        if self.draft != area:
+            self.draft = area
+            self.viewport().update()
+            self.draft_changed.emit()
 
     def mouseMoveEvent(self, event):
         if self.drag:
             self.update_draft(event.position())
         else:
             super().mouseMoveEvent(event)
-
-    def remember(self):
-        self.history.append({row: [QRectF(area) for area in areas] for row, areas in self.regions.items()})
 
     def mouseReleaseEvent(self, event):
         if not self.drag or event.button() != Qt.MouseButton.LeftButton:
@@ -153,7 +159,7 @@ class RegionPreview(ScrollablePagePreview):
         self.cancel_drag()
         if area.width() < 2 or area.height() < 2 or area == original:
             return
-        self.remember()
+        self.before_edit.emit()
         areas = self.regions.setdefault(row, [])
         if number is None:
             number = len(areas)
@@ -174,32 +180,32 @@ class RegionPreview(ScrollablePagePreview):
         self.cancel_drag()
         if self.editable and self.selected:
             row, number = self.selected
-            self.remember()
+            self.before_edit.emit()
             self.regions[row].pop(number)
+            self.region_removed.emit(row, number)
             self.selected = None
             self.changed.emit()
-
-    def undo(self):
-        if self.editable and self.history:
-            self.cancel_drag()
-            self.regions = self.history.pop()
-            self.selected = None
-            self.changed.emit()
-
 
 class AnnotationCropDialog(QDialog):
     def __init__(self, host):
         super().__init__(host)
-        self.host, self.pages = host, tuple(host.ws.pages)
+        self.host, self.workspace = host, host.ws
+        self.snapshot = self.workspace._fingerprint()
+        self.pages = self.snapshot[0]
+        self.current_path = self.workspace.last_saved_path or self.workspace.path
+        self.overwrite_reason = crop_overwrite_reason(host.store, self.pages, self.current_path)
+        self.saved_result = None
         self.loaded, self.annotation_regions = None, {}
+        self.positions = defaultdict(dict)
+        self.undo_history = defaultdict(list)
         self.setWindowTitle(tr('区域摘录'))
         self.setMinimumSize(820, 540)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1120, round(screen.width() * .9)), min(800, round(screen.height() * .9)))
         outer = QVBoxLayout(self)
-        instructions = QLabel(tr('在右侧逐页画框，摘出需要的内容。拖动或点击两个角画框；拖动框内可移动，拖动角点可调整大小。'))
-        instructions.setWordWrap(True)
-        outer.addWidget(instructions)
+        self.instructions = QLabel(tr('在右侧逐页画框，摘出需要的内容。拖动或点击两个角画框；拖动框内可移动，拖动角点可调整大小。'))
+        self.instructions.setWordWrap(True)
+        outer.addWidget(self.instructions)
         body = QHBoxLayout()
         controls = QWidget()
         controls.setMaximumWidth(340)
@@ -210,7 +216,7 @@ class AnnotationCropDialog(QDialog):
         form = QFormLayout()
         form.addRow(tr('页面范围'), self.scope)
         self.source = ClearComboBox()
-        for label, value in (('手动画框', 'regions'), ('已有矩形批注', 'annot'), ('页边距（每边 12.7 mm）', 'margin')):
+        for label, value in ((tr('手动画框'), 'regions'), (tr('已有矩形批注'), 'annot'), (tr('页边距（每边 12.7 mm）'), 'margin')):
             self.source.addItem(label, value)
         self.source.setAccessibleName(tr('摘录选区来源'))
         form.addRow(tr('选区来源'), self.source)
@@ -223,8 +229,16 @@ class AnnotationCropDialog(QDialog):
         self.expand = QCheckBox(tr('合并同页选区'))
         self.expand.setToolTip(tr('同页的多个框合并为一个区域，会包含框之间的内容。'))
         sidebar.addWidget(self.expand)
+        self.output_preview = CropOutputPreview(host.store, self.pages, self)
+        self.output_position = sidebar.count()
+        sidebar.addWidget(self.output_preview, 2)
+        self.sidebar, self.body = sidebar, body
+        self.output_preview.toggle_size.connect(self.toggle_output_size)
         sidebar.addWidget(QLabel(tr('已选区域')))
         self.region_list = QListWidget()
+        self.region_list_full_height = self.region_list.maximumHeight()
+        self.region_list.setMinimumHeight(42)
+        self.region_list.setMaximumHeight(115)
         self.region_list.setAccessibleName(tr('已选区域，选择后可删除或调整'))
         sidebar.addWidget(self.region_list, 1)
         actions = QHBoxLayout()
@@ -233,7 +247,7 @@ class AnnotationCropDialog(QDialog):
         actions.addWidget(self.delete)
         actions.addWidget(self.undo_button)
         sidebar.addLayout(actions)
-        note = QLabel(tr('选区仅用于本次导出；没画框的页面会跳过，原 PDF 保留。'))
+        note = QLabel(self.overwrite_reason or tr('仅保存摘录的区域。覆盖当前 PDF 会替换整份文件。'))
         note.setWordWrap(True)
         sidebar.addWidget(note)
         self.preview = RegionPreview(host.store, self.pages, self)
@@ -245,20 +259,35 @@ class AnnotationCropDialog(QDialog):
         outer.addWidget(self.feedback)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.start = buttons.button(QDialogButtonBox.StandardButton.Save)
-        self.start.setText(tr('导出新 PDF…'))
+        self.start.setText(tr('另存为…'))
+        self.start.setDefault(True)
+        self.overwrite = buttons.addButton(tr('覆盖当前 PDF…'), QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.overwrite.setAutoDefault(False)
+        self.overwrite.setToolTip(self.overwrite_reason or self.current_path)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('取消'))
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self.save_result)
+        self.overwrite.clicked.connect(lambda: self.save_result(overwrite=True))
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
         self.scope.mode.currentIndexChanged.connect(self.sync_range)
         self.scope.range.textChanged.connect(self.sync_range)
         self.source.currentIndexChanged.connect(self.sync_range)
-        self.layout_mode.currentIndexChanged.connect(self.refresh)
-        self.expand.toggled.connect(self.refresh)
+        self.layout_mode.currentIndexChanged.connect(self.layout_changed)
+        self.expand.toggled.connect(self.layout_changed)
+        self.draft_timer = QTimer(self)
+        self.draft_timer.setSingleShot(True)
+        self.draft_timer.setInterval(90)
+        self.draft_timer.timeout.connect(self.update_output_preview)
+        self.preview.draft_changed.connect(self.schedule_draft_preview)
         self.preview.changed.connect(self.refresh)
+        self.preview.before_edit.connect(lambda: self.remember_edit(include_regions=True))
+        self.preview.region_removed.connect(self.remove_region_position)
+        self.output_preview.view.picked.connect(self.pick_output_region)
+        self.output_preview.view.moved.connect(self.move_output_region)
+        self.output_preview.view.move_state_changed.connect(self.update_save_status)
         self.region_list.currentItemChanged.connect(self.select_region)
         self.delete.clicked.connect(self.preview.delete_selected)
-        self.undo_button.clicked.connect(self.preview.undo)
+        self.undo_button.clicked.connect(self.undo_edit)
         from app.shortcuts import bind_window
         bind_window(self)
         self.sync_range()
@@ -266,26 +295,104 @@ class AnnotationCropDialog(QDialog):
     def indices(self):
         return self.scope.indices()
 
+    def current_positions(self):
+        if self.layout_mode.currentData() != 'flow':
+            return {}
+        source = self.source.currentData()
+        merged = self.expand.isChecked()
+        return {(row, number): point for (grouped, row, number), point in self.positions[source].items()
+                if grouped == merged}
+
+    def remember_edit(self, *, include_regions=False):
+        source = self.source.currentData()
+        # Committed boxes are replaced, not mutated, when the user moves or resizes them.
+        regions = {row: list(areas) for row, areas in self.preview.regions.items()} if include_regions else None
+        self.undo_history[source].append((regions, self.positions[source].copy()))
+
+    def undo_edit(self):
+        if self.output_preview.view.cancel_move():
+            return
+        source = self.source.currentData()
+        if self.undo_history[source]:
+            self.preview.cancel_drag()
+            regions, self.positions[source] = self.undo_history[source].pop()
+            if regions is not None:
+                self.preview.regions = regions
+                self.preview.selected = None
+            self.refresh()
+
+    def remove_region_position(self, row, number):
+        # Deletion shifts the following box numbers on this input page only.
+        positions = {}
+        for (merged, page, index), point in self.positions['regions'].items():
+            if page == row:
+                if (merged and not self.preview.regions[row]) or (not merged and index == number):
+                    continue
+                if not merged and index > number:
+                    index -= 1
+            positions[merged, page, index] = point
+        self.positions['regions'] = positions
+
+    def pick_output_region(self, row, number):
+        if self.preview.selected != (row, number):
+            self.preview.selected = (row, number)
+            self.preview.scroll_to_page(row)
+            self.refresh()
+
+    def move_output_region(self, row, number, x, y):
+        if self.layout_mode.currentData() != 'flow' or self.preview.drag:
+            return
+        self.remember_edit()
+        self.positions[self.source.currentData()][self.expand.isChecked(), row, number] = (x, y)
+        self.preview.selected = (row, number)
+        self.refresh()
+
+    def toggle_output_size(self):
+        panel = self.output_preview
+        panel.view.cancel_move()
+        expand = not panel.expanded
+        if expand:
+            if self.preview.drag or not panel.sheets:
+                return
+            self.body.addWidget(panel, 1)
+            self.region_list.setMaximumHeight(self.region_list_full_height)
+        else:
+            self.sidebar.insertWidget(self.output_position, panel, 2)
+            self.region_list.setMaximumHeight(115)
+        panel.set_expanded(expand)
+        self.preview.setVisible(not expand)
+        self.instructions.setVisible(not expand)
+        panel.show()
+        (panel.view if expand else self.preview).setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.output_preview.view.cancel_move():
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and self.output_preview.expanded:
+            self.toggle_output_size()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def sync_range(self, *_):
+        self.output_preview.view.cancel_move()
         try:
             indices = self.indices()
             self.preview.set_rows(indices)
             self.preview.selected = None
             source = self.source.currentData()
             self.preview.editable = source == 'regions'
+            self.output_preview.empty.setText(tr('框选后，这里会显示保存效果。') if self.preview.editable
+                                              else tr('所选范围内没有可摘录区域。'))
             if source == 'annot':
                 if self.loaded != tuple(indices):
                     def read(progress, cancel):
-                        import pymupdf as p
                         regions = {}
                         for number, row in enumerate(indices):
                             check_cancel(cancel)
-                            bounds = p.Rect(0, 0, *self.host.store.page_size(self.pages[row]))
-                            with self.host.store._render_page(self.pages[row], cancel) as page:
-                                matrix = visible_matrix(page, self.pages[row])
-                                areas = [(marker * matrix) & bounds for marker in collect_markers(page)]
-                                regions[row] = [QRectF(area.x0, area.y0, area.width, area.height)
-                                                for area in areas if area.width >= 1 and area.height >= 1]
+                            areas = crop_regions(self.host.store, self.pages[row], row, source, cancel=cancel)
+                            regions[row] = [QRectF(area.x0, area.y0, area.width, area.height) for area in areas]
                             progress(number + 1, len(indices), '正在读取已有矩形批注…')
                         return regions
                     self.annotation_regions = run_operation(self, '读取矩形批注', read, cancellable=True)
@@ -294,113 +401,211 @@ class AnnotationCropDialog(QDialog):
             elif source == 'margin':
                 self.preview.reference_regions = {}
                 for row in indices:
-                    width, height = self.host.store.page_size(self.pages[row])
-                    if min(width, height) > 2 * MARGIN:
-                        self.preview.reference_regions[row] = [QRectF(MARGIN, MARGIN, width - 2 * MARGIN, height - 2 * MARGIN)]
+                    areas = crop_regions(self.host.store, self.pages[row], row, source)
+                    self.preview.reference_regions[row] = [QRectF(area.x0, area.y0, area.width, area.height) for area in areas]
             self.preview.viewport().setCursor(Qt.CursorShape.CrossCursor if self.preview.editable else Qt.CursorShape.ArrowCursor)
             self.refresh()
         except (ValueError, PdfError, RuntimeError, OperationCancelled) as exc:
             self.preview.set_rows([])
+            self.result_regions = {}
+            self.output_preview.set_sheets([], None)
             self.feedback.setText(str(exc))
-            self.start.setEnabled(False)
+            self.set_save_enabled(False)
+
+    def set_save_enabled(self, enabled):
+        self.start.setEnabled(enabled)
+        self.overwrite.setEnabled(enabled and not self.overwrite_reason)
+
+    def layout_changed(self):
+        self.output_preview.view.cancel_move()
+        self.refresh()
+
+    def schedule_draft_preview(self):
+        if not self.draft_timer.isActive():
+            self.draft_timer.start()
+
+    def update_output_preview(self):
+        view = self.preview
+        selected = view.selected
+        regions = self.result_regions
+        if view.drag and view.draft is not None and min(view.draft.width(), view.draft.height()) >= 2:
+            row, number = view.drag[:2]
+            areas = list(regions.get(row, ()))
+            if number is None:
+                number = len(areas)
+                areas.append(view.draft.getCoords())
+            else:
+                areas[number] = view.draft.getCoords()
+            regions = {**regions, row: areas}
+            selected = (row, number)
+        merge = self.expand.isChecked()
+        layout = self.layout_mode.currentData()
+        sheets = crop_sheets(sorted(regions.items()), layout, merge, self.source.currentData())
+        self.output_preview.set_sheets(sheets, (selected[0], 0) if merge and selected else selected,
+                                      movable=layout == 'flow' and view.drag is None, positions=self.current_positions())
+        if view.drag:
+            self.output_preview.enlarge.setEnabled(False)
 
     def refresh(self, *_):
+        self.draft_timer.stop()
         try:
             self.indices()
         except ValueError as exc:
+            self.result_regions = {}
+            self.output_preview.set_sheets([], None)
             self.feedback.setText(str(exc))
-            self.start.setEnabled(False)
+            self.set_save_enabled(False)
             return
         selected = self.preview.selected
         self.region_list.blockSignals(True)
         self.region_list.clear()
-        all_regions = []
+        self.result_regions = {}
         shown = self.preview.shown_regions()
         for row in self.preview.rows:
             areas = shown.get(row, ())
+            if areas:
+                self.result_regions[row] = [area.getCoords() for area in areas]
             for number, area in enumerate(areas):
                 item = QListWidgetItem(tr('第 {p0} 页 · 区域 {p1}', p0=f'{row + 1}', p1=f'{number + 1}'))
                 item.setData(Qt.ItemDataRole.UserRole, (row, number))
                 self.region_list.addItem(item)
                 if selected == (row, number):
                     self.region_list.setCurrentItem(item)
-            if self.expand.isChecked() and areas:
-                merged = QRectF(areas[0])
-                for area in areas[1:]:
-                    merged = merged.united(area)
-                all_regions.append(merged)
-            else:
-                all_regions.extend(areas)
         self.region_list.blockSignals(False)
         self.delete.setEnabled(self.preview.editable and self.region_list.currentItem() is not None)
-        self.undo_button.setEnabled(self.preview.editable and bool(self.preview.history))
-        count = len(all_regions)
-        if count:
-            import pymupdf as p
-            output_pages = len(layout_flow([p.Rect(area.getCoords()) for area in all_regions])) if self.layout_mode.currentData() == 'flow' else count
-            self.feedback.setText(tr('已选 {p0} 个区域，预计导出 {p1} 页。原 PDF 保留。', p0=f'{count}', p1=f'{output_pages}'))
+        self.undo_button.setEnabled(bool(self.undo_history[self.source.currentData()]))
+        self.update_output_preview()
+        self.update_save_status()
+        self.preview.viewport().update()
+
+    def update_save_status(self):
+        sheets = self.output_preview.sheets
+        count = sum(len(sheet.placements) for sheet in sheets)
+        if self.output_preview.view.moving:
+            self.feedback.setText(tr('松开鼠标放置选区，按 Esc 取消这次移动。'))
+        elif count and self.layout_mode.currentData() == 'flow':
+            self.feedback.setText(tr('已选 {p0} 个区域，预计保存 {p1} 页。可在成品预览里拖动选区调整位置。', p0=count, p1=len(sheets)))
+        elif count:
+            self.feedback.setText(tr('已选 {p0} 个区域，预计保存 {p1} 页。', p0=count, p1=len(sheets)))
         else:
             self.feedback.setText(tr('请在右侧需要的页面上画框；每个页面分别选择区域。') if self.preview.editable else tr('所选范围内没有可摘录区域。'))
         if self.preview.drag:
             self.feedback.setText(tr('请完成当前选区后导出；按 Esc 可取消当前绘制。'))
-        self.start.setEnabled(bool(count) and self.preview.drag is None)
-        self.preview.viewport().update()
+        self.set_save_enabled(bool(count) and self.preview.drag is None and not self.output_preview.view.moving)
 
     def select_region(self, item, _):
         if item is not None:
             self.preview.selected = item.data(Qt.ItemDataRole.UserRole)
             self.preview.scroll_to_page(self.preview.selected[0])
             self.preview.viewport().update()
+            self.update_output_preview()
         self.delete.setEnabled(self.preview.editable and item is not None)
 
     def options(self):
         return dict(source=self.source.currentData(), layout=self.layout_mode.currentData(),
             expand=self.expand.isChecked(), range=','.join(str(index + 1) for index in self.indices()),
+            positions=self.current_positions(),
             regions={row: [area.getCoords() for area in areas] for row, areas in self.preview.regions.items()})
 
-    def done(self, result):
-        if result == QDialog.DialogCode.Accepted and (not self.start.isEnabled() or self.preview.drag):
+    def save_result(self, *, overwrite=False):
+        from app.exportdialogs import EncryptionDialog, new_pdf_path
+        from app.savesettings import OverwriteDialog
+
+        if not self.start.isEnabled() or (overwrite and not self.overwrite.isEnabled()) or getattr(self, '_task_dialog', None):
             return
+        options = self.options()
+        if overwrite:
+            path = self.current_path
+            confirm = OverwriteDialog(self, [path], show_reminder=False, message=tr(
+                '整份 PDF 将替换为摘录结果，只显示选中的区域。原有的书签、附件和辅助阅读信息将丢失。'))
+            try:
+                if confirm.exec() != QDialog.DialogCode.Accepted:
+                    return
+            finally:
+                confirm.deleteLater()
+        else:
+            if needs_output_protection(self.host.store, self.pages):
+                protection = EncryptionDialog(self, allow_plain=True)
+                try:
+                    if protection.exec() != QDialog.DialogCode.Accepted:
+                        return
+                    options.update(encryption=protection.setting, unencrypted_confirmed=protection.setting is None)
+                finally:
+                    protection.setting = None
+                    protection.deleteLater()
+            stem = Path(self.current_path or tr('文档')).stem
+            path = new_pdf_path(self, self.host.store, tr('区域摘录导出'), tr('{p0}_区域摘录.pdf', p0=stem))
+            if not path:
+                return
+        if self.host.ws is not self.workspace or self.workspace._fingerprint() != self.snapshot:
+            QMessageBox.information(self, tr('区域摘录未完成'), tr('文档已改变，请重新选择区域。'))
+            return
+        try:
+            self.saved_result = run_operation(self, tr('区域摘录'), lambda progress, cancel:
+                export_annotation_crop(self.host.store, self.pages, options, path, progress, cancel,
+                                       overwrite_path=self.current_path if overwrite else None),
+                cancellable=True, show_delay_ms=0)
+        except OperationCancelled:
+            self.feedback.setText(tr('已取消保存，可以继续调整选区。'))
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, tr('区域摘录未完成'), str(exc))
+            return
+        self.accept()
+
+    def done(self, result):
+        if result == QDialog.DialogCode.Accepted and (not self.start.isEnabled() or self.preview.drag or self.output_preview.view.moving):
+            return
+        self.draft_timer.stop()
+        self.output_preview.view.shutdown()
         self.preview.shutdown()
         super().done(result)
 
 
 def open_annotation_crop(host):
-    from pathlib import Path
-    from PyQt6.QtWidgets import QMessageBox
-    from app.annotcrop import AnnotationCropError, export_annotation_crop, needs_output_protection
-    from app.exportdialogs import EncryptionDialog, new_pdf_path
-    if not host.ws.pages or not host._allow_operation('copy'):
+    if host._saving or getattr(host, '_task_dialog', None) or not host.ws.pages:
         return
-    dialog = AnnotationCropDialog(host)
+    tools = getattr(host, 'annotation_tools', None)
+    if tools is not None and not tools.finish_text_box():
+        return
+    if not host._allow_operation('copy'):
+        return
+    host._saving = True
     try:
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        pages, options = dialog.pages, dialog.options()
-    finally:
-        dialog.deleteLater()
-    if len(host.ws.pages) != len(pages) or any(current is not before for current, before in zip(host.ws.pages, pages)):
-        QMessageBox.information(host, tr('区域摘录未完成'), tr('文档已改变，请重新选择区域。'))
-        return
-    if needs_output_protection(host.store, pages):
-        protection = EncryptionDialog(host, allow_plain=True)
+        dialog = AnnotationCropDialog(host)
         try:
-            if protection.exec() != QDialog.DialogCode.Accepted:
+            if dialog.exec() != QDialog.DialogCode.Accepted or dialog.saved_result is None:
                 return
-            options.update(encryption=protection.setting, unencrypted_confirmed=protection.setting is None)
+            result, workspace, snapshot = dialog.saved_result, dialog.workspace, dialog.snapshot
         finally:
-            protection.setting = None
-            protection.deleteLater()
-    stem = Path(host.ws.path or '文档').stem
-    path = new_pdf_path(host, host.store, tr('区域摘录导出'), tr('{p0}_区域摘录.pdf', p0=f'{stem}'))
-    if not path:
-        return
-    try:
-        result = run_operation(host, '区域摘录', lambda progress, cancel:
-            export_annotation_crop(host.store, pages, options, path, progress, cancel), cancellable=True)
-        QMessageBox.information(host, tr('区域摘录完成'),
-            tr('已导出 {p0} 个区域，共 {p1} 页：\n{p2}', p0=f"{result['regions']}", p1=f"{result['out_pages']}", p2=f"{result['path']}"))
-    except OperationCancelled:
-        QMessageBox.information(host, tr('已取消'), tr('已取消，未提交新 PDF，原文件保留。'))
-    except (AnnotationCropError, PdfError, OSError) as exc:
-        QMessageBox.warning(host, tr('区域摘录未完成'), str(exc))
+            dialog.deleteLater()
+        path = result['path']
+        try:
+            if 'pages' in result:
+                pages = result['pages']
+                if workspace._fingerprint() == snapshot:
+                    workspace._push(pages, path, tr('区域摘录'), outline=None)
+                    workspace.rebase_to_saved_file(path, pages)
+                else:
+                    workspace.record_saved_snapshot(path, pages, None)
+                host.refresh()
+                host._release_unused_docs()
+                host.reading_history.touch(path)
+            else:
+                box = QMessageBox(QMessageBox.Icon.Information, tr('区域摘录完成'),
+                    tr('已导出 {p0} 个区域，共 {p1} 页：\n{p2}', p0=result['regions'], p1=result['out_pages'], p2=path), parent=host)
+                box.setTextFormat(Qt.TextFormat.PlainText)
+                open_file = box.addButton(tr('打开新 PDF'), QMessageBox.ButtonRole.ActionRole)
+                close = box.addButton(tr('完成'), QMessageBox.ButtonRole.RejectRole)
+                box.setDefaultButton(close)
+                box.setEscapeButton(close)
+                box.exec()
+                open_result = box.clickedButton() is open_file
+                box.deleteLater()
+                if open_result and host._open_files_in_tabs([path]):
+                    host.ws.last_saved_path = path
+            host.statusBar().showMessage(tr('已保存到 {p0}', p0=path), 8000)
+        except Exception:
+            QMessageBox.warning(host, tr('文件已保存'), tr('文件已成功保存到：\n{p0}\n界面刷新未完成，请重新打开该文件查看。', p0=path))
+    finally:
+        host._saving = False

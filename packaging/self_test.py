@@ -98,27 +98,25 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
             from app.imagecompress import compress_image
             from app.imaging import images_to_pdf
             from PIL import Image
-            from random import Random
             sample_image = folder / '生成 图片.png'
             Image.new('RGBA', (320, 240), (40, 130, 90, 150)).save(sample_image, 'PNG', compress_level=0)
             image_result = compress_image(sample_image)
             assert image_result.path and image_result.after < image_result.before
             with Image.open(sample_image) as original, Image.open(image_result.path) as compressed:
-                assert original.convert('RGBA').tobytes() == compressed.convert('RGBA').tobytes()
-            assert compress_image(sample_image, compact=True, smaller_than=image_result.after).path is None
-            textured = folder / '生成 纹理.png'
-            Image.frombytes('RGB', (160, 120), Random(47).randbytes(160 * 120 * 3)).resize((640, 480)).save(textured, 'PNG')
-            lossless = compress_image(textured)
-            compact = compress_image(textured, compact=True, smaller_than=lossless.after)
-            assert lossless.path and compact.path and compact.after < lossless.after
-            with Image.open(compact.path) as compressed:
-                assert compressed.format == 'WEBP' and compressed.size == (640, 480)
+                assert compressed.format == 'PNG' and original.tobytes() == compressed.tobytes()
+            for target_format in ('JPEG', 'WEBP'):
+                converted = compress_image(sample_image, output_format=target_format)
+                with Image.open(converted.path) as compressed:
+                    assert compressed.format == target_format and compressed.size == (320, 240)
+                    if target_format == 'WEBP':
+                        assert compressed.getpixel((0, 0))[3] == 150
             webp = folder / '生成 WebP.webp'
             Image.new('RGB', (320, 240), (40, 130, 90)).save(webp, 'WEBP', lossless=True)
             from app.imagequick import ImageQuickDialog
             from app.pdfio import PdfStore
             quick = ImageQuickDialog([str(sample_image)], 'compress')
-            quick.closing = True  # Inspect construction without starting another job.
+            assert quick.format_choice.currentData() is None
+            assert [quick.format_choice.itemData(index) for index in range(1, 4)] == ['JPEG', 'PNG', 'WEBP']
             quick.close()
             quick.deleteLater()
             image_store = PdfStore()
@@ -128,7 +126,7 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
                     assert converted.page_count == 1 and converted[0].get_images()
             finally:
                 image_store.close_all()
-            report['checks'].append('adaptive lossless PNG/WebP, explicit smaller lossy WebP, alpha preservation, Qt WebP decoder and image quick dialog')
+            report['checks'].append('default PNG compression, selected JPG and WebP output, alpha preservation, Qt WebP decoder and image quick dialog')
             locations = StorageDialog()
             installer = RuntimeInstallDialog(folder / 'local-package.zip')
             assert locations.paths['cache'].text() == str(folder / 'cache')
@@ -152,6 +150,18 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
             window = MainWindow()
             try:
                 assert window.windowTitle() == "未命名"
+                from PyQt6.QtGui import QDesktopServices
+                open_url = QDesktopServices.openUrl
+                opened = []
+                try:
+                    QDesktopServices.openUrl = staticmethod(lambda url: opened.append(url) or True)
+                    window.feature_overview_action.trigger()
+                finally:
+                    QDesktopServices.openUrl = open_url
+                assert len(opened) == 1 and opened[0].isLocalFile()
+                overview = Path(opened[0].toLocalFile())
+                assert overview.name == 'features.html' and overview.is_file()
+                report['checks'].append("local feature overview launched from the Help menu")
                 if ocr_runtime is None:
                     from native_window_check import check_native_window
                     report["native_resize"] = check_native_window(window, qapp)

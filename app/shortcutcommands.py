@@ -77,7 +77,7 @@ for _key, _path, _keys in (
     ('document.numbers', '页面/页码处理', ()),
     ('document.watermark', '工具/水印', ()),
     ('document.seam_stamp', '工具/骑缝章', ()),
-    ('document.crop', '编辑/区域摘录', ()),
+    ('document.crop', '编辑/区域摘录', ('Ctrl+Shift+R',)),
     ('document.compress', '工具/压缩 PDF', ()),
     ('document.compress_image', '转换/压缩图片', ()),
     ('document.encrypt', '工具/安全与副本/加密另存', ()),
@@ -122,6 +122,7 @@ for _key, _path, _keys in (
     ('theme.terracotta', '视图/界面主题/赤陶', ()),
     ('theme.night', '视图/界面主题/夜航（深色）', ()),
     ('app.quick_start', '帮助/操作指南', ()),
+    ('app.feature_overview', '帮助/功能全览', ()),
     ('app.contributions', '帮助/贡献者致谢', ()),
     ('app.about', f'帮助/关于{APP_NAME}', ()),
 ):
@@ -220,7 +221,9 @@ _window('print', 'PrintDialog', '打印窗口', [
 _window('crop', 'AnnotationCropDialog', '区域摘录窗口', [
     ('delete', '删除所选区域', 'attr:delete', ('Del',)),
     ('undo', '撤销选区操作', 'attr:undo_button', ('Ctrl+Z',)),
-    ('export', '导出新 PDF', 'attr:start'),
+    ('preview', '放大预览', 'attr:output_preview.enlarge'), ('fit_width', '适合宽度', 'attr:output_preview.fit_width'),
+    ('previous', '上一页', 'attr:output_preview.previous'), ('next', '下一页', 'attr:output_preview.next'),
+    ('export', '导出新 PDF', 'attr:start'), ('overwrite', '覆盖当前 PDF', 'attr:overwrite'),
 ])
 _window('cleanup', 'ColorCleanupDialog', '去除彩色笔迹窗口', [
     ('undo', '撤销保护区操作', 'attr:undo_zone', ('Ctrl+Z',)),

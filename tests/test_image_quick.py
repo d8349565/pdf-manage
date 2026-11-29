@@ -40,6 +40,8 @@ def test_compression_keeps_original_and_smaller_readable_output(tmp_path, kind, 
     assert output.stat().st_size == result.after
     with Image.open(output) as compressed, Image.open(source) as before:
         assert compressed.size == before.size
+        if kind != 'BMP':
+            assert compressed.format == kind and output.suffix == suffix
         compressed.load()
         if kind in ('PNG', 'BMP', 'TIFF'):
             assert compressed.convert('RGBA').tobytes() == before.convert('RGBA').tobytes()
@@ -183,15 +185,23 @@ def wait(qapp, predicate):
     assert predicate()
 
 
-def test_quick_window_starts_automatically_and_shows_result(qapp, tmp_path):
+def test_quick_window_waits_for_compression_and_shows_default_result(qapp, tmp_path):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
     from app.imagequick import ImageQuickDialog
     source = tmp_path / 'window.png'
     sample(source)
     dialog = ImageQuickDialog([str(source)], 'compress')
     dialog.show()
     try:
+        qapp.processEvents()
+        assert dialog.worker is None and not list(tmp_path.glob('window_压缩*'))
+        assert dialog.format_choice.currentText() == '保留原格式'
+        assert dialog.compress_button.isDefault()
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
         wait(qapp, lambda: dialog.worker is not None and dialog.finish.text() == '完成')
         assert dialog.output and dialog.open_folder.isEnabled()
+        assert Path(dialog.output).suffix == '.png'
         assert '减少' in dialog.status.text() and Path(dialog.output).exists()
         assert dialog.status.text().splitlines()[-1] == Path(dialog.output).name
         assert dialog.status.toolTip() == dialog.output
@@ -251,6 +261,7 @@ def test_closing_a_running_quick_action_waits_for_cancellation(qapp, tmp_path, m
     dialog = ImageQuickDialog([str(tmp_path / 'generated.png')], 'compress')
     dialog.show()
     try:
+        dialog.compress_button.click()
         wait(qapp, entered.is_set)
         dialog.reject()
         wait(qapp, lambda: not dialog.worker.isRunning() and not dialog.isVisible())
@@ -308,31 +319,42 @@ def test_cold_cli_uses_image_tool_without_loading_the_pdf_reader(tmp_path, mode)
     sample(source, 'WEBP')
     script = tmp_path / 'launch_image.py'
     script.write_text('''
-import sys,time
+import sys
+from pathlib import Path
+from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QDesktopServices
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(Path.cwd()))
 QDesktopServices.openUrl=staticmethod(lambda url: True)
 from app import __main__ as entry
+from app.i18n import tr
 mode,path=sys.argv[1:]
 sys.argv=['ZhiXuPDF.exe',mode,path]
+event_loop=QApplication.exec
 def run():
     app=QApplication.instance()
-    deadline=time.monotonic()+15
-    while time.monotonic()<deadline:
-        app.processEvents()
+    timer=QTimer()
+    def check_result():
         dialogs=[w for w in app.topLevelWidgets() if type(w).__name__=='ImageQuickDialog']
-        if dialogs and dialogs[0].finish.text()=='完成':
-            dialog=dialogs[0]
+        if not dialogs:
+            return
+        dialog=dialogs[0]
+        if mode=='--compress-image' and dialog.worker is None:
+            dialog.compress_button.click()
+        if dialog.finish.text()==tr('完成'):
             assert dialog.worker.error is None, str(dialog.worker.error)
             assert dialog.output
             assert 'app.ui' not in sys.modules
             if mode=='--compress-image':
                 assert 'pymupdf' not in sys.modules and 'app.pdfio' not in sys.modules
             print('IMAGE_ACTION_PASSED',flush=True)
-            dialog.reject()
-            return 0
-        time.sleep(.01)
-    raise AssertionError('Image shortcut did not finish')
+            timer.stop()
+            dialog.finish.click()
+    timer.timeout.connect(check_result)
+    timer.start(10)
+    QTimer.singleShot(15000, lambda: app.exit(1))
+    return event_loop()
 QApplication.exec=staticmethod(run)
 entry.main()
 ''', encoding='utf-8')
@@ -357,12 +379,12 @@ def mixed_image(path, *, alpha=False, **metadata):
 
 
 @pytest.mark.parametrize('alpha', [False, True])
-def test_automatic_webp_is_lossless_including_invisible_rgb(tmp_path, alpha):
+def test_default_png_keeps_its_format_and_invisible_rgb(tmp_path, alpha):
     source = tmp_path / 'texture.png'
-    image = mixed_image(source, alpha=alpha)
+    image = mixed_image(source, alpha=alpha, compress_level=0)
     original, modified = source.read_bytes(), source.stat().st_mtime_ns
     result = compress_image(source)
-    assert result.path and Path(result.path).suffix == '.webp'
+    assert result.path and Path(result.path).suffix == '.png'
     assert result.after < result.before and '无损' in result.description
     with Image.open(result.path) as after:
         assert after.size == image.size
@@ -379,7 +401,7 @@ def test_webp_keeps_icc_exif_and_resolution(tmp_path):
     mixed_image(source, dpi=(144, 120), exif=exif, icc_profile=profile)
     with Image.open(source) as before:
         dpi = before.info['dpi']
-    result = compress_image(source)
+    result = compress_image(source, output_format='WEBP')
     assert result.path and Path(result.path).suffix == '.webp'
     with Image.open(result.path) as after:
         assert after.info['icc_profile'] == profile
@@ -399,18 +421,18 @@ def test_high_bit_depth_and_wide_images_keep_png(tmp_path):
     with Image.open(result.path) as after:
         assert after.tobytes() == image.tobytes()
     with pytest.raises(ValueError, match='颜色模式'):
-        compress_image(source, compact=True)
+        compress_image(source, output_format='WEBP')
     wide = tmp_path / 'wide.png'
     Image.new('RGB', (16384, 1), '#AABBCC').save(wide, 'PNG', compress_level=0)
     result = compress_image(wide)
     assert result.path and Path(result.path).suffix == '.png'
     with pytest.raises(ValueError, match='16383'):
-        compress_image(wide, compact=True)
+        compress_image(wide, output_format='WEBP')
 
 
-def test_optional_webp_encoder_failure_keeps_png_candidate(tmp_path, monkeypatch):
-    source = tmp_path / 'fallback.png'
-    sample(source)
+def test_optional_webp_encoder_failure_keeps_bmp_to_png_candidate(tmp_path, monkeypatch):
+    source = tmp_path / 'fallback.bmp'
+    sample(source, 'BMP')
     original = Image.Image.save
     def unsupported_webp(self, file, format=None, **options):
         if format == 'WEBP':
@@ -424,80 +446,91 @@ def test_optional_webp_encoder_failure_keeps_png_candidate(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize('alpha', [False, True])
-def test_explicit_compact_webp_is_smaller_and_keeps_dimensions_and_alpha(tmp_path, alpha):
-    source = tmp_path / 'compact.png'
+def test_explicit_webp_keeps_dimensions_and_alpha(tmp_path, alpha):
+    source = tmp_path / 'target.png'
     image = mixed_image(source, alpha=alpha)
     original = source.read_bytes()
-    lossless = compress_image(source)
-    saved_lossless = Path(lossless.path).read_bytes()
-    compact = compress_image(source, compact=True, smaller_than=lossless.after)
-    assert compact.path and compact.after < lossless.after
-    assert Path(compact.path).stem == 'compact_更小'
-    assert '有损' in compact.description
-    with Image.open(compact.path) as after:
+    result = compress_image(source, output_format='WEBP')
+    assert result.path and result.after < result.before
+    assert '有损' in result.description
+    with Image.open(result.path) as after:
+        assert after.format == 'WEBP'
         assert after.size == image.size
         assert after.convert('RGBA').getchannel('A').tobytes() == image.convert('RGBA').getchannel('A').tobytes()
         assert after.convert('RGB').tobytes() != image.convert('RGB').tobytes()
-    assert source.read_bytes() == original and Path(lossless.path).read_bytes() == saved_lossless
-    refused = compress_image(source, compact=True, smaller_than=1)
-    assert refused.path is None and not list(tmp_path.glob('compact_更小 (2).*'))
+    assert source.read_bytes() == original
 
 
-def test_compact_does_not_discard_png_color_interpretation(tmp_path):
+def test_webp_does_not_discard_png_color_interpretation(tmp_path):
     import struct
     from PIL import PngImagePlugin
     source = tmp_path / 'linear.png'
     metadata = PngImagePlugin.PngInfo()
     metadata.add(b'gAMA', struct.pack('>I', 100000))
-    mixed_image(source, pnginfo=metadata)
+    mixed_image(source, pnginfo=metadata, compress_level=0)
     original = source.read_bytes()
     with pytest.raises(ValueError, match='颜色信息'):
-        compress_image(source, compact=True)
+        compress_image(source, output_format='WEBP')
     result = compress_image(source)
     assert result.path and Path(result.path).suffix == '.png'
-    assert source.read_bytes() == original and not list(tmp_path.glob('*_更小*'))
+    assert source.read_bytes() == original and not list(tmp_path.glob('*.webp'))
 
 
-def test_quick_window_generates_smaller_version_with_one_button(qapp, tmp_path):
+@pytest.mark.parametrize('target,suffix', [('JPEG', '.jpg'), ('WEBP', '.webp')])
+def test_quick_window_compresses_directly_to_selected_format(qapp, tmp_path, target, suffix):
     from app.imagequick import ImageQuickDialog
-    source = tmp_path / 'two-modes.png'
-    mixed_image(source)
+    source = tmp_path / 'transparent.png'
+    Image.new('RGB', (320, 240), '#206040').save(source, 'PNG', compress_level=0,
+                                               transparency=(32, 96, 64))
+    original = source.read_bytes()
     dialog = ImageQuickDialog([str(source)], 'compress')
     dialog.show()
     try:
-        wait(qapp, lambda: dialog.finish.text() == '完成')
-        assert dialog.smaller.isVisible() and dialog.smaller.isEnabled()
-        first = Path(dialog.output)
-        data = first.read_bytes()
-        dialog.smaller.click()
-        assert dialog.finish.text() == '取消' and not dialog.smaller.isEnabled()
+        dialog.format_choice.setCurrentIndex(dialog.format_choice.findData(target))
+        if target == 'JPEG':
+            assert '透明区域会填成白色' in dialog.detail.text()
+        dialog.compress_button.click()
+        assert dialog.finish.text() == '取消' and not dialog.format_choice.isEnabled()
         assert dialog.progress.isVisible()
         wait(qapp, lambda: dialog.finish.text() == '完成')
-        assert dialog.worker.error is None and Path(dialog.output) != first
-        assert Path(dialog.output).stat().st_size < len(data)
-        assert first.read_bytes() == data and '有损' in dialog.detail.text()
-        assert dialog.open_folder.isEnabled() and not dialog.smaller.isEnabled()
+        assert dialog.worker.error is None
+        output = Path(dialog.output)
+        assert output.suffix == suffix and list(tmp_path.glob('transparent_压缩*')) == [output]
+        with Image.open(output) as after:
+            assert after.format == target and after.size == (320, 240)
+            corner = after.getpixel((0, 0))
+            if target == 'JPEG':
+                assert corner == (255, 255, 255)
+            else:
+                assert corner[3] == 0
+        assert source.read_bytes() == original and '有损' in dialog.detail.text()
+        assert dialog.open_folder.isEnabled() and dialog.format_choice.isEnabled()
     finally:
         dialog.reject()
         dialog.deleteLater()
         qapp.processEvents()
 
 
-def test_quick_window_keeps_better_lossless_result_when_compact_is_larger(qapp, tmp_path):
+def test_quick_window_saves_selected_png_even_if_larger_than_jpg(qapp, tmp_path):
     from app.imagequick import ImageQuickDialog
-    source = tmp_path / 'flat.png'
-    Image.new('RGB', (320, 240), '#AABBCC').save(source, 'PNG', compress_level=0)
+    source = tmp_path / 'photo.jpg'
+    image = Image.frombytes('RGB', (320, 240), random.Random(58).randbytes(320 * 240 * 3))
+    image.save(source, 'JPEG', quality=92)
     dialog = ImageQuickDialog([str(source)], 'compress')
     dialog.show()
     try:
+        dialog.compress_button.click()
         wait(qapp, lambda: dialog.finish.text() == '完成')
         first = Path(dialog.output)
         data = first.read_bytes()
-        dialog.smaller.click()
+        dialog.format_choice.setCurrentIndex(dialog.format_choice.findData('PNG'))
+        dialog.compress_button.click()
         wait(qapp, lambda: dialog.finish.text() == '完成')
-        assert dialog.worker.error is None and Path(dialog.output) == first
-        assert first.read_bytes() == data and '没有比已保存结果更小' in dialog.status.text()
-        assert not list(tmp_path.glob('flat_更小*'))
+        assert dialog.worker.error is None and Path(dialog.output).suffix == '.png'
+        assert Path(dialog.output).stat().st_size > source.stat().st_size
+        assert first.read_bytes() == data and '体积未减小' in dialog.status.text()
+        with Image.open(dialog.output) as after, Image.open(source) as before:
+            assert after.format == 'PNG' and after.tobytes() == before.tobytes()
     finally:
         dialog.reject()
         dialog.deleteLater()

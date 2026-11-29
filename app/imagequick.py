@@ -8,8 +8,8 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QTimer, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QLabel, QListWidget,
-                            QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout)
+from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFormLayout, QHBoxLayout,
+                            QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout)
 
 from app.output import OperationCancelled, commit_file, stamp
 from app.progress import OperationThread
@@ -43,7 +43,7 @@ class ImageQuickDialog(QDialog):
             self.paths.sort(key=lambda path: ([int(part) if part.isdigit() else part.casefold()
                 for part in re.split(r'(\d+)', Path(path).name)], path.casefold()))
         self.mode, self.worker, self.output, self.closing = mode, None, None, False
-        self.compact, self.best_result = False, None
+        self.format_choice, self.output_format = None, None
         title = '图片转 PDF' if mode == 'pdf' else '压缩图片'
         if mode == 'pdf' and len(self.paths) > 1:
             title = '合并图片为 PDF'
@@ -85,28 +85,34 @@ class ImageQuickDialog(QDialog):
                 order_buttons.addWidget(button)
             layout.addLayout(order_buttons)
             self.resize(520, 480)
+        if mode == 'compress':
+            form = QFormLayout()
+            self.format_choice = QComboBox()
+            label = tr('输出格式')
+            self.format_choice.setAccessibleName(label)
+            bmp = bool(self.paths and Path(self.paths[0]).suffix.lower() == '.bmp')
+            self.format_choice.addItem(tr('自动') if bmp else tr('保留原格式'))
+            for name, value in (('JPG', 'JPEG'), ('PNG', 'PNG'), ('WebP', 'WEBP')):
+                self.format_choice.addItem(name, value)
+            form.addRow(label, self.format_choice)
+            layout.addLayout(form)
         self.status = QLabel(tr('按文件名自然排序，可拖动或用上移、下移调整。') if self.order_list is not None else tr('正在准备…'))
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.status.setVisible(mode != 'compress')
         layout.addWidget(self.status)
         self.detail = QLabel(tr('结果保存到原图旁边；同名文件会自动避让。') if mode == 'pdf' else
-                             tr('保留尺寸，另存副本。PNG/BMP 自动比较无损 PNG 与 WebP；JPG/WebP 适度有损压缩。'))
+                             tr('保留原尺寸，副本保存在原图旁边。'))
         self.detail.setObjectName('detail')
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 0)
-        self.progress.setVisible(self.order_list is None)
+        self.progress.setVisible(mode == 'pdf' and self.order_list is None)
         layout.addWidget(self.progress)
         buttons = QHBoxLayout()
-        self.smaller = QPushButton(tr('更小体积（有损）'))
-        self.smaller.setVisible(mode == 'compress')
-        self.smaller.setEnabled(False)
-        self.smaller.setToolTip(tr('从原图另存有损 WebP，尺寸不变；可能改变小字、颜色和纹理细节。'))
-        self.smaller.clicked.connect(self.make_smaller)
-        buttons.addWidget(self.smaller)
         buttons.addStretch()
         self.open_pdf = QPushButton(tr('打开 PDF'))
         self.open_pdf.setVisible(False)
@@ -116,13 +122,22 @@ class ImageQuickDialog(QDialog):
         self.open_folder.setEnabled(False)
         self.open_folder.clicked.connect(self.show_output)
         buttons.addWidget(self.open_folder)
+        if self.format_choice is not None:
+            self.compress_button = QPushButton(tr('压缩'))
+            self.compress_button.setObjectName('primary')
+            self.compress_button.clicked.connect(self.start)
+            self.format_choice.currentIndexChanged.connect(self.format_changed)
+            buttons.addWidget(self.compress_button)
         self.finish = QPushButton(tr('合并并打开') if self.order_list is not None else tr('取消'))
-        self.finish.setDefault(self.order_list is not None)
-        self.finish.setObjectName('primary')
+        if mode == 'pdf':
+            self.finish.setDefault(self.order_list is not None)
+            self.finish.setObjectName('primary')
         self.finish.clicked.connect(self.finish_clicked)
         buttons.addWidget(self.finish)
         layout.addLayout(buttons)
-        if self.order_list is None:
+        if self.format_choice is not None:
+            self.compress_button.setDefault(True)
+        elif mode == 'pdf' and self.order_list is None:
             QTimer.singleShot(0, self.start)
 
     def move_image(self, delta):
@@ -166,13 +181,26 @@ class ImageQuickDialog(QDialog):
         if self.mode == 'compress':
             if len(self.paths) != 1:
                 raise ValueError('请一次选择一张图片进行快捷压缩。')
-            return compress_image(self.paths[0], progress=report, cancel=cancel, compact=self.compact,
-                                  smaller_than=self.best_result.after if self.compact and self.best_result else None)
+            return compress_image(self.paths[0], progress=report, cancel=cancel, output_format=self.output_format)
         raise ValueError('未知图片操作。')
 
     def start(self):
-        if self.worker is not None or self.closing:
+        if self.closing or (self.worker is not None and (self.format_choice is None or not self.format_choice.isEnabled())):
             return
+        if self.format_choice is not None:
+            if self.worker is not None:
+                self.worker.deleteLater()
+            self.output_format = self.format_choice.currentData()
+            self.format_choice.setEnabled(False)
+            self.compress_button.hide()
+            self.open_folder.setEnabled(False)
+            self.finish.setText(tr('取消'))
+            self.finish.setDefault(True)
+            self.status.setText(tr('正在准备…'))
+            self.status.setToolTip('')
+            self.status.show()
+            self.progress.setRange(0, 0)
+            self.progress.show()
         if self.order_list is not None:
             self.paths = [self.order_list.item(i).data(Qt.ItemDataRole.UserRole)
                           for i in range(self.order_list.count())]
@@ -186,20 +214,15 @@ class ImageQuickDialog(QDialog):
         self.worker.finished.connect(self.completed)
         self.worker.start()
 
-    def make_smaller(self):
-        if self.closing or self.worker is None or self.worker.isRunning():
-            return
-        self.compact = True
-        self.worker.deleteLater()
-        self.worker = None
-        self.smaller.setEnabled(False)
-        self.open_folder.setEnabled(False)
-        self.finish.setText(tr('取消'))
-        self.progress.setRange(0, 0)
-        self.progress.show()
-        self.status.setText(tr('正在从原图生成更小的 WebP…'))
-        self.detail.setText(tr('本次使用有损压缩，可能改变细节；保留尺寸、原图和上一份结果。'))
-        self.start()
+    def format_changed(self):
+        self.compress_button.show()
+        self.compress_button.setDefault(True)
+        if self.format_choice.currentData() == 'JPEG':
+            self.detail.setText(tr('JPG 使用有损压缩，透明区域会填成白色。'))
+        elif self.format_choice.currentData() == 'WEBP':
+            self.detail.setText(tr('WebP 使用有损压缩，保留透明度。'))
+        else:
+            self.detail.setText(tr('保留原尺寸，副本保存在原图旁边。'))
 
     def update_progress(self, current, total, message):
         if not self.closing:
@@ -215,30 +238,34 @@ class ImageQuickDialog(QDialog):
         if self.closing:
             super().done(QDialog.DialogCode.Rejected)
             return
+        if self.format_choice is not None:
+            self.format_choice.setEnabled(True)
         error = self.worker.error
         if error:
             self.status.setText(tr('操作已取消，原图保留。') if isinstance(error, OperationCancelled) else tr('未完成：{p0}', p0=f'{error}'))
-            if not isinstance(error, OperationCancelled):
+            if not isinstance(error, OperationCancelled) and (self.mode == 'pdf' or not isinstance(error, ValueError)):
                 self.detail.setText(tr('请确认图片有效，且所在文件夹允许写入。原图未被覆盖。'))
             self.open_folder.setEnabled(bool(self.output))
-            self.smaller.setEnabled(self.mode == 'compress' and self.compact and not isinstance(error, OperationCancelled))
+            if self.format_choice is not None and not isinstance(error, OperationCancelled):
+                self.compress_button.show()
+                self.compress_button.setDefault(True)
             return
         result = self.worker.result
         if self.mode == 'pdf':
             self.output = result.path
             self.status.setText(tr('PDF 已生成：\n{p0}', p0=f'{result.path}'))
         elif result.path:
-            self.output, self.best_result = result.path, result
-            self.status.setText(tr('{p0} → {p1}，减少 {p2}%\n{p3}', p0=f'{size_text(result.before)}', p1=f'{size_text(result.after)}', p2=f'{(1 - result.after / result.before) * 100:.1f}', p3=f'{Path(result.path).name}'))
+            self.output = result.path
+            before, after, name = size_text(result.before), size_text(result.after), Path(result.path).name
+            if result.after < result.before:
+                reduction = f'{(1 - result.after / result.before) * 100:.1f}'
+                self.status.setText(tr('{p0} → {p1}，减少 {p2}%\n{p3}', p0=before, p1=after, p2=reduction, p3=name))
+            else:
+                self.status.setText(tr('已保存所选格式，体积未减小。{p0} → {p1}\n{p2}', p0=before, p1=after, p2=name))
             self.status.setToolTip(result.path)
-            self.detail.setText(result.description + (tr('。原图和上一份结果均保留。') if self.compact else
-                                tr('。还想更小，可选“更小体积（有损）”另存 WebP。')))
-        elif self.compact and self.best_result:
-            self.status.setText(tr('本次没有比已保存结果更小的版本，保留已有文件：\n{p0}', p0=f'{Path(self.output).name}'))
-            self.detail.setText(self.best_result.description + tr('。原图保留。'))
+            self.detail.setText(result.description + tr('。原图保留。'))
         else:
             self.status.setText(tr('图片已经比较紧凑，本次没有找到更小的结果，原图保留。'))
-        self.smaller.setEnabled(self.mode == 'compress' and not self.compact)
         self.open_folder.setEnabled(bool(self.output))
         if self.mode == 'pdf':
             self.open_pdf.setVisible(True)

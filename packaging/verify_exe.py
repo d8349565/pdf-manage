@@ -96,12 +96,17 @@ def main() -> None:
                      "app.translation.keystore", "app.translation.ui",
                      "PIL.WebPImagePlugin", "PIL.TiffImagePlugin"):
         assert required in python_modules, f"Missing module: {required}"
-    for filename in ('home.png', 'zoom.png', 'reading.png', 'arrange.png', 'sidebar.png', 'ocr-install.png', 'ocr-run.png'):
+    for filename in ('home.png', 'zoom.png', 'reading.png', 'arrange.png', 'sidebar.png', 'ocr-install.png', 'ocr-run.png',
+                     'crop-select.png', 'crop-place.png'):
         relative = Path('app/assets/quickstart') / filename
         captured = internal / relative
         assert captured.is_file(), f'Missing operation-guide image: {relative}'
         assert hashlib.sha256(captured.read_bytes()).digest() == hashlib.sha256((ROOT / relative).read_bytes()).digest(), (
             f'Operation-guide image differs from the current source: {relative}')
+    overview = Path('docs/features.html')
+    assert (internal / overview).is_file(), f'Missing feature overview: {overview}'
+    assert (internal / overview).read_bytes() == (ROOT / overview).read_bytes(), (
+        'Feature overview differs from the current source')
     from app.i18n import LANGUAGES
     for language in LANGUAGES:
         if language in ('auto', 'zh-CN'):

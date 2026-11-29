@@ -36,15 +36,18 @@ def test_cancel_during_generation_preserves_existing_target(loaded, tmp_path):
     assert not list(tmp_path.glob('.zhixu-extract-*'))
 
 
-def test_changed_destination_is_not_overwritten(loaded, tmp_path):
-    store, pages, _ = loaded
-    target = tmp_path / 'target.pdf'
+@pytest.mark.parametrize('overwrite', [False, True])
+def test_changed_destination_is_not_overwritten(loaded, tmp_path, overwrite):
+    store, pages, source = loaded
+    target = source if overwrite else tmp_path / 'target.pdf'
+    sources_before = set(store._sources)
     def progress(_, total, message):
         if message == '正在生成 PDF…':
             target.write_bytes(b'generated concurrent writer')
     with pytest.raises(OSError, match='目标文件'):
-        export_annotation_crop(store, pages, {}, str(target), progress)
+        export_annotation_crop(store, pages, {}, str(target), progress, overwrite_path=str(source) if overwrite else None)
     assert target.read_bytes() == b'generated concurrent writer'
+    assert set(store._sources) == sources_before
     assert not list(tmp_path.glob('.zhixu-extract-*'))
 
 
@@ -80,6 +83,16 @@ def test_source_cannot_be_overwritten(loaded):
     with pytest.raises(AnnotationCropError, match='原文件'):
         export_annotation_crop(store, pages, {}, str(source))
     assert source.read_bytes() == before
+
+
+def test_overwrite_only_replaces_the_confirmed_path(loaded, tmp_path):
+    store, pages, source = loaded
+    other = make_annotated_pdf(tmp_path / 'other.pdf')
+    store.load(str(other))
+    before = other.read_bytes()
+    with pytest.raises(AnnotationCropError, match='覆盖目标'):
+        export_annotation_crop(store, pages, {}, str(other), overwrite_path=str(source))
+    assert other.read_bytes() == before
 
 
 def test_blank_regions_are_valid_and_not_copied_to_other_pages(tmp_path):
@@ -127,6 +140,8 @@ def test_encrypted_source_requires_explicit_output_protection(tmp_path, derived)
             pages = store.split_page(pages[0], 'vertical', (.5,))
             assert not store._source(pages[0].source_id).safety.encrypted
         options = dict(source='regions', regions={0: [(50, 10, 250, 120)]})
+        with pytest.raises(AnnotationCropError, match='另存'):
+            export_annotation_crop(store, pages, options, str(encrypted), overwrite_path=str(encrypted))
         with pytest.raises(AnnotationCropError, match='输出保护'):
             export_annotation_crop(store, pages, options, str(target))
         options['encryption'] = EncryptionOptions('test-new', 'test-owner-new')

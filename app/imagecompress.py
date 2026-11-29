@@ -38,12 +38,39 @@ def _webp_metadata(image, metadata):
     return result
 
 
-def compress_image(source, *, folder=None, progress=None, cancel=None, compact=False, smaller_than=None):
-    """Compare lossless PNG/WebP, or explicitly request a smaller lossy WebP.
+def _jpeg_image(image):
+    if image.mode not in ('1', 'L', 'LA', 'P', 'RGB', 'RGBA', 'CMYK'):
+        raise ValueError('这张图片的颜色模式暂不支持转为 JPG，请选择其他格式。')
+    if image.has_transparency_data:
+        mode = 'L' if image.mode in ('1', 'L', 'LA') else 'RGB'
+        alpha_mode = 'LA' if mode == 'L' else 'RGBA'
+        if image.mode != alpha_mode:
+            image = image.convert(alpha_mode)
+        background = Image.new(mode, image.size, 'white')
+        background.paste(image, mask=image.getchannel('A'))
+        return background
+    if image.mode in ('1', 'P'):
+        return image.convert('L' if image.mode == '1' else 'RGB')
+    return image
 
-    PNG-specific color/text metadata stays in PNG in the automatic path.
-    ``smaller_than`` avoids an extra output larger than an earlier result.
-    """
+
+def _cmyk_to_rgb(image, metadata):
+    if not metadata.get('icc_profile'):
+        return image.convert('RGB')
+    from PIL import ImageCms
+    try:
+        rgb = ImageCms.profileToProfile(image, BytesIO(metadata['icc_profile']),
+                                        ImageCms.createProfile('sRGB'), outputMode='RGB')
+    except ImageCms.PyCMSError as exc:
+        raise ValueError('无法转换这张图片的颜色配置，请使用默认格式。') from exc
+    metadata['icc_profile'] = rgb.info['icc_profile']
+    return rgb
+
+
+def compress_image(source, *, folder=None, progress=None, cancel=None, output_format=None):
+    """Optimize the default format or save a copy in an explicitly requested format."""
+    if output_format not in (None, 'JPEG', 'PNG', 'WEBP'):
+        raise ValueError('请选择 JPG、PNG 或 WebP 输出格式。')
     source = Path(source).resolve()
     if source.suffix.lower() not in IMAGE_SUFFIXES or not source.is_file():
         raise ValueError('请选择 JPG、PNG、WebP、BMP 或 TIFF 图片。')
@@ -59,16 +86,15 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, compact=F
         if opened.width * opened.height > MAX_PIXELS:
             raise ValueError('图片超过 6400 万像素，请先缩小尺寸后再压缩。')
         kind = opened.format
+        target_format = output_format or ('PNG' if kind == 'BMP' else kind)
         sampling = JpegImagePlugin.get_sampling(opened) if kind == 'JPEG' else 0
         image = ImageOps.exif_transpose(opened)
         image.load()
         info = dict(image.info)
-        png_only_info = kind == 'PNG' and bool(getattr(opened, 'text', {}) or
-                        any(key in info for key in ('gamma', 'chromaticity', 'srgb')))
         metadata = {key: info[key] for key in ('icc_profile', 'exif', 'dpi', 'xmp') if info.get(key)}
-        if kind == 'PNG' and 'transparency' in info:
-            metadata['transparency'] = info['transparency']
-        if kind == 'PNG':
+        if kind == 'PNG' and target_format == 'PNG':
+            if 'transparency' in info:
+                metadata['transparency'] = info['transparency']
             png_info = PngImagePlugin.PngInfo()
             for key in getattr(opened, 'text', {}):
                 if isinstance(info.get(key), str):
@@ -84,18 +110,15 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, compact=F
     if progress:
         progress(0, 0, '正在压缩图片，保留原尺寸…')
     check_cancel(cancel)
+    if kind == 'PNG' and target_format != 'PNG' and not metadata.get('icc_profile') and 'srgb' not in info:
+        if 'gamma' in info or 'chromaticity' in info:
+            raise ValueError('这张 PNG 含有专用颜色信息，请选择 PNG 输出以保留颜色。')
+    if target_format in ('PNG', 'WEBP') and image.mode == 'CMYK':
+        image = _cmyk_to_rgb(image, metadata)
     encoded = BytesIO()
-    if compact:
-        if image.mode not in ('RGB', 'RGBA', 'L', 'LA', 'P', '1') or (image.mode not in ('RGB', 'RGBA') and metadata.get('icc_profile')):
-            raise ValueError('这张图片的颜色模式不适合转为 WebP，请使用默认压缩。')
-        if max(image.size) > 16383:
-            raise ValueError('图片单边超过 WebP 的 16383 像素限制，请使用默认压缩。')
-        if png_only_info and not metadata.get('icc_profile') and any(key in info for key in ('gamma', 'chromaticity', 'srgb')):
-            raise ValueError('这张 PNG 包含独立颜色信息，请使用默认压缩保留颜色。')
-        image.save(encoded, 'WEBP', quality=95, method=3, exact=True,
-                   **_webp_metadata(image, metadata))
-        suffix, description = '.webp', 'WebP · 有损压缩，尺寸不变'
-    elif kind == 'JPEG':
+    if target_format == 'JPEG':
+        if kind != 'JPEG':
+            image = _jpeg_image(image)
         # Preserve source chroma sampling; the optimized RGB buffer can be
         # larger than Pillow's estimate for noisy 4:4:4 images.
         old_block = ImageFile.MAXBLOCK
@@ -107,18 +130,25 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, compact=F
             ImageFile.MAXBLOCK = old_block
         suffix = '.jpg' if source.suffix.lower() != '.jpeg' else '.jpeg'
         description = 'JPG · 有损压缩，尺寸不变'
-    elif kind == 'WEBP':
-        metadata.pop('dpi', None)
-        image.save(encoded, 'WEBP', quality=85, method=3, **metadata)
+    elif target_format == 'WEBP':
+        if max(image.size) > 16383:
+            raise ValueError('图片单边超过 WebP 的 16383 像素限制，请选择其他格式。')
+        if image.mode not in ('RGB', 'RGBA', 'L', 'LA', 'P', '1') or (
+                image.mode in ('L', 'LA', '1') and metadata.get('icc_profile')):
+            raise ValueError('这张图片的颜色模式不适合转为 WebP，请选择其他格式。')
+        if image.has_transparency_data and image.mode != 'RGBA':
+            image = image.convert('RGBA')
+        image.save(encoded, 'WEBP', quality=85 if kind == 'WEBP' else 95, method=3,
+                   exact=kind != 'WEBP', **_webp_metadata(image, metadata))
         suffix = '.webp'
         description = 'WebP · 有损压缩，尺寸不变'
-    elif kind == 'TIFF':
+    elif target_format == 'TIFF':
         image.save(encoded, 'TIFF', compression='tiff_adobe_deflate', **metadata)
         suffix = '.tiff' if source.suffix.lower() == '.tiff' else '.tif'
         description = 'TIFF · 无损优化，尺寸不变'
     else:
-        if image.mode not in ('1', 'L', 'LA', 'P', 'RGB', 'RGBA', 'I', 'I;16'):
-            raise ValueError('这张图片的颜色模式暂不支持直接压缩，原图保留。')
+        if image.mode not in ('1', 'L', 'LA', 'P', 'RGB', 'RGBA', 'I;16', 'I;16B'):
+            raise ValueError('这张图片的颜色模式暂不支持转为 PNG，请选择其他格式。')
         image.save(encoded, 'PNG', optimize=True, compress_level=9, **metadata)
         if image.mode == 'RGB' and 'transparency' not in metadata:
             colors = image.getcolors(256)
@@ -131,7 +161,7 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, compact=F
                         encoded = palette
         suffix = '.png'
         description = 'PNG · 无损优化，像素保留'
-        if image.mode in ('RGB', 'RGBA') and max(image.size) <= 16383 and not png_only_info:
+        if kind == 'BMP' and output_format is None and image.mode in ('RGB', 'RGBA') and max(image.size) <= 16383:
             check_cancel(cancel)
             if progress:
                 progress(0, 0, '正在比较 PNG 与无损 WebP…')
@@ -150,9 +180,10 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, compact=F
     if stamp(source) != original:
         raise OSError('处理期间原图已被其他程序修改，请重新尝试。')
     data = encoded.getvalue()
-    if len(data) >= min(original[2], smaller_than if smaller_than is not None else original[2]):
+    converted = output_format is not None and target_format != kind
+    if not converted and len(data) >= original[2]:
         return ImageCompressionResult(str(source), None, original[2], original[2])
-    target = available_path(source, suffix, tag='_更小' if compact else '_压缩', folder=folder)
+    target = available_path(source, suffix, tag='_压缩', folder=folder, cancel=cancel)
     temporary = None
     try:
         fd, temporary = tempfile.mkstemp(prefix='.zhixu-image-', suffix=suffix, dir=target.parent)

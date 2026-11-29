@@ -240,6 +240,27 @@ def load_generated(window, qapp, tmp_path):
     window.preview_view.setFocus()
 
 
+def test_default_shortcut_opens_region_extraction_with_a_document(window, qapp, tmp_path, monkeypatch):
+    from app.annotcropui import AnnotationCropDialog
+
+    opened = []
+    def dismiss(dialog):
+        opened.append(len(dialog.pages))
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(AnnotationCropDialog, 'exec', dismiss)
+    action = window.annot_crop_action
+    assert window._shortcut_actions['document.crop'] is action
+    assert action.shortcuts() == [QKeySequence('Ctrl+Shift+R')]
+    mods = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(window, Qt.Key.Key_R, mods)
+    assert not action.isEnabled() and not opened
+    load_generated(window, qapp, tmp_path)
+    QTest.keyClick(window.preview_view, Qt.Key.Key_R, mods)
+    assert opened == [len(window.ws.pages)]
+
+
 def test_review_shortcut_works_without_manually_opening_tool(window, qapp, tmp_path):
     assert not hasattr(window, 'annotation_tools')
     values = window.shortcut_manager.values()
