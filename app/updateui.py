@@ -63,11 +63,108 @@ def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False) -> None
     dialog.exec()
     package = dialog.package
     dialog.deleteLater()
-    if package is not None:
-        host = updates.parent()
-        if isinstance(parent, QDialog) and parent is not host:
-            parent.accept()
-        QTimer.singleShot(0, lambda: host.install_update(package))
+    if package is None:
+        return
+    confirmation = InstallUpdateDialog(package.asset.tag, parent)
+    try:
+        if confirmation.exec() != QDialog.DialogCode.Accepted:
+            return
+    finally:
+        confirmation.deleteLater()
+    host = updates.parent()
+    if isinstance(parent, QDialog) and parent is not host:
+        parent.accept()
+    QTimer.singleShot(0, lambda: host.install_update(package))
+
+
+class InstallUpdateDialog(QDialog):
+    def __init__(self, tag, parent=None):
+        super().__init__(parent)
+        self.setObjectName("installUpdateDialog")
+        self.setWindowTitle(tr('安装更新'))
+        self.setWindowIcon(brand_icon())
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        set_theme_style(self, """
+            QDialog#installUpdateDialog { background: transparent; }
+            QFrame#installUpdatePanel {
+                background: #FBFCFA; border: 1px solid #DCE5DF; border-radius: 16px;
+            }
+            QLabel, QPushButton {
+                font-family: "Segoe UI", "Microsoft YaHei UI"; font-size: 14px; color: #173C36;
+            }
+            QLabel { background: transparent; border: none; }
+            QLabel#installUpdateTitle { font-size: 20px; font-weight: 600; }
+            QLabel#installUpdateDetail { color: #4D6B67; }
+            QPushButton {
+                background: #FBFCFA; border: 1px solid #DCE5DF; border-radius: 8px;
+                min-height: 24px; padding: 6px 16px;
+            }
+            QPushButton:hover { background: #F0F4EF; }
+            QPushButton:pressed { background: #E2F2E9; }
+            QPushButton:focus { border-color: #0F766E; }
+            QPushButton#installUpdateConfirm {
+                background: #0F766E; border-color: #0F766E; color: #FFFFFF; font-weight: 600;
+            }
+            QPushButton#installUpdateConfirm:hover { background: #115E59; }
+            QPushButton#installUpdateConfirm:pressed { background: #115E59; border-color: #99B2AC; }
+            QPushButton#installUpdateConfirm:focus { border-color: #FFFFFF; }
+            QToolButton#installUpdateClose {
+                background: transparent; border: none; border-radius: 6px; padding: 0;
+            }
+            QToolButton#installUpdateClose:hover { background: #F0F4EF; }
+            QToolButton#installUpdateClose:pressed { background: #E2F2E9; }
+        """)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        panel = QFrame()
+        panel.setObjectName("installUpdatePanel")
+        root.addWidget(panel)
+        body = QVBoxLayout(panel)
+        body.setContentsMargins(24, 18, 24, 20)
+        body.setSpacing(0)
+
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(brand_icon().pixmap(QSize(24, 24), self.devicePixelRatioF()))
+        header.addWidget(logo)
+        title = QLabel(tr('安装更新'))
+        title.setObjectName("installUpdateTitle")
+        header.addWidget(title, 1)
+        close = QToolButton()
+        close.setObjectName("installUpdateClose")
+        close.setIcon(toolbar_icon("win-close", current_theme().colors["muted"]))
+        close.setIconSize(QSize(16, 16))
+        close.setFixedSize(28, 28)
+        close.setToolTip(tr('关闭'))
+        close.setAccessibleName(tr('关闭'))
+        close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        close.clicked.connect(self.reject)
+        header.addWidget(close)
+        body.addLayout(header)
+        body.addSpacing(14)
+        detail = QLabel(tr('{tag} 已下载并通过校验。\n安装完成后，软件会自动重新打开。', tag=tag))
+        detail.setObjectName("installUpdateDetail")
+        detail.setTextFormat(Qt.TextFormat.PlainText)
+        detail.setWordWrap(True)
+        body.addWidget(detail)
+        body.addSpacing(20)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addStretch()
+        self.later_button = QPushButton(tr('稍后再说'))
+        self.later_button.clicked.connect(self.reject)
+        actions.addWidget(self.later_button)
+        self.install_button = QPushButton(tr('立即安装'))
+        self.install_button.setObjectName("installUpdateConfirm")
+        self.install_button.clicked.connect(self.accept)
+        actions.addWidget(self.install_button)
+        body.addLayout(actions)
+        self.later_button.setDefault(True)
+        self.later_button.setFocus()
+        self.setFixedWidth(min(432, self.screen().availableGeometry().width() - 32))
 
 
 class UpdateDialog(QDialog):
@@ -260,7 +357,7 @@ class UpdateDialog(QDialog):
         self._divider(layout)
         layout.addSpacing(14)
         portable = portable_root() is not None
-        footer_note = (tr('更新包下载并校验后，软件将退出、安装更新并重新打开。') if self.installed else
+        footer_note = (tr('校验通过后，由你确认是否安装。') if self.installed else
                        tr('绿色版 · 下载 ZIP，退出软件后解压到新文件夹。') if portable
                        else tr('安装版 · 下载完成后，请关闭软件再运行安装包。'))
         layout.addWidget(self._label(footer_note, muted=True))
@@ -384,7 +481,7 @@ class UpdateDialog(QDialog):
         updates = self.updates
         has_notes = bool(updates.release_notes)
         if updates.busy:
-            state = tr('正在检查更新…')
+            state = tr(updates.message)
         elif updates.error:
             state = tr('当前显示已保存的更新说明') if has_notes else tr('更新内容尚未获取')
         elif updates.update_available:
@@ -416,7 +513,7 @@ class UpdateDialog(QDialog):
         self.empty.setVisible(not has_notes)
         if updates.busy:
             self.empty_title.setText(tr('正在获取更新内容'))
-            self.empty_detail.setText(tr('正在读取 GitHub 发布说明，请稍候。'))
+            self.empty_detail.setText(tr(updates.message))
         elif updates.error:
             self.empty_title.setText(tr('暂时无法获取更新内容'))
             self.empty_detail.setText(updates.error)
@@ -442,13 +539,17 @@ class UpdateDialog(QDialog):
                 self.lanzou_button.style().unpolish(self.lanzou_button)
                 self.lanzou_button.style().polish(self.lanzou_button)
             if fallback:
-                detail = self.download_error or tr('GitHub 暂时不可用。')
-                message = detail + ' ' + tr('可重试，或前往蓝奏云手动更新。')
+                message = updates.error or tr('请重新检查更新，或前往蓝奏云手动更新。')
+                if self.download_error:
+                    message = self.download_error + ' ' + tr('可重试，或前往蓝奏云手动更新。')
                 if self.empty.isHidden():
                     self.error_label.setText(message)
                     self.error_label.show()
                 else:
                     self.empty_detail.setText(message)
+        else:
+            self.github_button.setText(tr('Gitee 下载') if updates.release_source == 'Gitee' else tr('GitHub 下载'))
+            self.github_button.setAccessibleName(self.github_button.text())
 
     def can_download(self):
         updates = self.updates
@@ -459,8 +560,7 @@ class UpdateDialog(QDialog):
     def confirm_update(self):
         if not self.isVisible() or not self.can_download():
             return
-        from app.installerupdate import InstallerTransfer, installer_cache
-        from app.progress import TaskProgressDialog
+        from app.installerupdate import InstallerTransfer, download_with_progress, installer_cache
         updates = self.updates
         if updates.downloaded and updates.downloaded.asset == updates.installer and updates.downloaded.path.is_file():
             self.package = updates.downloaded
@@ -468,38 +568,17 @@ class UpdateDialog(QDialog):
             return
         self.download_error = ''
         updates.downloading = True
-        progress = TaskProgressDialog(tr('正在远程下载更新包'), self, cancellable=True)
-        progress.stage.setText(tr('正在连接 GitHub…'))
-        progress.hint.setText(tr('校验通过后将自动安装并重新打开软件。'))
-        progress.detail.setText(updates.latest_tag)
-        def report(received, total):
-            progress.stage.setText(tr('正在下载 {tag}', tag=updates.latest_tag))
-            mib = 1024 * 1024
-            if total:
-                percent = received * 100 // total
-                progress.bar.setRange(0, 100)
-                progress.bar.setValue(percent)
-                progress.percent.setText(f'{percent}%')
-                progress.detail.setText(f'{received / mib:.1f} / {total / mib:.1f} MiB')
-            else:
-                progress.detail.setText(f'{received / mib:.1f} MiB')
         try:
-            transfer = InstallerTransfer(updates.installer, installer_cache(), progress)
-            transfer.progress.connect(report)
-            progress.canceled.connect(transfer.cancel)
-            transfer.finished.connect(progress.complete)
-            QTimer.singleShot(0, transfer.start)
-            progress.exec()
-            transfer.cancel()
-            self.download_error = transfer.error
-            if transfer.result is not None:
-                self.package = updates.downloaded = transfer.result
+            package, self.download_error = download_with_progress(
+                InstallerTransfer, updates.installer, installer_cache(), self,
+                tr('正在远程下载更新包'), tr('校验通过后，由你确认是否安装。'))
+            if package is not None:
+                self.package = updates.downloaded = package
                 self.accept()
         except OSError as exc:
             self.download_error = str(exc)
         finally:
             updates.downloading = False
-            progress.deleteLater()
             self._refresh()
 
     def _open_lanzou(self) -> None:

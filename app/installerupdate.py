@@ -1,4 +1,4 @@
-"""Download a tagged GitHub installer with Qt's Windows TLS backend and verify it before handoff."""
+"""Download and verify a Windows installer or OCR add-on using Qt's TLS backend."""
 import hashlib
 import os
 import re
@@ -11,20 +11,23 @@ from urllib.parse import quote
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from app import APP_SLUG, __version__
+from app import APP_SLUG
 from app.i18n import tr
+from app import release_mirror as mirror
 from app.runtime import installed_directory
 from app.storage import data_directory
-from app.updates import InstallerAsset, RELEASES_URL, installer_names, newer_than_current
+from app.updates import InstallerAsset, RELEASES_URL, anonymous_request, installer_names, newer_than_current
 
 MAX_INSTALLER = 512 * 1024 * 1024
-MAX_MANIFEST = 64 * 1024
 CDN_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'}
+# Location and digest of the official package for OCR_COMPATIBILITY, independent of the app version.
+OCR_PACKAGE = InstallerAsset('v1.3.1', mirror.OCR_NAME, 95_931_328,
+                             'c7ac06998402d0e8a2bf77f52eb477e29f3dcba153db1422c9a6397390989218')
 
 
 def asset_url(tag, name):
     allowed = installer_names(tag)
-    if name not in (*allowed, 'SHA256SUMS.txt'):
+    if name not in (*allowed, mirror.CHECKSUMS_NAME, mirror.OCR_NAME):
         raise ValueError(tr('安装包信息不完整。'))
     return QUrl(f'{RELEASES_URL}/download/{tag}/{quote(name)}')
 
@@ -35,11 +38,10 @@ def allowed_redirect(url, original):
 
 
 def manifest_digest(data, name):
-    matches = [line.split(None, 1)[0].lower() for line in data.decode('utf-8-sig').splitlines()
-               if re.fullmatch(r'[a-fA-F0-9]{64}[ \t]+\*?' + re.escape(name), line)]
-    if len(matches) != 1:
-        raise ValueError(tr('无法核对安装包的 SHA-256 校验值。'))
-    return matches[0]
+    try:
+        return mirror.checksum_from_text(data, name)
+    except ValueError:
+        raise ValueError(tr('无法核对安装包的 SHA-256 校验值。')) from None
 
 
 def installer_cache():
@@ -100,8 +102,9 @@ class DownloadedInstaller:
                              env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
 
 
-class InstallerTransfer(QObject):
+class PackageTransfer(QObject):
     progress = pyqtSignal(int, int)
+    source_changed = pyqtSignal(str)
     finished = pyqtSignal()
 
     def __init__(self, asset, folder, parent=None):
@@ -110,13 +113,16 @@ class InstallerTransfer(QObject):
         self.manager = QNetworkAccessManager(self)
         self.deadline = QTimer(self)
         self.deadline.setSingleShot(True)
-        self.deadline.timeout.connect(lambda: self.finish(tr('下载超时。')))
+        self.deadline.timeout.connect(lambda: self.fail(tr('下载超时。')))
         self.reply = self.stream = self.partial = self.result = None
         self.received = self.redirects = 0
         self.expected = asset.size
         self.digest = asset.sha256
         self.hash = hashlib.sha256()
-        self.manifest = bytearray()
+        self.metadata = bytearray()
+        self.mode = ''
+        self.source = 'Gitee' if asset.from_mirror else 'GitHub'
+        self.github_error = ''
         self.error = ''
         self.done = self.cancelled = False
 
@@ -124,30 +130,43 @@ class InstallerTransfer(QObject):
         if self.done or self.reply is not None:
             return
         try:
-            if self.asset.name not in installer_names(self.asset.tag) or not 0 <= self.expected <= MAX_INSTALLER:
+            if not self.valid_asset() or not 0 <= self.expected <= MAX_INSTALLER:
                 raise ValueError(tr('安装包信息不完整。'))
-            if self.digest and not re.fullmatch('[0-9a-f]{64}', self.digest):
+            if self.digest and not mirror.digest_valid(self.digest):
                 raise ValueError(tr('无法核对安装包的 SHA-256 校验值。'))
-            self.deadline.start(20 * 60 * 1000)
-            self.begin_file()
+            self.source_changed.emit(self.source)
+            if self.asset.from_mirror:
+                if not mirror.gitee_enabled() or not self.digest or not self.expected:
+                    raise ValueError(tr('Gitee 安装包缺少可信校验信息。'))
+                self.begin_file(mirror.gitee_file_url(self.asset))
+            else:
+                self.begin_github()
         except (OSError, ValueError) as exc:
             self.finish(str(exc))
 
-    def begin_file(self):
-        self.redirects = 0
+    def begin_github(self):
         if self.digest:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            stream = tempfile.NamedTemporaryFile(prefix='.installer-', suffix='.part', dir=self.folder, delete=False)
-            self.stream, self.partial = stream, Path(stream.name)
-        self.original = asset_url(self.asset.tag, self.asset.name if self.digest else 'SHA256SUMS.txt')
+            self.begin_file(asset_url(self.asset.tag, self.asset.name))
+        else:
+            self.begin_request('checksums', asset_url(self.asset.tag, mirror.CHECKSUMS_NAME))
+
+    def begin_file(self, url):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        stream = tempfile.NamedTemporaryFile(prefix='.download-', suffix='.part', dir=self.folder, delete=False)
+        self.stream, self.partial = stream, Path(stream.name)
+        self.begin_request('package', url)
+
+    def begin_request(self, mode, url):
+        self.mode = mode
+        self.redirects = 0
+        self.metadata.clear()
+        self.original = QUrl(url)
+        self.deadline.start(20 * 60 * 1000 if mode == 'package' else 15000)
         self.request(self.original)
 
     def request(self, url):
-        request = QNetworkRequest(url)
-        request.setRawHeader(b'User-Agent', f'{APP_SLUG}/{__version__}'.encode('ascii'))
+        request = anonymous_request(url, 30000 if self.mode == 'package' else 10000)
         request.setRawHeader(b'Accept-Encoding', b'identity')
-        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute, QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
-        request.setTransferTimeout(30000)
         reply = self.reply = self.manager.get(request)
         reply.setReadBufferSize(256 * 1024)
         reply.readyRead.connect(lambda: self.read(reply))
@@ -160,10 +179,15 @@ class InstallerTransfer(QObject):
             data = bytes(reply.readAll())
             if reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) != 200:
                 return
-            if not self.digest:
-                if len(self.manifest) + len(data) > MAX_MANIFEST:
-                    raise ValueError(tr('无法核对安装包的 SHA-256 校验值。'))
-                self.manifest.extend(data)
+            content_type = reply.header(QNetworkRequest.KnownHeaders.ContentTypeHeader)
+            if isinstance(content_type, str) and content_type.split(';', 1)[0].strip().lower() in (
+                    'text/html', 'application/xhtml+xml'):
+                raise ValueError(tr('下载地址返回了网页，请稍后重试。'))
+            if self.mode != 'package':
+                limit = mirror.MAX_INDEX_RESPONSE if self.mode == 'index' else mirror.MAX_CHECKSUM_BYTES
+                if len(self.metadata) + len(data) > limit:
+                    raise ValueError(tr('下载清单超出大小限制。'))
+                self.metadata.extend(data)
                 return
             length = reply.header(QNetworkRequest.KnownHeaders.ContentLengthHeader)
             if length is not None:
@@ -178,46 +202,59 @@ class InstallerTransfer(QObject):
                 raise OSError(tr('无法写入下载文件。'))
             self.hash.update(data)
             self.progress.emit(self.received, self.expected)
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:
+            self.fail(str(exc))
+        except OSError as exc:
             self.finish(str(exc))
 
     def complete_request(self, reply):
         if reply is not self.reply or self.done:
             return
         self.read(reply)
-        if self.done:
+        if reply is not self.reply or self.done:
             return
         self.reply = None
         try:
             status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
             if reply.error() != QNetworkReply.NetworkError.NoError:
-                raise ValueError(tr('无法从 GitHub 获取更新文件。'))
+                raise ValueError(tr('无法获取下载文件。'))
             if status in (301, 302, 303, 307, 308):
                 location = reply.attribute(QNetworkRequest.Attribute.RedirectionTargetAttribute)
                 url = reply.url().resolved(location) if location else QUrl()
                 self.redirects += 1
-                if self.redirects > 5 or not allowed_redirect(url, self.original):
-                    raise ValueError(tr('GitHub 下载地址无效。'))
+                allowed = (allowed_redirect(url, self.original) if self.source == 'GitHub' else
+                           self.mode == 'package' and mirror.gitee_redirect_allowed(
+                               bytes(url.toEncoded()).decode('ascii'), bytes(self.original.toEncoded()).decode('ascii')))
+                if self.redirects > 5 or not allowed:
+                    raise ValueError(tr('下载地址无效。'))
                 self.request(url)
             elif status != 200:
-                raise ValueError(tr('无法从 GitHub 获取更新文件。'))
-            elif not self.digest:
-                self.digest = manifest_digest(self.manifest, self.asset.name)
-                self.begin_file()
+                raise ValueError(tr('无法获取下载文件。'))
+            elif self.mode == 'checksums':
+                self.digest = manifest_digest(self.metadata, self.asset.name)
+                self.begin_github()
+            elif self.mode == 'index':
+                try:
+                    releases = mirror.read_index(mirror.index_file(self.metadata))
+                except ValueError:
+                    raise ValueError(tr('Gitee 备用发布清单未通过校验。')) from None
+                file = self.mirror_asset(releases)
+                if (file is None or self.asset.size and file.size != self.asset.size
+                        or self.digest and file.sha256 != self.digest):
+                    raise ValueError(tr('Gitee 缺少同一版本且校验值一致的下载文件。'))
+                self.expected, self.digest = file.size, self.digest or file.sha256
+                self.begin_file(mirror.gitee_file_url(file))
             else:
                 if not self.received or self.expected and self.received != self.expected or self.hash.hexdigest() != self.digest:
                     raise ValueError(tr('安装包校验失败，请重新下载。'))
                 self.stream.close()
                 self.stream = None
-                with self.partial.open('rb') as package:
-                    if package.read(2) != b'MZ':
-                        raise ValueError(tr('安装包校验失败，请重新下载。'))
-                target = self.folder / f'{APP_SLUG}-Setup-v{self.asset.tag.removeprefix("v")}.exe'
-                self.partial.replace(target)
+                self.result = self.publish_file()
                 self.partial = None
-                self.result = DownloadedInstaller(self.asset, target, self.digest, self.received)
                 self.finish()
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:
+            self.fail(str(exc))
+        except OSError as exc:
             self.finish(str(exc))
         finally:
             reply.deleteLater()
@@ -227,24 +264,112 @@ class InstallerTransfer(QObject):
             self.cancelled = True
             self.finish()
 
-    def finish(self, error=''):
-        if self.done:
-            return
-        self.done, self.error = True, error
+    def fail(self, error):
+        if self.source == 'GitHub' and mirror.gitee_enabled():
+            self.github_error = error
+            try:
+                self.discard_attempt()
+                self.source = 'Gitee'
+                self.received, self.expected = 0, self.asset.size
+                self.hash = hashlib.sha256()
+                self.source_changed.emit(self.source)
+                self.begin_request('index', mirror.index_url())
+                return
+            except OSError as exc:
+                error = str(exc)
+        if self.github_error:
+            error = f'GitHub · {self.github_error} Gitee · {error}'
+        elif self.source == 'Gitee':
+            error = f'Gitee · {error}'
+        self.finish(error)
+
+    def discard_attempt(self):
         self.deadline.stop()
         reply, self.reply = self.reply, None
         if reply is not None:
             reply.abort()
             reply.deleteLater()
+        stream, self.stream = self.stream, None
         try:
-            if self.stream is not None:
-                self.stream.close()
+            if stream is not None:
+                stream.close()
+        finally:
+            if self.partial is not None:
+                self.partial.unlink(missing_ok=True)
+                self.partial = None
+
+    def finish(self, error=''):
+        if self.done:
+            return
+        self.done, self.error = True, error
+        try:
+            self.discard_attempt()
         except OSError as exc:
             self.error = self.error or str(exc)
         finally:
-            try:
-                if self.partial is not None:
-                    self.partial.unlink(missing_ok=True)
-            except OSError:
-                pass
             self.finished.emit()
+
+
+class InstallerTransfer(PackageTransfer):
+    def valid_asset(self):
+        return self.asset.name in installer_names(self.asset.tag) and newer_than_current(self.asset.tag)
+
+    def mirror_asset(self, releases):
+        return next((item.installer for item in releases
+                     if item.tag == self.asset.tag and item.installer.name == self.asset.name), None)
+
+    def publish_file(self):
+        with self.partial.open('rb') as package:
+            if package.read(2) != b'MZ':
+                raise ValueError(tr('安装包校验失败，请重新下载。'))
+        target = self.folder / f'{APP_SLUG}-Setup-v{self.asset.tag.removeprefix("v")}.exe'
+        self.partial.replace(target)
+        return DownloadedInstaller(self.asset, target, self.digest, self.received)
+
+
+class OcrTransfer(PackageTransfer):
+    def valid_asset(self):
+        return self.asset == OCR_PACKAGE
+
+    def mirror_asset(self, releases):
+        return next((item.ocr for item in releases
+                     if item.ocr_compatibility == mirror.OCR_COMPATIBILITY and item.ocr.sha256 == self.digest), None)
+
+    def publish_file(self):
+        try:
+            if mirror.zip_ocr_compatibility(self.partial) != mirror.OCR_COMPATIBILITY:
+                raise ValueError('Unexpected OCR protocol')
+        except ValueError:
+            raise ValueError(tr('OCR 增强包与当前程序不兼容，请安装对应版本。')) from None
+        target = self.folder / mirror.OCR_NAME
+        self.partial.replace(target)
+        return target
+
+
+def download_with_progress(transfer_type, asset, folder, parent, title, hint):
+    from app.progress import TaskProgressDialog
+
+    dialog = TaskProgressDialog(title, parent, cancellable=True)
+    dialog.hint.setText(hint)
+    transfer = transfer_type(asset, folder, dialog)
+
+    def connecting(source):
+        dialog.update_progress(0, 0, tr('正在连接 {site}…', site=source))
+        dialog.detail.setText(asset.name)
+
+    def report(received, total):
+        dialog.update_progress(received, total, tr('正在从 {site} 下载…', site=transfer.source))
+        mib = 1024 * 1024
+        dialog.detail.setText(f'{received / mib:.1f} / {total / mib:.1f} MiB' if total else f'{received / mib:.1f} MiB')
+
+    transfer.source_changed.connect(connecting)
+    transfer.progress.connect(report)
+    dialog.canceled.connect(transfer.cancel)
+    transfer.finished.connect(dialog.complete)
+    QTimer.singleShot(0, transfer.start)
+    try:
+        dialog.exec()
+        return transfer.result, transfer.error
+    finally:
+        transfer.cancel()
+        dialog.deleteLater()

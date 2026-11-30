@@ -198,7 +198,10 @@ def test_an_explicit_sidebar_choice_in_fullscreen_also_applies_after_leaving(win
     assert not restored.immersive.auto_action.isChecked()
 
 
-def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, qapp):
+def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, qapp, monkeypatch):
+    from app import ocrui
+    downloads = []
+    monkeypatch.setattr(ocrui, 'download_and_install_runtime', lambda host: downloads.append(host) or False)
     window = windows()
     window._window_settings.setValue('onboarding/contributionsV1Seen', True)
     window.show_first_run_guide()
@@ -219,8 +222,10 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
         if index == 5:
             assert '工具 → 文字识别（OCR）' in dialog.description.text()
             assert '安装本地 OCR 增强包' in dialog.description.text()
-            assert dialog.ocr_download.openExternalLinks()
+            assert not dialog.ocr_download.openExternalLinks()
             assert 'ZhiXuPDF-OCR-win-x64.zip' in dialog.ocr_download.text()
+            dialog.ocr_download.linkActivated.emit('download')
+            assert downloads == [dialog]
         if index == 6:
             assert '识别范围' in dialog.description.text() and '开始识别' in dialog.description.text()
         if index == 7:

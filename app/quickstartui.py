@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
 )
 
-from app import APP_NAME, APP_PROJECT_URL
+from app import APP_NAME
+from app.release_mirror import OCR_NAME
 from app.themes import set_theme_style
 
 _OCR_INSTALL_STEP = 5
@@ -79,7 +80,7 @@ class QuickStartDialog(QDialog):
             (tr('固定还是自动收起，由你选择'), 'sidebar.png',
              tr('鼠标靠近左侧箭头可展开侧栏。点击顶部的“固定”保持展开，再点一次恢复自动收起；下次打开软件会沿用你的选择。')),
             (tr('首次使用，安装 OCR 增强包'), 'ocr-install.png',
-             tr('点下方“导入 OCR 增强包…”，直接选择下载好的 ZIP，无需解压，再点“安装到此位置”。打开 PDF 后，也可从“工具 → 文字识别（OCR）”点“安装本地 OCR 增强包…”。')),
+             tr('可在这里下载增强包，或用“导入 OCR 增强包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 增强包…”。')),
             (tr('识别扫描件，让文字可以搜索和复制'), 'ocr-run.png',
              tr('打开扫描 PDF，点“工具 → 文字识别（OCR）”。选好“识别范围”和副本的保存位置，点“开始识别”。完成后点“打开识别后的 PDF”，即可搜索和复制文字，原 PDF 会保留。')),
             (tr('分别框选身份证正反面'), 'crop-select.png',
@@ -101,11 +102,9 @@ class QuickStartDialog(QDialog):
         self.description.setWordWrap(True)
         self.description.setMinimumHeight(64)
         root.addWidget(self.description)
-        package = 'ZhiXuPDF-OCR-win-x64.zip'
-        download_url = f'{APP_PROJECT_URL}/releases/latest/download/{package}'
-        self.ocr_download = QLabel(f'<a href="{download_url}">{tr("下载 OCR 增强包")} ({package})</a>')
+        self.ocr_download = QLabel(f'<a href="download">{tr("下载 OCR 增强包")} ({OCR_NAME})</a>')
         self.ocr_download.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.ocr_download.setOpenExternalLinks(True)
+        self.ocr_download.linkActivated.connect(self._download_ocr)
         self.ocr_download.setWordWrap(True)
         root.addWidget(self.ocr_download)
         overview = QHBoxLayout()
@@ -166,6 +165,11 @@ class QuickStartDialog(QDialog):
     def _import_ocr(self):
         from app.ocrui import install_local_runtime
         if install_local_runtime(self):
+            self._show_step(_OCR_RECOGNITION_STEP)
+
+    def _download_ocr(self):
+        from app.ocrui import download_and_install_runtime
+        if download_and_install_runtime(self):
             self._show_step(_OCR_RECOGNITION_STEP)
 
     def _next(self):

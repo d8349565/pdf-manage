@@ -6,7 +6,7 @@
 
 **免费、开源的 Windows PDF 工具箱。** 用于日常阅读、页面整理、批注、扫描件清理、文档对比、打印和格式转换，文档在本机处理，无需登录。
 
-**[下载最新版](https://github.com/d8349565/pdf-manage/releases/latest)** · [使用指南](docs/USAGE.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/d8349565/pdf-manage/issues)
+**[下载最新版](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee 国内备用下载](https://gitee.com/ldzfy/pdf-manage/releases) · [使用指南](docs/USAGE.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/d8349565/pdf-manage/issues)
 
 ## 快速开始
 

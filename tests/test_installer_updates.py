@@ -3,9 +3,10 @@ import hashlib
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QObject, QSettings, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from app import APP_SLUG
 from app import installerupdate as install
@@ -240,9 +241,12 @@ def test_installed_detection_requires_the_registered_executable(tmp_path, monkey
     assert runtime.installed_directory() is None
 
 
-@pytest.mark.parametrize('changed_tag', [False, True])
-def test_confirm_from_about_refreshes_cached_tag_and_installs_only_consented_version(qapp, tmp_path, monkeypatch, changed_tag):
-    from app.updateui import show_update_dialog
+@pytest.mark.parametrize('changed_tag,choice', [
+    (False, 'install'), (False, 'later'), (False, 'escape'), (False, 'return'), (True, 'install'),
+])
+def test_confirm_from_about_refreshes_cached_tag_and_installs_only_consented_version(
+        qapp, tmp_path, monkeypatch, changed_tag, choice):
+    from app.updateui import InstallUpdateDialog, show_update_dialog
     host = QDialog()
     installed = []
     host.install_update = installed.append
@@ -250,6 +254,21 @@ def test_confirm_from_about_refreshes_cached_tag_and_installs_only_consented_ver
     checker = updates.UpdateChecker(QSettings(str(tmp_path/'prefs.ini'), QSettings.Format.IniFormat), host)
     monkeypatch.setattr(updates, 'installed_directory', lambda: tmp_path)
     monkeypatch.setattr(install, 'installer_cache', lambda: tmp_path)
+    confirmations = []
+    exec_confirmation = InstallUpdateDialog.exec
+    def confirm(dialog):
+        assert not installed
+        confirmations.append(dialog.findChild(QLabel, 'installUpdateDetail').text())
+        assert TAG in confirmations[-1] and dialog.later_button.isDefault()
+        actions = {
+            'install': dialog.install_button.click,
+            'later': dialog.later_button.click,
+            'escape': lambda: QTest.keyClick(dialog, Qt.Key.Key_Escape),
+            'return': lambda: QTest.keyClick(dialog, Qt.Key.Key_Return),
+        }
+        QTimer.singleShot(0, actions[choice])
+        return exec_confirmation(dialog)
+    monkeypatch.setattr(InstallUpdateDialog, 'exec', confirm)
     checker.latest_tag = TAG
     def refresh():
         checker.busy = True
@@ -268,6 +287,7 @@ def test_confirm_from_about_refreshes_cached_tag_and_installs_only_consented_ver
     monkeypatch.setattr(install.InstallerTransfer, 'start', deliver)
     show_update_dialog(about, checker, confirm=True)
     qapp.processEvents()
-    assert [package.asset.tag for package in installed] == ([] if changed_tag else [TAG])
+    assert bool(confirmations) is not changed_tag
+    assert [package.asset.tag for package in installed] == ([TAG] if choice == 'install' and not changed_tag else [])
     about.close()
     host.close()

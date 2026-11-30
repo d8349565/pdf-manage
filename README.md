@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 **A free, open-source PDF toolbox for Windows.** Read and organize pages, annotate documents, clean scans, compare PDFs, print, and convert formats. Documents are processed locally, with no account required.
 
-**[Download the latest release](https://github.com/d8349565/pdf-manage/releases/latest)** · [User guide (中文)](docs/USAGE.md) · [Changelog (中文)](CHANGELOG.md) · [Report an issue](https://github.com/d8349565/pdf-manage/issues)
+**[Download the latest release](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee mirror](https://gitee.com/ldzfy/pdf-manage/releases) · [User guide (中文)](docs/USAGE.md) · [Changelog (中文)](CHANGELOG.md) · [Report an issue](https://github.com/d8349565/pdf-manage/issues)
 
 ## Quick Start
 

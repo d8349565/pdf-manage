@@ -1,5 +1,24 @@
 # 纸序 PDF 验收清单
 
+## Gitee 国内备用发布与下载 · 2026-11-30
+
+[Gitee v1.3.1 正式发行版](https://gitee.com/ldzfy/pdf-manage/releases/tag/v1.3.1)与 GitHub 标签指向同一提交 `0db6f4e`。在 Windows 用 Winsock 将 DNS 和 HTTPS 验收连接绑定到物理以太网网卡，确认出站接口，校验 TLS 证书，使用匿名请求完整下载四份附件。文件大小和 SHA-256 与 GitHub 正式原包相符。Clash TUN 未承载这些验收连接。
+
+| 附件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `ZhiXuPDF-Setup.exe` | 43,579,604 | `b46e4e27bee2c9dd94c7dccf815168bfa4817c3d4d2aec1b2b52b3384a40c197` |
+| `ZhiXuPDF-Portable-v1.3.1.zip` | 55,451,087 | `d3433de06fd8106869ff0051f6bdc2b414216371b9153bec23d37b519e92b35e` |
+| `ZhiXuPDF-OCR-win-x64.zip` | 95,931,328 | `c7ac06998402d0e8a2bf77f52eb477e29f3dcba153db1422c9a6397390989218` |
+| `SHA256SUMS.txt` | 271 | `bc61d1c1b898b897917cf77520ebc0e7ee9d133765ca0d831531b18a2170c707` |
+
+本地双源测试 27 项，更新、安装确认、OCR、操作指南、绿色版和本地化等相关回归共 217 项通过。双源用例覆盖 GitHub 正常、故障切换、Gitee 落后或缺文件、HTML 响应、摘要不符和双源故障。Windows 系统签名校验能拒绝篡改数据。已有的图片压缩菜单用例在改动前后均以同样的进程错误退出，未计入通过数。签名清单上线、软件内真实切源安装、设置与 OCR 保留，以及手机热点仍待实机验收。
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv\Scripts\python.exe -m pytest -q tests/test_dual_source_updates.py
+.venv\Scripts\python.exe packaging/sync_translations.py --check --require-complete
+```
+
 ## v1.3.0 附件保存与正文链接 · 2026-11-28
 
 使用生成 PDF 核对了附件标签的默认另存位置、嵌套附件的另存位置和拒绝写入附件临时目录。关闭附件标签后，保存的 PDF 副本和导出的附件仍能读取。重新打开保存、重排和合并的文件后，正文链接仍指向原附件和目标页。回归包含同名附件、分层附件目录，以及删除其他批注导致页内附件位置变化的情况。

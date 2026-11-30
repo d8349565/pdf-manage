@@ -32,6 +32,23 @@ def install_local_runtime(parent):
     archive,_=QFileDialog.getOpenFileName(parent,tr('选择可信来源的离线 OCR 增强包'),'',tr('OCR 增强包 (*.zip)'))
     if not archive:
         return False
+    return _install_archive(parent, archive)
+
+
+def download_and_install_runtime(parent):
+    from app.installerupdate import OCR_PACKAGE, OcrTransfer, download_with_progress, installer_cache
+
+    archive, error = download_with_progress(OcrTransfer, OCR_PACKAGE, installer_cache() / 'ocr', parent,
+                                            tr('下载 OCR 增强包'), tr('校验通过后，可选择安装位置。'))
+    if error:
+        QMessageBox.warning(parent, tr('未下载 OCR 增强包'),
+                            error + '\n' + tr('可检查网络后重试，也可导入已下载的官方 ZIP。'))
+    if archive is None:
+        return False
+    return _install_archive(parent, str(archive), expected_sha256=OCR_PACKAGE.sha256)
+
+
+def _install_archive(parent, archive, *, expected_sha256=None):
     from app.storageui import RuntimeInstallDialog
     dialog = RuntimeInstallDialog(archive, parent)
     try:
@@ -39,8 +56,9 @@ def install_local_runtime(parent):
             return False
         target = dialog.directory
         check_directory('ocr', target)
-        installed = run_operation(parent,'安装 OCR 增强包',
-                      lambda progress,cancel:install_runtime(archive,directory=target,progress=progress,cancel=cancel),cancellable=True)
+        verified = {'expected_sha256': expected_sha256} if expected_sha256 is not None else {}
+        installed = run_operation(parent, '安装 OCR 增强包', lambda progress, cancel: install_runtime(
+            archive, directory=target, progress=progress, cancel=cancel, **verified), cancellable=True)
         save_directory('ocr', target)
         QMessageBox.information(parent, tr('OCR 增强包已安装'), tr('组件保存到：\n{p0}\n\n原 ZIP 保留；旧组件备份可在存储管理中查看。', p0=f'{installed}'))
         return True
@@ -73,6 +91,9 @@ class OCRDialog(QDialog):
         self.install_button.clicked.connect(self.install_package)
         row = QHBoxLayout()
         row.addWidget(self.install_button, 1)
+        self.download_button = QPushButton(tr('下载 OCR 增强包'))
+        self.download_button.clicked.connect(self.download_package)
+        row.addWidget(self.download_button)
         locations = QPushButton(tr('存储位置…'))
         locations.clicked.connect(self.manage_storage)
         row.addWidget(locations)
@@ -131,8 +152,9 @@ class OCRDialog(QDialog):
             self.runtime_ready = False
             location = ''
         self.environment.setText((tr('OCR 增强包已安装 · 开始前自动检查完整性') if self.runtime_ready
-                                 else tr('尚未安装 OCR 增强包，请先安装本地离线 ZIP。')) + location)
+                                 else tr('尚未安装 OCR 增强包，可下载或导入本地 ZIP。')) + location)
         self.install_button.setText(tr('重新安装本地 OCR 增强包…') if self.runtime_ready else tr('安装本地 OCR 增强包…'))
+        self.download_button.setVisible(not self.runtime_ready)
 
     def validate(self):
         specified = self.scope.currentIndex() == 2
@@ -160,6 +182,11 @@ class OCRDialog(QDialog):
 
     def install_package(self):
         if install_local_runtime(self):
+            self.refresh_environment()
+            self.validate()
+
+    def download_package(self):
+        if download_and_install_runtime(self):
             self.refresh_environment()
             self.validate()
 
