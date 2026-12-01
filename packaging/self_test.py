@@ -70,6 +70,11 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
         qapp.setStyle("Fusion")
         report["platform"] = qapp.platformName()
         assert report["platform"] == "windows", "Windows platform plugin did not load"
+        # Exercise pywin32's native timestamp conversion used by CredRead without
+        # accessing the credential store. DOS date 33 is January 1, 1980.
+        import pywintypes
+        assert pywintypes.DosDateTimeToTime(33, 0).tzinfo is not None
+        report["checks"].append("Windows credential timestamp conversion")
         assert hashlib.sha256(b"abc").hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         assert hashlib.md5(b"abc").hexdigest() == "900150983cd24fb0d6963f7d28e17f72"
         for size in (16, 24, 32, 48, 64, 128, 256):

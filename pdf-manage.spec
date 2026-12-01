@@ -175,6 +175,8 @@ a = Analysis(
         "win32api",
         "win32con",
         "win32cred",
+        # CredRead converts LastWritten through this dynamically imported module.
+        "win32timezone",
         "win32crypt",
         "win32job",
         "win32process",
