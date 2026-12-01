@@ -93,7 +93,10 @@ def assess_conversion(result: ConversionResult) -> QualityReport:
     num_tables = len(result.tables)
     overall_score = total_score / num_tables if num_tables > 0 else 0.0
     
-    if result.include_all_content:
+    if result.editable_content:
+        summary_text = (f"已按页导出 {result.pages_exported} 页可编辑内容，包含 {num_tables} 个表格、"
+                        f"{result.text_blocks_exported} 段文字。金额与行列请对照原件核对。")
+    elif result.include_all_content:
         summary_text = (
             f"已按页导出 {result.pages_exported} 页全部内容，包含 {num_tables} 个表格、"
             f"{result.text_blocks_exported} 段文字和 {result.images_exported} 个图像区域。"

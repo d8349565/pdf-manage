@@ -7,6 +7,11 @@ from app.output import check_cancel
 from app.storage import TemporaryWorkspace
 
 
+def page_has_ocr_text(page):
+    return any(span['type'] == 3 and any(not chr(char[0]).isspace() for char in span['chars'])
+               for span in page.get_texttrace())
+
+
 def needs_text_export(source, cancel=None):
     import pymupdf as p
     try:
@@ -17,8 +22,7 @@ def needs_text_export(source, cancel=None):
                 check_cancel(cancel)
                 if not page.get_text().strip() and page.get_images():
                     return True
-                if any(span['type']==3 and any(chr(char[0]).isalnum() for char in span['chars'])
-                       for span in page.get_texttrace()):
+                if page_has_ocr_text(page):
                     return True
         return False
     except (OSError,RuntimeError,ValueError):

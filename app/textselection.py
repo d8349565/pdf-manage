@@ -1,7 +1,9 @@
 """Read-only text-flow selection for visible and invisible PDF text layers."""
 from app.i18n import tr
+from math import isfinite
 from time import perf_counter
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, Qt
 from PyQt6.QtGui import QColor, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QMenu
@@ -52,9 +54,11 @@ class TextSelection(QObject):
     def clear(self):
         self._pending = None
         self._selection_serial += 1
-        if self.overlay is not None:
-            self.view.scene().removeItem(self.overlay)
-        self.overlay = None
+        overlay, self.overlay = self.overlay, None
+        if overlay is not None and not sip.isdeleted(overlay):
+            scene = overlay.scene()
+            if scene is not None:
+                scene.removeItem(overlay)
         self.text, self.start, self.area, self.endpoints = '', None, None, None
         self._dragging = False
         self.selecting_translation = False
@@ -210,8 +214,16 @@ class TextSelection(QObject):
             on_selected(self.text, self.page_index, self.area)
 
     def select(self, point, *, word=False):
+        try:
+            self._update_selection(point, word=word)
+        except (ArithmeticError, LookupError, RuntimeError, TypeError, ValueError) as error:
+            self.clear()
+            self.host.rendering.diagnostics.record('text_selection_failed', error=type(error).__name__)
+            self.host.statusBar().showMessage(tr('当前页文字暂时无法读取，请重试。'), 5000)
+
+    def _update_selection(self, point, *, word):
         import pymupdf as p
-        from app.pdfedits import selection_range, selection_quads, selection_word
+        from app.pdfedits import selected_lines, selection_range, selection_quads, selection_word
         if not self._dragging:
             if not word:
                 distance = (self.view.mapFromScene(point) - self.view.mapFromScene(self.start)).manhattanLength()
@@ -223,6 +235,8 @@ class TextSelection(QObject):
                 self.snapshot = translation.inline_layer.selection_snapshot(self.page_index, self.snapshot)
             elif translation:
                 translation.inline_layer.set_selecting_source(True)
+        if self.start is None or self.page_index is None or self.snapshot is None:
+            return
         bounds = self.view.page_rects[self.page_index]
         point = QPointF(max(bounds.left(), min(bounds.right(), point.x())),
                         max(bounds.top(), min(bounds.bottom(), point.y())))
@@ -245,18 +259,26 @@ class TextSelection(QObject):
             self.text = selection_text(raw, self.area, tables)
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.WindingFill)
-        for quad in selection_quads(raw, self.area):
+        try:
+            quads = selection_quads(raw, self.area)
+        except (ArithmeticError, RuntimeError, ValueError):
+            quads = (p.Rect(char['bbox']).quad
+                     for _, chars in selected_lines(raw, self.area) for char, _ in chars)
+        for quad in quads:
             points = [p.Point(quad[i]) * matrix for i in (0, 1, 3, 2)]
+            if not all(isfinite(point.x) and isfinite(point.y) for point in points):
+                continue
             path.moveTo(bounds.topLeft() + QPointF(*points[0]))
             for mapped in points[1:]:
                 path.lineTo(bounds.topLeft() + QPointF(*mapped))
             path.closeSubpath()
-        if self.overlay is None:
+        if self.overlay is None or sip.isdeleted(self.overlay):
             self.overlay = QGraphicsPathItem()
             self.overlay.setZValue(6)
             self.overlay.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             self.overlay.setPen(QPen(Qt.PenStyle.NoPen))
             self.overlay.setBrush(QColor(20, 149, 135, 70))
+        if self.overlay.scene() is None:
             self.view.scene().addItem(self.overlay)
         self.overlay.setPath(path)
         self.shortcut.setEnabled(bool(self.text))

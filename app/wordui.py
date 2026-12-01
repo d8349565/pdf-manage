@@ -320,7 +320,8 @@ class WordConverterWindow(QWidget):
         mode_layout.setContentsMargins(0,0,0,0)
         mode_label=QLabel(tr('Word 排版方式'))
         self.pdf_mode=QComboBox()
-        self.pdf_mode.addItem(tr('保留原版式（推荐）'),'layout')
+        self.pdf_mode.addItem(tr('自动排版（推荐）'),'auto')
+        self.pdf_mode.addItem(tr('保留原版式'),'layout')
         self.pdf_mode.addItem(tr('Word 重排（适合大幅修改正文）'),'word')
         self.pdf_mode.setAccessibleName(tr('Word 排版方式'))
         mode_label.setBuddy(self.pdf_mode)
@@ -382,6 +383,8 @@ class WordConverterWindow(QWidget):
         preserve_layout=self.pdf_mode.currentData()=='layout'
         pdf_hint=('按原位置保留文字、标题和表格，色块与插图保留为图像，无需安装 Word。可在更多选项切换为 Word 重排。'
                   if preserve_layout else '普通 PDF 使用本机 Microsoft Word 重排，适合连续修改正文；已有 OCR 文字直接导出可编辑内容。')
+        if self.pdf_mode.currentData() == 'auto':
+            pdf_hint = tr('OCR 页导出为可编辑文字和表格，无需安装 Word。需要扫描原图中的插图或印章时，请选“保留原版式”。')
         primary_hint = (pdf_hint
                         if self.direction == "pdf_to_word" else "使用本机 Microsoft Word 离线转换 · 已有同名输出默认跳过")
         self.engine_hint.setText(tr('扫描页需安装离线识别组件；缺失字体、竖排文字和复杂图文请核对。保留原版式按位置编辑，Word 重排需本机 Word，单份最多等待 180 秒。')

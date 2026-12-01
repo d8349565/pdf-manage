@@ -45,7 +45,7 @@ GitHub 是正式发布源。[Gitee 国内备用仓库](https://gitee.com/ldzfy/p
 ### 首次启用
 
 1. Gitee 已从公开的 `main` 建立 `zhixupdf-stable` 分支，用于保存 `stable.json`。发版前将目标标签从 GitHub 同步到 Gitee。脚本会比较两边标签指向的提交，出现差异就停止。首次导入已经带入的标签可直接使用。之后可用 `git push https://gitee.com/ldzfy/pdf-manage.git refs/tags/vX.Y.Z` 单独补标签。
-2. 维护者在受控环境生成 RSA-3072 签名密钥。用 `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing.pem` 生成，用 `openssl rsa -in release-signing.pem -noout -modulus` 取得公钥。将 `Modulus=` 后的公开十六进制值填入 `app/release_mirror.py` 的 `GITEE_SIGNING_MODULUS`。地址已固定为 `ldzfy/pdf-manage`。公钥为空的构建暂不自动访问 Gitee。
+2. 维护者在受控环境生成 RSA-3072 签名密钥。用 `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing.pem` 生成，用 `openssl rsa -in release-signing.pem -noout -modulus` 取得公钥。将 `Modulus=` 后的公开十六进制值填入 `app/release_mirror.py` 的 `GITEE_SIGNING_MODULUS`。地址已固定为 `ldzfy/pdf-manage`。公钥为空时，主程序更新走 GitHub，OCR 增强包下载可用 Gitee 上同一标签的 ZIP 作备用，并按程序中固定的大小和 SHA-256 校验。
 3. 在 GitHub 仓库的 `gitee-release` 环境中配置 Secrets。`GITEE_RELEASE_SIGNING_KEY` 保存签名私钥，`GITEE_TOKEN` 使用可操作目标仓库 Release 与清单分支的最小权限。密钥与令牌只进入 Secrets，仓库仅保存公开密钥。
 
 ### 每次发布

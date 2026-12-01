@@ -86,7 +86,7 @@ def test_positioned_native_cell_uses_source_inset_without_moving_the_grid():
     assert int(next(body.iter(f'{{{W}}}spacing')).get(f'{{{W}}}before'))>=150
 
 
-def test_layout_default_exports_two_pages_without_word_and_preserves_source(tmp_path,monkeypatch):
+def test_preserve_layout_exports_two_pages_without_word_and_preserves_source(tmp_path,monkeypatch):
     source=tmp_path/'generated.pdf'; output=tmp_path/'generated.docx'
     with p.open() as doc:
         for width,height in ((420,595),(595,420)):
@@ -101,7 +101,7 @@ def test_layout_default_exports_two_pages_without_word_and_preserves_source(tmp_
         raise AssertionError('Layout mode must not probe or launch Office')
     monkeypatch.setattr(wordconvert,'word_available',no_word)
     results,cancelled,version=wordconvert.convert_batch([(str(source),str(output))],False,
-        lambda *args:None,lambda:False,direction='pdf_to_word')
+        lambda *args:None,lambda:False,direction='pdf_to_word',pdf_mode='layout')
     assert results[0]['state']=='success',results
     assert not cancelled and not version and source.read_bytes()==original
     wordconvert.validate_docx(output)
@@ -138,7 +138,7 @@ def test_layout_export_keeps_visible_annotations_without_changing_source(tmp_pat
         doc.save(source)
     original=source.read_bytes()
     state,message,_=wordconvert._convert_one(str(source),str(output),False,
-        lambda *args:None,lambda:False,direction='pdf_to_word')
+        lambda *args:None,lambda:False,direction='pdf_to_word',pdf_mode='layout')
     assert state=='success',message
     assert source.read_bytes()==original
     with ZipFile(output) as archive:

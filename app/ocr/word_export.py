@@ -33,7 +33,8 @@ def word_font(name):
     name=re.sub(r'[-,](?:BoldItalic|BoldOblique|Bold|Italic|Oblique)(?:MT)?$','',name)
     aliases={'Helvetica':'Arial','Times-Roman':'Times New Roman','Times':'Times New Roman','Courier':'Courier New',
              'TimesNewRomanPS':'Times New Roman','TimesNewRomanPSMT':'Times New Roman','ArialMT':'Arial',
-             'SimSun':'SimSun','STSong-Light':'SimSun','STHeiti':'SimHei'}
+             'SimSun':'SimSun','STSong-Light':'SimSun','STHeiti':'SimHei',
+             'MicrosoftYaHei':'Microsoft YaHei','MicrosoftYaHeiUI':'Microsoft YaHei UI','SegoeUIEmoji':'Segoe UI Emoji'}
     return aliases.get(name,name)
 
 
@@ -155,7 +156,7 @@ def picture(parent,item,identity,index,available, *, positioned=False):
     width=item['bbox'][2]-item['bbox'][0]; height=item['bbox'][3]-item['bbox'][1]
     ratio=min(1,available/max(1,width))
     cx,cy=round(width*ratio*12700),round(height*ratio*12700)
-    drawing=element(element(paragraph(parent,size=1,after=0,line_height=1.3),'r'),'drawing')
+    drawing=element(element(paragraph(parent,size=1,after=0,line_height=1.3 if positioned else None),'r'),'drawing')
     if positioned:
         inline=ET.SubElement(drawing,f'{{{WP}}}anchor',distT='0',distB='0',distL='0',distR='0',
                              simplePos='0',relativeHeight=str(index),behindDoc='1' if item.get('image_role')=='background' else '0',locked='0',layoutInCell='1',allowOverlap='1')
@@ -192,13 +193,15 @@ def picture(parent,item,identity,index,available, *, positioned=False):
 
 
 def write_table(body, table, available=None, available_height=None, *, positioned=False, cell_runs=None,
-                source_grid=False, inline_left=None, border_colour='606060'):
+                source_grid=False, inline_left=None, border_colour='606060', structured=False):
     import pymupdf as p
+    from app.pdf2excel.table_structure import table_structure
+    structure = table_structure(table, table.cells) if structured else None
     ratio=min(1,available/max(1,sum(table.col_widths))) if available is not None else 1
     if available_height is not None:
         ratio=min(ratio,max(1,available_height)/max(1,sum(table.row_heights)))
     font=p.Font('cjk')
-    padding=0 if positioned and cell_runs else min(2,min(table.col_widths,default=50)*ratio*.04)
+    padding=0 if positioned and cell_runs and not structured else min(2,min(table.col_widths,default=50)*ratio*.04)
     # Word adds the half-point grid rule to the specified content height.
     row_heights=[max(20,round((height*ratio-(0 if source_grid else .5))*20)) for height in table.row_heights]
     node = element(body, 'tbl')
@@ -263,12 +266,12 @@ def write_table(body, table, available=None, available_height=None, *, positione
             text='' if continuation or cell is None else cell.text
             runs=(cell_runs or {}).get((row,col)) if not continuation else None
             boxes=[run['bbox'] for run in runs or () if 'bbox' in run and not run.get('image_text')]
-            anchored=positioned and boxes and cell.bbox
+            anchored=positioned and boxes and cell.bbox and not structured
             element(props, 'vAlign', val='top' if anchored else (cell.style.vertical or 'center' if cell else 'center'))
             left_indent=right_indent=0
             if runs:
                 text=''.join(run['text'] for run in runs)
-                if positioned and boxes and cell.bbox:
+                if anchored:
                     # Use paragraph indents: Word offsets floating table borders by
                     # the default cell padding, but indents keep the grid in place.
                     left_indent=max(0,min(box[0] for box in boxes)-cell.bbox[0])*ratio
@@ -308,15 +311,15 @@ def write_table(body, table, available=None, available_height=None, *, positione
                       runs=runs,
                       size=size,
                       after=0,
-                      bold=cell.style.bold if cell else False,
+                      bold=bool(structure and (row < structure.header_rows or row == structure.total_row)) or bool(cell and cell.style.bold),
                       italic=cell.style.italic if cell else False,
                       font=cell.style.font_name if cell else None,
                       left_indent=left_indent,right_indent=right_indent,
                       before=before,
                       colour=cell.style.font_color if cell else None,
                       line_height=line_height,
-                      alignment=cell.style.horizontal if cell else None,
-                      fit_width=cell_width-2*padding if units*size>cell_width-2*padding or positioned and runs and not scanned else None)
+                      alignment=structure.alignment(cell) if structure and cell else cell.style.horizontal if cell else None,
+                      fit_width=cell_width-2*padding if units*size>cell_width-2*padding or positioned and runs and not scanned and not structured else None)
             col += span
 
 
@@ -343,7 +346,8 @@ def _flows_around_scan_tables(layout, bottom):
     return end+4<=bottom
 
 
-def write_layout(layout, width, height, margins, references, parts, links, image_links, start_type, cancel=None, *, positioned=False):
+def write_layout(layout, width, height, margins, references, parts, links, image_links, start_type, cancel=None, *,
+                 positioned=False, structured=False):
     body=ET.Element(f'{{{W}}}body')
     available=max(1,width-margins[0]-margins[2])
     current_columns=(); current_column=0
@@ -384,7 +388,7 @@ def write_layout(layout, width, height, margins, references, parts, links, image
                     gap=max(1.25,top-flow_y)
                     paragraph(body,size=1,after=0,line_height=gap)
                     flow_y+=gap
-                write_table(body,item['table'],right-left,bottom-top,positioned=True,
+                write_table(body,item['table'],right-left,bottom-top,positioned=True,structured=structured,
                             cell_runs=item.get('cell_runs'),source_grid=item.get('source_grid',False),
                             inline_left=left-margins[0] if flow else None,border_colour=item.get('border_colour','606060'))
                 if flow:
@@ -392,7 +396,8 @@ def write_layout(layout, width, height, margins, references, parts, links, image
                 else:
                     paragraph(body,size=1,after=0,line_height=1.3)
             else:
-                write_table(body,item['table'],item_width,height-margins[3]-max(margins[1],item['bbox'][1])-3,cell_runs=item.get('cell_runs'))
+                write_table(body,item['table'],item_width,height-margins[3]-max(margins[1],item['bbox'][1])-3,
+                            cell_runs=item.get('cell_runs'),structured=structured)
         elif item['kind']=='image':
             if id(item) not in image_links:
                 count=1+len(image_links)
@@ -510,21 +515,22 @@ def preserve_table_regions(raw, layout, warnings, page_index, *, positioned=Fals
 def pdf_has_ocr_text(source, cancel=None):
     """Routing probe only; validation and user-facing errors remain in the conversion."""
     import pymupdf as p
+    from app.ocr.export_input import page_has_ocr_text
     try:
         with p.open(source) as doc:
             if doc.is_encrypted or not doc.is_pdf:
                 return False
             for page in doc:
                 check_cancel(cancel)
-                if any(span['type'] == 3 and any(chr(char[0]).isalnum() for char in span['chars'])
-                       for span in page.get_texttrace()):
+                if page_has_ocr_text(page):
                     return True
             return False
     except (OSError, RuntimeError, ValueError):
         return False
 
 
-def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runtime_dir=None, preserve_layout=False):
+def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runtime_dir=None, preserve_layout=False,
+                            editable_ocr=None):
     from app.ocr.export_input import prepared_text_pdf
     from app.wordconvert import validate_pdf_for_word
     validate_pdf_for_word(source)
@@ -537,10 +543,13 @@ def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runt
         return 'skipped', '已有同名输出，按默认规则跳过', ''
     original=stamp(source)
     with prepared_text_pdf(source,Path(target).parent,progress,cancel,runtime_dir) as working:
-        return _export_recognized_docx(working,target,overwrite,progress,cancel,source_guard=(source,original),preserve_layout=preserve_layout)
+        return _export_recognized_docx(working,target,overwrite,progress,cancel,source_guard=(source,original),
+                                       preserve_layout=preserve_layout,
+                                       editable_ocr=not preserve_layout if editable_ocr is None else editable_ocr)
 
 
-def _export_recognized_docx(source, target, overwrite, progress, cancel, *, source_guard=None, preserve_layout=False):
+def _export_recognized_docx(source, target, overwrite, progress, cancel, *, source_guard=None, preserve_layout=False,
+                            editable_ocr=False):
     import pymupdf as p
     from app.wordconvert import validate_docx, validate_pdf_for_word
     from app.documentlayout import document_layout, layout_from_raw, order_figures
@@ -564,7 +573,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
             # Text extraction alone cannot preserve image/stamp appearances.
             doc.bake(annots=True,widgets=False)
             pages=document_layout(doc,include_images=True,preserve_positions=True,normalize_orientation=True,
-                                  spatial=preserve_layout,
+                                  spatial=preserve_layout, editable_ocr=editable_ocr,
                                   cancel=cancel,progress=progress)
             margin_roles={item['role'] for record in pages for item in record['items'] if item.get('role')}
             for index, page in enumerate(doc):
@@ -622,7 +631,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                     filtered_raw=dict(raw,blocks=filtered_blocks)
                     table_count=sum(item['kind']=='table' for item in layout)
                     layout=preserve_table_regions(filtered_raw,layout,warnings,index,positioned=positioned)
-                    if sum(item['kind']=='table' for item in layout)!=table_count:
+                    if not record['editable_ocr'] and sum(item['kind']=='table' for item in layout)!=table_count:
                         # A downgraded table needs its source grid back. The
                         # earlier figure pass masked that grid as a native table.
                         content=[item for item in layout if item['kind']!='image']
@@ -631,14 +640,17 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                     width,height=source_width*page_ratio,source_height*page_ratio
                     layout=scaled_layout(layout,page_ratio)
                     start_type='nextPage' if index else 'continuous'
-                    page_body,columns,end_type=write_layout(layout,width,height,margins,references,parts,links,image_links,start_type,cancel,positioned=positioned)
+                    page_body,columns,end_type=write_layout(layout,width,height,margins,references,parts,links,image_links,start_type,cancel,
+                                                          positioned=positioned,structured=record['editable_ocr'])
                     expected_text = ''.join(originals)
                     actual_text = exported_text(page_body)
                     if character_counts(expected_text) != character_counts(actual_text):
                         warnings.append(f'第 {index + 1} 页结构校验未通过，已按原位置保留全部识别文字。')
                         fallback=layout_from_raw(filtered_raw,[],positioned_areas=[(0,0,source_width,source_height)],
-                                                 rejoin_ocr=any(item.get('scanned') for item in layout))
-                        fallback=scaled_layout(order_figures(fallback,page_figures(page,fallback,warnings,background=True)),page_ratio)
+                                                 rejoin_ocr=record['editable_ocr'] or any(item.get('scanned') for item in layout))
+                        fallback=order_figures(fallback,page_figures(page,fallback,warnings,background=True,
+                                                                     embedded_only=record['editable_ocr']))
+                        fallback=scaled_layout(fallback,page_ratio)
                         page_body,columns,end_type=write_layout(fallback,width,height,margins,references,parts,links,image_links,start_type,cancel,positioned=True)
                         actual_text=exported_text(page_body)
                         if character_counts(expected_text)!=character_counts(actual_text):
@@ -707,6 +719,8 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
         temp = None
         message = ('已按原页位置保留可编辑文字和表格，色块与插图保留为背景图；大幅增删文字时建议改用 Word 重排。'
                    if preserve_layout else '已生成可编辑文字和表格；正文页保留段落结构，复杂版式请核对。')
+        if any(record['editable_ocr'] for record in pages):
+            message = '已导出可编辑文字和表格。需要扫描原图中的插图或印章时，请选择“保留原版式”。'
         if warnings:
             message = ' '.join(dict.fromkeys(warnings)) + ' ' + message
         return 'success', message, ''

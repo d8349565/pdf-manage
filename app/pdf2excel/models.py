@@ -71,3 +71,4 @@ class ConversionResult:
     pages_exported: int = 0
     text_blocks_exported: int = 0
     images_exported: int = 0
+    editable_content: bool = False

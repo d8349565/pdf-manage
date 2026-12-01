@@ -256,8 +256,8 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
     from app.pdf2excel.analyzer import text_rows
     areas = [p.Rect(table.bbox) for table in tables]
     positions = [p.Rect(area) for area in positioned_areas]
-    if rejoin_ocr and positions:
-        raw = _join_positioned_ocr(raw, positions)
+    if rejoin_ocr:
+        raw = _join_positioned_ocr(raw, positions or [p.Rect(0, 0, raw['width'], raw['height'])])
     fragments = []
     for block in raw.get('blocks', ()):
         previous_box = None
@@ -280,7 +280,8 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
             line_box=p.Rect(chars[0]['bbox'])
             for char in chars[1:]:
                 line_box |= p.Rect(char['bbox'])
-            parts=_positioned_line_parts(chars,sizes,direction) if any(area.intersects(line_box) for area in positions) else [(chars,sizes)]
+            split_fields = line.get('joined_ocr') or any(area.intersects(line_box) for area in positions)
+            parts=_positioned_line_parts(chars,sizes,direction) if split_fields else [(chars,sizes)]
             for part,part_sizes in parts:
                 text=''.join(char['c'] for char in part).replace('\xa0', ' ')
                 if not text.strip():
@@ -446,8 +447,6 @@ def prepare_export_page(page):
 def _raster_colours(page,layout):
     """Carry a uniform scanned background into editable elements, not white holes."""
     import pymupdf as p
-    if not page.get_images():
-        return
     scale=min(1.5,1800/max(page.rect.width,page.rect.height))
     matrix=p.Matrix(scale,scale)
     pix=page.get_pixmap(matrix=matrix,colorspace=p.csRGB,alpha=False,annots=False)
@@ -579,32 +578,32 @@ def table_has_visible_grid(page, table):
     return sum(supported('v',x,top,bottom) for x in xs)>=2 and sum(horizontal)>=2 and any(horizontal[1:-1])
 
 
-def page_layout(page, *, include_images=False, preserve_positions=False, spatial=False, infer_aligned_tables=False):
+def page_layout(page, *, include_images=False, preserve_positions=False, spatial=False, infer_aligned_tables=False,
+                editable_text=False):
     import pymupdf as p
     from app.pdf2excel.analyzer import extract_spans, extract_drawings
-    from app.pdf2excel.detector import detect_tables
+    from app.pdf2excel.detector import detect_tables, editable_table_grid
     warnings = []
     lines, fills = extract_drawings(page)
     table_options = {'infer_aligned_tables': True} if infer_aligned_tables else {}
     tables = canonical_tables(page, detect_tables(page, extract_spans(page), lines, fills, warnings, **table_options))
     raw = page.get_text('rawdict', flags=p.TEXTFLAGS_RAWDICT & ~p.TEXT_PRESERVE_IMAGES)
-    if include_images and preserve_positions:
-        from app.documentimages import native_graphic_text
-        if native_graphic_text(page,raw):
-            warnings.append('图形内同色字样保留原图，识别内容保存在图片说明中，避免混入正文；其余正文和表格仍可编辑。')
     verified=[]; unverified=[]
     has_images = bool(page.get_images())
     for table in tables:
-        check_grid = (spatial and has_images) or (preserve_positions and (has_images or table.confidence < .9))
+        # Excel's spatial export can keep the same validated weak-rule grid
+        # as table-only export. The character-coverage check below still applies.
+        spatial_requires_grid = spatial and not editable_text and has_images and table.detection_strategy != 'alignment_grid'
+        check_grid = spatial_requires_grid or (preserve_positions and (has_images or table.confidence < .9))
         pixel_grid = check_grid and table_has_visible_grid(page, table)
-        if not pixel_grid and ((spatial and has_images) or
+        if not pixel_grid and (spatial_requires_grid or
                                (preserve_positions and not table_has_column_gutters(raw,table))):
             if has_images:
                 unverified.append(table.bbox)
             continue
-        if preserve_positions and table_has_spatial_fields(raw,table):
+        if (preserve_positions or editable_text) and table_has_spatial_fields(raw,table):
             unverified.append(table.bbox)
-            warnings.append(f'第 {page.number+1} 页包含外框内多列字段，已按原位置保留可编辑文字和原始边框，避免挤入一个单元格。')
+            warnings.append(f'第 {page.number+1} 页外框内有多列字段，已分别保留可编辑文字，请核对行列。')
             continue
         area=p.Rect(table.bbox)
         source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
@@ -613,10 +612,14 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
         exported=''.join(cell.text for cell in table.cells)
         counts=lambda text: Counter(char for char in text if not char.isspace() and char!='\u00ad')
         if counts(source)==counts(exported):
-            verified.append(table)
+            verified.append(editable_table_grid(table) if editable_text else table)
         else:
             unverified.append(table.bbox)
     tables=verified
+    if include_images and preserve_positions:
+        from app.documentimages import native_graphic_text
+        if native_graphic_text(page,raw):
+            warnings.append('图形内同色字样保留原图，识别内容保存在图片说明中，避免混入正文；其余正文和表格仍可编辑。')
     if unverified:
         warnings.append(f'原 PDF 第 {page.number+1} 页表格待核对，已按原位置保留全部识别文字。')
     hidden=any(span.get('alpha',255)==0 and any(char['c'].isalnum() for char in span.get('chars',()))
@@ -624,27 +627,34 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
     page_area=page.cropbox.width*page.cropbox.height
     image_areas=[p.Rect(image['bbox']).get_area() for image in page.get_image_info()]
     scan_area=sum(image_areas)
-    fixed=spatial or preserve_positions and (bool(tables) or bool(unverified) or hidden and scan_area>=page_area*.65)
+    fixed=spatial or editable_text and bool(tables) or preserve_positions and (bool(tables) or bool(unverified) or hidden and scan_area>=page_area*.65)
     positions=[(0,0,page.cropbox.width,page.cropbox.height)] if fixed else unverified
-    rejoin_ocr=include_images and preserve_positions and hidden and any(area>=page_area*.65 for area in image_areas)
+    rejoin_ocr=hidden and (editable_text or include_images and preserve_positions and any(area>=page_area*.65 for area in image_areas))
     layout=layout_from_raw(raw,tables,positioned_areas=positions,rejoin_ocr=rejoin_ocr)
-    if preserve_positions:
+    if preserve_positions or include_images and editable_text:
         for item in layout:
             if item['kind']=='table':
                 item['cell_runs']=table_text_runs(raw,item['table'])
-    if hidden:
+    if hidden and has_images or editable_text and fills:
         _raster_colours(page,layout)
     if any(abs(item.get('angle',0))>=3 for item in layout):
         warnings.append('存在倾斜或竖排文字，已保留文字内容，段落方向及图像位置请核对。')
     if include_images:
         from app.documentimages import page_figures
-        figures=page_figures(page,layout,warnings,background=preserve_positions)
+        figures=page_figures(page,layout,warnings,background=preserve_positions,embedded_only=editable_text)
         if figures:
             layout=order_figures(layout,figures)
+    if editable_text and hidden:
+        visible = [item for item in layout if item['kind'] == 'text' and not item.get('image_text')]
+        body_size = median(item['size'] for item in visible) if visible else 11
+        for item in visible:
+            item['heading'] = item['size'] >= max(11, body_size * 1.3) and len(item['text']) <= 100
+            item['bold'] = item['heading'] or any(run.get('bold') and not run.get('hidden') for run in item.get('runs', ()))
     return layout,warnings
 
 
-def document_layout(doc, *, include_images=False, preserve_positions=False, normalize_orientation=False, spatial=False, cancel=None, progress=None):
+def document_layout(doc, *, include_images=False, preserve_positions=False, normalize_orientation=False, spatial=False,
+                    editable_ocr=False, cancel=None, progress=None):
     from app.output import check_cancel
     pages=[]; repeats={}
     for page in doc:
@@ -653,10 +663,15 @@ def document_layout(doc, *, include_images=False, preserve_positions=False, norm
             progress(f'正在分析排版 · 第 {len(pages)+1}/{len(doc)} 页')
         if normalize_orientation:
             prepare_export_page(page)
-        items,warnings=page_layout(page,include_images=include_images,preserve_positions=preserve_positions,spatial=spatial)
+        # Coordinates can place editable paragraphs without a raster backdrop.
+        page_spatial = spatial or (editable_ocr and bool(page.get_image_info()))
+        items,warnings=page_layout(page,include_images=include_images,
+                                   preserve_positions=preserve_positions and not editable_ocr,
+                                   spatial=page_spatial, editable_text=editable_ocr)
         width,height=page.cropbox.width,page.cropbox.height
-        positioned=spatial or preserve_positions and any(item.get('positioned') or item['kind']=='table' for item in items)
-        pages.append(dict(items=items,warnings=warnings,width=width,height=height,positioned=positioned))
+        positioned=page_spatial or (preserve_positions or editable_ocr) and any(
+            item.get('positioned') or item['kind']=='table' for item in items)
+        pages.append(dict(items=items,warnings=warnings,width=width,height=height,positioned=positioned,editable_ocr=editable_ocr))
         for index,item in enumerate(items):
             if item['kind']!='text' or len(item['text'])>100:
                 continue

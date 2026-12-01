@@ -1,5 +1,8 @@
 """Conservative local grids from repeated short fields and visual header evidence."""
 from statistics import median
+from datetime import date
+
+from app.pdf2excel.type_parser import parse_value
 
 
 def _rows(spans):
@@ -130,10 +133,10 @@ def alignment_grid_lines(page,spans):
                  max(cell['bbox'][2] for cell in previous),max(cell['bbox'][3] for cell in previous)+size*.8)
             colour,band=_header_colour(page,box)
             if band and band[3]<=min(cell['bbox'][1] for cell in seed):
-                padding=min(size,max(2,anchors[0]-band[0]))
-                bounds=[band[0]]+[anchor-padding for anchor in anchors[1:]]+[band[2]]
-                if (all(bounds[index]<=cell['bbox'][0] and cell['bbox'][2]<=bounds[index+1] for index,cell in enumerate(previous))
-                        and all(bounds[index+1]>=row[index]['bbox'][2] for row in logical for index in range(count))):
+                rows_with_header = [previous, *logical]
+                if all(max(row[column]['bbox'][2] for row in rows_with_header) + size * .45
+                       < min(row[column + 1]['bbox'][0] for row in rows_with_header)
+                       for column in range(count - 1)):
                     logical.insert(0,list(previous))
         if len(logical)<3:
             cursor+=1; continue
@@ -142,7 +145,7 @@ def alignment_grid_lines(page,spans):
         # even when their backgrounds provide apparent header-band evidence.
         if sum(cell['text'].lstrip().startswith(('[','□','☑','✓','√')) for cell in data)>=len(data)*.5:
             cursor+=1; continue
-        numeric=sum(any(char.isdigit() for char in cell['text']) for cell in data)/len(data)
+        numeric=sum(isinstance(parse_value(cell['text'])[0], (int, float, date)) for cell in data)/len(data)
         left=min(cell['bbox'][0] for row in logical for cell in row)-size*.45
         right=max(cell['bbox'][2] for row in logical for cell in row)+size*.6
         boundaries=[left]

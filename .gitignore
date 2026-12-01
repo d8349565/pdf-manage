@@ -55,6 +55,7 @@
 !/docs/USAGE.md
 !/docs/DEVELOPMENT.md
 !/docs/LOCALIZATION.md
+!/docs/MICROSOFT_STORE_PUBLISHING.md
 !/docs/REPOSITORY.md
 !/docs/ACCEPTANCE.md
 !/docs/COMPRESSION.md
@@ -129,3 +130,4 @@ credentials*
 Thumbs.db
 Desktop.ini
 .DS_Store
+docs/MICROSOFT_STORE_PUBLISHING.md

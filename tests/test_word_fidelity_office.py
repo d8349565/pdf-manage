@@ -60,7 +60,8 @@ def test_generated_pages_render_in_real_word(tmp_path):
     original=source.read_bytes()
     def report(*args):
         print(args[-1],flush=True)
-    results,cancelled,_=convert_batch([(str(source),str(exported))],False,report,lambda:False,direction='pdf_to_word')
+    results,cancelled,_=convert_batch([(str(source),str(exported))],False,report,lambda:False,
+                                      direction='pdf_to_word',pdf_mode='layout')
     assert results[0]['state']=='success',results
     assert not cancelled
     results,cancelled,version=convert_batch([(str(exported),str(rendered))],False,report,lambda:False)

@@ -93,14 +93,16 @@ def parse_value(text: str) -> tuple[object, str | None]:
             pass
 
     # 5. 百分比
-    pct_match = re.match(r'^(-?\d+\.?\d*)%$', process_text)
+    pct_match = re.fullmatch(r'([+＋−－-]?)\s*(\d+(?:\.\d*)?)\s*[%％]', process_text)
     if pct_match:
         try:
-            num_str = pct_match.group(1)
-            val = _safe_number(num_str, percent=True)
+            sign, num_str = pct_match.groups()
+            val = _safe_number(('-' if sign in ('-', '−', '－') else '') + num_str, percent=True)
             if val is None:
                 return text, None
             fmt = _decimal_format(num_str) + '%'
+            if sign in ('+', '＋'):
+                fmt = f'+{fmt};-{fmt};{fmt}'
             return val, fmt
         except ValueError:
             pass

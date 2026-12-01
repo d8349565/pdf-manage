@@ -13,6 +13,45 @@ from app.pdf2excel.excel_builder import build_workbook
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
 
 
+@pytest.mark.parametrize('content_mode', ['editable', 'layout', 'tables'])
+def test_alternating_cell_fills_and_inset_paint_keep_one_row_per_record(tmp_path, content_mode):
+    source, target = tmp_path / 'report.pdf', tmp_path / 'report.xlsx'
+    values = [('Code', 'Service', 'Price', 'Growth'), ('01', 'Support', '$1,500.00', '+8.2%'),
+              ('02', 'Tools', '$2,300.00', '+1.1%'), ('03', 'Review', '$870.00', '-2.5%')]
+    with p.open() as doc:
+        page = doc.new_page(width=500, height=420)
+        page.draw_rect((40, 40, 460, 102), fill=(.89, .94, .97), color=None)
+        for index, line in enumerate(('Scope of report', 'One note below the scope', 'Another note for the team')):
+            y = 44 + 18 * index
+            page.draw_rect((48, y, 450, y + 18), fill=(.89, .94, .97), color=None)
+            page.insert_text((48, y + 12), line)
+        for row, entries in enumerate(values):
+            y = 150 + row * 30
+            tint = (.12, .22, .55) if row == 0 else ((.94, .96, .98) if row % 2 == 0 else (1, 1, 1))
+            for col, value in enumerate(entries):
+                x = 40 + col * 105
+                page.draw_rect((x, y, x + 105, y + 30), fill=tint, color=None)
+                page.draw_rect((x + 4, y + 5, x + 101, y + 25), fill=tint, color=None)
+                page.insert_text((x + 8, y + 18), value, fontsize=10, color=(1, 1, 1) if row == 0 else (0, 0, 0))
+        doc.save(source)
+
+    result, _ = convert_pdf_to_excel(source, target, content_mode=content_mode)
+    table, = result.tables
+    assert (table.row_count, table.col_count) == (4, 4)
+    book = openpyxl.load_workbook(target)
+    try:
+        table_sheet = book.active
+        header = next(c.row for c in table_sheet['A'] if c.value == 'Code')
+        body = list(table_sheet.iter_rows(min_row=header + 1, max_row=header + 3, max_col=4))
+        assert [tuple(c.value for c in row) for row in body] == [
+            ('01', 'Support', 1500, .082), ('02', 'Tools', 2300, .011), ('03', 'Review', 870, -.025)]
+        assert len({c.font.sz for row in body for c in row}) == 1
+        assert len({table_sheet.row_dimensions[row[0].row].height for row in body}) == 1
+        assert not table_sheet.merged_cells.ranges
+    finally:
+        book.close()
+
+
 def test_page_content_keeps_text_tables_and_blank_pages():
     table = TableModel(
         page_no=4, bbox=(50, 70, 250, 130), row_count=2, col_count=2,
@@ -47,6 +86,48 @@ def test_page_content_keeps_text_tables_and_blank_pages():
         assert workbook.worksheets[1]['B2'].value == 'No table, still exported'
         assert workbook.worksheets[2].max_row == 1
         assert ws.max_row < 20
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize('include_all_content', [False, True])
+def test_scan_export_keeps_positioned_ocr_digits_in_numeric_cells(tmp_path, include_all_content):
+    from app.ocr.contracts import OCRLine
+    from app.ocr.pdf_export import add_text_layer
+
+    source, target = tmp_path / 'recognized.pdf', tmp_path / 'recognized.xlsx'
+    with p.open() as drawing:
+        page = drawing.new_page(width=510, height=310)
+        for x in (45, 180, 325):
+            page.draw_line((x, 82), (x, 176), width=.75)
+        for y in (82, 126, 176):
+            page.draw_line((45, y), (325, y), width=.75)
+        image = page.get_pixmap(dpi=144).tobytes('png')
+
+    amounts = (("1", 622, 635), ("2", 635, 648), ("5", 651, 665),
+               ("0", 669, 682), (".", 682, 693), ("7", 693, 705), ("5", 705, 718))
+    ocr = [OCRLine(text, (left, 396, right, 431),
+                   (left, 396, right, 396, right, 431, left, 431), .99, 0, word_box=True)
+           for text, left, right in amounts]
+    with p.open() as scanned:
+        page = scanned.new_page(width=510, height=310)
+        page.insert_image(page.rect, stream=image)
+        page.insert_text((58, 110), 'Item', render_mode=3)
+        page.insert_text((223, 110), 'Amount', render_mode=3)
+        page.insert_text((58, 152), 'Scanner', render_mode=3)
+        add_text_layer(page, ocr, page.get_pixmap(dpi=200))
+        scanned.save(source)
+
+    result, _ = convert_pdf_to_excel(str(source), str(target), include_all_content=include_all_content)
+
+    table, = result.tables
+    assert (table.row_count, table.col_count) == (2, 2)
+    workbook = openpyxl.load_workbook(target)
+    try:
+        cells = {cell.value: cell for row in workbook.active for cell in row if cell.value is not None}
+        assert cells[1250.75].column == cells['Amount'].column
+        assert cells[1250.75].row == cells['Scanner'].row
+        assert cells[1250.75].data_type == 'n'
     finally:
         workbook.close()
 

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 
 from app import APP_NAME
 from app.release_mirror import OCR_NAME
+from app.runtime import is_msix
 from app.themes import set_theme_style
 
 _OCR_INSTALL_STEP = 5
@@ -102,7 +103,8 @@ class QuickStartDialog(QDialog):
         self.description.setWordWrap(True)
         self.description.setMinimumHeight(64)
         root.addWidget(self.description)
-        self.ocr_download = QLabel(f'<a href="download">{tr("下载 OCR 增强包")} ({OCR_NAME})</a>')
+        self.ocr_download = QLabel(f'<a href="download">{tr("GitHub 下载")}</a> · '
+                                   f'<a href="gitee">{tr("Gitee 下载")}</a> ({OCR_NAME})')
         self.ocr_download.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.ocr_download.linkActivated.connect(self._download_ocr)
         self.ocr_download.setWordWrap(True)
@@ -155,7 +157,7 @@ class QuickStartDialog(QDialog):
         self.heading.setText(heading)
         self.preview.set_image(image)
         self.description.setText(description)
-        self.ocr_download.setVisible(index == _OCR_INSTALL_STEP)
+        self.ocr_download.setVisible(index == _OCR_INSTALL_STEP or (index == 0 and is_msix()))
         self.import_ocr_button.setVisible(index in (0, _OCR_INSTALL_STEP))
         self.progress.setText(f'{index + 1} / {len(self.steps)}')
         self.back_button.setEnabled(index > 0)
@@ -167,8 +169,11 @@ class QuickStartDialog(QDialog):
         if install_local_runtime(self):
             self._show_step(_OCR_RECOGNITION_STEP)
 
-    def _download_ocr(self):
-        from app.ocrui import download_and_install_runtime
+    def _download_ocr(self, source):
+        from app.ocrui import download_and_install_runtime, open_ocr_gitee_download
+        if source == 'gitee':
+            open_ocr_gitee_download(self)
+            return
         if download_and_install_runtime(self):
             self._show_step(_OCR_RECOGNITION_STEP)
 

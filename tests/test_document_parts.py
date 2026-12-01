@@ -90,7 +90,7 @@ def test_scan_retains_coloured_mark_and_handwritten_like_strokes(tmp_path):
         page.insert_image(page.rect,stream=image)
         page.insert_text((50,100),'Recorded narrative text.',fontsize=13,render_mode=3)
         scanned.save(source)
-    convert_ocr_pdf_to_docx(source,output,False,None,lambda:False)
+    convert_ocr_pdf_to_docx(source,output,False,None,lambda:False,preserve_layout=True)
     with ZipFile(output) as archive:
         pictures=[name for name in archive.namelist() if name.startswith('word/media/')]
         assert len(pictures)==1

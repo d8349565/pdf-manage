@@ -71,8 +71,11 @@ def output_directory():
     return _decode_path(value) if value else None
 
 
-def export_path(suggested):
+def export_path(suggested, *, default_to_downloads=False):
     folder = output_directory()
+    if folder is None and default_to_downloads:
+        downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        folder = Path(downloads) if downloads else Path.home() / 'Downloads'
     path = folder / Path(suggested).name if folder else Path(suggested)
     if _is_task_output(path):
         documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)

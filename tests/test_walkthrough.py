@@ -142,7 +142,16 @@ def opened_export_folders(monkeypatch):
 def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected, from_menu, opened_export_folders):
     import time
     import openpyxl
+    from PyQt6.QtCore import QStandardPaths
+    from app import storage
+
     source, output = tmp_path / 'table.pdf', tmp_path / 'out.xlsx'
+    downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+    expected_folder = Path(downloads) if downloads else Path.home() / 'Downloads'
+    if selected and not from_menu:
+        expected_folder = tmp_path / 'chosen-exports'
+        expected_folder.mkdir()
+        storage.save_directory('output', expected_folder)
     with pymupdf.open() as doc:
         for price in (123, 124):
             page = doc.new_page(width=400, height=400)
@@ -165,7 +174,13 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
 
         monkeypatch.setattr(pdfstructure, 'signature_steps', deferred_signature_steps)
     assert window.open_files_in_tabs([str(source)])
-    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(output), ''))
+    suggested_paths = []
+
+    def choose_output(parent, title, suggested, file_filter):
+        suggested_paths.append(Path(suggested))
+        return str(output), ''
+
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', choose_output)
     messages = []
     monkeypatch.setattr(QMessageBox, 'warning', lambda *a: messages.append(a[-1]))
     if from_menu:
@@ -173,7 +188,8 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
 
         assert window.convert_action.isEnabled()
         window._ensure_tools()
-        window.convert_content.setCurrentIndex(window.convert_content.findData(False))
+        assert window.convert_content.currentData() == 'layout'
+        window.convert_content.setCurrentIndex(window.convert_content.findData('tables'))
         window.convert_range_mode.setChecked(True)
         window.convert_range.setText('1')
         values = window.shortcut_manager.values()
@@ -187,13 +203,13 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
             settings_opened.append(True)
             try:
                 assert QApplication.activeModalWidget() is dialog
-                assert dialog.options.content.currentData() is False
+                assert dialog.options.content.currentData() == 'tables'
                 assert dialog.options.range_mode.isChecked()
                 assert dialog.options.range.text() == '1'
                 dialog.options.range.setText('99')
                 assert not dialog.start.isEnabled()
                 if len(settings_opened) == 1:
-                    dialog.options.content.setCurrentIndex(dialog.options.content.findData(True))
+                    dialog.options.content.setCurrentIndex(dialog.options.content.findData('layout'))
                     dialog.options.all.click()
                     dialog.reject()
                     return
@@ -226,20 +242,22 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
         assert len(settings_opened) == 1 and not errors, errors
         assert getattr(window, '_conv_thread', None) is None
         assert window.convert_range_mode.isChecked() and window.convert_range.text() == '1'
-        assert window.convert_content.currentData() is False
+        assert window.convert_content.currentData() == 'tables'
         window.convert_action.trigger()
         assert len(settings_opened) == 2 and not errors, errors
         assert window.convert_range_mode.isChecked() and window.convert_range.text() == '2'
         assert (window.act_tools.isChecked(), window._tool_index, window.stack.currentIndex()) == panel_state
     else:
         window.open_export_tool(2)
-        window.convert_content.setCurrentIndex(window.convert_content.findData(False))
+        assert window.convert_content.currentData() == 'layout'
         if selected:
+            window.convert_content.setCurrentIndex(window.convert_content.findData('tables'))
             window.ws.select_index(0)
             window.convert_selected.setChecked(True)
         window.convert_to_excel()
     worker = getattr(window, '_conv_thread', None)
     assert worker is not None
+    assert worker.content_mode == ('tables' if selected else 'layout')
     try:
         deadline = time.monotonic() + 10
         while window._conv_thread is not None and time.monotonic() < deadline:
@@ -248,6 +266,7 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
         assert window._conv_thread is None
         assert not messages
         assert opened_export_folders == [output.parent]
+        assert suggested_paths == [expected_folder / 'table.xlsx']
         wb = openpyxl.load_workbook(output)
         try:
             prices = [124] if from_menu else [123] if selected else [123, 124]

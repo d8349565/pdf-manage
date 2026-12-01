@@ -5,6 +5,7 @@ from xml.etree import ElementTree as ET
 
 import pymupdf as p
 import pytest
+from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QThreadPool, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -55,8 +56,9 @@ def make_ocr(path, *, rotation=0, extra_scan=False):
         doc.save(path)
 
 
-@pytest.mark.parametrize('rotation', [0, 90, 180, 270])
-def test_ocr_drag_select_copy_and_no_edit(qapp, tmp_path, rotation):
+@pytest.mark.parametrize('rotation, highlight_failure', [(0, None), (90, None), (180, None), (270, None),
+                                                        (0, 'released'), (0, 'geometry')])
+def test_ocr_drag_select_copy_and_no_edit(qapp, tmp_path, monkeypatch, rotation, highlight_failure):
     source = tmp_path / 'ocr.pdf'
     make_ocr(source, rotation=rotation)
     before = source.read_bytes()
@@ -75,7 +77,14 @@ def test_ocr_drag_select_copy_and_no_edit(qapp, tmp_path, rotation):
         end = window.preview_view.mapFromScene(origin + QPointF(box.x1, box.y1))
         viewport = window.preview_view.viewport()
         QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+        if highlight_failure == 'geometry':
+            def unavailable_quad(*args, **kwargs):
+                raise ValueError('Cannot reconstruct the highlight quadrilateral')
+            monkeypatch.setattr(p, 'recover_span_quad', unavailable_quad)
         QTest.mouseMove(viewport, end)
+        if highlight_failure == 'released':
+            sip.delete(window.text_selection.overlay)
+            QTest.mouseMove(viewport, end - QPointF(2, 0).toPoint())
         QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
         assert '采购合同 & ABC123' in window.text_selection.text
         assert '12345.67' in window.text_selection.text

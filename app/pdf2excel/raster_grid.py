@@ -1,6 +1,6 @@
 """Find connected ruled grids in page pixels, independent of text and filenames."""
 from collections import defaultdict
-from statistics import mean
+from statistics import mean, median
 
 
 def _runs(data, minimum):
@@ -102,6 +102,47 @@ def _bridge_rule_gaps(rules, crossings, scale):
     return result
 
 
+def _regular_grid(hs, vs, ink, width, height, scale):
+    """Recover a slightly skewed rectangular form from long sides and ink on every row."""
+    top, bottom = min(h[0] for h in hs), max(h[0] for h in hs)
+    slack = max(3, min(8 * scale, (bottom - top) * .014))
+    xs = sorted(x for x, start, end in vs if start <= top + slack and end >= bottom - slack)
+    if len(xs) < 3:
+        return []
+    # An internal divider that stops part-way can indicate a genuinely merged header.
+    if any(end - start > (bottom - top) * .5 and min(abs(x - side) for side in xs) > slack
+           for x, start, end in vs):
+        return []
+    left, right = xs[0], xs[-1]
+    radius = max(2, round(min(7 * scale, (right - left) * .008)))
+    bands = []
+    for y, start, end in sorted(hs):
+        if end - start < (right - left) * .15:
+            continue
+        if not bands or y - bands[-1][0] > radius:
+            bands.append([])
+        bands[-1].append(y)
+    ys = []
+    for band in bands:
+        y = round(median(band))
+        strip = range(max(0, y - radius), min(height, y + radius + 1))
+        # Sample each column separately. A line missing across a merged cell
+        # must never be extended just because the rest of the row has a rule.
+        for x0, x1 in zip(xs, xs[1:]):
+            samples = [round(x0 + (x1 - x0) * (i + .5) / 24) for i in range(24)]
+            if sum(any(ink[row * width + x] for row in strip) for x in samples) < 14:
+                break
+        else:
+            ys.append(y)
+    if len(ys) < 5 or abs(ys[0] - top) > radius or abs(ys[-1] - bottom) > radius:
+        return []
+    gaps = [b - a for a, b in zip(ys, ys[1:])]
+    pitch = median(gaps)
+    if min(gaps) < max(2 * radius, pitch * .68) or max(gaps) > pitch * 1.35:
+        return []
+    return [((left, y), (right, y)) for y in ys] + [((x, ys[0]), (x, ys[-1])) for x in xs]
+
+
 def raster_grid_lines(page, *, incomplete=None):
     """Return closed grids and optionally collect bounds of incomplete grids."""
     import pymupdf as p
@@ -176,6 +217,12 @@ def _grid_lines(pix, scale, incomplete=None):
                          if not any(abs(v[0] - x) <= 3 and v[1] <= top + 3 and v[2] >= bottom - 3 for v in vs)]
         # A faded side needs three aligned row endpoints as evidence.
         if not closed_rows or any(sum(abs(h[endpoint] - x) <= 3 for h in hs) < 3 for x, endpoint in missing_sides):
+            regular = _regular_grid(hs, vs, dark, width, height, scale)
+            if regular:
+                output.extend([(((x0 + pix.x) / scale, (y0 + pix.y) / scale),
+                                ((x1 + pix.x) / scale, (y1 + pix.y) / scale))
+                               for (x0, y0), (x1, y1) in regular])
+                continue
             if incomplete is not None:
                 incomplete.append(((left + pix.x) / scale, (top + pix.y) / scale,
                                    (right + pix.x) / scale, (bottom + pix.y) / scale))

@@ -24,6 +24,16 @@ def portable_data():
     return root / 'Data' if root else None
 
 
+def is_msix() -> bool:
+    """Whether the frozen app runs with a Windows package identity."""
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return False
+    import ctypes
+    length = ctypes.c_uint32()
+    error_insufficient_buffer = 122
+    return ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) == error_insufficient_buffer
+
+
 def installed_directory():
     """Only the frozen executable at this product's registered Inno Setup location."""
     if sys.platform != 'win32' or not getattr(sys, 'frozen', False) or portable_root() is not None:

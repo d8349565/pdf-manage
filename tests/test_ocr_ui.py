@@ -38,6 +38,43 @@ def test_range_and_nonconflicting_output(qapp, tmp_path, monkeypatch):
         dialog.deleteLater()
 
 
+def test_download_entry_is_available_with_an_installed_ocr_component(qapp, tmp_path, monkeypatch):
+    from app import ocrui
+
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir()
+    (runtime / 'manifest.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(ocrui, 'default_runtime_dir', lambda: runtime)
+
+    dialog = OCRDialog(tmp_path / 'scan.pdf', 1, 0)
+    try:
+        assert dialog.runtime_ready
+        assert not dialog.download_button.isHidden()
+        assert not dialog.gitee_download_button.isHidden()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_store_ocr_download_buttons_open_the_same_zip_via_both_sites(qapp, tmp_path, monkeypatch):
+    from app import installerupdate, ocrui, release_mirror
+
+    opened = []
+    monkeypatch.setattr(ocrui, 'is_msix', lambda: True)
+    monkeypatch.setattr(ocrui.QDesktopServices, 'openUrl', lambda url: opened.append(url.toString()) or True)
+    monkeypatch.setattr(ocrui, 'default_runtime_dir', lambda: tmp_path)
+    dialog = OCRDialog(tmp_path / 'scan.pdf', 1, 0)
+    try:
+        dialog.download_button.click()
+        dialog.gitee_download_button.click()
+        asset = installerupdate.OCR_PACKAGE
+        assert opened == [installerupdate.asset_url(asset.tag, asset.name).toString(),
+                          release_mirror.gitee_file_url(asset)]
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_dirty_workspace_requires_save(qapp, tmp_path, monkeypatch):
     import pymupdf as p
     source = tmp_path / 'source.pdf'

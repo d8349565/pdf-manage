@@ -617,7 +617,7 @@ def test_word_layout_mode_default_survives_direction_switch(qapp):
     from app.wordui import WordConverterWindow
     window=WordConverterWindow(direction='pdf_to_word')
     try:
-        assert window.pdf_mode.currentData()=='layout'
+        assert window.pdf_mode.currentData()=='auto'
         assert '无需安装 Word' in window.intro.text()
         window.pdf_mode.setCurrentIndex(window.pdf_mode.findData('word'))
         assert 'Microsoft Word 重排' in window.intro.text()

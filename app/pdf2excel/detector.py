@@ -2,12 +2,53 @@ from __future__ import annotations
 
 import pymupdf
 from collections import Counter
+from dataclasses import replace
+from itertools import accumulate
 from statistics import median
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
 from app.pdf2excel.type_parser import parse_value
 from app.pdf2excel.style_parser import build_cell_style
 
 EPSILON = 1.5  # PDF 点数容差
+
+
+def _outer_fill_paths(page):
+    """Ignore same-colour inset fills used to paint the inside of a cell."""
+    paths = page.get_drawings()
+    rectangles = [index for index, path in enumerate(paths)
+                  if path['type'] == 'f' and len(path['items']) == 1 and path['items'][0][0] == 're']
+    if len(rectangles) > 2000:
+        return {}
+    outer = {}
+    redundant = set()
+    for index in sorted(rectangles, key=lambda index: -paths[index]['rect'].get_area()):
+        path = paths[index]
+        boxes = outer.setdefault(path['fill'], [])
+        if any(box.contains(path['rect']) for box in boxes):
+            redundant.add(index)
+        else:
+            boxes.append(path['rect'] + (-.2, -.2, .2, .2))
+    if not redundant:
+        return {}
+    # Filled table cells often have a few points of top/bottom padding.
+    # Snap those edges only in this fallback; a measured grid wins first.
+    return {'paths': [path for index, path in enumerate(paths) if index not in redundant],
+            'snap_y_tolerance': 5}
+
+
+def _painted_rules(fills):
+    """Give a filled hairline the same styling evidence as a stroked line."""
+    for fill in fills:
+        left, top, right, bottom = fill['bbox']
+        width, height = right - left, bottom - top
+        if not isinstance(fill['color'], (list, tuple)) or min(fill['color'], default=1) >= .94:
+            continue
+        if 0 < height <= EPSILON and width >= 8:
+            mid = (top + bottom) / 2
+            yield dict(bbox=(left, mid, right, mid), width=min(.65, height), color=fill['color'])
+        elif 0 < width <= EPSILON and height >= 8:
+            mid = (left + right) / 2
+            yield dict(bbox=(mid, top, mid, bottom), width=min(.65, width), color=fill['color'])
 
 
 def detect_tables(
@@ -35,6 +76,11 @@ def detect_tables(
     best_strategy_name = "lines"
     raster_lines = []
     incomplete_grids = []
+    has_images = bool(page.get_images())
+    hidden = any(span.get('alpha', 255) == 0 for span in spans)
+    is_scan = has_images and (hidden or any(
+        (pymupdf.Rect(image['bbox']) & page.rect).get_area() >= page.rect.get_area() * .65
+        for image in page.get_image_info()))
     # Curved artwork (for example a seal crossing a cell) is not a table
     # boundary. Supply only measured straight rules to the native grid finder.
     measured=[((line['bbox'][0],line['bbox'][1]),(line['bbox'][2],line['bbox'][3]))
@@ -42,7 +88,7 @@ def detect_tables(
 
     # Use measured rules even when an optional layout model misses a scan.
     for name, strategy in strategies:
-        if name == 'text' and page.get_images():
+        if name == 'text' and is_scan:
             from app.pdf2excel.raster_grid import raster_grid_lines
             raster_lines = raster_grid_lines(page, incomplete=incomplete_grids)
             if raster_lines:
@@ -51,21 +97,21 @@ def detect_tables(
                 best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
                 if best_tables:
                     best_strategy_name = 'raster_grid'
-                    lines = [*lines, *[{'bbox': (*start, *end), 'width': .8, 'color': '#606060'}
+                    lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
                                      for start, end in raster_lines]]
                     break
         if name == 'text':
-            hidden = any(span.get('alpha', 255) == 0 for span in spans)
             columns = False
             if not hidden:
                 from app.documentlayout import layout_from_raw
                 raw = page.get_text('rawdict', flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
                 columns = any(item.get('column_count', 1) > 1 for item in layout_from_raw(raw, []))
-            if hidden or (columns and infer_aligned_tables):
+            if hidden or fills or has_images or infer_aligned_tables:
                 from app.pdf2excel.alignment_grid import alignment_grid_lines
                 aligned_lines,header_fills=alignment_grid_lines(page,spans)
                 if aligned_lines:
-                    detected=page.find_tables(use_layout=False,vertical_strategy='lines_strict',horizontal_strategy='lines_strict',add_lines=aligned_lines)
+                    detected=page.find_tables(use_layout=False,paths=[],vertical_strategy='lines_strict',
+                                              horizontal_strategy='lines_strict',add_lines=aligned_lines)
                     best_tables=[table for table in detected.tables if table.row_count>=2 and table.col_count>=2]
                     if best_tables:
                         best_strategy_name='alignment_grid'
@@ -74,15 +120,19 @@ def detect_tables(
                         if warnings is not None:
                             warnings.append(f'第 {page.number+1} 页弱边框表格按重复对齐及底纹推断，请核对行列。')
                         break
-                if hidden:
-                    break
+            if hidden or has_images:
+                break
             if columns:
                 if warnings is not None:
                     warnings.append(f'第 {page.number + 1} 页存在正文分栏，不按整页文字猜测表格。')
                 break
         try:
-            detected = page.find_tables(use_layout=False, **strategy,
-                                        **({'paths':[],'add_lines':measured} if name!='text' and measured else {}))
+            geometry = {}
+            if measured and name != 'text':
+                geometry = {'paths': [], 'add_lines': measured}
+            elif fills and name == 'lines':
+                geometry = _outer_fill_paths(page)
+            detected = page.find_tables(use_layout=False, **strategy, **geometry)
         except Exception:
             continue
 
@@ -100,7 +150,7 @@ def detect_tables(
     # A valid local ruled grid does not prove that the surrounding OCR table
     # has been covered. Refine only when a stable aligned region materially
     # contains that grid; retain measured merges for already complete tables.
-    if best_tables and best_strategy_name!='alignment_grid' and page.get_images() and any(span.get('alpha',255)==0 for span in spans):
+    if best_tables and best_strategy_name!='alignment_grid' and has_images and hidden:
         from app.pdf2excel.alignment_grid import alignment_grid_lines
         aligned_lines,header_fills=alignment_grid_lines(page,spans)
         if aligned_lines:
@@ -124,12 +174,10 @@ def detect_tables(
 
     result_models = []
     page_no = page.number + 1  # 1-based 人类可读页码
+    lines = [*lines, *_painted_rules(fills)]
     spans, excluded = _filter_watermarks(spans)
     if warnings is not None and excluded:
         warnings.append(f"第 {page_no} 页已忽略 {excluded} 段重复、浅色、倾斜的大字疑似水印，请核对原文。")
-    if warnings is not None and best_tables and best_strategy_name == 'text':
-        warnings.append(f"第 {page_no} 页未识别到完整表格线，使用文字对齐推断，请重点核对行列。")
-
     for table in best_tables:
         col_bounds, row_bounds = _build_grid(table.cells, table.bbox)
         if len(col_bounds) < 2 or len(row_bounds) < 2:
@@ -177,7 +225,7 @@ def detect_tables(
                     continue
                 bbox = (min(c['bbox'][0] for c in chars), min(c['bbox'][1] for c in chars),
                         max(c['bbox'][2] for c in chars), max(c['bbox'][3] for c in chars))
-                cell_spans_map[idx].append(dict(span, text=text, bbox=bbox))
+                cell_spans_map[idx].append(dict(span, text=text, bbox=bbox, chars=chars))
 
         cells: list[CellModel] = []
         for idx, cell_rect in enumerate(raw_cell_rects):
@@ -245,6 +293,13 @@ def detect_tables(
         confirmed = [pymupdf.Rect(table.bbox) + tolerance for table in result_models]
         if not confirmed or any(not any(box.contains(area) for box in confirmed) for area in incomplete_grids):
             warnings.append(f'原 PDF 第 {page_no} 页表格待核对。')
+    if result_models and best_strategy_name == 'text':
+        from app.documentlayout import canonical_tables, table_has_column_gutters
+        raw = page.get_text('rawdict', flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+        result_models = [table for table, upright in zip(result_models, canonical_tables(page, result_models))
+                         if table_has_column_gutters(raw, upright)]
+        if result_models and warnings is not None:
+            warnings.append(f"第 {page_no} 页未识别到完整表格线，使用文字对齐推断，请重点核对行列。")
     return result_models
 
 
@@ -276,6 +331,47 @@ def _build_grid(cells: list, table_bbox: tuple) -> tuple[list[float], list[float
     return col_boundaries, row_boundaries
 
 
+def _editable_axis(sizes, spans):
+    """Unify slightly staggered dividers only if no source cell band uses both."""
+    edges = [0, *accumulate(sizes)]
+    support = [set() for edge in edges]
+    lengths = []
+    for start, end, across, across_end in spans:
+        lengths.append(edges[end] - edges[start])
+        support[start].update(range(across, across_end))
+        support[end].update(range(across, across_end))
+    tolerance = min(8, median(lengths) * .15) if lengths else 0
+    groups = [[0]]
+    used = set()
+    for index in range(1, len(edges) - 1):
+        first = groups[-1][0]
+        if first and edges[index] - edges[first] <= tolerance and used.isdisjoint(support[index]):
+            groups[-1].append(index)
+            used.update(support[index])
+        else:
+            groups.append([index])
+            used = set(support[index])
+    groups.append([len(edges) - 1])
+    mapping = [group for group, indices in enumerate(groups) for _ in indices]
+    cuts = [median(edges[i] for i in indices) for indices in groups]
+    return mapping, [end - start for start, end in zip(cuts, cuts[1:])]
+
+
+def editable_table_grid(table):
+    if not any(cell.row_span > 1 or cell.col_span > 1 for cell in table.cells):
+        return table
+    xs, widths = _editable_axis(table.col_widths, (
+        (c.col, c.col + c.col_span, c.row, c.row + c.row_span) for c in table.cells))
+    ys, heights = _editable_axis(table.row_heights, (
+        (c.row, c.row + c.row_span, c.col, c.col + c.col_span) for c in table.cells))
+    if len(widths) == table.col_count and len(heights) == table.row_count:
+        return table
+    cells = [replace(c, row=ys[c.row], col=xs[c.col], row_span=ys[c.row + c.row_span] - ys[c.row],
+                     col_span=xs[c.col + c.col_span] - xs[c.col]) for c in table.cells]
+    return replace(table, cells=cells, col_count=len(widths), row_count=len(heights),
+                   col_widths=widths, row_heights=heights)
+
+
 def _detect_merges(
     cell_rect: tuple, col_bounds: list[float], row_bounds: list[float]
 ) -> tuple[int, int, int, int]:
@@ -297,6 +393,31 @@ def _detect_merges(
     return (r, c, max(1, r_end - r), max(1, c_end - c))
 
 
+def _row_text(row: list[dict]) -> str:
+    # OCR glyphs may be separate spans even inside one amount or word.
+    if not all(span.get('alpha', 255) == 0 and span.get('chars') and span.get('dir', (1, 0))[0] > .9
+               for span in row):
+        return ' '.join(span['text'] for span in row)
+    parts = []
+    previous = None
+    for span in row:
+        for glyph in span['chars']:
+            text = glyph['c']
+            if text.isspace():
+                if not glyph.get('synthetic'):
+                    parts.append(text)
+                    previous = None
+                continue
+            box = glyph['bbox']
+            if previous is not None:
+                advance = min(previous[2] - previous[0], box[2] - box[0])
+                if box[0] - previous[2] > advance / 2:
+                    parts.append(' ')
+            parts.append(text)
+            previous = box
+    return ''.join(parts)
+
+
 def _format_cell_text_and_bbox(spans: list[dict]) -> tuple[str, tuple[float, float, float, float] | None]:
     """按 Y 坐标分组合并同一行文本，并计算总的 text_bbox。"""
     if not spans:
@@ -310,7 +431,7 @@ def _format_cell_text_and_bbox(spans: list[dict]) -> tuple[str, tuple[float, flo
     max_y = max(s["bbox"][3] for s in spans)
     text_bbox = (min_x, min_y, max_x, max_y)
 
-    lines = [" ".join(span['text'] for span in row) for row in text_rows(spans)]
+    lines = [_row_text(row) for row in text_rows(spans)]
 
     return "\n".join(lines).strip(), text_bbox
 

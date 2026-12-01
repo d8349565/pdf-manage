@@ -14,6 +14,7 @@ from app.ocr.contracts import OCROptions, OCRError
 from app.ocr.model_manager import default_runtime_dir, install_runtime
 from app.output import OperationCancelled, stamp
 from app.progress import run_operation
+from app.runtime import is_msix
 from app.storage import check_directory, export_path, save_directory
 from app.workspace import parse_page_range
 
@@ -35,8 +36,25 @@ def install_local_runtime(parent):
     return _install_archive(parent, archive)
 
 
+def _open_ocr_download(parent, url):
+    if not QDesktopServices.openUrl(url):
+        QMessageBox.warning(parent, tr('未下载 OCR 增强包'),
+                            tr('可检查网络后重试，也可导入已下载的官方 ZIP。') + '\n' + url.toString())
+
+
+def open_ocr_gitee_download(parent):
+    from app.installerupdate import OCR_PACKAGE
+    from app.release_mirror import gitee_file_url
+
+    _open_ocr_download(parent, QUrl(gitee_file_url(OCR_PACKAGE)))
+
+
 def download_and_install_runtime(parent):
-    from app.installerupdate import OCR_PACKAGE, OcrTransfer, download_with_progress, installer_cache
+    from app.installerupdate import OCR_PACKAGE, OcrTransfer, asset_url, download_with_progress, installer_cache
+
+    if is_msix():
+        _open_ocr_download(parent, asset_url(OCR_PACKAGE.tag, OCR_PACKAGE.name))
+        return False
 
     archive, error = download_with_progress(OcrTransfer, OCR_PACKAGE, installer_cache() / 'ocr', parent,
                                             tr('下载 OCR 增强包'), tr('校验通过后，可选择安装位置。'))
@@ -91,13 +109,20 @@ class OCRDialog(QDialog):
         self.install_button.clicked.connect(self.install_package)
         row = QHBoxLayout()
         row.addWidget(self.install_button, 1)
-        self.download_button = QPushButton(tr('下载 OCR 增强包'))
-        self.download_button.clicked.connect(self.download_package)
-        row.addWidget(self.download_button)
         locations = QPushButton(tr('存储位置…'))
         locations.clicked.connect(self.manage_storage)
         row.addWidget(locations)
         layout.addLayout(row)
+        sources = QHBoxLayout()
+        sources.addWidget(QLabel(tr('下载 OCR 增强包')))
+        self.download_button = QPushButton(tr('GitHub 下载'))
+        self.download_button.clicked.connect(self.download_package)
+        sources.addWidget(self.download_button)
+        self.gitee_download_button = QPushButton(tr('Gitee 下载'))
+        self.gitee_download_button.clicked.connect(self.download_from_gitee)
+        sources.addWidget(self.gitee_download_button)
+        sources.addStretch()
+        layout.addLayout(sources)
         form = settings_form()
         self.scope = QComboBox()
         self.scope.addItems([tr('当前页'), tr('全部页面'), tr('指定页码')])
@@ -154,7 +179,6 @@ class OCRDialog(QDialog):
         self.environment.setText((tr('OCR 增强包已安装 · 开始前自动检查完整性') if self.runtime_ready
                                  else tr('尚未安装 OCR 增强包，可下载或导入本地 ZIP。')) + location)
         self.install_button.setText(tr('重新安装本地 OCR 增强包…') if self.runtime_ready else tr('安装本地 OCR 增强包…'))
-        self.download_button.setVisible(not self.runtime_ready)
 
     def validate(self):
         specified = self.scope.currentIndex() == 2
@@ -189,6 +213,9 @@ class OCRDialog(QDialog):
         if download_and_install_runtime(self):
             self.refresh_environment()
             self.validate()
+
+    def download_from_gitee(self):
+        open_ocr_gitee_download(self)
 
     def manage_storage(self):
         from app.storageui import StorageDialog

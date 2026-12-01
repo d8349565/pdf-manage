@@ -102,6 +102,15 @@ def _backgrounds(page, cancel=None):
     return dict(page,items=[*fills,*output])
 
 
+def add_sheet_image(ws, data, row, column, width, height, *, offset_x=0, offset_y=0):
+    image = Image(BytesIO(data))
+    image.width, image.height = width * 4 / 3, height * 4 / 3
+    image.anchor = OneCellAnchor(
+        _from=AnchorMarker(col=column - 1, row=row - 1, colOff=round(offset_x * 12700), rowOff=round(offset_y * 12700)),
+        ext=XDRPositiveSize2D(cx=round(width * 12700), cy=round(height * 12700)))
+    ws.add_image(image)
+
+
 def write_page(wb,page, *, cancel=None):
     """Use geometry for placement; item iteration never determines the next row."""
     page=_backgrounds(page,cancel)
@@ -182,14 +191,8 @@ def write_page(wb,page, *, cancel=None):
             if end_column>column or end_row>row:
                 ws.merge_cells(start_row=row,start_column=column,end_row=end_row,end_column=end_column)
         elif item['kind']=='image':
-            image=Image(BytesIO(item['data']))
-            image.width=(right-left)*4/3; image.height=(bottom-top)*4/3
-            image.anchor=OneCellAnchor(
-                _from=AnchorMarker(col=column-1,row=row-1,
-                                   colOff=round(max(0,left-xs[column-1])*12700),
-                                   rowOff=round(max(0,top-ys[start_y])*12700)),
-                ext=XDRPositiveSize2D(cx=round((right-left)*12700),cy=round((bottom-top)*12700)))
-            ws.add_image(image)
+            add_sheet_image(ws, item['data'], row, column, right-left, bottom-top,
+                            offset_x=max(0,left-xs[column-1]), offset_y=max(0,top-ys[start_y]))
 
     ws.print_title_rows='1:1'
     ws.print_area=f'A1:{get_column_letter(last_column)}{max(1,rows[-1]-1)}'

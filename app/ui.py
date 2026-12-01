@@ -1792,7 +1792,7 @@ class ConversionThread(QThread):
         *,
         store: PdfStore | None = None,
         pages=None,
-        include_all_content=False,
+        content_mode='tables',
     ) -> None:
         super().__init__(parent)
         self.pdf_path = pdf_path
@@ -1801,7 +1801,7 @@ class ConversionThread(QThread):
         self._cancelled = False
         self.store = store
         self.pages = list(pages) if pages is not None else None
-        self.include_all_content = include_all_content
+        self.content_mode = content_mode
         self.result = None
         self.report = None
         self.error_message = None
@@ -1845,7 +1845,7 @@ class ConversionThread(QThread):
                 page_indices=indices,
                 progress_callback=p_cb,
                 cancel_check=c_check,
-                include_all_content=self.include_all_content,
+                content_mode=self.content_mode,
             )
         except (InterruptedError, OperationCancelled):
             self.error_message = tr('转换已被取消')
@@ -7561,7 +7561,7 @@ class MainWindow(QMainWindow):
                     return
                 settings = dialog.options
             indices = list(settings.indices(workspace))
-            include_all_content = bool(settings.content.currentData())
+            content_mode = settings.content.currentData()
             if dialog is not None:
                 self.excel_options.copy_from(settings)
         except ValueError as exc:
@@ -7575,7 +7575,7 @@ class MainWindow(QMainWindow):
 
         target_pages = [workspace.pages[i] for i in indices]
         source_path = workspace.path
-        default_name = tr('内容导出.xlsx') if include_all_content else tr('表格导出.xlsx')
+        default_name = tr('表格导出.xlsx') if content_mode == 'tables' else tr('内容导出.xlsx')
         if source_path:
             base = os.path.splitext(os.path.basename(source_path))[0]
             default_name = f"{base}.xlsx"
@@ -7587,7 +7587,7 @@ class MainWindow(QMainWindow):
         source_pdf = source_path if can_use_source else None
 
         out_path, _ = QFileDialog.getSaveFileName(
-            self, tr('导出 Excel'), export_path(default_name), tr('Excel 工作簿 (*.xlsx)'),
+            self, tr('导出 Excel'), export_path(default_name, default_to_downloads=True), tr('Excel 工作簿 (*.xlsx)'),
         )
         if not out_path:
             return
@@ -7603,7 +7603,7 @@ class MainWindow(QMainWindow):
         prog.show()
 
         thread = ConversionThread(source_pdf, out_path, None, self,
-                                  store=store, pages=target_pages, include_all_content=include_all_content)
+                                  store=store, pages=target_pages, content_mode=content_mode)
         self._conv_thread = thread
         self._conv_prog = prog
 

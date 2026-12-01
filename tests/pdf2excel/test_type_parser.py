@@ -27,6 +27,8 @@ def test_parse_value_percentage():
     assert parse_value("12.5%") == (0.125, "0.0%")
     assert parse_value("50%") == (0.5, "0%")
     assert parse_value("-2.5%") == (-0.025, "0.0%")
+    assert parse_value("+11.1%") == (0.111, "+0.0%;-0.0%;0.0%")
+    assert parse_value("＋ 5.6 ％") == (0.056, "+0.0%;-0.0%;0.0%")
 
 def test_parse_value_date():
     dt, fmt = parse_value("2026-09-16")

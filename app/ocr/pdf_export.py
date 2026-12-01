@@ -1,8 +1,27 @@
 """Fit invisible CJK text to OCR quadrilaterals, in unrotated page coordinates."""
+from itertools import chain, pairwise
 import math
+import re
 import pymupdf as p
 
 from app.ocr.contracts import OCRError
+
+
+_COMPACT_FRAGMENT = re.compile(r'[A-Za-z0-9._+/%-]+')
+
+
+def _small_fragment_gap(line, following):
+    if (following is None or not line.word_box or following.word_box is not True
+            or line.page_index != following.page_index
+            or not _COMPACT_FRAGMENT.fullmatch(line.text) or not _COMPACT_FRAGMENT.fullmatch(following.text)):
+        return 0.0
+    left, top, right, bottom = line.bbox
+    next_left, next_top, next_right, next_bottom = following.bbox
+    if abs(top - next_top) >= 2 or abs(bottom - next_bottom) >= 2:
+        return 0.0
+    advance = min((right - left) / len(line.text), (next_right - next_left) / len(following.text))
+    gap = next_left - right
+    return gap if 0 < gap <= advance / 2 else 0.0
 
 
 def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True):
@@ -12,7 +31,7 @@ def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True):
     inverse = p.Matrix(72 / dpi, 72 / dpi) * page.derotation_matrix
     existing = [p.Rect(w[:4]) for w in page.get_text('words')] if protect_existing else []
     written = []
-    for line in lines:
+    for line, following in pairwise(chain(lines, (None,))):
         if not line.text.strip():
             continue
         if (len(line.polygon) != 8 or not all(math.isfinite(v) for v in line.polygon)
@@ -44,6 +63,16 @@ def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True):
         if protect_existing and any((area & word).get_area() >= min(area.get_area(), word.get_area()) * .6
                                     for word in existing):
             continue
+        # Per-character OCR boxes have small gaps the PDF reader can interpret
+        # as spaces inside amounts or IDs. Extend only the adjacent advance.
+        gap = _small_fragment_gap(line, following)
+        if gap:
+            extension = p.Point(gap * inverse.a, gap * inverse.b)
+            gap_area = p.Quad(tr, tr + extension, br, br + extension).rect
+            if bounds.contains(gap_area) and not any(gap_area.intersects(word) for word in existing):
+                tr += extension
+                br += extension
+                area = p.Quad(tl, tr, bl, br).rect
         width = font.text_length(line.text, fontsize=1)
         if width <= 0 or any(not font.has_glyph(ord(c)) for c in line.text if not c.isspace()):
             raise OCRError('识别文字包含当前字体不支持的字符，该页未写入。')

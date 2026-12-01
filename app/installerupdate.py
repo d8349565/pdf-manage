@@ -264,8 +264,14 @@ class PackageTransfer(QObject):
             self.cancelled = True
             self.finish()
 
+    def gitee_request(self):
+        if mirror.gitee_enabled():
+            return 'index', mirror.index_url()
+        return None
+
     def fail(self, error):
-        if self.source == 'GitHub' and mirror.gitee_enabled():
+        backup = self.gitee_request() if self.source == 'GitHub' else None
+        if backup is not None:
             self.github_error = error
             try:
                 self.discard_attempt()
@@ -273,7 +279,11 @@ class PackageTransfer(QObject):
                 self.received, self.expected = 0, self.asset.size
                 self.hash = hashlib.sha256()
                 self.source_changed.emit(self.source)
-                self.begin_request('index', mirror.index_url())
+                mode, url = backup
+                if mode == 'package':
+                    self.begin_file(url)
+                else:
+                    self.begin_request(mode, url)
                 return
             except OSError as exc:
                 error = str(exc)
@@ -330,6 +340,13 @@ class InstallerTransfer(PackageTransfer):
 class OcrTransfer(PackageTransfer):
     def valid_asset(self):
         return self.asset == OCR_PACKAGE
+
+    def gitee_request(self):
+        request = super().gitee_request()
+        if request is not None or not self.valid_asset():
+            return request
+        # The OCR ZIP's size and SHA-256 are pinned in OCR_PACKAGE.
+        return 'package', mirror.gitee_file_url(OCR_PACKAGE)
 
     def mirror_asset(self, releases):
         return next((item.ocr for item in releases

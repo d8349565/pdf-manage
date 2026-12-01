@@ -61,3 +61,22 @@ def test_narrow_digit_word_box_keeps_a_horizontal_baseline():
         assert abs(direction[0]-1)<.01 and abs(direction[1])<.01
         assert page.search_for('1')
         assert page.get_pixmap(dpi=200).samples==before.samples
+
+
+def test_positioned_digits_keep_amount_searchable_without_closing_column_gap():
+    amounts = (("1", 622, 635), ("2", 635, 648), ("5", 651, 665),
+               ("0", 669, 682), (".", 682, 693), ("7", 693, 705), ("5", 705, 718))
+    cells = [*amounts, ("8", 925, 940)]
+    lines = [OCRLine(text, (left, 396, right, 431),
+                     (left, 396, right, 396, right, 431, left, 431), .99, 0, word_box=True)
+             for text, left, right in cells]
+
+    with p.open() as doc:
+        page = doc.new_page(width=510, height=595)
+        before = page.get_pixmap(dpi=200)
+        add_text_layer(page, lines, before)
+        amount = page.search_for("1250.75")
+        other_column = page.search_for("8")
+        assert len(amount) == len(other_column) == 1
+        assert other_column[0].x0 - amount[0].x1 > 60
+        assert page.get_pixmap(dpi=200).samples == before.samples
