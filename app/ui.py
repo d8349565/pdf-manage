@@ -2889,12 +2889,12 @@ class MainWindow(QMainWindow):
 
     def _chrome_actions(self) -> None:
         self.find_action = self._act(tr('全文搜索'), self.open_search)
-        self.find_action.setIcon(toolbar_icon("search"))
+        self.find_action.setIcon(toolbar_icon("document-search", size=ICON_PX))
         self.find_action.setToolTip(tr('全文搜索'))
         self.act_pages = QAction(tr('页面栏'), self)
         self.act_pages.setCheckable(True)
         self.act_pages.setChecked(False)
-        self.act_pages.setIcon(toolbar_icon("panel-left"))
+        self.act_pages.setIcon(toolbar_icon("page-sidebar", size=ICON_PX))
         self.act_pages.setToolTip(tr('页面栏'))
         self.act_pages.setStatusTip(tr('显示或隐藏左侧页面栏'))
         self.act_pages.toggled.connect(self._set_pages_visible)
@@ -3521,13 +3521,13 @@ class MainWindow(QMainWindow):
         set_theme_style(bar, "QFrame#workbench QToolButton { padding: 0; min-width: 26px; min-height: 26px; } QSpinBox { padding: 2px; min-height: 24px; }")
         actions = QHBoxLayout()
         actions.setSpacing(2)
-        for action, icon in (
-            (self.open_action, "folder-open"), (self.append_action, "folder-plus"),
-            (self.save_action, "save"), (self.save_as_action, "save-as"),
-            (self.print_action, "print"),
-            (self.undo_action, "undo"), (self.redo_action, "redo"),
+        for action, icon, source_size in (
+            (self.open_action, "document-open", ICON_PX), (self.append_action, "merge-files", ICON_PX),
+            (self.save_action, "save", ICON_PX), (self.save_as_action, "save-as", 20),
+            (self.print_action, "print", ICON_PX),
+            (self.undo_action, "undo", 20), (self.redo_action, "redo", 20),
         ):
-            button = self._icon_btn(icon, action.text(), action.trigger)
+            button = self._icon_btn(icon, action.text(), action.trigger, source_size=source_size)
             button.setFixedSize(28, 28)
             actions.addWidget(button)
             def sync(a=action, b=button):
@@ -3584,17 +3584,18 @@ class MainWindow(QMainWindow):
         layout.addLayout(document)
         layout.addSpacing(6)
         for icon, label, slot in (
-            ("rotate-ccw", tr('左转所选页'), lambda: self.rotate(-90)),
-            ("rotate-cw", tr('右转所选页'), lambda: self.rotate(90)),
-            ("trash", tr('删除所选页'), self.delete_pages),
-            ("scissors", tr('提取所选页'), self.extract_selected),
+            ("page-rotate-left", tr('左转所选页'), lambda: self.rotate(-90)),
+            ("page-rotate-right", tr('右转所选页'), lambda: self.rotate(90)),
+            ("delete-page", tr('删除所选页'), self.delete_pages),
+            ("extract-pages", tr('提取所选页'), self.extract_selected),
         ):
-            button = self._icon_btn(icon, label, slot, danger=icon == "trash")
+            button = self._icon_btn(icon, label, slot, danger=icon == "delete-page", source_size=ICON_PX)
             button.setFixedSize(28, 28)
             self._selection_buttons.append(button)
             layout.addWidget(button)
-        self.split_tool_button = self._icon_btn("split", tr('拆分文件'), self.open_split_popup)
-        self.convert_tool_button = self._icon_btn("table", tr('PDF 转 Excel'), lambda: self.open_export_tool(2))
+        self.split_tool_button = self._icon_btn("split-file", tr('拆分文件'), self.open_split_popup, source_size=ICON_PX)
+        self.convert_tool_button = self._icon_btn("export-excel", tr('PDF 转 Excel'),
+                                                  lambda: self.open_export_tool(2), source_size=ICON_PX)
         for button in (self.split_tool_button, self.convert_tool_button):
             button.setFixedSize(28, 28)
             layout.addWidget(button)
@@ -4021,16 +4022,16 @@ class MainWindow(QMainWindow):
         zoom_bar.setContentsMargins(0, 0, 0, 0)
         zoom_bar.setSpacing(4)
         zoom_bar.addStretch()
-        zoom_out_button = self._icon_btn("zoom-out", tr('缩小'), self.zoom_out)
+        zoom_out_button = self._icon_btn("reader-zoom-out", tr('缩小'), self.zoom_out, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_out_button)
         self.zoom_label = QLabel("100%")
         self.zoom_label.setObjectName("hint")
         self.zoom_label.setMinimumWidth(48)
         self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         zoom_bar.addWidget(self.zoom_label)
-        zoom_in_button = self._icon_btn("zoom-in", tr('放大'), self.zoom_in)
+        zoom_in_button = self._icon_btn("reader-zoom-in", tr('放大'), self.zoom_in, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_in_button)
-        zoom_fit_button = self._icon_btn("fit-width", tr('适合宽度'), self.zoom_fit)
+        zoom_fit_button = self._icon_btn("reader-fit-width", tr('适合宽度'), self.zoom_fit, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_fit_button)
         self.preview_empty = None
         self.preview_view = PreviewView()
@@ -4101,7 +4102,7 @@ class MainWindow(QMainWindow):
         self.reading_zoom_group = QActionGroup(self)
         self.reading_zoom_actions = {}
         for mode, label, icon in (('page', tr('适合页面'), 'page-single'),
-                                   ('width', tr('适合宽度'), 'fit-width'),
+                                   ('width', tr('适合宽度'), 'reader-fit-width'),
                                    ('custom', tr('手动缩放'), 'zoom-in')):
             action = self._act(label, lambda checked=False, m=mode: self._set_zoom_mode(m, animate=True))
             action.setIcon(toolbar_icon(icon, '#526B63', 18))
@@ -4170,14 +4171,14 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout()
         bar.setSpacing(4)
         for icon, label, slot in (
-            ("rotate-ccw", tr('左转'), lambda: self.rotate(-90)),
-            ("rotate-cw", tr('右转'), lambda: self.rotate(90)),
-            ("trash", tr('删除页面'), self.delete_pages),
+            ("page-rotate-left", tr('左转'), lambda: self.rotate(-90)),
+            ("page-rotate-right", tr('右转'), lambda: self.rotate(90)),
+            ("delete-page", tr('删除页面'), self.delete_pages),
         ):
-            button = self._btn(label, slot, icon=icon, danger=icon == "trash")
+            button = self._btn(label, slot, icon=icon, danger=icon == "delete-page")
             self._selection_buttons.append(button)
             bar.addWidget(button)
-        self.insert_button = self._btn(tr('插入页面…'), self.insert_files, icon="folder-plus")
+        self.insert_button = self._btn(tr('插入页面…'), self.insert_files, icon="insert-page")
         self.insert_button.setToolTip(tr('插入 PDF 页面（已选页面后或末尾）'))
         bar.addWidget(self.insert_button)
         self.arrange_split_button = self._btn(tr('分割单页…'), self.split_selected_page, icon="split")
@@ -4188,7 +4189,7 @@ class MainWindow(QMainWindow):
         self.arrange_size_button.setText(tr('页面大小'))
         bar.addWidget(self.arrange_size_button)
         bar.addWidget(self._btn(tr('全选'), self.select_all_pages, icon="select-all"))
-        selected_export = self._btn(tr('提取所选页…'), self.extract_selected, icon="scissors")
+        selected_export = self._btn(tr('提取所选页…'), self.extract_selected, icon="extract-pages")
         self._selection_buttons.append(selected_export)
         bar.addWidget(selected_export)
         self.arrange_sel = QLabel("")
@@ -4258,11 +4259,11 @@ class MainWindow(QMainWindow):
         page = QHBoxLayout()
         page.setSpacing(8)
         for icon, label, slot in (
-            ("rotate-ccw", tr('左转'), lambda: self.rotate(-90)),
-            ("rotate-cw", tr('右转'), lambda: self.rotate(90)),
-            ("trash", tr('删除'), self.delete_pages),
+            ("page-rotate-left", tr('左转'), lambda: self.rotate(-90)),
+            ("page-rotate-right", tr('右转'), lambda: self.rotate(90)),
+            ("delete-page", tr('删除'), self.delete_pages),
         ):
-            button = self._btn(label, slot, icon=icon, danger=icon == "trash")
+            button = self._btn(label, slot, icon=icon, danger=icon == "delete-page")
             button.setProperty("pageAction", True)
             self._selection_buttons.append(button)
             page.addWidget(button)
@@ -4392,6 +4393,8 @@ class MainWindow(QMainWindow):
         slot,
         primary: bool = False,
         danger: bool = False,
+        *,
+        source_size: int = 20,
     ) -> QToolButton:
         tip = label
         btn = QToolButton()
@@ -4399,7 +4402,7 @@ class MainWindow(QMainWindow):
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         btn.setFixedSize(ICON_BTN, ICON_BTN)
         btn.setIconSize(QSize(ICON_PX, ICON_PX))
-        btn.setIcon(toolbar_icon(icon, self._icon_color(primary, danger)))
+        btn.setIcon(toolbar_icon(icon, self._icon_color(primary, danger), source_size))
         btn.setToolTip(tip)
         btn.setStatusTip(tip)
         btn.setAccessibleName(label)

@@ -788,15 +788,15 @@ class _ArrowGalleryButton(QPushButton):
 
 class AnnotationTools(QWidget):
     TOOL_DEFS = (
-        ("browse", "mouse-pointer", "浏览／移动"),
-        ("select", "annotation-select", "选择页面批注"),
+        ("browse", "review-pointer", "浏览／移动"),
+        ("select", "review-annotation-select", "选择页面批注"),
         ("highlight", "highlighter", "文字高亮"),
         ("underline", "underline", "下划线"),
         ("ink", "ink-pen", "自由画笔"),
         ("note", "note-comment", "便签备注"),
-        ("freetext", "text-box", "页面文本框"),
-        ("rect", "square", "矩形框"),
-        ("ellipse", "circle", mark_text("椭圆（按住 Shift 画正圆）")),
+        ("freetext", "review-text-box", "页面文本框"),
+        ("rect", "review-rectangle", "矩形框"),
+        ("ellipse", "review-ellipse", mark_text("椭圆（按住 Shift 画正圆）")),
         ("arrow", "arrow-up-right", "箭头"),
         ("replace", "text-edit", "单行文字修正"),
         ("mosaic", "mosaic", "马赛克（像素块／模糊／纯色遮盖）"),
