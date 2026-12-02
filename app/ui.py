@@ -4032,10 +4032,7 @@ class MainWindow(QMainWindow):
         zoom_bar.addWidget(zoom_in_button)
         zoom_fit_button = self._icon_btn("fit-width", tr('适合宽度'), self.zoom_fit)
         zoom_bar.addWidget(zoom_fit_button)
-        from app.recentui import ReadingHome
-        self.preview_empty = ReadingHome(self)
-        self.welcome_open = self.preview_empty.open_button
-        self.recent_files = self.preview_empty.recent
+        self.preview_empty = None
         self.preview_view = PreviewView()
         self.preview_view.zoom_steps.connect(self._on_zoom_steps)
         self.preview_view.page_step.connect(self.step_page)
@@ -4043,7 +4040,6 @@ class MainWindow(QMainWindow):
         self.preview_view.view_changed.connect(self._reading_view_changed)
         self.preview_view.viewport().installEventFilter(self)
         self.preview_stack = QStackedWidget()
-        self.preview_stack.addWidget(self.preview_empty)
         self.preview_stack.addWidget(self.preview_view)
         self.preview_loading = QLabel(tr('正在打开 PDF…'))
         self.preview_loading.setObjectName("hint")
@@ -5178,13 +5174,19 @@ class MainWindow(QMainWindow):
                 self.preview_loading.setText(tr('正在打开 PDF…\n{p0}', p0=f'{name}'))
                 self.preview_stack.setCurrentWidget(self.preview_loading)
             else:
-                self.preview_stack.setCurrentIndex(0)
+                if self.preview_empty is None:
+                    from app.recentui import ReadingHome
+                    self.preview_empty = ReadingHome(self)
+                    self.welcome_open = self.preview_empty.open_button
+                    self.recent_files = self.preview_empty.recent
+                    self.preview_stack.addWidget(self.preview_empty)
+                self.preview_stack.setCurrentWidget(self.preview_empty)
             self.details.setText("")
             self.banner.setText("")
             self._update_render_progress()
             self.statusBar().showMessage(self._status_line())
             return
-        self.preview_stack.setCurrentIndex(1)
+        self.preview_stack.setCurrentWidget(self.preview_view)
         if caption:
             self.banner.setText(tr('{p0}。旋转、删除、抽取作用于已选页面。', p0=f'{caption}'))
         else:
@@ -6196,7 +6198,8 @@ class MainWindow(QMainWindow):
             self.refresh()
             self.stack.setCurrentIndex(0)
             self._release_unused_docs()
-            self.welcome_open.setFocus()
+            if self.preview_empty is not None:
+                self.welcome_open.setFocus()
             self.statusBar().showMessage(tr('已关闭当前文件，返回首页'), 5000)
             return True
 

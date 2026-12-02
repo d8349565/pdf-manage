@@ -293,3 +293,41 @@ def test_home_with_fifty_records_does_not_load_or_render_documents(app, tmp_path
     assert window.recent_files.files.count() == 10
     assert not window._history_timer.isActive()
     dispose(window)
+
+
+@pytest.mark.parametrize('opens', [True, False])
+def test_explicit_startup_builds_home_only_when_shown(app, tmp_path, monkeypatch, opens):
+    from app import recentui
+
+    homes = []
+    original_home = recentui.ReadingHome
+
+    def create_home(host):
+        home = original_home(host)
+        homes.append(home)
+        return home
+
+    monkeypatch.setattr(recentui, 'ReadingHome', create_home)
+    path = tmp_path / 'startup.pdf'
+    if opens:
+        generated(path)
+    else:
+        path.write_bytes(b'invalid synthetic PDF')
+        monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *_args, **_kwargs: None)
+
+    window = MainWindow(opening_paths=[str(path)])
+    try:
+        window.show()
+        assert not homes
+        window.open_startup_files([str(path)])
+        app.processEvents()
+        if opens:
+            assert window.ws.path == str(path) and not homes
+            window.close_current_file()
+        app.processEvents()
+        assert not window.ws.pages
+        assert homes == [window.preview_empty]
+        assert window.preview_empty.isVisible()
+        assert window.recent_files.files.count() == int(opens)
+    finally:
+        dispose(window)

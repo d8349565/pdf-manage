@@ -4,10 +4,11 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import pymupdf as p
 import pytest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication
 
 from app.pdfio import PdfError, PdfStore
 from app.ui import MainWindow
@@ -119,28 +120,16 @@ def test_reading_keeps_hidden_panels_unbuilt_and_creates_them_on_demand(tmp_path
         qapp.processEvents()
 
 
-def test_local_handoff_acks_before_opening_and_preserves_queued_order(tmp_path, qapp, monkeypatch):
+def test_local_handoff_grants_foreground_and_queues_while_busy(tmp_path, qapp, monkeypatch):
     from app import instance
-    endpoint = 'ZhiXuPDF-test-' + tmp_path.name
+    endpoint = 'ZhiXuPDF-test-' + uuid4().hex
     lock = tmp_path / 'reader.lock'
     monkeypatch.setattr(instance, 'instance_scope', lambda: (endpoint, lock))
     router = instance.InstanceRouter(qapp)
-    class Window(QWidget):
-        _opening_paths = ()
-        _task_dialog = object()
-        _closing = False
-        def __init__(self):
-            super().__init__()
-            self.paths = []
-        def open_files_in_tabs(self, paths):
-            self.paths.extend(paths)
-    window = Window()
-    process = None
-    try:
-        assert router.start_or_forward([])
-        router.attach(window)
-        source = pdf(tmp_path / 'generated.pdf')
-        command = '''
+    first = str(pdf(tmp_path / 'first.pdf'))
+    second = str(pdf(tmp_path / 'second.pdf'))
+    window = MainWindow(opening_paths=[first])
+    command = '''
 import sys
 from pathlib import Path
 from PyQt6.QtWidgets import QApplication
@@ -148,29 +137,60 @@ from app import instance
 app = QApplication([])
 instance.instance_scope = lambda: (sys.argv[1], Path(sys.argv[2]))
 router = instance.InstanceRouter(app)
-assert not router.start_or_forward([sys.argv[3]])
+if sys.platform == 'win32':
+    from ctypes import windll
+    from PyQt6.QtNetwork import QLocalSocket
+    granted = []
+    windll.user32.AllowSetForegroundWindow = lambda pid: granted.append(pid) or 1
+    send = QLocalSocket.write
+
+    def write_after_foreground_grant(sock, data):
+        assert granted == [int(sys.argv[3])], 'the reader must receive permission before IPC'
+        return send(sock, data)
+
+    QLocalSocket.write = write_after_foreground_grant
+assert not router.start_or_forward(sys.argv[4:])
 '''
-        process = subprocess.Popen([sys.executable, '-c', command, endpoint, str(lock), str(source)],
+
+    def forward(*paths):
+        process = subprocess.Popen([sys.executable, '-c', command, endpoint, str(lock), str(os.getpid()), *paths],
             cwd=Path(__file__).resolve().parents[1],
             env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        wait_until(qapp, lambda: process.poll() is not None)
-        out, err = process.communicate()
-        assert process.returncode == 0, (out + err).decode(errors='replace')
-        assert list(router.pending) == [[str(source)]] and not window.paths
+        try:
+            wait_until(qapp, lambda: process.poll() is not None)
+            out, err = process.communicate()
+            assert process.returncode == 0, (out + err).decode(errors='replace')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    try:
+        assert router.start_or_forward([first])
+        router.attach(window)
+        window.show()
+        window.open_startup_files([first])
+        window.showMaximized()
+        window.showMinimized()
+        window._task_dialog = object()
+        forward(second)
+        assert list(router.pending) == [[second]] and window.ws.path == first
         window._task_dialog = None
         window._saving = True
         router._drain()
-        assert list(router.pending) == [[str(source)]] and not window.paths
+        assert list(router.pending) == [[second]] and window.isMinimized()
         window._saving = False
-        wait_until(qapp, lambda: window.paths == [str(source)])
-        assert not router.pending
+        wait_until(qapp, lambda: window.ws.path == second)
+        assert window.isMaximized() and not window.isMinimized()
+        forward(second, first)
+        wait_until(qapp, lambda: window.ws.path == first)
+        assert [tab.ws.path for tab in window._tabs] == [first, second]
     finally:
         router.close()
+        window._task_dialog = None
+        window._saving = False
         window.close()
-        if process is not None and process.poll() is None:
-            process.kill()
-            process.wait()
     assert not lock.exists()
 
 

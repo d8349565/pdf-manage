@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, QTimer
+from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, Qt, QTimer
 from app.runtime import portable_data
 
 
@@ -39,7 +39,7 @@ class InstanceRouter(QObject):
         self.window = None
         self.dispatching = False
         self.timer = QTimer(self)
-        self.timer.setInterval(100)
+        self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._drain)
         application.aboutToQuit.connect(self.close)
 
@@ -56,6 +56,13 @@ class InstanceRouter(QObject):
             socket = QLocalSocket()
             socket.connectToServer(self.name)
             if socket.waitForConnected(100):
+                if sys.platform == 'win32':
+                    # The reader can activate as soon as it receives the request.
+                    # An acknowledgement may arrive too late to grant permission.
+                    locked, pid, _, _ = self.lock.getLockInfo()
+                    if locked and 0 < pid < 0xffffffff:
+                        import ctypes
+                        ctypes.windll.user32.AllowSetForegroundWindow(pid)
                 socket.write(json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n')
                 remaining = max(1, int((deadline - time.monotonic()) * 1000))
                 socket.waitForBytesWritten(remaining)
@@ -70,9 +77,6 @@ class InstanceRouter(QObject):
                             break
                         if (isinstance(response, dict) and response.get('id') == payload['id']
                                 and response.get('accepted')):
-                            if sys.platform == 'win32' and isinstance(response.get('pid'), int):
-                                import ctypes
-                                ctypes.windll.user32.AllowSetForegroundWindow(response['pid'])
                             return False
                         break
                     socket.waitForReadyRead(max(1, int((deadline - time.monotonic()) * 1000)))
@@ -94,7 +98,7 @@ class InstanceRouter(QObject):
         self.window = window
         window.destroyed.connect(self.close)
         if self.pending:
-            self.timer.start()
+            self.timer.start(0)
 
     def _connected(self):
         while self.server.hasPendingConnections():
@@ -124,7 +128,8 @@ class InstanceRouter(QObject):
                 if valid and identifier not in self.seen:
                     self.seen.append(identifier)
                     self.pending.append(paths)
-                    self.timer.start()
+                    if not self.timer.isActive():
+                        self.timer.start(0)
                 sock.write(json.dumps(dict(id=identifier, accepted=valid, pid=os.getpid())).encode() + b'\n')
                 sock.disconnectFromServer()
             socket.readyRead.connect(read)
@@ -133,24 +138,19 @@ class InstanceRouter(QObject):
 
     def _drain(self):
         window = self.window
-        if window is None or self.dispatching:
+        if window is None or self.dispatching or not self.pending:
             return
         from PyQt6.QtWidgets import QApplication
         if (getattr(window, '_closing', False) or getattr(window, '_saving', False) or window._opening_paths
                 or getattr(window, '_task_dialog', None) is not None
                 or QApplication.activeModalWidget() is not None):
-            return
-        if not self.pending:
-            self.timer.stop()
+            self.timer.start(100)
             return
         paths = self.pending.popleft()
         self.dispatching = True
         try:
             if window.isMinimized():
-                if window.isMaximized():
-                    window.showMaximized()
-                else:
-                    window.showNormal()
+                window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
             window.show()
             window.raise_()
             window.activateWindow()
@@ -158,8 +158,8 @@ class InstanceRouter(QObject):
                 window.open_files_in_tabs(paths)
         finally:
             self.dispatching = False
-        if not self.pending:
-            self.timer.stop()
+            if self.pending:
+                self.timer.start(0)
 
     def close(self):
         self.timer.stop()
