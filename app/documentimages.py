@@ -233,6 +233,86 @@ def native_graphic_text(page, raw):
     return protected
 
 
+def flow_figures(page, layout, warnings, *, scanned):
+    """Extract artwork separately from the Word paragraphs and table grid."""
+    import pymupdf as p
+    from io import BytesIO
+    from PIL import Image
+
+    if scanned:
+        from app.ocr.scan_layout import restore_scan
+        return restore_scan(page, layout, warnings, reflow=True)
+
+    images = page.get_image_info()
+    drawings = page.get_drawings()
+    if not images and not drawings:
+        return []
+    bounds = page.rect
+    tables = [p.Rect(item['bbox']) for item in layout if item['kind'] == 'table']
+    text = [item for item in layout if item['kind'] == 'text']
+    regions = [(p.Rect(image['bbox']) & bounds, 'figure') for image in images]
+    for drawing in drawings:
+        box = p.Rect(drawing['rect'])
+        if drawing.get('fill') and not drawing.get('color') and all(path[0] == 're' for path in drawing['items']):
+            shaded = [item for item in text if item.get('fill_colour') and box.contains(p.Rect(item['bbox']))]
+            if shaded:
+                for item in shaded:
+                    item.setdefault('fill_bbox', tuple(box))
+                continue
+        curved = any(path[0] == 'c' for path in drawing['items'])
+        padding = max(.5, (drawing.get('width') or 0) / 2)
+        box = (box + (-padding, -padding, padding, padding)) & bounds
+        if box.is_empty:
+            continue
+        if not curved and any((table + (-1, -1, 1, 1)).contains(box) for table in tables):
+            continue
+        role = 'mark' if curved and box.width < bounds.width * .4 and box.height < bounds.height * .4 else 'figure'
+        regions.append((box, role))
+
+    merged = []
+    for box, role in sorted(regions, key=lambda entry: -entry[0].get_area()):
+        if box.is_empty:
+            continue
+        for index, (previous, previous_role) in enumerate(merged):
+            if (box & previous).get_area() >= box.get_area() * .6:
+                merged[index] = (box | previous, previous_role)
+                break
+        else:
+            merged.append((box, role))
+    if not merged:
+        return []
+
+    backdrop = electronic_background(page, layout)[0]
+    figures = []
+    with Image.open(BytesIO(backdrop['data'])) as clean:
+        x_scale, y_scale = clean.width / bounds.width, clean.height / bounds.height
+        for box, role in merged:
+            pixels = (math.floor(box.x0 * x_scale), math.floor(box.y0 * y_scale),
+                      math.ceil(box.x1 * x_scale), math.ceil(box.y1 * y_scale))
+            stream = BytesIO()
+            clean.crop(pixels).save(stream, format='PNG')
+            figures.append(dict(kind='image', bbox=tuple(box), data=stream.getvalue(), image_role=role))
+    for item in text:
+        for run in item.get('runs', ()):
+            if not run.get('image_text'):
+                continue
+            box = p.Rect(run['bbox'])
+            figure = next((figure for figure in figures
+                           if (p.Rect(figure['bbox']) + (-1, -1, 1, 1)).contains(box)), None)
+            if figure:
+                figure['ocr_text'] = figure.get('ocr_text', '') + run['text']
+            else:
+                run['image_text'] = False
+        runs = item.get('runs', ())
+        if runs:
+            if all(run.get('image_text') for run in runs):
+                item['image_text'] = True
+            item['text'] = ''.join(run['text'] for run in runs if not run.get('image_text'))
+            item['runs'] = [run for run in runs if not run.get('image_text')]
+    layout[:] = [item for item in layout if not item.get('image_text')]
+    return figures
+
+
 def electronic_background(page, layout):
     """Render only artwork in a private page, preserving fills under editable text."""
     import pymupdf as p

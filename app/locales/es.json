@@ -3,7 +3,7 @@
   "“全部内容”按页保留文字、表格和图片。扫描文字请先完成 OCR。": "«Todo el contenido» conserva el texto, las tablas y las imágenes de cada página. Ejecute primero el OCR en el texto escaneado.",
   "自动排版（推荐）": "Diseño automático (recomendado)",
   "保留原版式": "Conservar el diseño original",
-  "OCR 页导出为可编辑文字和表格，无需安装 Word。需要扫描原图中的插图或印章时，请选“保留原版式”。": "Las páginas con OCR se exportan como texto y tablas editables sin instalar Word. Para incluir ilustraciones o sellos del escaneo, seleccione «Conservar el diseño original».",
+  "正文和表格可连续编辑，标题、分栏和图片参照原稿排版，无需安装 Word。无法分离的局部图文保留为图片。": "El texto y las tablas se pueden editar de forma continua. Los títulos, las columnas y las imágenes siguen el diseño original. No se necesita Word. Las zonas de texto e imagen inseparables se conservan como imágenes.",
   "{tag} 已下载并通过校验。\n安装完成后，软件会自动重新打开。": "{tag} se ha descargado y verificado.\nLa aplicación se abrirá automáticamente después de la instalación.",
   "立即安装": "Instalar ahora",
   "Gitee 下载": "Descargar desde Gitee",

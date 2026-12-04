@@ -191,7 +191,8 @@ def _convert_one(source, target, overwrite, progress, cancel, *, direction="word
         from app.ocr.export_input import needs_text_export
         if pdf_mode != 'word' or needs_text_export(source, cancel):
             return convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel,
-                                           preserve_layout=pdf_mode != 'word', editable_ocr=pdf_mode != 'layout')
+                                           preserve_layout=pdf_mode == 'layout', editable_ocr=pdf_mode != 'layout',
+                                           reflow=pdf_mode == 'auto')
     else:
         PdfStore()._check_destination(target)
     if not word_available():

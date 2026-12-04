@@ -1,7 +1,8 @@
 """One geometry-based reading layout shared by text copy and document exports."""
 from dataclasses import replace
-from collections import Counter
+from collections import Counter, defaultdict
 from statistics import median
+from unicodedata import normalize
 import re
 import math
 
@@ -26,7 +27,7 @@ def _column_extent(items, size):
     return None
 
 
-def _column_cuts(fragments):
+def _column_cuts(fragments, *, pair_headings=False):
     body=[item for item in fragments if not item.get('heading')]
     if len(body)<6:
         return [], None
@@ -70,6 +71,18 @@ def _column_cuts(fragments):
     if not chosen:
         return [],None
     top,bottom=min(item[2] for item in chosen),max(item[3] for item in chosen)
+    if pair_headings:
+        # The widest clear gap can be proved by short lines in one subsection.
+        # Once the gutter is known, include longer lines that still fit their lane.
+        lanes = [[] for _ in range(len(cuts)+1)]
+        for item in body:
+            left, _, right, _ = item['bbox']
+            if not any(left < cut < right for cut in cuts):
+                lanes[sum(left >= cut for cut in cuts)].append(item)
+        extents = [_column_extent(lane, size) for lane in lanes]
+        if all(extents):
+            top = min(top, max(extent[0] for extent in extents))
+            bottom = max(bottom, min(extent[1] for extent in extents))
     # Extend through neighbouring lines, not through a distant page footer. The
     # overlap used to prove columns is not their complete reading extent.
     while True:
@@ -79,6 +92,37 @@ def _column_cuts(fragments):
             if not any(box[0]<cut<box[2] for cut in cuts) and box[1]<=bottom+item['size']*3 and box[3]>=top-item['size']*3:
                 top=min(top,box[1]);bottom=max(bottom,box[3])
         if previous==(top,bottom):break
+    if pair_headings:
+        from app.pdf2excel.analyzer import text_rows
+
+        # Begin the column section at a nearby, aligned row of lane titles.
+        # A lone page title remains outside the columns.
+        titles = [item for item in fragments if len(item['text']) <= 50
+                  and item['bbox'][1] <= top+item['size']*.65
+                  and item['bbox'][3] >= top-item['size']*3
+                  and not any(item['bbox'][0]<cut<item['bbox'][2] for cut in cuts)]
+        rows = list(reversed(text_rows(titles)))
+        # Skew and inherited line breaks can stagger the two column titles.
+        # Also consider the nearest individually supported heading in each lane.
+        staggered = {}
+        for item in sorted(fragments, key=lambda entry: entry['bbox'][3]):
+            left, start, right, end = item['bbox']
+            if (item.get('heading') and start <= top and end >= top-item['size']*5
+                    and not any(left < cut < right for cut in cuts)):
+                staggered[sum(left >= cut for cut in cuts)] = item
+        if staggered:
+            row = list(staggered.values())
+            if max(item['bbox'][1] for item in row)-min(item['bbox'][1] for item in row) <= size*4:
+                rows.append(row)
+        for row in rows:
+            lanes = {sum(item['bbox'][0]>=cut for cut in cuts) for item in row}
+            sizes = [item['size'] for item in row]
+            if (len(row) == len(lanes) == len(cuts)+1 and any(item.get('heading') for item in row)
+                    and max(sizes) <= min(sizes)*1.4):
+                top = min(top, *(item['bbox'][1] for item in row))
+                for item in row:
+                    item['column_title'] = True
+                break
     return cuts,(top,bottom)
 
 
@@ -124,14 +168,56 @@ def _cjk(char):
     return '\u3400'<=char<='\u9fff' or '\uf900'<=char<='\ufaff'
 
 
-def _paragraphs(items):
+def _trim_runs(runs, *, end):
+    """Keep the formatted runs in sync with the joined paragraph text."""
+    copied = list(runs)
+    while copied:
+        index = -1 if end else 0
+        run = copied[index]
+        value = run['text'].rstrip().removesuffix('\u00ad') if end else run['text'].lstrip()
+        if value:
+            copied[index] = dict(run, text=value)
+            break
+        copied.pop(index)
+    return copied
+
+
+def join_paragraph_text(previous, current, *, reflow):
+    tail=previous['text'].rstrip()
+    head=current['text'].lstrip()
+    if tail.endswith('\u00ad'):
+        tail=tail[:-1]
+        separator=''
+    else:
+        separator='' if tail.endswith('-') or (_cjk(tail[-1:]) and _cjk(head[:1])) else ' '
+    tail_runs = previous.get('runs', [dict(text=tail)])
+    head_runs = current.get('runs', [dict(text=head)])
+    if reflow:
+        tail_runs = _trim_runs(tail_runs, end=True)
+        head_runs = _trim_runs(head_runs, end=False)
+    return tail+separator+head, tail_runs+([dict(text=separator)] if separator else [])+head_runs
+
+
+def _paragraphs(items, *, reflow=False):
     text_items=[item for item in items if item['kind']=='text']
     margins={}
+    line_steps = {}
     for column in {item.get('column',-1) for item in text_items}:
-        entries=[item for item in text_items if item.get('column',-1)==column and not item.get('heading')]
+        entries=[item for item in text_items if item.get('column',-1)==column and not item.get('heading')
+                 and not (reflow and item.get('tab_stops'))]
         if entries:
             rights=sorted(item['bbox'][2] for item in entries)
             margins[column]=(min(item['bbox'][0] for item in entries),rights[min(len(rights)-1,int(len(rights)*.85))])
+        if reflow:
+            steps = []
+            for previous, current in zip(entries, entries[1:]):
+                size = min(previous['size'], current['size'])
+                step = current['bbox'][1]-previous['bbox'][1]
+                if (size <= step <= size*3.2 and max(previous['size'],current['size']) <= size*1.2
+                        and abs(current['bbox'][0]-previous['bbox'][0]) <= size*.7):
+                    steps.append(step)
+            if len(steps) >= 2:
+                line_steps[column] = median(steps)
     output=[]
     for item in items:
         if item['kind']!='text':
@@ -145,6 +231,8 @@ def _paragraphs(items):
         left,right=margins.get(item.get('column',-1),(item['bbox'][0],item['bbox'][2]))
         current['first_line_indent']=max(0,item['bbox'][0]-left) if item['bbox'][0]-left>=item['size']*1.3 else 0
         listed=bool(re.match(r'^(?:[•*]\s|[-]\s|\d+[.)、]\s*|[一二三四五六七八九十]+[、])',item['text']))
+        if reflow:
+            listed |= bool(re.match(r'^\[\s*(?:[√✓✔xXvV]\s*)?\]', item['text']))
         previous=output[-1] if output else None
         if previous and previous['kind']=='text' and not listed and not previous.get('heading') and not current.get('heading') and not previous.get('positioned') and not current.get('positioned'):
             box=previous['last_line_box']; gap=item['bbox'][1]-box[3]
@@ -153,24 +241,47 @@ def _paragraphs(items):
             if box == preceding_line and right - box[2] < first_word_width:
                 near_right = True
             same_column=previous.get('column',-1)==item.get('column',-1)
-            normal_style=max(previous['size'],item['size'])<=min(previous['size'],item['size'])*1.2 and previous['bold']==item['bold'] and abs(item.get('angle',0))<3 and abs(previous.get('angle',0))<3
+            normal_style=max(previous['size'],item['size'])<=min(previous['size'],item['size'])*1.2 and (reflow or previous['bold']==item['bold']) and abs(item.get('angle',0))<3 and abs(previous.get('angle',0))<3
             normal_gap=-item['size']*.2<=gap<=item['size']*.9
             continuation=item['bbox'][0]-left<item['size']*.8
             punctuation=previous['text'].rstrip()[-1:] in '。！？!?；;.'
             clear_stop=punctuation and right-box[2]>item['size']*.6
+            if reflow:
+                normal_style &= previous.get('fill_colour') == current.get('fill_colour')
+                # Print can leave a ragged right edge within a paragraph.
+                # A substantial line followed by a continuing clause at the
+                # same indent need not reach the longest line in the column.
+                head = item['text'].lstrip()[:1]
+                tail = previous['text'].rstrip()[-1:]
+                unfinished = tail not in '。！？!?；;:：.' and (head.islower() or _cjk(head))
+                aligned = abs(box[0]-item['bbox'][0]) <= item['size']*.5
+                near_right |= box[2]-box[0] >= width*.72 and aligned and unfinished
+                step = line_steps.get(item.get('column',-1))
+                # Wide printed leading varies by region. Only extend the gap
+                # for a continuing phrase with local evidence of the spacing.
+                normal_gap |= (step is not None and aligned and unfinished
+                               and 0 <= gap and item['bbox'][1]-box[1] <= step*1.35)
+                if previous.get('list_indent'):
+                    continuation = abs(item['bbox'][0] - previous['bbox'][0] - previous['list_indent']) < item['size']
+                if previous.get('wrap_right') is not None:
+                    near_right |= abs(previous['wrap_right'] - box[2]) <= 2 * item['size']
+                    clear_stop = punctuation and previous['wrap_right'] - box[2] > item['size']*.6
             if same_column and normal_style and normal_gap and continuation and near_right and not clear_stop and '\t' not in previous['text']+current['text']:
-                tail=previous['text'].rstrip(); head=current['text'].lstrip()
-                if tail.endswith('\u00ad'):
-                    tail=tail[:-1]; separator=''
-                else:
-                    separator='' if tail.endswith('-') or (_cjk(tail[-1]) and _cjk(head[0])) else ' '
-                previous['text']=tail+separator+head
-                previous['runs']=previous.get('runs',[dict(text=tail)])+([dict(text=separator)] if separator else [])+current.get('runs',[dict(text=head)])
+                previous['text'], previous['runs'] = join_paragraph_text(previous, current, reflow=reflow)
+                if reflow:
+                    previous['wrap_right'] = current.get('wrap_right')
+                    if 'fill_bbox' in previous and 'fill_bbox' in current:
+                        previous['fill_bbox'] = (min(previous['fill_bbox'][0], current['fill_bbox'][0]),
+                                                 previous['fill_bbox'][1],
+                                                 max(previous['fill_bbox'][2], current['fill_bbox'][2]),
+                                                 current['fill_bbox'][3])
                 previous['source_text']+='\n'+current['source_text']
                 previous['last_line_box']=item['bbox']
                 previous['bbox']=(min(previous['bbox'][0],item['bbox'][0]),previous['bbox'][1],max(previous['bbox'][2],item['bbox'][2]),item['bbox'][3])
                 previous['line_count']+=1
                 continue
+        if reflow and listed:
+            current['list_indent'] = current['size'] * 1.5
         output.append(current)
     return output
 
@@ -251,7 +362,7 @@ def _join_positioned_ocr(raw, positions):
     return dict(raw, blocks=[dict(lines=other_lines)])
 
 
-def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
+def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge_paragraphs=True):
     import pymupdf as p
     from app.pdf2excel.analyzer import text_rows
     areas = [p.Rect(table.bbox) for table in tables]
@@ -318,7 +429,7 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
     body_size=median([item['size'] for item in fragments]) if fragments else 11
     for item in fragments:
         item['heading']=item['size']>=body_size*1.3 and len(item['text'])<=100
-    cuts,region=_column_cuts(fragments)
+    cuts,region=_column_cuts(fragments,pair_headings=not merge_paragraphs)
     for item in fragments:
         item['column']=sum(item['bbox'][0]>=cut for cut in cuts) if cuts else -1
     # Rejoin fragments within the same column, never across a detected gutter.
@@ -331,6 +442,12 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
                 box = p.Rect(fragment['bbox'])
                 gap = box.x0 - previous['bbox'][2]
                 separator = '\t' if gap > max(previous['size'], fragment['size']) * 2 else (' ' if gap > fragment['size'] * .2 else '')
+                if not merge_paragraphs:
+                    # Each fragment has its own OCR glyphs. A field with a
+                    # measured gap keeps a real tab stop in the Word paragraph.
+                    if separator == '\t':
+                        previous.setdefault('tab_stops', []).append(box.x0)
+                    previous.pop('ocr_glyphs', None)
                 previous['text'] += separator + fragment['text']
                 previous['runs'] = previous['runs'] + ([dict(text=separator)] if separator else []) + fragment['runs']
                 previous['bbox'] = tuple(p.Rect(previous['bbox']) | box)
@@ -338,10 +455,10 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False):
             rows.append(previous)
     body_size = median([item['size'] for item in rows]) if rows else 11
     for item in rows:
-        item['heading'] = item['size'] >= body_size * 1.3 and len(item['text']) <= 100
+        item['heading'] = item.get('column_title', False) or (item['size'] >= body_size * 1.3 and len(item['text']) <= 100)
         item['bold'] |= item['heading']
     ordered=_reading_order([*rows,*[dict(kind='table',table=table,bbox=table.bbox) for table in tables]],cuts,region)
-    return _paragraphs(ordered)
+    return _paragraphs(ordered) if merge_paragraphs else ordered
 
 
 def table_text_runs(raw, table, *, include_hidden=False):
@@ -579,7 +696,7 @@ def table_has_visible_grid(page, table):
 
 
 def page_layout(page, *, include_images=False, preserve_positions=False, spatial=False, infer_aligned_tables=False,
-                editable_text=False):
+                editable_text=False, reflow=False):
     import pymupdf as p
     from app.pdf2excel.analyzer import extract_spans, extract_drawings
     from app.pdf2excel.detector import detect_tables, editable_table_grid
@@ -590,6 +707,9 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
     raw = page.get_text('rawdict', flags=p.TEXTFLAGS_RAWDICT & ~p.TEXT_PRESERVE_IMAGES)
     verified=[]; unverified=[]
     has_images = bool(page.get_images())
+    hidden=any(span.get('alpha',255)==0 and any(char['c'].isalnum() for char in span.get('chars',()))
+               for block in raw.get('blocks',()) for line in block.get('lines',()) for span in line.get('spans',()))
+    candidate_runs = {}
     for table in tables:
         # Excel's spatial export can keep the same validated weak-rule grid
         # as table-only export. The character-coverage check below still applies.
@@ -611,40 +731,67 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
                        if area.contains((p.Rect(char['bbox']).tl+p.Rect(char['bbox']).br)/2))
         exported=''.join(cell.text for cell in table.cells)
         counts=lambda text: Counter(char for char in text if not char.isspace() and char!='\u00ad')
-        if counts(source)==counts(exported):
-            verified.append(editable_table_grid(table) if editable_text else table)
-        else:
+        if counts(source)!=counts(exported):
             unverified.append(table.bbox)
+            continue
+        table = editable_table_grid(table) if editable_text else table
+        if reflow:
+            runs = table_text_runs(raw, table, include_hidden=hidden)
+            if any(cell.text.strip() and (cell.row, cell.col) not in runs for cell in table.cells):
+                unverified.append(table.bbox)
+                continue
+            candidate_runs[id(table)] = runs
+        verified.append(table)
     tables=verified
     if include_images and preserve_positions:
         from app.documentimages import native_graphic_text
         if native_graphic_text(page,raw):
             warnings.append('图形内同色字样保留原图，识别内容保存在图片说明中，避免混入正文；其余正文和表格仍可编辑。')
     if unverified:
-        warnings.append(f'原 PDF 第 {page.number+1} 页表格待核对，已按原位置保留全部识别文字。')
-    hidden=any(span.get('alpha',255)==0 and any(char['c'].isalnum() for char in span.get('chars',()))
-               for block in raw.get('blocks',()) for line in block.get('lines',()) for span in line.get('spans',()))
+        warnings.append(f'原 PDF 第 {page.number+1} 页表格行列待核对，已保留可编辑文字。' if reflow else
+                        f'原 PDF 第 {page.number+1} 页表格待核对，已按原位置保留全部识别文字。')
     page_area=page.cropbox.width*page.cropbox.height
     image_areas=[p.Rect(image['bbox']).get_area() for image in page.get_image_info()]
     scan_area=sum(image_areas)
     fixed=spatial or editable_text and bool(tables) or preserve_positions and (bool(tables) or bool(unverified) or hidden and scan_area>=page_area*.65)
-    positions=[(0,0,page.cropbox.width,page.cropbox.height)] if fixed else unverified
+    positions=[] if reflow else [(0,0,page.cropbox.width,page.cropbox.height)] if fixed else unverified
     rejoin_ocr=hidden and (editable_text or include_images and preserve_positions and any(area>=page_area*.65 for area in image_areas))
-    layout=layout_from_raw(raw,tables,positioned_areas=positions,rejoin_ocr=rejoin_ocr)
-    if preserve_positions or include_images and editable_text:
+    layout=layout_from_raw(raw,tables,positioned_areas=positions,rejoin_ocr=rejoin_ocr,merge_paragraphs=not reflow)
+    if preserve_positions or include_images and editable_text or reflow:
         for item in layout:
             if item['kind']=='table':
-                item['cell_runs']=table_text_runs(raw,item['table'])
+                item['cell_runs']=candidate_runs[id(item['table'])] if reflow else table_text_runs(raw,item['table'])
     if hidden and has_images or editable_text and fills:
         _raster_colours(page,layout)
     if any(abs(item.get('angle',0))>=3 for item in layout):
         warnings.append('存在倾斜或竖排文字，已保留文字内容，段落方向及图像位置请核对。')
-    if include_images:
+    if reflow:
+        from app.documentimages import flow_figures
+        figures = flow_figures(page, layout, warnings, scanned=hidden and scan_area>=page_area*.65)
+        table_sizes = [cell.style.font_size for item in layout if item['kind']=='table'
+                       for cell in item['table'].cells if cell.text and cell.style.font_size and not cell.style.bold]
+        if table_sizes:
+            body_size = median([*table_sizes, *(item['size'] for item in layout
+                                               if item['kind']=='text' and not item.get('heading'))])
+            for item in layout:
+                if item['kind']=='text' and item['bold'] and item['size'] >= body_size*1.3 and len(item['text']) <= 100:
+                    item['heading'] = True
+        for item in layout:
+            if item['kind'] != 'text':
+                continue
+            left, top, right, bottom = item['bbox']
+            # Lines beside a figure have a narrower effective right margin.
+            beside = [figure['bbox'][0] for figure in figures if figure.get('image_role') == 'figure'
+                      and right <= figure['bbox'][0] and top < figure['bbox'][3] and bottom > figure['bbox'][1]]
+            if beside:
+                item['wrap_right'] = min(beside)
+        layout = order_figures(_paragraphs(layout, reflow=True), figures)
+    elif include_images:
         from app.documentimages import page_figures
         figures=page_figures(page,layout,warnings,background=preserve_positions,embedded_only=editable_text)
         if figures:
             layout=order_figures(layout,figures)
-    if editable_text and hidden:
+    if editable_text and hidden and not reflow:
         visible = [item for item in layout if item['kind'] == 'text' and not item.get('image_text')]
         body_size = median(item['size'] for item in visible) if visible else 11
         for item in visible:
@@ -653,27 +800,116 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
     return layout,warnings
 
 
-def document_layout(doc, *, include_images=False, preserve_positions=False, normalize_orientation=False, spatial=False,
-                    editable_ocr=False, cancel=None, progress=None):
-    from app.output import check_cancel
-    pages=[]; repeats={}
-    for page in doc:
-        check_cancel(cancel)
-        if progress:
-            progress(f'正在分析排版 · 第 {len(pages)+1}/{len(doc)} 页')
-        if normalize_orientation:
-            prepare_export_page(page)
-        # Coordinates can place editable paragraphs without a raster backdrop.
-        page_spatial = spatial or (editable_ocr and bool(page.get_image_info()))
-        items,warnings=page_layout(page,include_images=include_images,
-                                   preserve_positions=preserve_positions and not editable_ocr,
-                                   spatial=page_spatial, editable_text=editable_ocr)
-        width,height=page.cropbox.width,page.cropbox.height
-        positioned=page_spatial or (preserve_positions or editable_ocr) and any(
-            item.get('positioned') or item['kind']=='table' for item in items)
-        pages.append(dict(items=items,warnings=warnings,width=width,height=height,positioned=positioned,editable_ocr=editable_ocr))
+def _repair_repeated_headers(pages):
+    groups = defaultdict(list)
+    for page in pages:
+        width, height = page['width'], page['height']
+        items = page['items']
+        lines = sorted((item for item in items if item['kind']=='text' and item['bbox'][3] <= height*.09
+                        and len(item['text']) <= 100), key=lambda item: item['bbox'][1])
+        if len(lines) != 2:
+            continue
+        first, second = lines
+        _, top, right, first_bottom = first['bbox']
+        left2, top2, right2, bottom = second['bbox']
+        if top2-first_bottom > first['size']*2:
+            continue
+        gap = min((item['bbox'][1]-bottom for item in items
+                   if item['kind'] in ('text','table') and item['bbox'][1]>=bottom), default=0)
+        if gap < second['size']*1.2:
+            continue
+        if first.get('tab_stops') and len(second['text'].strip()) <= 2 and left2 < width*.2:
+            value = first['text']+second['text']
+            stops = first['tab_stops']
+        elif right < width*.6 and left2 > width*.6:
+            value = first['text']+'\t'+second['text']
+            stops = [left2]
+        else:
+            continue
+        combined = dict(first, text=value, role='header', tab_stops=stops,
+                        bbox=(min(first['bbox'][0],left2),top,max(right,right2),bottom))
+        key = ''.join(normalize('NFKC', value).split())
+        groups[key].append((items, first, second, combined))
+    for entries in groups.values():
+        if len(entries) >= max(2, math.ceil(len(pages)*.5)):
+            for items, first, second, header in entries:
+                items[:] = [header if item is first else item for item in items if item is not second]
+
+
+def _join_around_folio(items, index, height):
+    if not 0 < index < len(items)-1:
+        return
+    left, right = items[index-1], items[index+1]
+    for item in (left, right):
+        if (item['kind']!='text' or item.get('role') or item.get('heading') or item.get('list_indent')
+                or item.get('tab_stops') or item.get('fill_colour')):
+            return
+    size = right['size']
+    before, after = left['last_line_box'], right['bbox']
+    tail = left['text'].rstrip()[-1:]
+    head = right['text'].lstrip()[:1]
+    if (left.get('column',-1)==right.get('column',-1) and abs(before[0]-after[0]) <= size*.65
+            and abs(left['size']-size) <= size*.2 and 0 <= after[1]-before[3] <= height*.2
+            and tail not in '。！？!?；;:：.' and (head.islower() or _cjk(head))):
+        left['text'], left['runs'] = join_paragraph_text(left, right, reflow=True)
+        x0, y0, x1, _ = left['bbox']
+        left['bbox'] = (min(x0,after[0]),y0,max(x1,after[2]),after[3])
+        left['last_line_box'] = right['last_line_box']
+        left['line_count'] += right['line_count']
+        items.pop(index+1)
+
+
+def _recover_numbered_footers(pages):
+    """A complete, repeated folio sequence can identify displaced running text."""
+    series = defaultdict(list)
+    for index, page in enumerate(pages):
+        width = page['width']
+        for item in page['items']:
+            if item['kind']!='text' or item['bbox'][2]-item['bbox'][0] < width*.55:
+                continue
+            stops = [*item.get('tab_stops', ()), *(run['bbox'][0] for run in item.get('runs', ()) if 'bbox' in run)]
+            if item['bbox'][0] > width*.3 or not any(stop >= width*.65 for stop in stops):
+                continue
+            value = normalize('NFKC', item['text']).strip()
+            count = re.search(r'(?<!\d)(\d{1,3})\s*/\s*(\d{1,3})(?!\d)', value)
+            if count is None:
+                continue
+            beginning, end = value[:count.start()].strip(), value[count.end():].strip()
+            if bool(beginning) == bool(end):
+                continue
+            label = beginning or end
+            total = int(count[2])
+            if 2 <= total <= len(pages) and 2 <= len(label) <= 50 and any(char.isalpha() for char in label):
+                series[(''.join(label.split()),total)].append((index, int(count[1]), label, item))
+    complete = [entries for (_, total), entries in series.items()
+                if [number for _,number,_,_ in entries] == list(range(1,total+1))
+                and total >= math.ceil(len(pages)*.5)
+                and len({index for index,_,_,_ in entries}) == total
+                and any(item['bbox'][1] < pages[index]['height']*.9 for index,_,_,item in entries)]
+    if len(complete) != 1:
+        return
+    entries = complete[0]
+    _, _, label, template = entries[0]
+    for index, _, _, item in entries:
+        item.update(role='footer', source_folio=True)
+        page = pages[index]
+        _join_around_folio(page['items'], page['items'].index(item), page['height'])
+    for index, page in enumerate(pages):
+        page['running_folio'] = dict(template, text=f'{label}\t{index+1}/{len(pages)}',
+                                     tab_stops=template.get('tab_stops') or [template['bbox'][2]-30])
+
+
+def _identify_page_margins(pages, *, reflow):
+    from app.pdf2excel.analyzer import text_rows
+
+    if reflow:
+        _repair_repeated_headers(pages)
+    repeats = {}
+    for page_index, page in enumerate(pages):
+        items, height = page['items'], page['height']
+        margins = {'header': [], 'footer': []}
         for index,item in enumerate(items):
-            if item['kind']!='text' or len(item['text'])>100:
+            if item['kind']!='text' or item.get('role') or len(item['text'])>100:
                 continue
             box=item['bbox']; position='header' if box[3]<=height*.09 else ('footer' if box[1]>=height*.9 else None)
             if not position:
@@ -682,13 +918,46 @@ def document_layout(doc, *, include_images=False, preserve_positions=False, norm
             gap=min((entry['bbox'][1]-box[3] for entry in other if entry['bbox'][1]>=box[3]),default=0) if position=='header' else min((box[1]-entry['bbox'][3] for entry in other if entry['bbox'][3]<=box[1]),default=0)
             if gap<item['size']*1.2:
                 continue
-            key=(position,re.sub(r'\d+','#',re.sub(r'\s+','',item['text']).casefold()))
-            repeats.setdefault(key,[]).append((len(pages)-1,index))
+            margins[position].append(dict(item, index=index))
+        for position, candidates in margins.items():
+            # OCR can return the running label and page number as one line
+            # on one page and as separate fragments on the next.
+            rows = text_rows(candidates) if reflow else [[item] for item in candidates]
+            for row in rows:
+                value = ''.join(item['text'] for item in row)
+                if reflow:
+                    value = normalize('NFKC', value)
+                key=(position,re.sub(r'\d+','#',re.sub(r'\s+','',value).casefold()))
+                repeats.setdefault(key,[]).extend((page_index,item['index']) for item in row)
     if len(pages)>=2:
         for (role,key),entries in repeats.items():
             if len({page for page,index in entries})>=max(2,math.ceil(len(pages)*.5)):
                 for page,index in entries:
                     pages[page]['items'][index]['role']=role
+    if reflow:
+        _recover_numbered_footers(pages)
+
+
+def document_layout(doc, *, include_images=False, preserve_positions=False, normalize_orientation=False, spatial=False,
+                    editable_ocr=False, reflow=False, cancel=None, progress=None):
+    from app.output import check_cancel
+    pages=[]
+    for page in doc:
+        check_cancel(cancel)
+        if progress:
+            progress(f'正在分析排版 · 第 {len(pages)+1}/{len(doc)} 页')
+        if normalize_orientation:
+            prepare_export_page(page)
+        # Coordinates can place editable paragraphs without a raster backdrop.
+        page_spatial = not reflow and (spatial or (editable_ocr and bool(page.get_image_info())))
+        items,warnings=page_layout(page,include_images=include_images,
+                                   preserve_positions=preserve_positions and not editable_ocr,
+                                   spatial=page_spatial, editable_text=editable_ocr, reflow=reflow)
+        width,height=page.cropbox.width,page.cropbox.height
+        positioned=not reflow and (page_spatial or (preserve_positions or editable_ocr) and any(
+            item.get('positioned') or item['kind']=='table' for item in items))
+        pages.append(dict(items=items,warnings=warnings,width=width,height=height,positioned=positioned,editable_ocr=editable_ocr))
+    _identify_page_margins(pages, reflow=reflow)
     sizes=sorted({round(item['size'],1) for record in pages for item in record['items']
                   if item.get('heading') and not item.get('role')},reverse=True)
     for record in pages:

@@ -53,7 +53,7 @@ def match_scan_font(text,ink_mask,heading=False):
     return family,bold
 
 
-def restore_scan(page, layout, warnings):
+def restore_scan(page, layout, warnings, *, reflow=False):
     from bisect import bisect_right
     from itertools import groupby
     import pymupdf as p
@@ -91,6 +91,14 @@ def restore_scan(page, layout, warnings):
            and ImageStat.Stat(small.crop(box)).mean[0]<90
            and graphic_extent(box)
            and not any((p.Rect(box)&table).get_area()>=table.get_area()*.3 for table in tables)]
+    if reflow:
+        tight = []
+        for mark in marks:
+            bounds = tuple(map(int, mark))
+            ink = small.crop(bounds).point(lambda value: 255 if value >= 64 else 0).getbbox()
+            if ink:
+                tight.append(p.Rect(mark.x0+ink[0], mark.y0+ink[1], mark.x0+ink[2], mark.y0+ink[3]))
+        marks = tight
 
     def pixels(box, expansion=0):
         return (max(0,math.floor((box[0]-expansion)*scale)),max(0,math.floor((box[1]-expansion)*scale)),
@@ -123,6 +131,8 @@ def restore_scan(page, layout, warnings):
         pts=[(x,y) for x in range(x0,x1,max(1,(x1-x0)//80)) for y in (y0,y1-1)]
         pts += [(x,y) for y in range(y0,y1,max(1,(y1-y0)//30)) for x in (x0,x1-1)]
         return common([original.getpixel(point) for point in pts])
+
+    sheet_colour = paper(page.rect, inside=True) if reflow else None
 
     def different_pixels(first, second):
         red,green,blue=ImageChops.difference(first,second).split()
@@ -298,6 +308,9 @@ def restore_scan(page, layout, warnings):
         size=round(size*2)/2
         result=dict(text=text,font=family,size=size,bold=heading,colour='#%02X%02X%02X'%fg,
                     bbox=tuple(box),scanned=True,image_text=image_text)
+        if reflow and (max(bg) < 243 or max(bg)-min(bg) > 12) and (
+                min(sheet_colour) < 210 or any(abs(a-b) > 9 for a,b in zip(bg, sheet_colour))):
+            result['fill_colour'] = '#%02X%02X%02X' % bg
         if not image_text:
             eraser=ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(3)),keep.crop(bounds))
             background.paste(Image.new('RGB',crop.size,bg),bounds,eraser)
@@ -310,7 +323,9 @@ def restore_scan(page, layout, warnings):
                                    glyphs=item.pop('ocr_glyphs',()))
             item.update(text=run['text'],size=run['size'],bold=run['bold'],colour=run['colour'],font=run['font'],runs=[run],
                         image_text=image_text,scanned=True)
-            item.pop('fill_colour',None)
+            item.pop('fill_colour', None)
+            if reflow and run.get('fill_colour'):
+                item['fill_colour'] = run['fill_colour']
         elif item['kind']=='table':
             table=item['table']; raw_runs=table_text_runs(raw,table,include_hidden=True)
             cell_runs={}; cells=[]
@@ -344,9 +359,11 @@ def restore_scan(page, layout, warnings):
             table=replace(table,cells=cells)
             bounds=pixels(table.bbox,2)
             paper_colour=paper(table.bbox)
-            clear_mask=table_clear_mask(table,cell_runs,bounds,paper_colour)
-            native_grid=clear_mask is not None
-            if native_grid:
+            clear_mask=None if reflow else table_clear_mask(table,cell_runs,bounds,paper_colour)
+            native_grid=reflow or clear_mask is not None
+            if reflow:
+                item['border_colour']=grid_colour(table.bbox)
+            elif native_grid:
                 background.paste(paper_colour,bounds,clear_mask)
                 item['border_colour']=grid_colour(table.bbox)
             else:
@@ -359,11 +376,179 @@ def restore_scan(page, layout, warnings):
     text_items=[item for item in layout if item['kind']=='text' and not item.get('image_text')]
     body_size=median(item['size'] for item in text_items) if text_items else 11
     for item in text_items:
-        if item['size']>=body_size*1.3 and len(item['text'])<=100:
+        if item.get('column_title') or item['size']>=body_size*1.3 and len(item['text'])<=100:
             item.update(heading=True)
+        elif reflow:
+            item['heading'] = False
+    if reflow:
+        return _flow_scan_artwork(page, layout, original, background, marks, pixels, scale, sheet_colour, warnings)
     if ImageChops.difference(background,Image.new('RGB',background.size,'white')).getbbox() is None:
         return []
     stream=BytesIO(); background.save(stream,format='PNG')
     if any(item.get('image_text') or any(run.get('image_text') for runs in item.get('cell_runs',{}).values() for run in runs) for item in layout):
         warnings.append('与图形交叠的文字行、图形字样和竖排标签保留原图，识别内容保存在图片说明中，避免混入正文；其余正文与表格仍可编辑。')
     return [dict(kind='image',bbox=(0,0,page.rect.width,page.rect.height),data=stream.getvalue(),image_role='background')]
+
+
+def _has_panel_artwork(image, box, labels):
+    """Look inside the frame for ink that remains after removing the labels."""
+    inset = min(8, max(3, round(box.height*.05)))
+    x0, y0, x1, y1 = (round(v) for v in box + (inset, inset, -inset, -inset))
+    inner = image.crop((x0, y0, x1, y1))
+    background = tuple(ImageStat.Stat(inner).median)
+    red, green, blue = ImageChops.difference(inner, Image.new('RGB', inner.size, background)).split()
+    ink = ImageChops.lighter(red, ImageChops.lighter(green, blue)).point(lambda value: 255 if value > 32 else 0)
+    for item in labels:
+        left, top, right, bottom = item['bbox']
+        ImageDraw.Draw(ink).rectangle((math.floor(left-x0-2), math.floor(top-y0-2),
+                                       math.ceil(right-x0+2), math.ceil(bottom-y0+2)), fill=0)
+    return ink.histogram()[255] >= inner.width*inner.height*.012
+
+
+def _clear_column_dividers(small, original, background, layout, pixels, paper_colour):
+    from math import ceil, floor
+
+    text = [item for item in layout if item['kind']=='text' and item.get('column_count', 1)>1]
+    if not text:
+        return
+    bounds = text[0]['column_bounds']
+    top = max(0, floor(min(item['bbox'][1] for item in text)))
+    bottom = min(small.height, ceil(max(item['bbox'][3] for item in text)))
+    height = bottom-top
+    if height < 60:
+        return
+    for (_, right), (next_left, _) in zip(bounds, bounds[1:]):
+        left, right_edge = ceil(right), floor(next_left)
+        width = right_edge-left
+        if width < 3:
+            continue
+        gutter = small.crop((left, top, right_edge, bottom)).convert('L')
+        shade = ImageStat.Stat(gutter).median[0]
+        dark = gutter.point(lambda value: 1 if value < shade-18 else 0).tobytes()
+        strokes = [x for x in range(width) if sum(dark[x::width]) >= height*.65]
+        if not strokes or strokes[-1]-strokes[0] >= 4:
+            continue
+        # A thin rule runs the length of a proven gutter. Remove its ink
+        # before connected-component detection joins it to adjacent rules.
+        # Follow the stroke in the scan since table masks may interrupt it.
+        x0, x1 = max(left, left+strokes[0]-1), min(right_edge, left+strokes[-1]+2)
+        band = original.crop(pixels((x0, 0, x1, small.height))).resize((x1-x0, small.height)).convert('L')
+        runs = []
+        for y in range(small.height):
+            if band.crop((0, y, band.width, y+1)).getextrema()[0] >= shade-18:
+                continue
+            if not runs or y > runs[-1][1]+3:
+                runs.append([y, y+1])
+            else:
+                runs[-1][1] = y+1
+        for start, end in runs:
+            if min(bottom,end)-max(top,start) >= height*.6:
+                area = (x0, start, x1, end)
+                small.paste(paper_colour, area)
+                background.paste(paper_colour, pixels(area))
+
+
+def _flow_scan_artwork(page, layout, original, background, marks, pixels, scale, paper_colour, warnings):
+    """Keep indivisible ink in its reading position and recover separate figures."""
+    import pymupdf as p
+    from app.documentimages import _regions
+
+    figures = []
+    retained = False
+
+    def crop(box, role, text='', *, keep_labels=False):
+        stream = BytesIO()
+        raster = original if keep_labels else background
+        raster.crop(pixels(box)).save(stream, format='PNG')
+        return dict(kind='image', bbox=tuple(box), data=stream.getvalue(), image_role=role, ocr_text=text)
+
+    for item in layout:
+        if item['kind'] != 'table':
+            continue
+        table = item['table']
+        for cell in table.cells:
+            if not cell.bbox:
+                continue
+            area = p.Rect(cell.bbox)
+            key = (cell.row, cell.col)
+            runs = item['cell_runs'].get(key, [])
+            covered = [run for run in runs if run.get('image_text')]
+            pieces = [mark & area for mark in marks if mark.intersects(area)]
+            if not covered and not pieces:
+                continue
+            box = p.Rect()
+            for piece in [*pieces, *(p.Rect(run['bbox']) & area for run in covered)]:
+                box |= piece
+            if box.is_empty:
+                continue
+            picture = crop(box, 'patch', ''.join(run['text'] for run in covered))
+            first = covered[0] if covered else None
+            if first is None:
+                runs.append(dict(text='', picture=picture))
+            else:
+                first['picture'] = picture
+                retained = True
+            item['cell_runs'][key] = runs
+        # The Word table supplies the grid and fill, including under a crop.
+        background.paste('white', pixels(table.bbox, 1))
+
+    covered_text = [item for item in layout if item['kind']=='text' and item.get('image_text')]
+    while covered_text:
+        item = covered_text.pop(0)
+        box = p.Rect(item['bbox'])
+        for mark in marks:
+            if box.intersects(mark):
+                box |= mark
+        neighbours = [other for other in covered_text if box.intersects(p.Rect(other['bbox']))]
+        for other in neighbours:
+            box |= p.Rect(other['bbox'])
+            covered_text.remove(other)
+        text = '\n'.join(entry['text'] for entry in [item, *neighbours])
+        figures.append(crop(box, 'patch', text))
+        background.paste('white', pixels(box))
+        retained = True
+    layout[:] = [item for item in layout if not item.get('image_text')]
+    if retained:
+        warnings.append(f'原 PDF 第 {page.number+1} 页有无法分离的图文，已在对应位置保留局部原图。')
+
+    # Text has already been erased from the scan. Detect remaining groups of ink
+    # on the residual image, using a small mask independent of the export DPI.
+    small = background.resize((max(1, round(background.width/scale)), max(1, round(background.height/scale))))
+    _clear_column_dividers(small, original, background, layout, pixels, paper_colour)
+    red, green, blue = small.split()
+    chroma = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
+                                 ImageChops.darker(red, ImageChops.darker(green, blue)))
+    mask = ImageChops.lighter(small.convert('L').point(lambda v: 255 if v < 205 else 0),
+                             chroma.point(lambda v: 255 if v > 30 else 0))
+    pale_mask = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda v: 255 if v < 241 else 0)
+    envelopes = [p.Rect(bounds) for bounds in _regions(pale_mask.tobytes(), pale_mask.width, pale_mask.height, cell=4)
+                 if (bounds[2]-bounds[0])*(bounds[3]-bounds[1]) < page.rect.get_area()*.55]
+    for bounds in sorted(_regions(mask.tobytes(), mask.width, mask.height, cell=4)):
+        inside = mask.crop(bounds).getbbox()
+        if not inside:
+            continue
+        box = p.Rect(bounds[0]+inside[0], bounds[1]+inside[1], bounds[0]+inside[2], bounds[1]+inside[3])
+        labels = [item for item in layout if item['kind']=='text' and box.contains(p.Rect(item['bbox']))]
+        if (labels and min(box.width, box.height) >= 30 and box.get_area() < page.rect.get_area()*.55
+                and _has_panel_artwork(small, box, labels)):
+            label_text = '\n'.join(item['text'] for item in labels)
+            figures.append(crop(box, 'figure', label_text, keep_labels=True))
+            layout[:] = [item for item in layout if item not in labels]
+            continue
+        panels = sorted((item for item in labels if item.get('fill_colour')), key=lambda item: item['bbox'][1])
+        if panels and box.height < page.rect.height*.25 and all(
+                first['bbox'][3] <= second['bbox'][1] for first, second in zip(panels, panels[1:])):
+            top = box.y0
+            for i, item in enumerate(panels):
+                bottom = (item['bbox'][3]+panels[i+1]['bbox'][1])/2 if i+1 < len(panels) else box.y1
+                item['fill_bbox'] = (box.x0, top, box.x1, bottom)
+                top = bottom
+        if min(box.width, box.height) < 8 or panels:
+            continue
+        envelope = next((area for area in envelopes if area.contains(box) and area.get_area() < box.get_area()*3
+                         and not any(area.intersects(p.Rect(item['bbox'])) for item in layout if item['kind']=='text')), None)
+        if envelope is not None:
+            box = envelope
+        if not any(figure['image_role']=='figure' and p.Rect(figure['bbox']).contains(box) for figure in figures):
+            figures.append(crop(box, 'figure'))
+    return figures

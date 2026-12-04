@@ -1,7 +1,7 @@
 """Export an existing OCR text layer to editable DOCX without PDF reflow."""
 from pathlib import Path
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import count
 import math
 import os
@@ -23,8 +23,71 @@ for prefix,namespace in (('r',R),('wp',WP),('a',A),('pic',PIC)):
     ET.register_namespace(prefix,namespace)
 
 
+@dataclass(frozen=True)
+class ScanParagraphStyle:
+    name: str
+    size: float
+    font: str = 'Microsoft YaHei'
+    bold: bool = False
+    before: float = 0
+    after: float = 0
+    line_spacing: float = 1.15
+    alignment: str = 'left'
+    outline_level: int | None = None
+
+
+SCAN_STYLES = {
+    'ScanTitle': ScanParagraphStyle('扫描稿主标题', 22, 'SimHei', True, after=12, alignment='center'),
+    'ScanHeading1': ScanParagraphStyle('扫描稿一级标题', 18, 'SimHei', True, before=12, after=6, outline_level=0),
+    'ScanHeading2': ScanParagraphStyle('扫描稿二级标题', 14, bold=True, before=9, after=4, outline_level=1),
+    'ScanHeading3': ScanParagraphStyle('扫描稿三级标题', 12, bold=True, before=6, after=4, outline_level=2),
+    'ScanBody': ScanParagraphStyle('扫描稿正文', 10.5, after=6, line_spacing=1.3),
+    'ScanTableHeader': ScanParagraphStyle('扫描稿表头', 10.5, bold=True),
+    'ScanTableBody': ScanParagraphStyle('扫描稿表格正文', 10),
+    'ScanCaption': ScanParagraphStyle('扫描稿图表说明', 9, after=6, alignment='center'),
+    'ScanMargin': ScanParagraphStyle('扫描稿页眉页脚', 9),
+}
+
+
 def element(parent, name, **attributes):
     return ET.SubElement(parent, f'{{{W}}}{name}', {f'{{{W}}}{key}': str(value) for key, value in attributes.items()})
+
+
+def document_styles(*, reflow):
+    styles = ET.Element(f'{{{W}}}styles')
+    defaults = element(styles, 'docDefaults')
+    run = element(element(defaults, 'rPrDefault'), 'rPr')
+    element(run, 'rFonts', ascii='Calibri', hAnsi='Calibri', eastAsia='Microsoft YaHei')
+    element(run, 'sz', val=22)
+    element(run, 'szCs', val=22)
+    for level in range(1,4):
+        heading = element(styles,'style',type='paragraph',styleId=f'Heading{level}')
+        element(heading,'name',val=f'heading {level}')
+        element(heading,'qFormat')
+        element(element(heading,'pPr'),'outlineLvl',val=level-1)
+    if reflow:
+        for identity, spec in SCAN_STYLES.items():
+            style = element(styles, 'style', type='paragraph', styleId=identity)
+            element(style, 'name', val=spec.name)
+            heading = spec.outline_level is not None or identity=='ScanTitle'
+            if heading:
+                element(style, 'next', val='ScanBody')
+            element(style, 'qFormat')
+            props = element(style, 'pPr')
+            if heading:
+                element(props, 'keepNext')
+            element(props, 'spacing', before=round(spec.before*20), after=round(spec.after*20),
+                    line=round(spec.line_spacing*240), lineRule='auto')
+            element(props, 'jc', val=spec.alignment)
+            if spec.outline_level is not None:
+                element(props, 'outlineLvl', val=spec.outline_level)
+            run = element(style, 'rPr')
+            element(run, 'rFonts', ascii='Arial', hAnsi='Arial', eastAsia=spec.font, cs='Arial')
+            if spec.bold:
+                element(run, 'b')
+            element(run, 'sz', val=round(spec.size*2))
+            element(run, 'szCs', val=round(spec.size*2))
+    return styles
 
 
 def word_font(name):
@@ -40,48 +103,70 @@ def word_font(name):
 
 def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, runs=None, heading_level=None,
               after=4, before=0, first_line_indent=0, left_indent=0, right_indent=0,
-              colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False):
-    if runs and all(run.get('hidden') for run in runs if run['text'].strip()):
+              colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False,
+              reflow=False, list_indent=0, tab_stops=(), picture_writer=None, keep_with_next=False,
+              shading_padding=(), style=None):
+    if not reflow and runs and all(run.get('hidden') for run in runs if run['text'].strip()):
         # OCR fonts describe the invisible search layer, not the scanned glyphs.
         runs=None
     node = element(parent, 'p')
     properties = element(node, 'pPr')
-    if heading_level:
+    if style:
+        element(properties,'pStyle',val=style)
+        size = SCAN_STYLES[style].size
+    elif heading_level:
         element(properties,'pStyle',val=f'Heading{heading_level}')
-    element(properties, 'widowControl', val=0)
+    if keep_with_next or reflow and heading_level:
+        element(properties, 'keepNext')
+    element(properties, 'widowControl', val=int(reflow))
+    if shading_padding:
+        borders = element(properties, 'pBdr')
+        for edge, space in zip(('top', 'left', 'bottom', 'right'), shading_padding):
+            element(borders, edge, val='single', sz=2, space=min(31, round(space)),
+                    color=fill_colour.lstrip('#'))
     if fill_colour:
         element(properties,'shd',val='clear',fill=fill_colour.lstrip('#'))
+    if tab_stops:
+        tabs = element(properties, 'tabs')
+        for position in tab_stops:
+            element(tabs, 'tab', val='left', pos=round(position*20))
     element(properties, 'autoSpaceDE', val=0)
     element(properties, 'autoSpaceDN', val=0)
     element(properties, 'snapToGrid', val=0)
-    spacing=element(properties, 'spacing', after=round(after*20), before=round(before*20))
+    spacing = {side: round(points*20) for side,points in (('after',after),('before',before)) if points is not None}
     if line_height:
-        spacing.set(f'{{{W}}}line',str(round(max(size*1.25,line_height)*20)))
-        spacing.set(f'{{{W}}}lineRule','exact')
-    if first_line_indent or left_indent or right_indent:
-        element(properties,'ind',firstLine=round(first_line_indent*20),left=round(left_indent*20),right=round(right_indent*20))
+        spacing.update(line=round(max(size*1.25,line_height)*20), lineRule='atLeast' if reflow else 'exact')
+    if spacing:
+        element(properties, 'spacing', **spacing)
+    if first_line_indent or left_indent or right_indent or list_indent:
+        indent = {'hanging': round(list_indent*20)} if list_indent else {'firstLine': round(first_line_indent*20)}
+        element(properties,'ind',left=round((left_indent+list_indent)*20),right=round(right_indent*20),**indent)
     if alignment in ('left', 'center', 'right'):
         element(properties, 'jc', val=alignment)
-    if heading_level:
+    if heading_level and not style:
         element(properties,'outlineLvl',val=heading_level-1)
     # Word's paragraph/cell-end mark otherwise keeps the 11pt default and
     # expands dense rows even when every visible run has a smaller font.
-    mark=element(properties,'rPr')
-    element(mark,'sz',val=max(2,min(144,round(size*2))))
-    element(mark,'szCs',val=max(2,min(144,round(size*2))))
-    if not text:
+    if not style:
+        mark=element(properties,'rPr')
+        element(mark,'sz',val=max(2,min(144,round(size*2))))
+        element(mark,'szCs',val=max(2,min(144,round(size*2))))
+    if not text and not runs:
         return node
     chunks=runs or [dict(text=text)]
     for chunk in chunks:
+        if picture_writer and chunk.get('picture'):
+            picture_writer(node, chunk['picture'])
         if hidden or chunk.get('image_text'):
             # OCR retained with a source image belongs in that picture's
             # description, never in hidden body text or an unrelated cell.
             continue
         run = element(node, 'r')
         run_properties = element(run, 'rPr')
-        name=word_font(chunk.get('font') if not chunk.get('hidden') else None) or word_font(font)
-        if name:
-            element(run_properties,'rFonts',ascii=name,hAnsi=name,eastAsia=name,cs=name)
+        if not style:
+            name=word_font(chunk.get('font') if not chunk.get('hidden') else None) or word_font(font)
+            if name:
+                element(run_properties,'rFonts',ascii=name,hAnsi=name,eastAsia=name,cs=name)
         if chunk.get('bold',bold):
             element(run_properties, 'b')
         if chunk.get('italic',italic):
@@ -90,14 +175,15 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
         if tint:
             element(run_properties,'color',val=tint.lstrip('#'))
         run_size=size if chunk.get('hidden') else chunk.get('size',size)
-        element(run_properties, 'sz', val=max(2, min(3276, round(run_size*2))))
-        element(run_properties, 'szCs', val=max(2, min(3276, round(run_size*2))))
+        if not style:
+            element(run_properties, 'sz', val=max(2, min(3276, round(run_size*2))))
+            element(run_properties, 'szCs', val=max(2, min(3276, round(run_size*2))))
         if fit_width and not runs:
             element(run_properties, 'fitText', val=max(20, round(fit_width*20)))
         if fit_width and runs and chunk.get('bbox') and not chunk.get('scanned'):
             width=min(fit_width,chunk['bbox'][2]-chunk['bbox'][0])
             element(run_properties,'fitText',val=max(20,round(width*20)),id=next(_FIT_IDS))
-        if chunk.get('scanned') and chunk.get('bbox') and not hidden and not chunk.get('image_text'):
+        if not reflow and chunk.get('scanned') and chunk.get('bbox') and not hidden and not chunk.get('image_text'):
             width=chunk['bbox'][2]-chunk['bbox'][0]
             from app.ocr.scan_layout import scan_font
             natural=scan_font(chunk.get('bold',bold),chunk.get('font') or font or 'Microsoft YaHei').text_length(chunk['text'],fontsize=run_size)
@@ -152,24 +238,33 @@ def column_settings(item, available):
     return tuple((width*ratio,gap*ratio) for width,gap in zip(widths,gaps))
 
 
-def picture(parent,item,identity,index,available, *, positioned=False):
+def picture(parent,item,identity,index,available, *, positioned=False, in_paragraph=False, wrap=None, wrap_text=True,
+            available_height=None):
     width=item['bbox'][2]-item['bbox'][0]; height=item['bbox'][3]-item['bbox'][1]
     ratio=min(1,available/max(1,width))
+    if available_height is not None:
+        ratio = min(ratio, max(1,available_height)/max(1,height))
     cx,cy=round(width*ratio*12700),round(height*ratio*12700)
-    drawing=element(element(paragraph(parent,size=1,after=0,line_height=1.3 if positioned else None),'r'),'drawing')
-    if positioned:
-        inline=ET.SubElement(drawing,f'{{{WP}}}anchor',distT='0',distB='0',distL='0',distR='0',
+    node = parent if in_paragraph else paragraph(parent,size=1,after=0,line_height=1.3 if positioned else None)
+    drawing=element(element(node,'r'),'drawing')
+    if positioned or wrap is not None:
+        side, top = wrap if wrap is not None else item['bbox'][:2]
+        gap = '63500' if wrap is not None else '0'
+        inline=ET.SubElement(drawing,f'{{{WP}}}anchor',distT='0',distB='0',distL=gap,distR=gap,
                              simplePos='0',relativeHeight=str(index),behindDoc='1' if item.get('image_role')=='background' else '0',locked='0',layoutInCell='1',allowOverlap='1')
         ET.SubElement(inline,f'{{{WP}}}simplePos',x='0',y='0')
-        for direction,coordinate in (('H',item['bbox'][0]),('V',item['bbox'][1])):
-            position=ET.SubElement(inline,f'{{{WP}}}position{direction}',relativeFrom='page')
+        for direction,coordinate,relative in (('H',side,'column'),('V',top,'paragraph')):
+            position=ET.SubElement(inline,f'{{{WP}}}position{direction}',relativeFrom='page' if positioned else relative)
             ET.SubElement(position,f'{{{WP}}}posOffset').text=str(round(coordinate*12700))
     else:
         inline=ET.SubElement(drawing,f'{{{WP}}}inline',distT='0',distB='0',distL='0',distR='0')
     ET.SubElement(inline,f'{{{WP}}}extent',cx=str(cx),cy=str(cy))
-    if positioned:
+    if positioned or wrap is not None:
         ET.SubElement(inline,f'{{{WP}}}effectExtent',l='0',t='0',r='0',b='0')
-        ET.SubElement(inline,f'{{{WP}}}wrapNone')
+        if wrap is not None and wrap_text:
+            ET.SubElement(inline,f'{{{WP}}}wrapSquare',wrapText='bothSides')
+        else:
+            ET.SubElement(inline,f'{{{WP}}}wrapNone')
     attributes=dict(id=str(index),name=f'Illustration {index}')
     if item.get('ocr_text'):attributes['descr']=item['ocr_text']
     ET.SubElement(inline,f'{{{WP}}}docPr',**attributes)
@@ -193,13 +288,15 @@ def picture(parent,item,identity,index,available, *, positioned=False):
 
 
 def write_table(body, table, available=None, available_height=None, *, positioned=False, cell_runs=None,
-                source_grid=False, inline_left=None, border_colour='606060', structured=False):
+                source_grid=False, inline_left=None, border_colour='606060', structured=False,
+                reflow=False, picture_writer=None, standard_scan=False):
     import pymupdf as p
     from app.pdf2excel.table_structure import table_structure
     structure = table_structure(table, table.cells) if structured else None
     ratio=min(1,available/max(1,sum(table.col_widths))) if available is not None else 1
-    if available_height is not None:
+    if available_height is not None and not reflow:
         ratio=min(ratio,max(1,available_height)/max(1,sum(table.row_heights)))
+    keep_rows = reflow and available_height and sum(table.row_heights)*ratio < available_height*.45
     font=p.Font('cjk')
     padding=0 if positioned and cell_runs and not structured else min(2,min(table.col_widths,default=50)*ratio*.04)
     # Word adds the half-point grid rule to the specified content height.
@@ -240,6 +337,9 @@ def write_table(body, table, available=None, available_height=None, *, positione
         if row < len(row_heights):
             element(tr_properties, 'trHeight', val=row_heights[row],
                     hRule='exact' if positioned and inline_left is None else 'atLeast')
+        header_row = bool(structure and row < structure.header_rows)
+        if reflow and header_row:
+            element(tr_properties, 'tblHeader')
         col = 0
         while col < table.col_count:
             cell = coverage.get((row, col), cells.get((row, col)))
@@ -267,7 +367,11 @@ def write_table(body, table, available=None, available_height=None, *, positione
             runs=(cell_runs or {}).get((row,col)) if not continuation else None
             boxes=[run['bbox'] for run in runs or () if 'bbox' in run and not run.get('image_text')]
             anchored=positioned and boxes and cell.bbox and not structured
-            element(props, 'vAlign', val='top' if anchored else (cell.style.vertical or 'center' if cell else 'center'))
+            valign='top' if anchored else (cell.style.vertical or 'center' if cell else 'center')
+            alignment = (structure.alignment(cell) if structure and cell
+                         else cell.style.horizontal if cell else None)
+            if reflow and cell and cell.style.horizontal:
+                alignment = cell.style.horizontal
             left_indent=right_indent=0
             if runs:
                 text=''.join(run['text'] for run in runs)
@@ -277,15 +381,17 @@ def write_table(body, table, available=None, available_height=None, *, positione
                     left_indent=max(0,min(box[0] for box in boxes)-cell.bbox[0])*ratio
                     right_indent=max(0,cell.bbox[2]-max(box[2] for box in boxes)-2)*ratio
             size=(cell.style.font_size or 11)*ratio if cell else 11*ratio
+            if standard_scan:
+                size = SCAN_STYLES['ScanTableHeader' if header_row else 'ScanTableBody'].size
             if positioned and runs:
                 size=max((run.get('size',size)*ratio for run in runs if not run.get('image_text')),default=size)
             scanned=any(run.get('scanned') for run in runs or ())
-            if scanned:
+            if scanned and not reflow:
                 from app.ocr.scan_layout import scan_font
                 font=scan_font()
             visible=''.join(run['text'] for run in runs if not run.get('image_text')) if runs else text
-            units=max((font.text_length(line,fontsize=1) for line in visible.splitlines()),default=0)
-            if units and not scanned:
+            units=0 if reflow else max((font.text_length(line,fontsize=1) for line in visible.splitlines()),default=0)
+            if units and not scanned and not reflow:
                 size=min(size,max(1,cell_width-2*padding-left_indent-right_indent)/units)
             cell_height=sum(table.row_heights[row:row+(cell.row_span if cell else 1)])*ratio
             line_count=max(1,len(visible.splitlines()))
@@ -293,10 +399,10 @@ def write_table(body, table, available=None, available_height=None, *, positione
                 row_span=cell.row_span if cell and not continuation else 1
                 cell_height=sum(row_heights[row:row+row_span])/20
                 line_count=visible.count('\n')+1
-            if cell_height:
+            if cell_height and not reflow:
                 size=min(size,cell_height/(line_count*1.35))
             size=max(1,math.floor(size*2)/2)
-            if runs:
+            if runs and not reflow:
                 source_size=max((run.get('size',size) for run in runs if not run.get('image_text')),default=size)
                 # Apply the same fit ratio to every run so mixed emphasis survives.
                 fit=min(1,size/max(1,source_size))
@@ -307,6 +413,21 @@ def write_table(body, table, available=None, available_height=None, *, positione
                 # Account for the actual paragraph spacing Word receives.
                 # Keep row expansion available for edits after export.
                 before=min(before,max(0,cell_height-line_count*round(line_height*20)/20))
+            if reflow and cell and cell.bbox:
+                boxes.extend(run['picture']['bbox'] for run in runs or () if run.get('picture'))
+                if boxes:
+                    left, top, right, bottom = cell.bbox
+                    above = max(0, min(box[1] for box in boxes)-top)*ratio
+                    below = max(0, bottom-max(box[3] for box in boxes))*ratio
+                    if abs(above-below) > size*.8:
+                        before, valign = max(0, above-size*.12), 'top'
+                    else:
+                        valign = 'center'
+                    if alignment == 'left':
+                        left_indent = max(0,(min(box[0] for box in boxes)-left)*ratio-padding)
+                    elif alignment == 'right':
+                        right_indent = max(0,(right-max(box[2] for box in boxes))*ratio-padding)
+            element(props, 'vAlign', val=valign)
             paragraph(tc, text,
                       runs=runs,
                       size=size,
@@ -317,10 +438,16 @@ def write_table(body, table, available=None, available_height=None, *, positione
                       left_indent=left_indent,right_indent=right_indent,
                       before=before,
                       colour=cell.style.font_color if cell else None,
-                      line_height=line_height,
-                      alignment=structure.alignment(cell) if structure and cell else cell.style.horizontal if cell else None,
-                      fit_width=cell_width-2*padding if units*size>cell_width-2*padding or positioned and runs and not scanned and not structured else None)
+                      line_height=None if reflow else line_height,
+                      alignment=alignment,
+                      fit_width=cell_width-2*padding if not reflow and (units*size>cell_width-2*padding or
+                                   positioned and runs and not scanned and not structured) else None,
+                      reflow=reflow, keep_with_next=bool(keep_rows and row < table.row_count-1),
+                      style=('ScanTableHeader' if header_row else 'ScanTableBody') if standard_scan else None,
+                      picture_writer=(lambda node, item: picture_writer(node, item, cell_width-2*padding-left_indent-right_indent))
+                      if picture_writer else None)
             col += span
+    return node
 
 
 def _flows_around_scan_tables(layout, bottom):
@@ -452,19 +579,30 @@ def scaled_layout(layout, ratio):
     """Scale oversized PDF pages as one unit within Word's supported paper size."""
     if ratio==1:
         return layout
+    def scale_box(box):
+        return tuple(value*ratio for value in box)
+    def scale_run(run):
+        result = dict(run)
+        if 'size' in run:
+            result['size'] *= ratio
+        if 'bbox' in run:
+            result['bbox'] = scale_box(run['bbox'])
+        if run.get('picture'):
+            result['picture'] = dict(run['picture'], bbox=scale_box(run['picture']['bbox']))
+        return result
     output=[]
     for item in layout:
-        item=dict(item,bbox=tuple(value*ratio for value in item['bbox']))
-        for key in ('size','first_line_indent'):
-            if key in item:
+        item=dict(item,bbox=scale_box(item['bbox']))
+        for key in ('size','first_line_indent','list_indent','wrap_right'):
+            if item.get(key) is not None:
                 item[key]*=ratio
+        for key in ('fill_bbox','tab_stops'):
+            if key in item:
+                item[key]=scale_box(item[key])
         if 'runs' in item:
-            item['runs']=[dict(run,**({'size':run['size']*ratio} if 'size' in run else {}),
-                               **({'bbox':tuple(value*ratio for value in run['bbox'])} if 'bbox' in run else {})) for run in item['runs']]
+            item['runs']=[scale_run(run) for run in item['runs']]
         if 'cell_runs' in item:
-            item['cell_runs']={key:[dict(run,**({'size':run['size']*ratio} if 'size' in run else {}),
-                                       **({'bbox':tuple(value*ratio for value in run['bbox'])} if 'bbox' in run else {})) for run in runs]
-                               for key,runs in item['cell_runs'].items()}
+            item['cell_runs']={key:[scale_run(run) for run in runs] for key,runs in item['cell_runs'].items()}
         if 'column_bounds' in item:
             item['column_bounds']=tuple(tuple(value*ratio for value in bounds) for bounds in item['column_bounds'])
         if item['kind']=='table':
@@ -530,7 +668,7 @@ def pdf_has_ocr_text(source, cancel=None):
 
 
 def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runtime_dir=None, preserve_layout=False,
-                            editable_ocr=None):
+                            editable_ocr=None, reflow=False):
     from app.ocr.export_input import prepared_text_pdf
     from app.wordconvert import validate_pdf_for_word
     validate_pdf_for_word(source)
@@ -545,11 +683,12 @@ def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runt
     with prepared_text_pdf(source,Path(target).parent,progress,cancel,runtime_dir) as working:
         return _export_recognized_docx(working,target,overwrite,progress,cancel,source_guard=(source,original),
                                        preserve_layout=preserve_layout,
-                                       editable_ocr=not preserve_layout if editable_ocr is None else editable_ocr)
+                                       editable_ocr=not preserve_layout if editable_ocr is None else editable_ocr,
+                                       reflow=reflow)
 
 
 def _export_recognized_docx(source, target, overwrite, progress, cancel, *, source_guard=None, preserve_layout=False,
-                            editable_ocr=False):
+                             editable_ocr=False, reflow=False):
     import pymupdf as p
     from app.wordconvert import validate_docx, validate_pdf_for_word
     from app.documentlayout import document_layout, layout_from_raw, order_figures
@@ -573,10 +712,13 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
             # Text extraction alone cannot preserve image/stamp appearances.
             doc.bake(annots=True,widgets=False)
             pages=document_layout(doc,include_images=True,preserve_positions=True,normalize_orientation=True,
-                                  spatial=preserve_layout, editable_ocr=editable_ocr,
+                                  spatial=preserve_layout, editable_ocr=editable_ocr, reflow=reflow,
                                   cancel=cancel,progress=progress)
+            if reflow:
+                from app.ocr.word_flow import write_reflow_document
+                write_reflow_document(doc,pages,body,parts,links,warnings,progress,cancel)
             margin_roles={item['role'] for record in pages for item in record['items'] if item.get('role')}
-            for index, page in enumerate(doc):
+            for index, page in enumerate(() if reflow else doc):
                 check_cancel(cancel)
                 if progress:
                     progress(f'正在还原 Word 页面 · 第 {index + 1}/{doc.page_count} 页')
@@ -684,19 +826,9 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                 role='header' if name.startswith('word/header') else 'footer'
                 content_types=content_types.replace('</Types>',f'<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{role}+xml"/></Types>')
         relationships = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
-        style = ET.Element(f'{{{W}}}styles')
-        defaults = element(style, 'docDefaults')
-        run = element(element(defaults, 'rPrDefault'), 'rPr')
-        element(run, 'rFonts', ascii='Calibri', hAnsi='Calibri', eastAsia='Microsoft YaHei')
-        element(run, 'sz', val=22)
-        element(run, 'szCs', val=22)
+        style = document_styles(reflow=reflow)
         settings=ET.Element(f'{{{W}}}settings')
         element(settings,'doNotAutoCompressPictures',val=1)
-        for level in range(1,4):
-            heading=element(style,'style',type='paragraph',styleId=f'Heading{level}')
-            element(heading,'name',val=f'heading {level}')
-            element(heading,'qFormat')
-            element(element(heading,'pPr'),'outlineLvl',val=level-1)
         with ZipFile(temp, 'w', compression=ZIP_DEFLATED) as archive:
             archive.writestr('[Content_Types].xml', content_types)
             archive.writestr('_rels/.rels', relationships.format(
@@ -719,7 +851,9 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
         temp = None
         message = ('已按原页位置保留可编辑文字和表格，色块与插图保留为背景图；大幅增删文字时建议改用 Word 重排。'
                    if preserve_layout else '已生成可编辑文字和表格；正文页保留段落结构，复杂版式请核对。')
-        if any(record['editable_ocr'] for record in pages):
+        if reflow:
+            message = '已生成可连续编辑的正文和表格。图片随相关内容保留，复杂版式请核对。'
+        elif any(record['editable_ocr'] for record in pages):
             message = '已导出可编辑文字和表格。需要扫描原图中的插图或印章时，请选择“保留原版式”。'
         if warnings:
             message = ' '.join(dict.fromkeys(warnings)) + ' ' + message
