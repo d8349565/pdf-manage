@@ -172,13 +172,31 @@ def detect_tables(
                         warning=f'第 {page.number+1} 页局部线框已结合重复对齐及表头底色补全，请核对行列。'
                         if warning not in warnings:warnings.append(warning)
 
-    result_models = []
     page_no = page.number + 1  # 1-based 人类可读页码
+    result_models = table_models(page_no, best_tables, best_strategy_name, spans, lines, fills, warnings)
+    if warnings is not None and (incomplete_grids or raster_lines and not result_models):
+        tolerance = (-EPSILON, -EPSILON, EPSILON, EPSILON)
+        confirmed = [pymupdf.Rect(table.bbox) + tolerance for table in result_models]
+        if not confirmed or any(not any(box.contains(area) for box in confirmed) for area in incomplete_grids):
+            warnings.append(f'原 PDF 第 {page_no} 页表格待核对。')
+    if result_models and best_strategy_name == 'text':
+        from app.documentlayout import canonical_tables, table_has_column_gutters
+        raw = page.get_text('rawdict', flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+        result_models = [table for table, upright in zip(result_models, canonical_tables(page, result_models))
+                         if table_has_column_gutters(raw, upright)]
+        if result_models and warnings is not None:
+            warnings.append(f"第 {page_no} 页未识别到完整表格线，使用文字对齐推断，请重点核对行列。")
+    return result_models
+
+
+def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnings=None):
+    """Build the shared table models from measured cell rectangles and PDF glyphs."""
+    result_models = []
     lines = [*lines, *_painted_rules(fills)]
     spans, excluded = _filter_watermarks(spans)
     if warnings is not None and excluded:
         warnings.append(f"第 {page_no} 页已忽略 {excluded} 段重复、浅色、倾斜的大字疑似水印，请核对原文。")
-    for table in best_tables:
+    for table in detected_tables:
         col_bounds, row_bounds = _build_grid(table.cells, table.bbox)
         if len(col_bounds) < 2 or len(row_bounds) < 2:
             continue
@@ -265,9 +283,9 @@ def detect_tables(
             )
 
         strategy_base = 0.95
-        if best_strategy_name == "lines_strict":
+        if strategy == "lines_strict":
             strategy_base = 0.98
-        elif best_strategy_name == "text":
+        elif strategy == "text":
             strategy_base = 0.85
 
         expected_cells = max(1, (len(row_bounds) - 1) * (len(col_bounds) - 1))
@@ -284,22 +302,10 @@ def detect_tables(
                 row_heights=row_heights,
                 col_widths=col_widths,
                 confidence=tbl_confidence,
-                detection_strategy=best_strategy_name,
+                detection_strategy=strategy,
             )
         )
 
-    if warnings is not None and (incomplete_grids or raster_lines and not result_models):
-        tolerance = (-EPSILON, -EPSILON, EPSILON, EPSILON)
-        confirmed = [pymupdf.Rect(table.bbox) + tolerance for table in result_models]
-        if not confirmed or any(not any(box.contains(area) for box in confirmed) for area in incomplete_grids):
-            warnings.append(f'原 PDF 第 {page_no} 页表格待核对。')
-    if result_models and best_strategy_name == 'text':
-        from app.documentlayout import canonical_tables, table_has_column_gutters
-        raw = page.get_text('rawdict', flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
-        result_models = [table for table, upright in zip(result_models, canonical_tables(page, result_models))
-                         if table_has_column_gutters(raw, upright)]
-        if result_models and warnings is not None:
-            warnings.append(f"第 {page_no} 页未识别到完整表格线，使用文字对齐推断，请重点核对行列。")
     return result_models
 
 

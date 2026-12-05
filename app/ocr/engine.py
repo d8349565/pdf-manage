@@ -63,11 +63,13 @@ class OCREngine:
             return data
         raise OCRError('OCR 单页处理超过 5 分钟，已停止任务。')
 
-    def recognize(self, image, page_index, *, word_boxes=True):
+    def recognize(self, image, page_index, *, word_boxes=True, stabilize_numeric=False):
         check_cancel(self.cancel)
         try:
-            self.process.stdin.write(json.dumps({'image': str(image), 'page_index': page_index,
-                                                 'word_boxes': word_boxes}) + '\n')
+            request = {'image': str(image), 'page_index': page_index, 'word_boxes': word_boxes}
+            if stabilize_numeric:
+                request['stabilize_numeric'] = True
+            self.process.stdin.write(json.dumps(request) + '\n')
             self.process.stdin.flush()
             result = self._receive()
             return [OCRLine(item['text'], tuple(item['bbox']), tuple(item['polygon']),

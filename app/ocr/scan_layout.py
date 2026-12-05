@@ -8,6 +8,8 @@ from statistics import median
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat, ImageFilter
 
+from app.i18n import tr
+
 
 @lru_cache(maxsize=12)
 def scan_font(bold=False,family='Microsoft YaHei'):
@@ -53,7 +55,7 @@ def match_scan_font(text,ink_mask,heading=False):
     return family,bold
 
 
-def restore_scan(page, layout, warnings, *, reflow=False):
+def restore_scan(page, layout, warnings, *, reflow=False, grid_rules=None, retained_tables=None):
     from bisect import bisect_right
     from itertools import groupby
     import pymupdf as p
@@ -108,7 +110,7 @@ def restore_scan(page, layout, warnings, *, reflow=False):
     protect=ImageDraw.Draw(protected)
     for mark in marks:protect.rectangle(pixels(mark,1),fill=255)
     rules=Image.new('L',original.size);rule_draw=ImageDraw.Draw(rules)
-    grid_lines=raster_grid_lines(page)
+    grid_lines=raster_grid_lines(page) if grid_rules is None else grid_rules
     for start,end in grid_lines:
         rule_draw.line((start[0]*scale,start[1]*scale,end[0]*scale,end[1]*scale),fill=255,width=max(2,round(scale*2)))
     keep=ImageChops.lighter(protected,rules)
@@ -316,18 +318,28 @@ def restore_scan(page, layout, warnings, *, reflow=False):
             background.paste(Image.new('RGB',crop.size,bg),bounds,eraser)
         return result,image_text
 
-    for item in layout:
+    for item in layout[:]:
         if item['kind']=='text':
             vertical=abs(item.get('angle',0))>=10
+            native = retained_tables is not None and not any(run.get('hidden') for run in item['runs'])
             run,image_text=recover(item['text'],item['bbox'],item.get('heading',False),keep_image=vertical,
                                    glyphs=item.pop('ocr_glyphs',()))
+            if native:
+                item['image_text'] = image_text
+                continue
             item.update(text=run['text'],size=run['size'],bold=run['bold'],colour=run['colour'],font=run['font'],runs=[run],
                         image_text=image_text,scanned=True)
             item.pop('fill_colour', None)
             if reflow and run.get('fill_colour'):
                 item['fill_colour'] = run['fill_colour']
         elif item['kind']=='table':
-            table=item['table']; raw_runs=table_text_runs(raw,table,include_hidden=True)
+            table=item['table']
+            raw_runs = item['cell_runs'] if retained_tables is not None else table_text_runs(raw,table,include_hidden=True)
+            if retained_tables is not None and any(mark.intersects(p.Rect(run['bbox']))
+                    for runs in raw_runs.values() for run in runs if 'bbox' in run for mark in marks):
+                retained_tables.append(p.Rect(table.bbox))
+                layout.remove(item)
+                continue
             cell_runs={}; cells=[]
             for cell in table.cells:
                 parts=raw_runs.get((cell.row,cell.col),())
@@ -367,7 +379,9 @@ def restore_scan(page, layout, warnings, *, reflow=False):
                 background.paste(paper_colour,bounds,clear_mask)
                 item['border_colour']=grid_colour(table.bbox)
             else:
-                warning=f'原 PDF 第 {page.number+1} 页的表格底图无法可靠分离，已保留该处外观，编辑后请核对位置。'
+                warning = (f'原 PDF 第 {page.number+1} 页的表格底图无法可靠分离，已保留该处外观，编辑后请核对位置。'
+                           if retained_tables is None else tr('原 PDF 第 {p0} 页有表格保留了部分原图外观。单元格可编辑，编辑后请核对。',
+                                                              p0=page.number + 1))
                 if warning not in warnings:
                     warnings.append(warning)
             item.update(table=table,cell_runs=cell_runs,scanned=True,source_grid=not native_grid)
@@ -386,7 +400,9 @@ def restore_scan(page, layout, warnings, *, reflow=False):
         return []
     stream=BytesIO(); background.save(stream,format='PNG')
     if any(item.get('image_text') or any(run.get('image_text') for runs in item.get('cell_runs',{}).values() for run in runs) for item in layout):
-        warnings.append('与图形交叠的文字行、图形字样和竖排标签保留原图，识别内容保存在图片说明中，避免混入正文；其余正文与表格仍可编辑。')
+        warnings.append('与图形交叠的文字行、图形字样和竖排标签保留原图，识别内容保存在图片说明中，避免混入正文；其余正文与表格仍可编辑。'
+                        if retained_tables is None else tr('原 PDF 第 {p0} 页与图形交叠或竖排的文字保留为原图，请核对。',
+                                                           p0=page.number + 1))
     return [dict(kind='image',bbox=(0,0,page.rect.width,page.rect.height),data=stream.getvalue(),image_role='background')]
 
 

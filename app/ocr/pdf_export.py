@@ -24,7 +24,7 @@ def _small_fragment_gap(line, following):
     return gap if 0 < gap <= advance / 2 else 0.0
 
 
-def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True):
+def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True, horizontal_lines=()):
     font = p.Font('cjk')
     page.insert_font(fontname='ZhiXuOCR', fontbuffer=font.buffer)
     shape = page.new_shape()
@@ -45,7 +45,7 @@ def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True):
         # RapidOCR rotates tall text crops 90 degrees counterclockwise before recognition.
         # Restore that reading direction for scans whose pixels, rather than /Rotate, are rotated.
         # Word boxes already follow the reading direction; a narrow digit is not a rotated crop.
-        if not line.word_box and abs(bl - tl) >= abs(tr - tl) * 1.5:
+        if not line.word_box and line not in horizontal_lines and abs(bl - tl) >= abs(tr - tl) * 1.5:
             tl, tr, br, bl = tr, br, bl, tl
         area = p.Quad(tl, tr, bl, br).rect
         bounds = page.rect * page.derotation_matrix

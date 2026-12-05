@@ -6,7 +6,7 @@
     "app/storageui.py:358"
   ],
   "\n已完成的输出已保留。": [
-    "app/wordui.py:798"
+    "app/wordui.py:815"
   ],
   "\n已完整写出的文件会保留。": [
     "app/ui.py:7527"
@@ -315,7 +315,7 @@
     "app/ocrui.py:202"
   ],
   "PDF 文档 (*.pdf)": [
-    "app/wordui.py:561"
+    "app/wordui.py:568"
   ],
   "PDF 转 Excel": [
     "app/exportdialogs.py:818",
@@ -386,17 +386,17 @@
     "app/shortcutcommands.py:app.shell_tools"
   ],
   "Word 尚未准备好": [
-    "app/wordui.py:781"
+    "app/wordui.py:793"
   ],
   "Word 排版方式": [
     "app/wordui.py:321",
     "app/wordui.py:326"
   ],
   "Word 文档 (*.doc *.docx)": [
-    "app/wordui.py:561"
+    "app/wordui.py:568"
   ],
   "Word 的 PDF 导入确认会使后台转换等待。\n是否让 Word 不再重复显示这项确认？\n这与 Word 提示框中的“不再显示”选项相同，会记住此选择。": [
-    "app/wordui.py:774"
+    "app/wordui.py:786"
   ],
   "Word 转 PDF": [
     "app/wordui.py:154",
@@ -521,10 +521,10 @@
     "app/imagequick.py:262"
   ],
   "{p0} 个路径未能读取。": [
-    "app/wordui.py:670"
+    "app/wordui.py:677"
   ],
   "{p0} 份": [
-    "app/wordui.py:539"
+    "app/wordui.py:546"
   ],
   "{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}": [
     "app/ui.py:1912"
@@ -536,20 +536,20 @@
     "app/exportdialogs.py:364"
   ],
   "{p0} 文件 (*{p1})": [
-    "app/wordui.py:484"
+    "app/wordui.py:491"
   ],
   "{p0} 组页面 · {p1} 组有差异\n{p2} 页未配对": [
     "app/pdfcompareui.py:459"
   ],
   "{p0} 转 {p1}": [
-    "app/wordui.py:376"
+    "app/wordui.py:379"
   ],
   "{p0} 转 {p1} · {p2}": [
-    "app/wordui.py:375"
+    "app/wordui.py:378"
   ],
   "{p0} 转换清单，双击第二列可选择输出位置": [
     "app/wordui.py:225",
-    "app/wordui.py:379"
+    "app/wordui.py:382"
   ],
   "{p0} 限制了文档权限，请输入管理密码：": [
     "app/ui.py:7023"
@@ -1048,7 +1048,7 @@
     "app/outputui.py:285"
   ],
   "仍存在冲突": [
-    "app/wordui.py:752"
+    "app/wordui.py:764"
   ],
   "仍覆盖原文件": [
     "app/savesettings.py:200"
@@ -1128,6 +1128,9 @@
   ],
   "使用微信扫一扫": [
     "app/aboutui.py:265"
+  ],
+  "使用本机 Microsoft Word 离线转换": [
+    "app/wordui.py:394"
   ],
   "使用源目录": [
     "app/wordui.py:291",
@@ -1907,7 +1910,7 @@
     "app/annotcropui.py:38"
   ],
   "单份超时 180 秒；失败继续下一份。源文件只读打开，禁用宏和外链自动更新。": [
-    "app/wordui.py:391"
+    "app/wordui.py:396"
   ],
   "单击切换到原文，按住可临时对照": [
     "app/translation/ui.py:1944"
@@ -2000,6 +2003,25 @@
   ],
   "压缩结果没有变小，仍要另存吗？": [
     "app/compression.py:545"
+  ],
+  "原 PDF 第 {p0} 页与图形交叠或竖排的文字保留为原图，请核对。": [
+    "app/ocr/scan_layout.py:404"
+  ],
+  "原 PDF 第 {p0} 页文字完整性校验失败，未保存 Word。": [
+    "app/ocr/word_export.py:816"
+  ],
+  "原 PDF 第 {p0} 页有图片文字待核对，已保留原样。": [
+    "app/ocr/word_scan.py:355",
+    "app/ocr/word_scan.py:327"
+  ],
+  "原 PDF 第 {p0} 页有表格保留了部分原图外观。单元格可编辑，编辑后请核对。": [
+    "app/ocr/scan_layout.py:383"
+  ],
+  "原 PDF 第 {p0} 页有表格的行列、文字归属或印章待核对，已保留该处原图。": [
+    "app/ocr/word_scan.py:352"
+  ],
+  "原 PDF 第 {p0} 页识别失败，请检查识别组件与扫描件。未保存 Word。": [
+    "app/ocr/word_scan.py:284"
   ],
   "原 ZIP 保存在您选择文件时的位置，不另存一份。\nPDF、Word、Excel、TXT 和图片结果保存在各导出窗口显示的位置。\n输出校验临时文件跟随输出目录，正常结束会删除。页面预览和搜索缓存位于内存。\n安装暂存在安装目录上一级的 .ocr-install-*；正常结束会删除。\nWord 等外部程序可能使用系统临时文件夹，其临时文件按各自设置管理。\n迁移后原组件目录保留以便恢复；确认新组件可用后，可单独清理以前组件。": [
     "app/storageui.py:236"
@@ -2815,6 +2837,9 @@
   "增强图片另存为": [
     "app/scanwhiteui.py:585"
   ],
+  "增强扫描版式": [
+    "app/wordui.py:332"
+  ],
   "增强效果": [
     "app/scanwhiteui.py:241",
     "app/scanwhiteui.py:301"
@@ -2894,11 +2919,11 @@
     "app/shortcutcommands.py:edit.copy_pages",
     "app/shortcutcommands.py:edit.copy_pages"
   ],
-  "复杂排版和缺失字体请核对转换结果。已有同名输出默认跳过。": [
-    "app/wordui.py:354"
+  "复杂排版和缺失字体请核对转换结果。同名输出默认自动编号。": [
+    "app/wordui.py:357"
   ],
   "多份 {p0} 会写入同一个 {p1} 文件。\n可采用带源扩展名的独立文件名，或返回后逐条调整输出位置。": [
-    "app/wordui.py:737"
+    "app/wordui.py:749"
   ],
   "多页填充顺序": [
     "app/printing.py:1338"
@@ -3105,7 +3130,7 @@
   "完成": [
     "app/annotcropui.py:599",
     "app/imagequick.py:236",
-    "app/wordui.py:804"
+    "app/wordui.py:821"
   ],
   "完成文本框": [
     "app/textboxui.py:158"
@@ -3702,7 +3727,7 @@
     "app/ui.py:6388"
   ],
   "已收集 {p0} 份 {p1}{p2}，确认输出位置后点击“开始转换”。": [
-    "app/wordui.py:549"
+    "app/wordui.py:556"
   ],
   "已整理 {p0} 条有备注的批注，图片中的编号与下方说明对应。": [
     "app/regioncapture.py:298"
@@ -3730,6 +3755,9 @@
   ],
   "已清空密钥输入框，点击“保存并启用”后生效。": [
     "app/translation/ui.py:842"
+  ],
+  "已生成 Word（增强扫描版式）。请核对识别文字及关键表格。": [
+    "app/ocr/word_export.py:889"
   ],
   "已用管理密码打开": [
     "app/signatureui.py:105"
@@ -3913,7 +3941,7 @@
   ],
   "开始转换": [
     "app/outputui.py:108",
-    "app/wordui.py:363",
+    "app/wordui.py:366",
     "app/shortcutcommands.py:word.convert",
     "app/shortcutcommands.py:markdown.convert"
   ],
@@ -4105,6 +4133,9 @@
   "待转换 Markdown 文件 · 可直接拖入": [
     "app/outputui.py:44"
   ],
+  "待转换 · 同名文件已存在": [
+    "app/wordui.py:434"
+  ],
   "待转换图片 · 可直接拖入": [
     "app/exportdialogs.py:219"
   ],
@@ -4258,8 +4289,8 @@
   "我同意将待译文字发送至上述服务商": [
     "app/translation/ui.py:685"
   ],
-  "所有输出文件统一保存在这个文件夹，已有同名文件默认跳过。": [
-    "app/wordui.py:441"
+  "所有输出文件统一保存在这个文件夹。": [
+    "app/wordui.py:446"
   ],
   "所有阅读标签共用此配色。\n点击应用后记住选择，下次继续使用。": [
     "app/readingcolors.py:198"
@@ -4465,7 +4496,7 @@
     "app/ui.py:4477"
   ],
   "打开源 {p0} 所在目录": [
-    "app/wordui.py:516"
+    "app/wordui.py:523"
   ],
   "打开目录": [
     "app/storageui.py:173"
@@ -4486,14 +4517,14 @@
     "app/ocrui.py:254"
   ],
   "打开输出 {p0} 所在目录": [
-    "app/wordui.py:517"
+    "app/wordui.py:524"
   ],
   "打开输出文件夹": [
     "app/shortcutcommands.py:markdown.open_folder",
     "app/shortcutcommands.py:quick_image.open_folder"
   ],
   "打开输出目录": [
-    "app/wordui.py:803"
+    "app/wordui.py:820"
   ],
   "打开选中文件": [
     "app/shortcutcommands.py:history.open"
@@ -4590,7 +4621,7 @@
     "app/shortcutcommands.py:deskew.apply"
   ],
   "扫描页需安装离线识别组件；缺失字体、竖排文字和复杂图文请核对。保留原版式按位置编辑，Word 重排需本机 Word，单份最多等待 180 秒。": [
-    "app/wordui.py:390"
+    "app/wordui.py:395"
   ],
   "批注": [
     "app/signatureui.py:104"
@@ -4703,7 +4734,7 @@
     "app/filesplitui.py:45"
   ],
   "拖入 {p0} 文件或文件夹，或点击上方按钮添加。": [
-    "app/wordui.py:544"
+    "app/wordui.py:551"
   ],
   "拖入文件，开始阅读": [
     "app/quickstartui.py:73"
@@ -5494,7 +5525,7 @@
   ],
   "明确覆盖已有 {p0}（源文件保留）": [
     "app/wordui.py:315",
-    "app/wordui.py:380"
+    "app/wordui.py:383"
   ],
   "明确选择不加密": [
     "app/exportdialogs.py:82"
@@ -5572,6 +5603,9 @@
     "app/scanwhiteui.py:251",
     "app/shortcutcommands.py:whitening.more",
     "app/shortcutcommands.py:whitening.more"
+  ],
+  "更多选项": [
+    "app/wordui.py:387"
   ],
   "更换图片…": [
     "app/seamstampui.py:245"
@@ -5683,8 +5717,8 @@
   "未加密": [
     "app/signatureui.py:105"
   ],
-  "未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份），已有同名文件默认跳过。": [
-    "app/wordui.py:438"
+  "未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份）。": [
+    "app/wordui.py:443"
   ],
   "未发现已填写的数字签名": [
     "app/signatureui.py:15"
@@ -5757,7 +5791,7 @@
     "app/pdfcontentcompareui.py:273"
   ],
   "未检测到本机 Microsoft Word。请安装并完成首次启动后再转换。": [
-    "app/wordui.py:718"
+    "app/wordui.py:725"
   ],
   "未检测到表格": [
     "app/ui.py:7640"
@@ -6090,6 +6124,9 @@
   "正在加载对应原页": [
     "app/pdfcontentcompareui.py:347"
   ],
+  "正在加载离线识别组件": [
+    "app/ocr/word_scan.py:270"
+  ],
   "正在取消": [
     "app/progress.py:109"
   ],
@@ -6142,6 +6179,9 @@
     "app/attachmentui.py:158",
     "app/pdfio.py:580"
   ],
+  "正在核对表格行列 · 第 {p0}/{p1} 页": [
+    "app/ocr/word_scan.py:330"
+  ],
   "正在检查 Gitee 备用源…": [
     "app/updates.py:380"
   ],
@@ -6153,6 +6193,9 @@
   ],
   "正在检查原文件保护信息": [
     "app/ui.py:6786"
+  ],
+  "正在检查图片文字 · 第 {p0}/{p1} 页": [
+    "app/ocr/word_scan.py:314"
   ],
   "正在检查更新…": [
     "app/updates.py:252"
@@ -6215,11 +6258,17 @@
   "正在获取更新内容": [
     "app/updateui.py:515"
   ],
+  "正在补识别图片文字 · 第 {p0}/{p1} 页": [
+    "app/ocr/word_scan.py:324"
+  ],
   "正在计算压缩效果…": [
     "app/compression.py:445"
   ],
   "正在试看": [
     "app/arrowstyleui.py:276"
+  ],
+  "正在还原 Word 页面 · 第 {p0}/{p1} 页": [
+    "app/ocr/word_export.py:747"
   ],
   "正在远程下载更新包": [
     "app/updateui.py:574"
@@ -6241,7 +6290,7 @@
     "app/deskewui.py:48"
   ],
   "正文和表格可连续编辑，标题、分栏和图片参照原稿排版，无需安装 Word。无法分离的局部图文保留为图片。": [
-    "app/wordui.py:387"
+    "app/wordui.py:392"
   ],
   "正文字号": [
     "app/outputui.py:76"
@@ -6305,8 +6354,8 @@
   "每个拆分文件的页数": [
     "app/filesplitui.py:25"
   ],
-  "每份 {p0} 与生成的 {p1} 放在一起，文件名保持一致。": [
-    "app/wordui.py:446"
+  "每份 {p0} 与生成的 {p1} 放在一起。": [
+    "app/wordui.py:451"
   ],
   "每份最多 200 页 · 仅比较已保存文件": [
     "app/pdfcompareui.py:322"
@@ -6498,11 +6547,11 @@
     "app/outputui.py:119"
   ],
   "添加 {p0} 文件": [
-    "app/wordui.py:560"
+    "app/wordui.py:567"
   ],
   "添加 {p0} 文件…": [
     "app/wordui.py:205",
-    "app/wordui.py:377"
+    "app/wordui.py:380"
   ],
   "添加书签": [
     "app/editingui.py:170",
@@ -6541,7 +6590,7 @@
     "app/shortcutcommands.py:word.add"
   ],
   "添加待转换文件夹": [
-    "app/wordui.py:569"
+    "app/wordui.py:576"
   ],
   "添加文件": [
     "app/shortcutcommands.py:markdown.add",
@@ -6655,7 +6704,7 @@
   ],
   "源 {p0} 文件": [
     "app/wordui.py:224",
-    "app/wordui.py:378"
+    "app/wordui.py:381"
   ],
   "滚轮查看上下页。只处理所选范围，内容等比居中，可能留白；可撤销，保存时另存副本。": [
     "app/pagetoolsui.py:200"
@@ -6724,7 +6773,7 @@
   "状态": [
     "app/signatureui.py:49",
     "app/wordui.py:224",
-    "app/wordui.py:378"
+    "app/wordui.py:381"
   ],
   "独立图片工具": [
     "app/ui.py:3278"
@@ -6897,6 +6946,13 @@
   "离线排版标题、列表、表格、代码块和中文。仅加载 Markdown 目录内图片；公式和 Mermaid 按源码显示。": [
     "app/outputui.py:35"
   ],
+  "离线识别组件不可用。请点击“安装识别组件…”导入本地安装包。": [
+    "app/ocr/word_scan.py:275"
+  ],
+  "离线识别返回了无效的位置，未保存 Word。": [
+    "app/ocr/word_scan.py:304",
+    "app/ocr/word_scan.py:292"
+  ],
   "移动当前批注": [
     "app/shortcutcommands.py:annotation.move"
   ],
@@ -6940,7 +6996,7 @@
     "app/shortcutcommands.py:context.remove"
   ],
   "移除此项": [
-    "app/wordui.py:519"
+    "app/wordui.py:526"
   ],
   "移除选中": [
     "app/pdfcompareui.py:180",
@@ -7472,6 +7528,9 @@
   "补填 API Key": [
     "app/translation/ui.py:2390"
   ],
+  "补识别图片中的文字，并尝试恢复可填写的表格。需要离线识别组件。": [
+    "app/wordui.py:333"
+  ],
   "表格 {p0}": [
     "app/translation/extractor.py:324"
   ],
@@ -7679,7 +7738,7 @@
     "app/languageui.py:45"
   ],
   "请为每份 {p0} 分别选择不同的 {p1} 保存位置。": [
-    "app/wordui.py:753"
+    "app/wordui.py:765"
   ],
   "请从“文件 → 应用设置 → 右键快捷工具”修复此版本的菜单。": [
     "app/__main__.py:141"
@@ -7814,7 +7873,7 @@
     "app/ui.py:6171"
   ],
   "请调整输出位置": [
-    "app/wordui.py:726"
+    "app/wordui.py:738"
   ],
   "请输入便签内容…": [
     "app/editingui.py:113"
@@ -7838,7 +7897,7 @@
     "app/editingui.py:439"
   ],
   "请选择已有文件夹：\n{p0}": [
-    "app/wordui.py:730"
+    "app/wordui.py:742"
   ],
   "请选择文字层处理方式": [
     "app/colorcleanupui.py:490"
@@ -7994,10 +8053,10 @@
     "app/ui.py:7635"
   ],
   "转换未启动": [
-    "app/wordui.py:788"
+    "app/wordui.py:801"
   ],
   "转换清单": [
-    "app/wordui.py:798"
+    "app/wordui.py:815"
   ],
   "转换结束。": [
     "app/outputui.py:202"
@@ -8038,7 +8097,7 @@
   ],
   "输出 {p0} 文件": [
     "app/wordui.py:224",
-    "app/wordui.py:378"
+    "app/wordui.py:381"
   ],
   "输出位置": [
     "app/wordui.py:276"
@@ -8053,10 +8112,10 @@
     "app/annotcropui.py:227"
   ],
   "输出文件名冲突": [
-    "app/wordui.py:736"
+    "app/wordui.py:748"
   ],
   "输出文件夹不存在": [
-    "app/wordui.py:730"
+    "app/wordui.py:742"
   ],
   "输出文件夹须位于缓存目录之外，避免把导出结果当作临时文件。": [
     "app/storage.py:89",
@@ -8090,7 +8149,7 @@
     "app/translation/ui.py:1941"
   ],
   "返回调整": [
-    "app/wordui.py:740"
+    "app/wordui.py:752"
   ],
   "返回配色方案": [
     "app/readingcolors.py:177",
@@ -8108,7 +8167,7 @@
     "app/recentui.py:326"
   ],
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": [
-    "app/wordui.py:727"
+    "app/wordui.py:739"
   ],
   "这份文件已填入。请拖入另一份 PDF；也可拖到指定版本框替换。": [
     "app/pdfcompareui.py:129"
@@ -8216,7 +8275,7 @@
     "app/watermarkui.py:363"
   ],
   "选择 {p0} 输出目录": [
-    "app/wordui.py:461"
+    "app/wordui.py:466"
   ],
   "选择OCR 组件位置": [
     "app/shortcutcommands.py:storage.ocr_choose"
@@ -8366,10 +8425,10 @@
     "app/shortcutcommands.py:cleanup.raster"
   ],
   "选择输出 {p0} 位置": [
-    "app/wordui.py:515"
+    "app/wordui.py:522"
   ],
   "选择输出 {p0} 文件": [
-    "app/wordui.py:484"
+    "app/wordui.py:490"
   ],
   "选择输出位置": [
     "app/shortcutcommands.py:ocr.output",
@@ -8413,7 +8472,7 @@
     "app/ui.py:2786"
   ],
   "部分路径未加入": [
-    "app/wordui.py:670"
+    "app/wordui.py:677"
   ],
   "部分高级工具和错误提示可能显示英语或简体中文。": [
     "app/languageui.py:30"
@@ -8436,7 +8495,7 @@
     "app/readingcolors.py:207"
   ],
   "采用独立文件名": [
-    "app/wordui.py:739"
+    "app/wordui.py:751"
   ],
   "重做": [
     "app/ui.py:3189",
@@ -8606,7 +8665,7 @@
     "app/themes.py:mountain"
   ],
   "需要 Microsoft Word": [
-    "app/wordui.py:718"
+    "app/wordui.py:725"
   ],
   "需要先识别页面文字": [
     "app/translation/ui.py:2403"
@@ -8846,7 +8905,7 @@
     "app/quickstartui.py:83"
   ],
   "首次启用 PDF 转 Word": [
-    "app/wordui.py:773"
+    "app/wordui.py:785"
   ],
   "首次覆盖前会提醒": [
     "app/savesettings.py:68"
@@ -8906,7 +8965,8 @@
     "app/pagetoolsui.py:186"
   ],
   "高级选项": [
-    "app/wordui.py:306"
+    "app/wordui.py:306",
+    "app/wordui.py:387"
   ],
   "高级选项 · 打印与复制权限": [
     "app/exportdialogs.py:108"

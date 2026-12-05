@@ -143,18 +143,18 @@ def _regular_grid(hs, vs, ink, width, height, scale):
     return [((left, y), (right, y)) for y in ys] + [((x, ys[0]), (x, ys[-1])) for x in xs]
 
 
-def raster_grid_lines(page, *, incomplete=None):
+def raster_grid_lines(page, *, incomplete=None, include_inline=False, horizontal_support=None):
     """Return closed grids and optionally collect bounds of incomplete grids."""
     import pymupdf as p
-    if not page.get_images():
+    if not include_inline and not page.get_images():
         return []
     # Dense, large tables lose their thin rules when reduced to a 1600px page.
     scale = min(2, 3200 / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=p.Matrix(scale, scale), colorspace=p.csGRAY, alpha=False, annots=False)
-    return _grid_lines(pix, scale, incomplete)
+    return _grid_lines(pix, scale, incomplete, horizontal_support=horizontal_support)
 
 
-def _grid_lines(pix, scale, incomplete=None):
+def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None):
     """Recover rule fragments and supported outer edges from grayscale pixels."""
     width, height = pix.width, pix.height
     from PIL import Image,ImageChops,ImageFilter
@@ -173,6 +173,9 @@ def _grid_lines(pix, scale, incomplete=None):
     minimum = max(20, min(width, height) // 35)
     horizontal = _thin_segments([(y, x0, x1) for y in range(height)
                                 for x0, x1 in _runs(dark[y * width:(y + 1) * width], minimum)])
+    if horizontal_support is not None:
+        horizontal_support.extend(((y + pix.y) / scale, (left + pix.x) / scale, (right + pix.x) / scale)
+                                  for y, left, right in horizontal if right - left >= 40 * scale)
     vertical = _thin_segments([(x, y0, y1) for x in range(width)
                               for y0, y1 in _runs(vertical_dark[x::width], minimum)])
     # Bound work for dense artwork; uncertain pages must not become fake tables.

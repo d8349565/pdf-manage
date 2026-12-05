@@ -44,6 +44,57 @@ def check_ofd_mosaic(store, folder):
     assert hashlib.sha256(source.read_bytes()).digest() == digest
 
 
+def check_enhanced_scan_word(window, convert_menu, folder, image):
+    """Exercise the real menu, progress dialog, CPU worker and DOCX writer."""
+    from xml.etree import ElementTree
+    from zipfile import ZipFile
+    import pymupdf
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+    from app.i18n import tr
+    from app.ocr.word_export import W
+
+    source = folder / '混合扫描合成.pdf'
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_image(page.rect, stream=image)
+        page.insert_text((70, 770), 'Folio 8', fontsize=14)
+        doc.save(source)
+    original = source.read_bytes()
+    window.ws.open_replace(window.store.load(str(source)), str(source))
+    window.refresh()
+    next(action for action in convert_menu.actions() if action.text() == tr('PDF 转 Word')).trigger()
+    converter = window._word_windows[-1]
+    messages = []
+
+    def dismiss_result():
+        popup = QApplication.activeModalWidget()
+        if isinstance(popup, QMessageBox):
+            messages.append(popup.detailedText())
+            popup.accept()
+
+    timer = QTimer()
+    timer.timeout.connect(dismiss_result)
+    timer.start(20)
+    try:
+        QApplication.processEvents()  # Load the current document into the converter.
+        assert converter.table.rowCount() == 1 and converter.pdf_mode.currentData() == 'auto'
+        converter.advanced.click()
+        converter.pdf_mode.setCurrentIndex(converter.pdf_mode.findData('layout'))
+        assert converter.enhance_scan.isVisible() and not converter.enhance_scan.isChecked()
+        converter.enhance_scan.click()
+        converter.start.click()
+        assert messages and tr('已生成 Word（增强扫描版式）。请核对识别文字及关键表格。') in messages[-1], messages
+    finally:
+        timer.stop()
+        converter.close()
+    with ZipFile(source.with_suffix('.docx')) as archive:
+        xml = ElementTree.fromstring(archive.read('word/document.xml'))
+        text = ''.join(node.text or '' for node in xml.iter(f'{{{W}}}t'))
+    assert '中文预算' in text and '12345.67' in text and text.count('Folio 8') == 1
+    assert source.read_bytes() == original
+
+
 def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
     report = {"ok": False, "frozen": bool(getattr(sys, "frozen", False)), "checks": []}
     restore_storage = restore_ui = None
@@ -426,6 +477,8 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
                         text = ''.join(node.text or '' for node in xml.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'))
                     assert '中文预算' in text and '12345.67' in text
                     report['checks'].append('OCR rectangle copy to an in-memory test target and editable DOCX using the recognized text layer')
+                    check_enhanced_scan_word(window, convert_menu, folder, image)
+                    report['checks'].append('PDF-to-Word menu with enhanced scanned layout, editable mixed-page text and one native folio')
             finally:
                 QThreadPool.globalInstance().waitForDone()
                 window.ws.reset()

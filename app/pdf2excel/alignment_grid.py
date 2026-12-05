@@ -65,7 +65,35 @@ def _header_colour(page,box):
     return None,None
 
 
-def alignment_grid_lines(page,spans):
+def _table_rules(rows, rules, heights, size):
+    """Find long strokes between fields at the suggested row breaks."""
+    starts = [min(cell['bbox'][1] for cell in row) for row in rows]
+    ends = [max(cell['bbox'][3] for cell in row) for row in rows]
+    left = min(cell['bbox'][0] for row in rows for cell in row)
+    right = max(cell['bbox'][2] for row in rows for cell in row)
+    padding = max(size, median(b - a for a, b in zip(starts, starts[1:])) * .75)
+    available = [rule for rule in rules if rule[1] <= left + 1 and rule[2] >= right - 1]
+    measured = {}
+    for index, (top, bottom) in enumerate(zip([starts[0] - padding, *ends], [*starts, ends[-1] + padding])):
+        candidates = [rule for rule in available if top <= rule[0] <= bottom]
+        if candidates:
+            measured[index] = min(candidates, key=lambda rule: abs(rule[0] - heights[index]))
+    if len(measured) < 2 or not any(0 < index < len(rows) for index in measured):
+        return {}
+    return measured
+
+
+def _continues_grid_rows(logical, row):
+    """Compare row starts even when tall glyph boxes leave very little whitespace."""
+    starts = [min(cell['bbox'][1] for cell in fields) for fields in logical[-4:]]
+    steps = [b - a for a, b in zip(starts, starts[1:])]
+    step = median(steps)
+    tolerance = max(2, step * .2)
+    next_start = min(cell['bbox'][1] for cell in row)
+    return step > 0 and max(abs(value - step) for value in steps) <= tolerance and abs(next_start - starts[-1] - step) <= tolerance
+
+
+def alignment_grid_lines(page,spans, *, scan_columns=False, horizontal_rules=()):
     """Require at least a header plus two stable rows; do not guess from prose alone."""
     import pymupdf as p
     if len(spans)>2500:
@@ -102,7 +130,8 @@ def alignment_grid_lines(page,spans):
                     break
                 assignments.append(choices[0])
             if (2<=len(row)<count and len(assignments)==len(row) and len(set(assignments))==len(row)
-                    and gap>size*.6):
+                    and (gap>size*.6 or scan_columns and len(logical)>=3 and 0 in assignments
+                         and gap>=0 and _continues_grid_rows(logical,row))):
                 y0=min(cell['bbox'][1] for cell in row); y1=max(cell['bbox'][3] for cell in row)
                 sparse=[dict(text='',bbox=(anchor,y0,anchor+.1,y1)) for anchor in anchors]
                 for cell,column in zip(row,assignments):sparse[column]=dict(cell)
@@ -163,7 +192,11 @@ def alignment_grid_lines(page,spans):
         heights=[top]+[(max(cell['bbox'][3] for cell in before)+min(cell['bbox'][1] for cell in after))/2
                        for before,after in zip(logical,logical[1:])]+[bottom]
         colour,band=_header_colour(page,(left,top,right,heights[1]))
-        if numeric<.3 and colour is None:
+        measured = _table_rules(logical, horizontal_rules, heights, size) if horizontal_rules else {}
+        numeric_column = scan_columns and count >= 3 and any(
+            sum(isinstance(parse_value(row[column]['text'])[0], (int, float, date)) for row in logical[1:])
+            >= max(2, (len(logical) - 1) * .6) for column in range(count))
+        if numeric<.3 and colour is None and not measured and not numeric_column:
             cursor+=1; continue
         if band and band[0]<=min(anchors) and band[2]>=right-size*.6:
             padding=min(size,max(2,anchors[0]-band[0]))
@@ -172,6 +205,14 @@ def alignment_grid_lines(page,spans):
                 left,right=band[0],band[2]; boundaries=inferred
                 if band[1]<=min(cell['bbox'][1] for cell in logical[0]) and band[3]>=max(cell['bbox'][3] for cell in logical[0]):
                     heights[0],heights[1]=band[1],band[3]
+        if measured:
+            measured_left = median(rule[1] for rule in measured.values())
+            measured_right = median(rule[2] for rule in measured.values())
+            if measured_left <= boundaries[0] + size * .45 and measured_right >= boundaries[-1] - size * .6:
+                left, right = boundaries[0], boundaries[-1] = measured_left, measured_right
+                for index, (y, _, _) in measured.items():
+                    heights[index] = y
+                top, bottom = heights[0], heights[-1]
         def display(point):
             return tuple(p.Point(point)*page.rotation_matrix)
         lines.extend((display((left,y)),display((right,y))) for y in heights)

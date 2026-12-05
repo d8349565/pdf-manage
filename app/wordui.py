@@ -329,6 +329,9 @@ class WordConverterWindow(QWidget):
         mode_layout.addWidget(self.pdf_mode)
         mode_layout.addStretch()
         options_layout.addWidget(self.pdf_mode_row)
+        self.enhance_scan = QCheckBox(tr('增强扫描版式'))
+        self.enhance_scan.setToolTip(tr('补识别图片中的文字，并尝试恢复可填写的表格。需要离线识别组件。'))
+        options_layout.addWidget(self.enhance_scan)
         self.pdf_mode.currentIndexChanged.connect(self._update_direction_labels)
         self.engine_hint = hint(options_layout, "")
         set_theme_style(self.engine_hint, "font-size: 12px; color: #64748B;")
@@ -351,7 +354,7 @@ class WordConverterWindow(QWidget):
         self.summary.setWordWrap(True)
         set_theme_style(self.summary, "color: #134E4A; font-size: 13px; font-weight: 600;")
         self.summary.setMinimumWidth(360)
-        self.notice = QLabel(tr('复杂排版和缺失字体请核对转换结果。已有同名输出默认跳过。'))
+        self.notice = QLabel(tr('复杂排版和缺失字体请核对转换结果。同名输出默认自动编号。'))
         self.notice.setObjectName("hint")
         self.notice.setWordWrap(True)
         set_theme_style(self.notice, "color: #64748B; font-size: 12px;")
@@ -381,12 +384,14 @@ class WordConverterWindow(QWidget):
         self.ocr_install.setVisible(self.direction == "pdf_to_word")
         self.pdf_mode_row.setVisible(self.direction == "pdf_to_word")
         preserve_layout=self.pdf_mode.currentData()=='layout'
+        self.advanced.setText(tr('更多选项') if self.direction == 'pdf_to_word' else tr('高级选项'))
+        self.enhance_scan.setVisible(self.direction == 'pdf_to_word' and preserve_layout)
         pdf_hint=('按原位置保留文字、标题和表格，色块与插图保留为图像，无需安装 Word。可在更多选项切换为 Word 重排。'
                   if preserve_layout else '普通 PDF 使用本机 Microsoft Word 重排，适合连续修改正文；已有 OCR 文字直接导出可编辑内容。')
         if self.pdf_mode.currentData() == 'auto':
             pdf_hint = tr('正文和表格可连续编辑，标题、分栏和图片参照原稿排版，无需安装 Word。无法分离的局部图文保留为图片。')
         primary_hint = (pdf_hint
-                        if self.direction == "pdf_to_word" else "使用本机 Microsoft Word 离线转换 · 已有同名输出默认跳过")
+                        if self.direction == "pdf_to_word" else tr('使用本机 Microsoft Word 离线转换'))
         self.engine_hint.setText(tr('扫描页需安装离线识别组件；缺失字体、竖排文字和复杂图文请核对。保留原版式按位置编辑，Word 重排需本机 Word，单份最多等待 180 秒。')
                                  if self.direction == "pdf_to_word" else tr('单份超时 180 秒；失败继续下一份。源文件只读打开，禁用宏和外链自动更新。'))
         sub_hint = f"可直接拖入 {self.source_kind} 文件或文件夹，重复文件自动忽略。"
@@ -426,7 +431,7 @@ class WordConverterWindow(QWidget):
         return str(Path(source).with_suffix(self.output_suffix))
 
     def _status_for(self, target: str) -> str:
-        return f"已有 {self.target_kind} · 默认跳过" if os.path.exists(target) else "待转换"
+        return tr('待转换 · 同名文件已存在') if os.path.lexists(target) else "待转换"
 
     def _update_output_field(self):
         if self.custom_output_dir is not None:
@@ -435,15 +440,15 @@ class WordConverterWindow(QWidget):
             manual_count = len(self._manual_targets)
             if manual_count:
                 self.output_hint.setText(
-                    tr('未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份），已有同名文件默认跳过。', p0=f'{manual_count}')
+                    tr('未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份）。', p0=f'{manual_count}')
                 )
             else:
-                self.output_hint.setText(tr('所有输出文件统一保存在这个文件夹，已有同名文件默认跳过。'))
+                self.output_hint.setText(tr('所有输出文件统一保存在这个文件夹。'))
         else:
             self.output_path.setFullText("与源文件相同文件夹")
             self.btn_reset_dir.setVisible(bool(self._manual_targets))
             self.output_hint.setText(
-                tr('每份 {p0} 与生成的 {p1} 放在一起，文件名保持一致。', p0=f'{self.source_kind}', p1=f'{self.target_kind}')
+                tr('每份 {p0} 与生成的 {p1} 放在一起。', p0=f'{self.source_kind}', p1=f'{self.target_kind}')
             )
 
     def _refresh_targets(self):
@@ -480,8 +485,10 @@ class WordConverterWindow(QWidget):
         source = self.table.item(row, 0).text()
         current = self.table.item(row, 1).text() if self.table.item(row, 1) else self._target_for(source)
         # 目录和文件名都已预填，用户最多点两下即可确认，不需要手动输入。
+        options = QFileDialog.Option(0) if self.overwrite.isChecked() else QFileDialog.Option.DontConfirmOverwrite
         path, _ = QFileDialog.getSaveFileName(
-            self, tr('选择输出 {p0} 文件', p0=f'{self.target_kind}'), current, tr('{p0} 文件 (*{p1})', p0=f'{self.target_kind}', p1=f'{self.output_suffix}'),
+            self, tr('选择输出 {p0} 文件', p0=f'{self.target_kind}'), current,
+            tr('{p0} 文件 (*{p1})', p0=f'{self.target_kind}', p1=f'{self.output_suffix}'), "", options,
         )
         if not path:
             return
@@ -717,8 +724,13 @@ class WordConverterWindow(QWidget):
         if self.direction == "word_to_pdf" and not word_available():
             QMessageBox.information(self, tr('需要 Microsoft Word'), tr('未检测到本机 Microsoft Word。请安装并完成首次启动后再转换。'))
             return
-        items = [(self.table.item(i, 0).text(), self.table.item(i, 1).text().strip())
-                 for i in range(self.table.rowCount())]
+        overwrite = self.overwrite.isChecked()
+        items = []
+        for row in range(self.table.rowCount()):
+            output = self.table.item(row, 1)
+            requested = None if overwrite else output.data(Qt.ItemDataRole.UserRole)
+            requested = requested or output.text().strip()
+            items.append((self.table.item(row, 0).text(), requested))
         if not items:
             return
         for source, target in items:
@@ -729,7 +741,7 @@ class WordConverterWindow(QWidget):
             if not Path(target).parent.is_dir():
                 QMessageBox.warning(self, tr('输出文件夹不存在'), tr('请选择已有文件夹：\n{p0}', p0=f'{Path(target).parent}'))
                 return
-        keys = [os.path.normcase(os.path.realpath(target)) for _, target in items]
+        keys = [os.path.normcase(os.path.realpath(target)) for _, target in items] if overwrite else []
         counts = Counter(keys)
         collisions = [i for i, key in enumerate(keys) if counts[key] > 1]
         if collisions:
@@ -780,10 +792,11 @@ class WordConverterWindow(QWidget):
             except (RuntimeError, OSError) as exc:
                 QMessageBox.information(self, tr('Word 尚未准备好'), str(exc))
                 return
-        overwrite = self.overwrite.isChecked()
+        enhance_scan = self.direction == 'pdf_to_word' and pdf_mode == 'layout' and self.enhance_scan.isChecked()
         try:
             results, cancelled, version = run_operation(self, f"批量 {self.source_kind} 转 {self.target_kind}", lambda progress, cancel:
-                convert_batch(items, overwrite, progress, cancel, direction=self.direction, pdf_mode=pdf_mode), cancellable=True)
+                convert_batch(items, overwrite, progress, cancel, direction=self.direction, pdf_mode=pdf_mode,
+                              enhance_scan=enhance_scan), cancellable=True)
         except Exception as exc:
             QMessageBox.warning(self, tr('转换未启动'), str(exc))
             return
@@ -791,6 +804,10 @@ class WordConverterWindow(QWidget):
         for row in range(self.table.rowCount()):
             self._set_item(row, 2, "取消后未处理" if cancelled else "未处理")
         for row, result in enumerate(results):
+            if result["state"] == "success":
+                requested = self.table.item(row, 1).data(Qt.ItemDataRole.UserRole) or items[row][1]
+                self._set_item(row, 1, result["target"])
+                self.table.item(row, 1).setData(Qt.ItemDataRole.UserRole, requested)
             self._set_item(row, 2, labels[result["state"]] + " · " + result["message"])
         counts = Counter(result["state"] for result in results)
         summary = f"{'已取消' if cancelled else '转换结束'} · 成功 {counts['success']} · 跳过 {counts['skipped']} · 失败 {counts['failed']}"

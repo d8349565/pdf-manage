@@ -1,6 +1,7 @@
 """Export an existing OCR text layer to editable DOCX without PDF reflow."""
 from pathlib import Path
 from collections import Counter
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from itertools import count
 import math
@@ -10,6 +11,7 @@ import tempfile
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from app.i18n import tr
 from app.output import check_cancel, commit_file, stamp
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -474,7 +476,7 @@ def _flows_around_scan_tables(layout, bottom):
 
 
 def write_layout(layout, width, height, margins, references, parts, links, image_links, start_type, cancel=None, *,
-                 positioned=False, structured=False):
+                 positioned=False, structured=False, media_archive=None):
     body=ET.Element(f'{{{W}}}body')
     available=max(1,width-margins[0]-margins[2])
     current_columns=(); current_column=0
@@ -527,9 +529,13 @@ def write_layout(layout, width, height, margins, references, parts, links, image
                             cell_runs=item.get('cell_runs'),structured=structured)
         elif item['kind']=='image':
             if id(item) not in image_links:
-                count=1+len(image_links)
+                count=1+len(links if media_archive is not None else image_links)
                 identity=f'rIdImage{count}'; name=f'media/image-{count}.png'
-                parts['word/'+name]=item['data']; links.append((identity,'image',name))
+                if media_archive is None:
+                    parts['word/'+name]=item['data']
+                else:
+                    media_archive.writestr('word/'+name, item['data'])
+                links.append((identity,'image',name))
                 # Retain the item so Python cannot reuse its id on a later scaled page.
                 image_links[id(item)]=(identity,count,item)
             identity,count,_=image_links[id(item)]
@@ -544,7 +550,7 @@ def write_layout(layout, width, height, margins, references, parts, links, image
                 left,top,right,bottom=item['bbox']
                 size=max(1,min(item['size'],(bottom-top)/(1.25*item.get('line_count',1))))
                 line_count=item.get('line_count',1)
-                line_height=min(size*1.35,(bottom-top)/line_count)
+                line_height=item.get('scan_line_height', min(size*1.35,(bottom-top)/line_count))
                 before=max(0,top-flow_y) if flow else 0
                 node=paragraph(body,item['text'],size=size,bold=item['bold'],after=0,
                                runs=item.get('runs'),heading_level=item.get('heading_level'),
@@ -593,7 +599,7 @@ def scaled_layout(layout, ratio):
     output=[]
     for item in layout:
         item=dict(item,bbox=scale_box(item['bbox']))
-        for key in ('size','first_line_indent','list_indent','wrap_right'):
+        for key in ('size','first_line_indent','list_indent','wrap_right','scan_line_height'):
             if item.get(key) is not None:
                 item[key]*=ratio
         for key in ('fill_bbox','tab_stops'):
@@ -668,7 +674,7 @@ def pdf_has_ocr_text(source, cancel=None):
 
 
 def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runtime_dir=None, preserve_layout=False,
-                            editable_ocr=None, reflow=False):
+                            editable_ocr=None, reflow=False, enhance_scan=False):
     from app.ocr.export_input import prepared_text_pdf
     from app.wordconvert import validate_pdf_for_word
     validate_pdf_for_word(source)
@@ -680,6 +686,9 @@ def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runt
     if stamp(target) is not None and not overwrite:
         return 'skipped', '已有同名输出，按默认规则跳过', ''
     original=stamp(source)
+    if preserve_layout and enhance_scan and not reflow:
+        return _export_recognized_docx(source, target, overwrite, progress, cancel, preserve_layout=True,
+                                       source_guard=(source, original), enhance_scan=True, runtime_dir=runtime_dir)
     with prepared_text_pdf(source,Path(target).parent,progress,cancel,runtime_dir) as working:
         return _export_recognized_docx(working,target,overwrite,progress,cancel,source_guard=(source,original),
                                        preserve_layout=preserve_layout,
@@ -688,7 +697,7 @@ def convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel, *, runt
 
 
 def _export_recognized_docx(source, target, overwrite, progress, cancel, *, source_guard=None, preserve_layout=False,
-                             editable_ocr=False, reflow=False):
+                             editable_ocr=False, reflow=False, enhance_scan=False, runtime_dir=None):
     import pymupdf as p
     from app.wordconvert import validate_docx, validate_pdf_for_word
     from app.documentlayout import document_layout, layout_from_raw, order_figures
@@ -706,28 +715,41 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
     warnings = []
     parts={}; links=[]; image_links={}
     temp = None
+    archive = enhancer = None
+    resources = ExitStack()
     try:
+        if enhance_scan:
+            from app.ocr.word_scan import ScanWordEnhancer
+            enhancer = ScanWordEnhancer(resources, runtime_dir, progress, cancel)
+            fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-word-', suffix='.docx', dir=target.parent)
+            os.close(fd)
+            archive = resources.enter_context(ZipFile(temp, 'w', compression=ZIP_DEFLATED))
         with p.open(source) as doc:
             # Bake visible annotation appearances only in this private document.
             # Text extraction alone cannot preserve image/stamp appearances.
             doc.bake(annots=True,widgets=False)
-            pages=document_layout(doc,include_images=True,preserve_positions=True,normalize_orientation=True,
-                                  spatial=preserve_layout, editable_ocr=editable_ocr, reflow=reflow,
-                                  cancel=cancel,progress=progress)
+            pages=[] if enhancer else document_layout(doc,include_images=True,preserve_positions=True,normalize_orientation=True,
+                                                      spatial=preserve_layout, editable_ocr=editable_ocr, reflow=reflow,
+                                                      cancel=cancel,progress=progress)
             if reflow:
                 from app.ocr.word_flow import write_reflow_document
                 write_reflow_document(doc,pages,body,parts,links,warnings,progress,cancel)
             margin_roles={item['role'] for record in pages for item in record['items'] if item.get('role')}
             for index, page in enumerate(() if reflow else doc):
                 check_cancel(cancel)
+                enhanced_raw = None
+                if enhancer:
+                    items, page_warnings, enhanced_raw = enhancer.layout(page)
+                    record = dict(items=items, warnings=page_warnings, positioned=True, editable_ocr=False)
+                else:
+                    record=pages[index]
                 if progress:
-                    progress(f'正在还原 Word 页面 · 第 {index + 1}/{doc.page_count} 页')
+                    progress(tr('正在还原 Word 页面 · 第 {p0}/{p1} 页', p0=index + 1, p1=doc.page_count))
                 rotation = page.rotation
                 page.set_rotation(0)
                 try:
-                    if not page.get_text().strip() and page.get_images():
+                    if enhanced_raw is None and not page.get_text().strip() and page.get_images():
                         raise ValueError(f'第 {index + 1} 页没有可提取文字，请先完成该页 OCR 再转换。')
-                    record=pages[index]
                     positioned=record.get('positioned',False)
                     all_items=record['items']
                     layout=list(all_items) if positioned else [item for item in all_items if not item.get('role')]
@@ -755,7 +777,8 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                         name=f'{role}{index+1}.xml'; identity=f'rId{role}{index+1}'
                         parts['word/'+name]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
                         links.append((identity,role,name)); references.append((role,identity))
-                    raw = page.get_text('rawdict', flags=p.TEXTFLAGS_RAWDICT & ~p.TEXT_PRESERVE_IMAGES)
+                    raw = (enhanced_raw if enhanced_raw is not None
+                           else page.get_text('rawdict', flags=p.TEXTFLAGS_RAWDICT & ~p.TEXT_PRESERVE_IMAGES))
                     originals = []; filtered_blocks=[]
                     for block in raw.get('blocks', ()):
                         filtered_lines=[]
@@ -771,22 +794,26 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                         if filtered_lines:
                             filtered_blocks.append(dict(block,lines=filtered_lines))
                     filtered_raw=dict(raw,blocks=filtered_blocks)
-                    table_count=sum(item['kind']=='table' for item in layout)
-                    layout=preserve_table_regions(filtered_raw,layout,warnings,index,positioned=positioned)
-                    if not record['editable_ocr'] and sum(item['kind']=='table' for item in layout)!=table_count:
-                        # A downgraded table needs its source grid back. The
-                        # earlier figure pass masked that grid as a native table.
-                        content=[item for item in layout if item['kind']!='image']
-                        layout=order_figures(content,page_figures(page,content,warnings,background=True))
+                    if enhanced_raw is None:
+                        table_count=sum(item['kind']=='table' for item in layout)
+                        layout=preserve_table_regions(filtered_raw,layout,warnings,index,positioned=positioned)
+                        if not record['editable_ocr'] and sum(item['kind']=='table' for item in layout)!=table_count:
+                            # A downgraded table needs its source grid back. The
+                            # earlier figure pass masked that grid as a native table.
+                            content=[item for item in layout if item['kind']!='image']
+                            layout=order_figures(content,page_figures(page,content,warnings,background=True))
                     margins=tuple(value*page_ratio for value in page_margins(layout,source_width,source_height))
                     width,height=source_width*page_ratio,source_height*page_ratio
                     layout=scaled_layout(layout,page_ratio)
                     start_type='nextPage' if index else 'continuous'
                     page_body,columns,end_type=write_layout(layout,width,height,margins,references,parts,links,image_links,start_type,cancel,
-                                                          positioned=positioned,structured=record['editable_ocr'])
+                                                          positioned=positioned,structured=record['editable_ocr'], media_archive=archive)
                     expected_text = ''.join(originals)
-                    actual_text = exported_text(page_body)
+                    actual_text = (exported_text(page_body) if enhanced_raw is None
+                                   else ''.join(node.text or '' for node in page_body.iter(f'{{{W}}}t')))
                     if character_counts(expected_text) != character_counts(actual_text):
+                        if enhanced_raw is not None:
+                            raise ValueError(tr('原 PDF 第 {p0} 页文字完整性校验失败，未保存 Word。', p0=index + 1))
                         warnings.append(f'第 {index + 1} 页结构校验未通过，已按原位置保留全部识别文字。')
                         fallback=layout_from_raw(filtered_raw,[],positioned_areas=[(0,0,source_width,source_height)],
                                                  rejoin_ocr=record['editable_ocr'] or any(item.get('scanned') for item in layout))
@@ -812,8 +839,13 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                         section(body,width,height,break_type=end_type,references=references,margins=margins,columns=columns)
                 finally:
                     page.set_rotation(rotation)
-        fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-word-', suffix='.docx', dir=target.parent)
-        os.close(fd)
+                if enhancer:
+                    image_links.clear()
+                    del items, all_items, layout, record
+        if archive is None:
+            fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-word-', suffix='.docx', dir=target.parent)
+            os.close(fd)
+            archive = resources.enter_context(ZipFile(temp, 'w', compression=ZIP_DEFLATED))
         content_types = ('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
@@ -829,7 +861,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
         style = document_styles(reflow=reflow)
         settings=ET.Element(f'{{{W}}}settings')
         element(settings,'doNotAutoCompressPictures',val=1)
-        with ZipFile(temp, 'w', compression=ZIP_DEFLATED) as archive:
+        with archive:
             archive.writestr('[Content_Types].xml', content_types)
             archive.writestr('_rels/.rels', relationships.format(
                 '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'))
@@ -853,11 +885,16 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                    if preserve_layout else '已生成可编辑文字和表格；正文页保留段落结构，复杂版式请核对。')
         if reflow:
             message = '已生成可连续编辑的正文和表格。图片随相关内容保留，复杂版式请核对。'
+        elif enhancer:
+            message = tr('已生成 Word（增强扫描版式）。请核对识别文字及关键表格。')
         elif any(record['editable_ocr'] for record in pages):
             message = '已导出可编辑文字和表格。需要扫描原图中的插图或印章时，请选择“保留原版式”。'
         if warnings:
             message = ' '.join(dict.fromkeys(warnings)) + ' ' + message
         return 'success', message, ''
     finally:
-        if temp:
-            Path(temp).unlink(missing_ok=True)
+        try:
+            resources.close()
+        finally:
+            if temp:
+                Path(temp).unlink(missing_ok=True)

@@ -444,7 +444,7 @@ def test_word_direction_collection_docx_checks_and_preflight(tmp_path, monkeypat
     wordconvert.validate_docx(valid)
     monkeypatch.setattr(wordconvert, "word_available", lambda: True)
     calls = []
-    def convert(source, target, overwrite, progress, cancel, *, direction, pdf_mode):
+    def convert(source, target, overwrite, progress, cancel, *, direction, pdf_mode, enhance_scan=False):
         calls.append(direction)
         return "success", "done", "16.0"
     monkeypatch.setattr(wordconvert, "_convert_one", convert)
@@ -725,11 +725,82 @@ def test_word_converter_keeps_manual_target_and_reports_existing(qapp, tmp_path,
     window.rescan()
     assert window.table.item(0, 1).text() == str(chosen)
 
-    # An existing output is flagged so the user knows it will be skipped by default
+    # An existing output is flagged before the window allocates a numbered name.
     chosen.write_text("dummy", encoding="utf-8")
     window.rescan()
-    assert window.table.item(0, 2).text() == "已有 Word · 默认跳过"
+    assert window.table.item(0, 2).text() == "待转换 · 同名文件已存在"
     window.close()
+
+
+def test_word_converter_numbers_collisions_and_reports_actual_paths(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from app import wordui
+    from app.wordconvert import validate_docx
+
+    sources = [tmp_path / folder / "报告.pdf" for folder in ("a", "b")]
+    for index, source in enumerate(sources):
+        source.parent.mkdir()
+        with p.open() as doc:
+            doc.new_page().insert_text((45, 65), f"Generated PDF {index}")
+            doc.save(source)
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "报告.docx").write_bytes(b"existing output")
+    (output / "报告_1.docx").write_bytes(b"existing numbered output")
+    monkeypatch.setattr(wordui, "run_operation", lambda _parent, _title, work, **kwargs:
+                        work(lambda *args: None, lambda: False))
+    results = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box:
+                        results.append((box.text(), box.detailedText())))
+    window = _word_converter_fixture(monkeypatch, wordui, tmp_path, sources)
+    try:
+        window.custom_output_dir = output
+        window._refresh_targets()
+        for numbers in ((2, 3), (4, 5)):
+            window.convert()
+            assert "成功 2 · 跳过 0 · 失败 0" in results[-1][0]
+            for row, number in enumerate(numbers):
+                target = output / f"报告_{number}.docx"
+                assert window.table.item(row, 1).text() == str(target)
+                assert str(target) in results[-1][1]
+                validate_docx(target)
+        window.overwrite.setChecked(True)
+        window.convert()
+        assert "成功 2 · 跳过 0 · 失败 0" in results[-1][0]
+        assert [Path(window.table.item(row, 1).text()).stem for row in range(2)] == ["报告_4", "报告_5"]
+        assert len(list(output.glob("*.docx"))) == 6
+        assert (output / "报告.docx").read_bytes() == b"existing output"
+        assert (output / "报告_1.docx").read_bytes() == b"existing numbered output"
+    finally:
+        window.close()
+
+
+def test_word_batch_renumbers_a_target_taken_during_export(tmp_path, monkeypatch):
+    from app.ocr import word_export
+    from app.wordconvert import convert_batch, validate_docx
+
+    source, target = tmp_path / "page.pdf", tmp_path / "page.docx"
+    with p.open() as doc:
+        doc.new_page().insert_text((45, 65), "Generated PDF")
+        doc.save(source)
+    commit = word_export.commit_file
+
+    def competing_commit(temp, destination, expected, **kwargs):
+        if Path(destination) == target:
+            target.write_bytes(b"concurrent output")
+        return commit(temp, destination, expected, **kwargs)
+
+    monkeypatch.setattr(word_export, "commit_file", competing_commit)
+    reserved = tmp_path / "page_1.docx"
+    rows, cancelled, _ = convert_batch([(str(source), str(target)), (str(source), str(reserved))],
+                                       False, lambda *args: None, lambda: False, direction="pdf_to_word")
+    assert not cancelled
+    assert [row["state"] for row in rows] == ["success", "success"]
+    numbered = tmp_path / "page_2.docx"
+    assert [row["target"] for row in rows] == [str(numbered), str(reserved)]
+    assert target.read_bytes() == b"concurrent output"
+    validate_docx(numbered)
+    validate_docx(reserved)
 
 
 def test_word_converter_rejects_drop_of_other_direction(qapp, tmp_path, monkeypatch):

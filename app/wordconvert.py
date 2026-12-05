@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import uuid
+from itertools import count
 from pathlib import Path
 
 from app.output import OperationCancelled, check_cancel, commit_file, stamp
@@ -175,7 +176,8 @@ def _worker_command(folder):
     return [sys.executable, "-m", "app", "--word-worker", folder]
 
 
-def _convert_one(source, target, overwrite, progress, cancel, *, direction="word_to_pdf", pdf_mode="auto"):
+def _convert_one(source, target, overwrite, progress, cancel, *, direction="word_to_pdf", pdf_mode="auto",
+                 enhance_scan=False):
     from app.pdfio import PdfStore
 
     if stamp(target) is not None and not overwrite:
@@ -192,7 +194,7 @@ def _convert_one(source, target, overwrite, progress, cancel, *, direction="word
         if pdf_mode != 'word' or needs_text_export(source, cancel):
             return convert_ocr_pdf_to_docx(source, target, overwrite, progress, cancel,
                                            preserve_layout=pdf_mode == 'layout', editable_ocr=pdf_mode != 'layout',
-                                           reflow=pdf_mode == 'auto')
+                                           reflow=pdf_mode == 'auto', enhance_scan=enhance_scan and pdf_mode == 'layout')
     else:
         PdfStore()._check_destination(target)
     if not word_available():
@@ -285,28 +287,57 @@ def _convert_one(source, target, overwrite, progress, cancel, *, direction="word
             # Word exports into this directory; removal never touches the source document.
 
 
-def convert_batch(items, overwrite, progress, cancel, *, direction="word_to_pdf", pdf_mode="auto"):
+def _numbered_targets(target):
+    yield target
+    path = Path(target)
+    for number in count(1):
+        yield str(path.with_name(f"{path.stem}_{number}{path.suffix}"))
+
+
+def _path_key(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def convert_batch(items, overwrite, progress, cancel, *, direction="word_to_pdf", pdf_mode="auto",
+                  enhance_scan=False):
     if direction not in DIRECTIONS:
         raise ValueError("不支持的转换方向。")
     if pdf_mode not in ('auto','layout','word'):
         raise ValueError('不支持的 Word 排版方式。')
     if direction == "word_to_pdf" and not word_available():
         raise RuntimeError("未检测到 Microsoft Word。请安装并完成首次启动后再转换。")
-    source_keys = {os.path.normcase(os.path.realpath(source)) for source, _ in items}
-    target_keys = [os.path.normcase(os.path.realpath(target)) for _, target in items]
-    if len(set(target_keys)) != len(target_keys) or source_keys.intersection(target_keys):
+    source_keys = {_path_key(source) for source, _ in items}
+    requested_keys = {_path_key(target) for _, target in items}
+    if source_keys.intersection(requested_keys) or (overwrite and len(requested_keys) != len(items)):
         raise ValueError("输出路径重复或覆盖源文件，请调整输出位置。")
+    used = set()
     results = []
     version = ""
     cancelled = False
-    for index, (source, target) in enumerate(items):
+    for index, (source, requested) in enumerate(items):
         if cancel():
             cancelled = True
             break
         def report(phase):
             progress(index, len(items), f"{Path(source).name} · {phase}")
         try:
-            state, message, word_version = _convert_one(source, target, overwrite, report, cancel, direction=direction, pdf_mode=pdf_mode)
+            candidates = (requested,) if overwrite else _numbered_targets(requested)
+            for target in candidates:
+                check_cancel(cancel)
+                key = _path_key(target)
+                if not overwrite and (os.path.lexists(target) or key in used or key in source_keys
+                                      or target != requested and key in requested_keys):
+                    continue
+                try:
+                    state, message, word_version = _convert_one(source, target, overwrite, report, cancel,
+                        direction=direction, pdf_mode=pdf_mode, enhance_scan=enhance_scan)
+                except FileExistsError:
+                    if overwrite or not os.path.lexists(target):
+                        raise
+                    continue
+                if overwrite or state != "skipped":
+                    used.add(key)
+                    break
         except OperationCancelled:
             state, message, word_version = "cancelled", "已取消", ""
         except Exception as exc:
@@ -445,7 +476,13 @@ def worker_main(folder):
         if direction == "word_to_pdf":
             PdfStore()._check_destination(target)
         phase("正在提交输出文件", pid)
-        commit_file(temp, target, expected, cancel=cancel)
+        try:
+            commit_file(temp, target, expected, cancel=cancel)
+        except FileExistsError:
+            if request["overwrite"]:
+                raise
+            result.update(state="skipped", message="已有同名输出")
+            return
         result.update(state="success", message="PDF 转 Word 完成，请核对版式与图片型页面。" if direction == "pdf_to_word" else "Word 原生 PDF 导出完成")
         # Record the commit before COM cleanup, which can itself stall.
         _write_json(root / "result.json", result)

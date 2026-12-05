@@ -12,6 +12,7 @@ from pathlib import Path
 
 RAPIDOCR_VERSION = '3.9.2'
 ORT_VERSION = '1.23.2'
+SHORT_NUMBER = re.compile(r'(?=[^0-9]*[0-9])[0-9.,+\-−%％¥￥$()（）]{1,16}')
 
 
 def deny_network(*args, **kwargs):
@@ -32,6 +33,54 @@ def stabilize_short_directions(crops, result, threshold):
         if crop.shape[1]/max(1,crop.shape[0])<4 and label!=direction:
             result.img_list[index]=crop.copy() if direction=='0' else crop[::-1,::-1].copy()
             result.cls_res[index]=(direction,score)
+
+
+def refine_numeric_directions(crops, classified, recognized, threshold, reread):
+    """Check a short number's orientation against readable text in its scan region."""
+    if recognized.txts is None or classified.cls_res is None:
+        return
+    words = list(recognized.txts)
+    scores = list(recognized.scores)
+    directions = classified.cls_res
+    votes = Counter()
+    for text, score, (label, certainty) in zip(words, recognized.scores, directions):
+        if label in ('0', '180') and certainty >= threshold and score >= .9:
+            if sum('\u4e00' <= char <= '\u9fff' for char in text) >= 2 or re.search(r'[A-Za-z]{3,}', text):
+                votes[label] += 1
+    preferred = None
+    if votes:
+        direction, count = votes.most_common(1)[0]
+        if count >= 3 and count / sum(votes.values()) >= .8:
+            preferred = direction
+
+    candidates = []
+    for index, (image, text, (label, certainty)) in enumerate(zip(crops, words, directions)):
+        if image.shape[1] >= 4 * image.shape[0] or not SHORT_NUMBER.fullmatch(text.strip()):
+            continue
+        # With insufficient surrounding evidence, only challenge a proposed flip.
+        if preferred is None and (label != '180' or certainty <= threshold):
+            continue
+        actual = '180' if label == '180' and certainty > threshold else '0'
+        alternative = preferred or '0'
+        if actual != alternative:
+            candidates.append((index, alternative, image if alternative == '0' else image[::-1, ::-1].copy()))
+    if not candidates:
+        return
+    replacement = reread([image for _, _, image in candidates])
+    for (index, label, image), text, score in zip(candidates, replacement.txts or (), replacement.scores):
+        if score < .9 or not SHORT_NUMBER.fullmatch(text.strip()):
+            continue
+        if preferred is None:
+            if text != words[index]:
+                scores[index] = min(scores[index], .64)
+            continue
+        words[index] = text
+        scores[index] = score
+        if recognized.imgs is not None:
+            recognized.imgs[index] = image
+        directions[index] = (label, directions[index][1])
+    recognized.txts = tuple(words)
+    recognized.scores = scores
 
 
 def load_engine(models):
@@ -69,6 +118,9 @@ def load_engine(models):
             stabilize_short_directions(crops,result,self.text_cls.cls_thresh)
             return result.img_list,result
         def build_final_output(self, ori_img, det_res, cls_res, rec_res, cropped_img_list, op_record):
+            if getattr(self, 'stabilize_numeric', False) and not self.return_word_box:
+                refine_numeric_directions(cropped_img_list, cls_res, rec_res, self.text_cls.cls_thresh,
+                                          self.recognize_txt)
             # RapidOCR's word-box projection does not undo the classifier's
             # 180-degree rotation. Keep those lines on the existing line path.
             self.word_box_directions=[label for text,score,(label,_) in
@@ -155,10 +207,14 @@ def positioned_words(line, words):
         return []
 
 
-def recognize(engine, image, page_index, *, word_boxes=False):
+def recognize(engine, image, page_index, *, word_boxes=False, stabilize_numeric=False):
     # Older hosts do not understand the orientation flag on narrow word boxes.
     # Fine positions are opt-in over protocol 1, so either upgrade order is safe.
-    result = engine(str(image),return_word_box=word_boxes,return_single_char_box=word_boxes)
+    engine.stabilize_numeric = stabilize_numeric
+    try:
+        result = engine(str(image),return_word_box=word_boxes,return_single_char_box=word_boxes)
+    finally:
+        engine.stabilize_numeric = False
     if result.boxes is None or result.txts is None:
         return []
     lines = []
@@ -202,7 +258,8 @@ def main():
             if not image.is_file() or image.suffix.lower() != '.png':
                 raise ValueError('Only local PNG input is accepted')
             with contextlib.redirect_stdout(sys.stderr):
-                lines = recognize(engine, image, data['page_index'],word_boxes=data.get('word_boxes') is True)
+                lines = recognize(engine, image, data['page_index'], word_boxes=data.get('word_boxes') is True,
+                                  stabilize_numeric=data.get('stabilize_numeric') is True)
             response = {'lines': lines}
         except Exception:
             response = {'error': '此页 OCR 推理失败，可重新尝试或更换扫描件。'}

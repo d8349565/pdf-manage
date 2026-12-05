@@ -59,7 +59,7 @@ def analyze_page(page: pymupdf.Page) -> PageAnalysis:
         is_electronic=is_electronic,
     )
 
-def extract_spans(page: pymupdf.Page) -> list[dict]:
+def extract_spans(page: pymupdf.Page, *, raw=None) -> list[dict]:
     """
     提取所有的文本跨度（spans），包含完整的元数据。
     返回包含字典的列表，每个字典具有：
@@ -69,7 +69,7 @@ def extract_spans(page: pymupdf.Page) -> list[dict]:
     spans_list = []
     # 表格检测返回显示方向坐标，而 get_text/get_drawings 返回未旋转坐标。
     matrix = page.rotation_matrix
-    blocks = page.get_text('rawdict').get('blocks', [])
+    blocks = (page.get_text('rawdict') if raw is None else raw).get('blocks', [])
     for block in blocks:
         if block.get('type') == 0:  # 文本块
             for line in block.get('lines', []):

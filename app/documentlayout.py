@@ -7,13 +7,17 @@ import re
 import math
 
 
-def _column_extent(items, size):
+def _column_extent(items, size, *, short_sections=False):
     """Vertical extent supported by nearby lines, excluding isolated labels."""
+    if short_sections:
+        items = [item for item in items if len(item['text'].strip()) >= 8
+                 and item['bbox'][2] - item['bbox'][0] >= size * 5]
     runs = []
     for item in items:  # sorted top to bottom
         top, bottom = item['bbox'][1::2]
+        prose = short_sections and len(item['text'].strip()) >= 14 and item['bbox'][2]-item['bbox'][0] >= size * 7
         if not runs or top > runs[-1][1] + 3 * size:
-            runs.append([top, bottom, 1])
+            runs.append([top, bottom, 1, prose])
             row_top = top
         else:
             run = runs[-1]
@@ -21,13 +25,17 @@ def _column_extent(items, size):
             if top - row_top > size / 2:
                 row_top = top
                 run[2] += 1
+            run[3] |= prose
+    if short_sections:
+        pairs = [run for run in runs if run[2] >= 2 and run[3]]
+        return (pairs[0][0], pairs[-1][1]) if len(pairs) >= 2 else None
     supported = [run for run in runs if run[2] >= 3]
     if supported:
         return supported[0][0], supported[-1][1]
     return None
 
 
-def _column_cuts(fragments, *, pair_headings=False):
+def _column_cuts(fragments, *, pair_headings=False, short_sections=False):
     body=[item for item in fragments if not item.get('heading')]
     if len(body)<6:
         return [], None
@@ -49,6 +57,9 @@ def _column_cuts(fragments, *, pair_headings=False):
             continue
         left_extent = _column_extent(left, size)
         right_extent = _column_extent(right, size)
+        if short_sections:
+            left_extent = _column_extent(left, size, short_sections=True) or left_extent
+            right_extent = _column_extent(right, size, short_sections=True) or right_extent
         if not left_extent or not right_extent:
             continue
         top = max(left_extent[0], right_extent[0])
@@ -60,7 +71,10 @@ def _column_cuts(fragments, *, pair_headings=False):
         if overlap>0 and overlap>=extent*.5 and crossing<=overlap*.25:
             candidates.append((start-end,(start+end)/2,top,bottom))
     chosen=[]
-    for candidate in sorted(candidates,reverse=True):
+    # A ragged short section can offer a wider gap halfway down the page.
+    # In scan mode prefer the gutter with evidence over the whole section.
+    rank = (lambda gap: (gap[3] - gap[2], gap[0])) if short_sections else None
+    for candidate in sorted(candidates, key=rank, reverse=True):
         if all(abs(candidate[1]-other[1])>size*3 and
                any(min(candidate[1],other[1])<=item['bbox'][0] and item['bbox'][2]<=max(candidate[1],other[1])
                    for item in body) for other in chosen):
@@ -198,7 +212,7 @@ def join_paragraph_text(previous, current, *, reflow):
     return tail+separator+head, tail_runs+([dict(text=separator)] if separator else [])+head_runs
 
 
-def _paragraphs(items, *, reflow=False):
+def _paragraphs(items, *, reflow=False, positioned_scan=False):
     text_items=[item for item in items if item['kind']=='text']
     margins={}
     line_steps = {}
@@ -234,13 +248,24 @@ def _paragraphs(items, *, reflow=False):
         if reflow:
             listed |= bool(re.match(r'^\[\s*(?:[√✓✔xXvV]\s*)?\]', item['text']))
         previous=output[-1] if output else None
-        if previous and previous['kind']=='text' and not listed and not previous.get('heading') and not current.get('heading') and not previous.get('positioned') and not current.get('positioned'):
+        scan_pair = (positioned_scan and previous and previous.get('scanned') and current.get('scanned')
+                     and previous['kind'] == 'text' and not previous.get('image_text') and not current.get('image_text')
+                     and len(previous['source_text'].rsplit('\n', 1)[-1]) >= 24
+                     and previous['text'].rstrip()[-1:] not in '。！？!?；;:：.'
+                     and (item['text'].lstrip()[:1].islower() or _cjk(item['text'].lstrip()[:1])))
+        if (previous and previous['kind']=='text' and not listed and not previous.get('heading')
+                and not current.get('heading') and (scan_pair or not previous.get('positioned') and not current.get('positioned'))):
             box=previous['last_line_box']; gap=item['bbox'][1]-box[3]
             width=max(1,right-left)
             near_right=right-box[2]<=max(item['size']*1.3,width*.08)
             if box == preceding_line and right - box[2] < first_word_width:
                 near_right = True
             same_column=previous.get('column',-1)==item.get('column',-1)
+            if scan_pair:
+                current_box = item['bbox']
+                horizontal_overlap = min(box[2], current_box[2]) - max(box[0], current_box[0])
+                same_column = (same_column and horizontal_overlap > 0
+                               and abs(box[0] - current_box[0]) <= max(item['size'], previous['size']) * 1.5)
             normal_style=max(previous['size'],item['size'])<=min(previous['size'],item['size'])*1.2 and (reflow or previous['bold']==item['bold']) and abs(item.get('angle',0))<3 and abs(previous.get('angle',0))<3
             normal_gap=-item['size']*.2<=gap<=item['size']*.9
             continuation=item['bbox'][0]-left<item['size']*.8
@@ -267,7 +292,12 @@ def _paragraphs(items, *, reflow=False):
                     near_right |= abs(previous['wrap_right'] - box[2]) <= 2 * item['size']
                     clear_stop = punctuation and previous['wrap_right'] - box[2] > item['size']*.6
             if same_column and normal_style and normal_gap and continuation and near_right and not clear_stop and '\t' not in previous['text']+current['text']:
-                previous['text'], previous['runs'] = join_paragraph_text(previous, current, reflow=reflow)
+                if scan_pair:
+                    previous['text'] += '\n' + current['text']
+                    previous['runs'] = [*previous['runs'], dict(text='\n'), *current['runs']]
+                    previous['scan_line_height'] = (item['bbox'][1] - previous['bbox'][1]) / previous['line_count']
+                else:
+                    previous['text'], previous['runs'] = join_paragraph_text(previous, current, reflow=reflow)
                 if reflow:
                     previous['wrap_right'] = current.get('wrap_right')
                     if 'fill_bbox' in previous and 'fill_bbox' in current:
@@ -362,7 +392,8 @@ def _join_positioned_ocr(raw, positions):
     return dict(raw, blocks=[dict(lines=other_lines)])
 
 
-def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge_paragraphs=True):
+def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge_paragraphs=True,
+                    positioned_scan=False):
     import pymupdf as p
     from app.pdf2excel.analyzer import text_rows
     areas = [p.Rect(table.bbox) for table in tables]
@@ -429,7 +460,8 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge
     body_size=median([item['size'] for item in fragments]) if fragments else 11
     for item in fragments:
         item['heading']=item['size']>=body_size*1.3 and len(item['text'])<=100
-    cuts,region=_column_cuts(fragments,pair_headings=not merge_paragraphs)
+    cuts,region=_column_cuts(fragments,pair_headings=not merge_paragraphs or positioned_scan,
+                             short_sections=positioned_scan)
     for item in fragments:
         item['column']=sum(item['bbox'][0]>=cut for cut in cuts) if cuts else -1
     # Rejoin fragments within the same column, never across a detected gutter.
@@ -539,6 +571,7 @@ def _remove_page_rotation(page):
 def prepare_export_page(page):
     """Use one upright coordinate space for text, grids, images and paper size."""
     import pymupdf as p
+    source_to_export = page.rotation_matrix
     _remove_page_rotation(page)
     votes=Counter(); lines=0
     raw=page.get_text('dict',flags=p.TEXTFLAGS_DICT & ~p.TEXT_PRESERVE_IMAGES)
@@ -558,7 +591,9 @@ def prepare_export_page(page):
         angle,weight=votes.most_common(1)[0]
         if angle and weight>=sum(votes.values())*.8:
             page.set_rotation((-angle)%360)
+            source_to_export *= page.rotation_matrix
             _remove_page_rotation(page)
+    return source_to_export
 
 
 def _raster_colours(page,layout):
@@ -642,11 +677,11 @@ def table_has_spatial_fields(raw, table):
     return False
 
 
-def table_has_column_gutters(raw, table):
+def table_has_column_gutters(raw, table, *, require_gutters=False):
     """A text-only table needs repeated field gaps, not ordinary spaces in prose."""
     import pymupdf as p
     from app.pdf2excel.analyzer import text_rows
-    if table.confidence>=.9:
+    if table.confidence>=.9 and not require_gutters:
         return True  # Grid-line evidence was found by the detector.
     area=p.Rect(table.bbox)
     chars=[dict(text=char['c'],bbox=char['bbox'],size=span.get('size',11))
