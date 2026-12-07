@@ -1,6 +1,7 @@
 """Shared shortcut settings and Qt bindings, independent of MainWindow."""
 import json
 import re
+import sys
 import weakref
 from collections import defaultdict
 
@@ -494,8 +495,8 @@ def _target(owner, selector):
     return matches[index] if index < len(matches) else None
 
 
-def bind_window(owner):
-    name = type(owner).__name__
+def bind_window(owner, *, panel=None, command_owner=None):
+    name = command_owner or type(owner).__name__
     if name not in _OWNERS:
         return
     manager = manager_for(owner)
@@ -510,7 +511,7 @@ def bind_window(owner):
             manager.bind_callback(identifier, owner, lambda: owner.fit.setCurrentIndex(0),
                                   enabled=lambda: owner.fit.isEnabled())
         else:
-            button = _target(owner, command.target)
+            button = _target(owner if panel is None else panel, command.target)
             if not isinstance(button, QAbstractButton):
                 continue
             manager.bind_button(identifier, button, owner)
@@ -581,6 +582,12 @@ def install_main_shortcuts(host):
             context = Qt.ShortcutContext.WidgetWithChildrenShortcut
         actions[identifier] = manager.bind_action(identifier, action, widgets, context=context)
     for identifier, callback in (
+        ('app.language', lambda: host.open_settings('general')),
+        ('app.save_settings', lambda: host.open_settings('saving')),
+        ('app.update_settings', lambda: host.open_settings('system')),
+        ('app.storage', lambda: host.open_settings('storage')),
+        ('app.translation_settings', lambda: host.open_settings('translation')),
+        ('app.shortcuts', host.configure_shortcuts),
         ('reader.previous', lambda: host.step_page(-1)),
         ('reader.next', lambda: host.step_page(1)),
         ('reader.page_number', host.focus_page_number),
@@ -594,7 +601,15 @@ def install_main_shortcuts(host):
         ('tools.excel', lambda: _run_panel_command(host, 2, 'convert_button')),
         ('tools.compress', lambda: _run_panel_command(host, 3, 'compress_button')),
     ):
-        actions[identifier] = manager.bind_callback(identifier, host, callback)
+        if identifier not in actions:
+            actions[identifier] = manager.bind_callback(identifier, host, callback)
+    if sys.platform == 'win32':
+        if 'app.default_pdf' not in actions:
+            actions['app.default_pdf'] = manager.bind_callback('app.default_pdf', host, host.choose_default_application)
+        if getattr(host, '_portable_menu_enabled', False) and 'app.shell_tools' not in actions:
+            actions['app.shell_tools'] = manager.bind_callback(
+                'app.shell_tools', host, lambda: host.open_settings('system'),
+            )
     for identifier, button in (('reader.first', host.first_page), ('reader.last', host.last_page)):
         manager.bind_button(identifier, button, host)
     for identifier, command in COMMANDS.items():

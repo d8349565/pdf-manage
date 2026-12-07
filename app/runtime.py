@@ -1,8 +1,11 @@
 """Portable profiles are explicitly marked and never read the installed profile."""
+from contextlib import contextmanager
+from hashlib import sha256
+import os
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths
 
 from app import APP_EXE_NAME, APP_IS_PRERELEASE, APP_NAME, APP_ORGANIZATION, APP_SLUG
 
@@ -78,3 +81,26 @@ def preferences(factory=QSettings):
     settings = factory(str(folder / 'preferences.ini'), QSettings.Format.IniFormat)
     settings.setFallbacksEnabled(False)
     return settings
+
+
+@contextmanager
+def settings_lock(settings: QSettings, section: str):
+    """Serialize reads and writes that must stay together across windows."""
+    from app.i18n import tr
+
+    name = settings.fileName()
+    if sys.platform == 'win32' and settings.format() == QSettings.Format.NativeFormat:
+        folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)) / APP_SLUG
+    else:
+        path = Path(name).resolve()
+        folder, name = path.parent, str(path)
+    folder.mkdir(parents=True, exist_ok=True)
+    digest = sha256(os.path.normcase(name).encode('utf-8')).hexdigest()[:24]
+    lock = QLockFile(str(folder / f'.{APP_SLUG}-{section}-{digest}.lock'))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(300):
+        raise OSError(tr('无法同步设置，请稍后重试。'))
+    try:
+        yield
+    finally:
+        lock.unlock()

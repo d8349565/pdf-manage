@@ -199,6 +199,7 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
             result = _worker(folder, dict(operation="write", sources=sources, assets=assets,
                 pages=payload, options=asdict(options), dest=dest,
                 staging=staging, written_stamps=dict(store._written_stamps)), progress_callback, cancel)
+            output_stamp = stamp(result["temp"])
             # A cancelled/killed child can only leave owned temporary files.
             # Build a lightweight preview handle from the child's validated metadata.
             if register_result:
@@ -224,7 +225,7 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
                 candidate.rotations = result["rotations"]
                 candidate.label_rules = tuple(result["label_rules"])
                 candidate.label_starts = tuple(result["label_starts"])
-                candidate.disk_stamp = stamp(result["temp"])
+                candidate.disk_stamp = output_stamp
             expected = tuple(result["expected"]) if result["expected"] is not None else None
             refs = ()
             if candidate is not None:
@@ -233,7 +234,7 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
                 sid = str(store._n)
                 refs = tuple(PageRef(sid, dest, i, page_id=page.page_id) for i, page in enumerate(pages))
             commit_file(result["temp"], dest, expected, cancel=cancel)
-            store._written_stamps[_path_key(dest)] = stamp(dest)
+            store._written_stamps[_path_key(dest)] = output_stamp
             if candidate is not None:
                 store._sources[sid] = candidate
                 candidate = None
@@ -276,8 +277,9 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
                     raise PdfError("拆分任务返回顺序异常，已停止提交。")
                 dest = dests[index]
                 expected = tuple(prepared["expected"]) if prepared["expected"] is not None else None
+                output_stamp = stamp(prepared["temp"])
                 commit_file(prepared["temp"], dest, expected, cancel=cancel)
-                store._written_stamps[_path_key(dest)] = stamp(dest)
+                store._written_stamps[_path_key(dest)] = output_stamp
                 results.append(WriteResult(dest, warnings=tuple(prepared["warnings"])))
             _worker(folder, dict(operation="write_groups", sources=sources, assets=assets,
                 pages=payload, options=asdict(options or WriteOptions()), groups=groups,

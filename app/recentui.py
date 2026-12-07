@@ -270,6 +270,7 @@ class RecentFiles(QFrame):
         self.manage.setEnabled(bool(entries))
 
     def showEvent(self, event):
+        self.host.reading_history.refresh()
         self.refresh()
         super().showEvent(event)
 
@@ -364,6 +365,7 @@ class ReadingHistoryDialog(QDialog):
         layout.addLayout(footer)
 
         self.files.itemSelectionChanged.connect(self.sync_buttons)
+        host.reading_history.refresh()
         host.reading_history.changed.connect(self.refresh)
         self.refresh()
         if self.files.count():
@@ -396,12 +398,13 @@ class ReadingHistoryDialog(QDialog):
             self.host.open_recent_file(path)
 
     def remove_selected(self):
-        self.host.reading_history.remove([item.data(Qt.ItemDataRole.UserRole) for item in self.files.selectedItems()])
+        if not self.host.reading_history.remove([item.data(Qt.ItemDataRole.UserRole) for item in self.files.selectedItems()]):
+            QMessageBox.warning(self, self.windowTitle(), tr('无法同步设置，请稍后重试。'))
 
     def clear_history(self):
         decision = QMessageBox.question(
             self, tr('清空阅读记录'), tr('只清空本机阅读记录，原文件保留。是否继续？'),
             defaultButton=QMessageBox.StandardButton.No,
         )
-        if decision == QMessageBox.StandardButton.Yes:
-            self.host.reading_history.remove([entry['path'] for entry in self.host.reading_history.entries])
+        if decision == QMessageBox.StandardButton.Yes and not self.host.reading_history.clear():
+            QMessageBox.warning(self, self.windowTitle(), tr('无法同步设置，请稍后重试。'))

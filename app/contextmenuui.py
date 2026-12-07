@@ -5,32 +5,29 @@ from pathlib import Path
 import sys
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from app.contextmenus import ContextMenus
 from app.imagequick import STYLE
 from app.progress import run_operation
 
 
-class ContextMenuDialog(QDialog):
-    def __init__(self, parent=None, *, manager=None):
+class ContextMenuWidget(QWidget):
+    def __init__(self, parent=None, *, manager=None, show_heading: bool = True, show_close: bool = False, on_close=None):
         super().__init__(parent)
-        self.setWindowTitle(tr('右键快捷工具 - 纸序 PDF'))
-        set_theme_style(self, STYLE)
-        self.resize(580, 350)
-        self.setMinimumWidth(500)
         self.manager = manager
         if self.manager is None and getattr(sys, 'frozen', False):
             self.manager = ContextMenus(sys.executable)
         self._task_dialog = None
         self.busy = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 20)
-        layout.setSpacing(14)
-        heading = QLabel(tr('右键快捷工具'))
-        heading.setObjectName('heading')
-        layout.addWidget(heading)
-        edition = ('绿色版' if self.manager.plan.portable else '安装版') if self.manager else '源码运行'
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10 if not show_heading else 14)
+        if show_heading:
+            heading = QLabel(tr('右键快捷工具'))
+            heading.setObjectName('heading')
+            layout.addWidget(heading)
+        edition = (tr('绿色版') if self.manager.plan.portable else tr('安装版')) if self.manager else tr('源码运行')
         layout.addWidget(QLabel(tr('当前版本：') + edition))
         self.path = QLineEdit(self.manager.plan.executable if self.manager else str(Path(sys.argv[0]).resolve()))
         self.path.setReadOnly(True)
@@ -61,9 +58,10 @@ class ContextMenuDialog(QDialog):
             buttons.addWidget(button)
         self.actions['enable'].setObjectName('primary')
         buttons.addStretch()
-        close = QPushButton(tr('关闭'))
-        close.clicked.connect(self.accept)
-        buttons.addWidget(close)
+        if show_close and on_close is not None:
+            close = QPushButton(tr('关闭'))
+            close.clicked.connect(on_close)
+            buttons.addWidget(close)
         layout.addLayout(buttons)
         self.refresh()
 
@@ -100,6 +98,27 @@ class ContextMenuDialog(QDialog):
             self.busy = False
             self.refresh()
 
+
+class ContextMenuDialog(QDialog):
+    def __init__(self, parent=None, *, manager=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr('右键快捷工具 - 纸序 PDF'))
+        set_theme_style(self, STYLE)
+        self.resize(580, 350)
+        self.setMinimumWidth(500)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 20)
+        self.panel = ContextMenuWidget(self, manager=manager, show_heading=True, show_close=True, on_close=self.accept)
+        self.manager = self.panel.manager
+        self.path = self.panel.path
+        self.status = self.panel.status
+        self.feedback = self.panel.feedback
+        self.actions = self.panel.actions
+        layout.addWidget(self.panel)
+
+    def __getattr__(self, name):
+        return getattr(self.panel, name)
+
     def done(self, result):
-        if not self.busy:
+        if not self.panel.busy:
             super().done(result)

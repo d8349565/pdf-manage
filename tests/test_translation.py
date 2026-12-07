@@ -258,11 +258,11 @@ def test_secret_storage_defaults_to_memory_and_uses_windows_vault_when_requested
     ini = tmp_path / 'preferences.ini'
     settings = QSettings(str(ini), QSettings.Format.IniFormat)
     config = TranslationSettings(api_key=secret, privacy_accepted=True)
-    save_settings(settings, config)
+    config = save_settings(settings, config)
     assert not windows_vault and not load_settings(settings).api_key
     assert load_settings(settings, runtime_key=secret).is_ready
 
-    save_settings(settings, replace(config, session_only_key=False))
+    config = save_settings(settings, replace(config, session_only_key=False))
     entry = next(iter(windows_vault.values()))
     assert entry['Persist'] == 2 and entry['CredentialBlob'] == secret.encode('utf-16-le')
     assert secret not in ini.read_text(encoding='utf-8')
@@ -271,7 +271,7 @@ def test_secret_storage_defaults_to_memory_and_uses_windows_vault_when_requested
 
     settings.setValue('translation/endpoint', 'https://different.example.invalid/v1')
     assert not load_settings(settings).api_key and not load_settings(settings).is_ready
-    save_settings(settings, config)
+    save_settings(settings, replace(config, session_only_key=True))
     assert not load_settings(settings).api_key and not windows_vault
 
 
@@ -1009,6 +1009,56 @@ def test_settings_rejects_empty_credentials_and_can_explicitly_clear_existing_ke
     assert dialog.result_config is not None
     assert not dialog.result_config.api_key
     assert not dialog.result_config.is_ready
+
+
+def test_revoked_translation_authorization_blocks_another_window(translation_window, windows_vault):
+    window, controller, manager = translation_window
+    other_settings = QSettings(window._window_settings.fileName(), QSettings.Format.IniFormat)
+    save_settings(other_settings, replace(controller.config, session_only_key=False, online_selection_context=True))
+    controller.config = load_settings(window._window_settings)
+    controller._translate_selection_text('Synthetic text before revocation')
+    assert len(manager.requests) == 1
+
+    save_settings(other_settings, replace(load_settings(other_settings), api_key='', privacy_accepted=False))
+    controller._translate_selection_text('Synthetic text after revocation')
+    controller.client.translate_batch(
+        controller.config, [('one', 'Synthetic segment one'), ('two', 'Synthetic segment two')],
+        on_success=lambda *_: pytest.fail('Revoked translation request succeeded'),
+        on_error=lambda *_: None,
+    )
+    assert len(manager.requests) == 1
+    with pytest.raises(ValueError, match='翻译设置已在其他窗口更改'):
+        save_settings(window._window_settings, controller.config)
+    controller.refresh_service_settings()
+    assert not controller.config.api_key and not controller.config.privacy_accepted
+
+
+@pytest.mark.parametrize('clear_key', [True, False])
+def test_embedded_translation_settings_require_new_consent_after_withdrawing(translation_window, clear_key):
+    from app.settingsui import SettingsCenterDialog
+
+    window, controller, _manager = translation_window
+    dialog = SettingsCenterDialog(window, initial_tab='translation')
+    try:
+        panel = dialog._translation_panel
+        panel.context_check.setChecked(True)
+        if clear_key:
+            panel.clear_key_btn.click()
+        else:
+            panel.privacy_check.setChecked(False)
+        assert dialog.apply_button.isEnabled()
+        dialog.apply_button.click()
+        assert not controller.config.privacy_accepted
+        assert not panel.privacy_check.isChecked() and not panel.context_check.isChecked()
+        panel.key_edit.setText('synthetic-replacement-key')
+        dialog.select_tab('general')
+        dialog.apply_button.click()
+        assert dialog.current_tab == 'translation'
+        assert dialog.apply_button.isEnabled()
+        assert not controller.config.is_ready
+    finally:
+        # The intentionally invalid draft is still open.
+        dialog.deleteLater()
 
 
 @pytest.mark.parametrize('remember', (False, True))
@@ -2332,3 +2382,61 @@ def test_translated_short_line_is_selectable_from_its_trailing_whitespace(transl
         QTest.keyClick(view, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
         assert ''.join(QApplication.clipboard().text().split()) == wanted
         assert not controller.mini_bar.isVisible() and not manager.requests
+
+
+def test_selection_mini_bar_uses_icon_only_buttons_and_help_menu(translation_window):
+    window, controller, _ = translation_window
+    bar = controller.mini_bar
+    for btn in (bar.translate_btn, bar.copy_btn, bar.help_btn):
+        assert btn.text() == ''
+        assert not btn.icon().isNull()
+        assert btn.toolTip() and btn.accessibleName()
+        assert btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+    window.store.text_snapshot(window.ws.pages[0], include_tables=False)
+    _drag_preview(window, (49, 115), (345, 115))
+    _wait_until(bar.isVisible)
+    assert bar.width() < 120
+
+    # Clicking the help icon opens options for hiding for this session or permanently.
+    bar.help_btn.click()
+    _wait_until(bar.options_menu.isVisible)
+    bar.hide_session_action.trigger()
+    assert not bar.isVisible()
+    assert load_settings(window._window_settings).show_selection_bar is True
+
+    # Selecting again in the same session keeps the bar hidden, even after unrelated options change.
+    _toggle_preference(controller, 'skip_hf_check')
+    window.text_selection.clear()
+    _drag_preview(window, (49, 115), (345, 115))
+    QApplication.processEvents()
+    assert not bar.isVisible()
+
+    # Re-saving reading preferences with the checkbox enabled restores the bar in this session.
+    _toggle_preference(controller, 'show_selection_bar_check')
+    window.text_selection.clear()
+    _drag_preview(window, (49, 115), (345, 115))
+    _wait_until(bar.isVisible)
+
+    # Permanently hiding persists to settings and stays off until re-enabled in Translation Settings.
+    other_settings = QSettings(window._window_settings.fileName(), QSettings.Format.IniFormat)
+    previous = load_settings(other_settings)
+    bar.hide_forever_action.trigger()
+    assert not bar.isVisible()
+    assert controller.config.show_selection_bar is False
+    assert load_settings(window._window_settings).show_selection_bar is False
+    save_settings(other_settings, replace(previous, target_language='ja'),
+                  update_key=False, reading_fields={'target_language'})
+    assert load_settings(other_settings).show_selection_bar is False
+
+    window.text_selection.clear()
+    _drag_preview(window, (49, 115), (345, 115))
+    QApplication.processEvents()
+    assert not bar.isVisible()
+
+    _toggle_preference(controller, 'show_selection_bar_check')
+    assert controller.config.show_selection_bar is True
+    assert load_settings(window._window_settings).show_selection_bar is True
+    window.text_selection.clear()
+    _drag_preview(window, (49, 115), (345, 115))
+    _wait_until(bar.isVisible)

@@ -16,7 +16,7 @@ For Windows x64. Neither the installer nor the portable edition requires a separ
 2. Drag a PDF, OFD, or image into the window, or open it from the **File** menu, to view its pages.
 3. Switch to the page organizer to reorder, rotate, or copy pages. Choose **File → Save As** to create a new PDF. Open that copy to see the saved result.
 
-In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Update settings**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
+In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Updates & System**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
@@ -26,7 +26,7 @@ This page describes the current source code. For a downloaded build, check its c
 
 ## Interface languages
 
-The app follows the system’s display language by default. English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, and Spanish are available. Choose **File → App settings → Interface language / Language** to select a language; the change takes effect on the next launch. Unsupported system languages use English. Some advanced tools and error messages may still appear in English or Simplified Chinese.
+The app follows the system’s display language by default. English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, and Spanish are available. In **File → App settings → General**, choose **Interface language** and click **Save and apply**. The language changes on the next launch. Unsupported system languages use English. Some advanced tools and error messages may still appear in English or Simplified Chinese.
 
 Translations are stored in shared text catalogues with checks for new messages and formatting placeholders. See [translation maintenance (中文)](docs/LOCALIZATION.md) to contribute or keep translations in sync with interface changes.
 
@@ -64,7 +64,7 @@ The current source shows a tab close button even for a single PDF and returns to
 - To **export a tall image**, open **PDF to images**, choose **Combine into one tall image**, and select pages to stack at the same width. Save edits to the selected pages before exporting.
 - **Remove colored handwriting from worksheets:** From **Tools → Remove colored handwriting…**, select red, blue, or a sampled color, mark content to protect, review the preview, and save a cleaned copy. No OCR add-on is required. [Instructions and limitations (中文)](docs/USAGE.md#去除彩色笔迹)
 - **Extract parts of pages:** Press **Ctrl+Shift+R** to open **Edit → Extract regions…** and draw boxes or use existing rectangle annotations or page margins. With A4 output, drag each region into position in the thumbnail or enlarged preview. Save a copy or confirm **Overwrite current PDF**. You can also put each region on a separate page and choose whether to open a saved copy. Steps 8 and 9 of the in-app guide show how to arrange and save both sides of an ID on one sheet.
-- **Adjust reading and app preferences:** Choose **View → Reading layout and fit** or **View → Reading colors**. **File → App settings** provides shortcuts, storage management, and Explorer context-menu tools. Save settings let the first save create a new file (the default) or overwrite the source. After saving a copy, subsequent saves continue using that copy.
+- **Adjust reading and app preferences:** Choose **View → Reading layout and fit** or **View → Reading colors**. In **File → App settings**, choose **Shortcuts** to open the shortcut manager, **Storage management** to change file locations, or **Updates & System** for Explorer context-menu tools. In **Saving & Backup**, choose whether the first save creates a new file (the default) or overwrites the source. After saving a copy, subsequent saves continue using that copy.
 
 Enable the Explorer context-menu tools during installation to merge or split PDFs, combine images into a PDF, compress images, or convert Word/Markdown to PDF directly from Explorer. On Windows 11, these commands may appear under **Show more options**. Enable them inside the app when using the portable edition. [Explorer integration (中文)](docs/USAGE.md#安装与快捷入口)
 
@@ -89,7 +89,7 @@ https://github.com/user-attachments/assets/d4ac3a3d-a558-4e45-b97b-4613ed64aed1
 - **Watermarks and protection:** Only watermarks added by ZhiXu PDF can be managed. Cross-page stamps are images and do not provide digital signing or signature verification. Print and copy restrictions on PDFs that open without a password depend on the reader honoring them. Digitally signed OFD and some complex OFD files are unsupported; see [OFD compatibility (中文)](docs/USAGE.md#ofd-发票与回单).
 - **Sensitive content:** Pixelated or blurred content may remain recognizable. Use a solid fill for sensitive areas and separately inspect other pages, attachments, and document metadata for the same information.
 
-Documents are processed on your computer. Automatic update checks are enabled by default, run at most once every 24 hours, and can be disabled in **File → App settings → Update settings**. Manual update checks, release notes, and component downloads need an internet connection; documents are not uploaded. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
+Documents are processed on your computer. Automatic update checks are enabled by default and can be disabled in **File → App settings → Updates & System**. Both automatic and manual checks first contact `zhixupdf.lzgogogo.cc`. The requests send the app version, distribution channel, and first-use, daily, weekly, and monthly activity flags. They contain no document contents, file paths, or device identifiers. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
 
 ## Troubleshooting
 

@@ -42,19 +42,21 @@ def _menu(key, path, keys=(), *, scope='main', repeat=False):
 
 for _key, _path, _keys in (
     ('file.open', '文件/打开 PDF / OFD / 图片', ('Ctrl+O',)),
+    ('file.new_window', '文件/新建窗口', ('Ctrl+Shift+N',)),
     ('file.recent', '文件/最近阅读记录', ()),
     ('file.save', '文件/保存', ('Ctrl+S',)),
     ('file.save_as', '文件/另存为', ('Ctrl+Shift+S',)),
     ('file.close', '文件/关闭当前文件', ('Ctrl+W',)),
     ('file.print', '文件/打印', ('Ctrl+P',)),
+    ('app.settings', '文件/应用设置', ('Ctrl+,',)),
     ('file.exit', '文件/退出', ()),
     ('app.storage', '文件/应用设置/存储管理', ()),
-    ('app.save_settings', '文件/应用设置/保存设置', ()),
-    ('app.update_settings', '文件/应用设置/更新设置', ()),
+    ('app.save_settings', '文件/应用设置/保存与备份', ()),
+    ('app.update_settings', '文件/应用设置/更新与系统集成/更新设置', ()),
     ('app.translation_settings', '文件/应用设置/翻译设置', ()),
-    ('app.shortcuts', '文件/应用设置/快捷键管理', ()),
-    ('app.shell_tools', '文件/应用设置/右键快捷工具', ()),
-    ('app.default_pdf', '文件/应用设置/设为默认 PDF 应用', ()),
+    ('app.shortcuts', '文件/应用设置/快捷键/打开快捷键管理…', ()),
+    ('app.shell_tools', '文件/应用设置/更新与系统集成/右键快捷工具', ()),
+    ('app.default_pdf', '文件/应用设置/更新与系统集成/设为默认 PDF 应用', ()),
     ('edit.undo', '编辑/撤销', ('Ctrl+Z',)),
     ('edit.redo', '编辑/重做', ('Ctrl+Y',)),
     ('edit.paste_pages', '编辑/粘贴为页面', ('Ctrl+V',)),
@@ -133,7 +135,7 @@ _add('reader.mode', '切换阅读／整理页面', '视图', defaults=('F6',))
 _add('view.fit', '适配当前视图', '视图', defaults=('Ctrl+0',), menu=('视图', '恢复缩略图默认大小'))
 _add('reader.hide_orb', '本次运行隐藏悬浮球', '视图')
 _add('reader.show_orb', '只显示阅读悬浮球', '视图')
-_add('app.language', '界面语言 / Language', '应用设置', menu=('文件', '应用设置', '界面语言 / Language'))
+_add('app.language', '界面语言 / Language', '应用设置', menu=('文件', '应用设置', '常规', '界面语言 / Language'))
 _menu('edit.copy_pages', '编辑/复制页面', ('Ctrl+C',), scope='pages')
 _menu('pages.delete', '页面/删除页面', ('Del',), scope='pages')
 _menu('reader.select', '视图/阅读布局与适配/选择文字', ('V',), scope='reader')

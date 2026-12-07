@@ -7,7 +7,7 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtNetwork import QNetworkReply
 from PyQt6.QtWidgets import QApplication
 
-from app import APP_PROJECT_URL, APP_SLUG
+from app import APP_EDGE_URL, APP_PROJECT_URL, APP_SLUG
 from app import updates
 
 
@@ -164,11 +164,134 @@ def test_download_opens_only_fixed_repository_and_restores_notice(checker, monke
     opened = []
     monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
     assert checker.open_release_page()
-    assert opened == [f"{APP_PROJECT_URL}/releases/tag/v99999.0.0"]
+    assert opened == [f"{APP_EDGE_URL}/go/tag/v99999.0.0"]
+    checker.latest_tag = ""
+    assert checker.open_release_page()
+    assert opened[-1] == f"{APP_EDGE_URL}/go/releases"
     assert updates.UpdateChecker(checker.settings).update_available
     monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: False)
     assert not checker.open_release_page()
     assert "无法打开浏览器" in checker.message
+
+
+def test_settings_check_starts_a_fresh_request_with_cached_release(checker, qapp, monkeypatch):
+    from PyQt6.QtWidgets import QLabel, QWidget
+    from app.settingsui import SettingsCenterDialog
+    from app.updateui import UpdateDialog, UpdateSettingsDialog
+
+    checker.last_check_succeeded = True
+    checker.release_notes = "Cached release notes"
+    checked = []
+    monkeypatch.setattr(checker, 'check', lambda: checked.append(True))
+    monkeypatch.setattr(UpdateDialog, 'exec', lambda _dialog: qapp.processEvents())
+    host = QWidget()
+    host.updates = checker
+    host._window_settings = checker.settings
+    host._portable_menu_enabled = False
+    host.choose_default_application = lambda: None
+    dialog = SettingsCenterDialog(host, initial_tab='system')
+    standalone = UpdateSettingsDialog(checker)
+    try:
+        for settings_dialog in (dialog, standalone):
+            labels = {label.text() for label in settings_dialog.findChildren(QLabel)}
+            assert updates.update_check_disclosure() in labels
+        dialog.check_updates_btn.click()
+        assert checked == [True]
+    finally:
+        dialog.close()
+        standalone.close()
+        host.deleteLater()
+        standalone.deleteLater()
+
+
+def test_about_dialog_routes_github_link_through_edge(checker, qapp):
+    from PyQt6.QtWidgets import QLabel
+    from app.aboutui import AboutDialog
+
+    dialog = AboutDialog(updates=checker)
+    try:
+        link = dialog.findChild(QLabel, "aboutProjectLink")
+        assert link is not None
+        assert f'href="{APP_EDGE_URL}/go/repo"' in link.text()
+        assert APP_PROJECT_URL.removeprefix("https://") in link.text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_edge_period_flags_deduplicate_without_any_device_id(tmp_path, monkeypatch):
+    from datetime import datetime
+    from urllib.parse import parse_qs, urlparse
+
+    settings = QSettings(str(tmp_path / "periods.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(updates, "is_msix", lambda: False)
+    monkeypatch.setattr(updates, "portable_root", lambda: None)
+    monkeypatch.setattr(updates, "installed_directory", lambda: tmp_path)
+
+    def params(url):
+        return parse_qs(urlparse(url).query)
+
+    day1 = datetime(2026, 12, 7, 10, 0, tzinfo=updates.STATS_TZ)  # Monday, W50
+    url1, pending1 = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day1)
+    assert params(url1) == {"mode": ["setup"], "n": ["1"], "d": ["1"], "w": ["1"], "m": ["1"]}
+    # Before committing (e.g. offline failure), retry still carries the same period flags.
+    url1_retry, _ = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day1)
+    assert params(url1_retry) == params(url1)
+
+    for k, v in pending1.items():
+        settings.setValue(k, v)
+
+    # Same day repeat sends only mode, never double-counting DAU/WAU/MAU/new.
+    url1_again, pending1_again = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day1)
+    assert params(url1_again) == {"mode": ["setup"]} and pending1_again == {}
+
+    # Next day in the same week & month sends only d=1.
+    day2 = datetime(2026, 12, 8, 9, 0, tzinfo=updates.STATS_TZ)
+    url2, pending2 = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day2)
+    assert params(url2) == {"mode": ["setup"], "d": ["1"]}
+    for k, v in pending2.items():
+        settings.setValue(k, v)
+
+    # Next week in the same month sends d=1 and w=1.
+    next_week = datetime(2026, 12, 14, 9, 0, tzinfo=updates.STATS_TZ)
+    url3, pending3 = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=next_week)
+    assert params(url3) == {"mode": ["setup"], "d": ["1"], "w": ["1"]}
+    for k, v in pending3.items():
+        settings.setValue(k, v)
+
+    # Next month sends d=1, w=1, m=1, and never n=1 again.
+    next_month = datetime(2027, 1, 4, 9, 0, tzinfo=updates.STATS_TZ)
+    url4, _ = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=next_month)
+    assert params(url4) == {"mode": ["setup"], "d": ["1"], "w": ["1"], "m": ["1"]}
+
+
+def test_edge_period_flags_commit_only_when_worker_was_reached(checker):
+    from urllib.parse import parse_qs, urlparse
+
+    # Offline (status=None): must NOT commit period flags.
+    checker._using_edge = True
+    checker._pending_periods = {"updates/seenEver": True, "updates/seenDay": "2026-12-07"}
+    checker._reply = SimpleNamespace(
+        bytesAvailable=lambda: 0, attribute=lambda key: None,
+        error=lambda: QNetworkReply.NetworkError.TimeoutError, deleteLater=lambda: None,
+    )
+    checker._finished()
+    assert not checker.settings.value("updates/seenEver", False, type=bool)
+    assert str(checker.settings.value("updates/seenDay", "")) == ""
+
+    # Worker returned HTTP 502 (already logged hit): MUST commit period flags so retry won't double-count.
+    checker._using_edge = True
+    checker._pending_periods = {"updates/seenEver": True, "updates/seenDay": "2026-12-07"}
+    checker._reply = SimpleNamespace(
+        bytesAvailable=lambda: 0, attribute=lambda key: 502,
+        error=lambda: QNetworkReply.NetworkError.InternalServerError, deleteLater=lambda: None,
+    )
+    checker._finished()
+    assert checker.settings.value("updates/seenEver", False, type=bool) is True
+    assert str(checker.settings.value("updates/seenDay", "")) == "2026-12-07"
+    url_after, _ = updates.edge_check_url(updates.GITHUB_SOURCE, checker.settings)
+    assert "n" not in parse_qs(urlparse(url_after).query)
 
 
 def test_redirect_fallback_extracts_valid_tag_and_rejects_untrusted_locations():

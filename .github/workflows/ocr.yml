@@ -31,6 +31,10 @@ jobs:
           New-Item -ItemType Directory -Path build/ci-tests -Force -ErrorAction Stop | Out-Null
           python -m compileall -q app packaging
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/repo_lint.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/sync_translations.py --check --require-complete
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $regressionsFailed = $false
           $testModules = Get-ChildItem -Path tests -Filter 'test_*.py' -File -Recurse | Sort-Object FullName
           if (-not $testModules) { throw 'No regression test modules found.' }

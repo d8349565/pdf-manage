@@ -1,6 +1,9 @@
 """Process-write regressions using only generated temporary PDFs."""
 from io import BytesIO
+import json
 from pathlib import Path
+import subprocess
+import sys
 from threading import Event
 from time import monotonic, sleep
 
@@ -9,6 +12,7 @@ import pytest
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from app import output
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore, WriteOptions
 from app.pdfworker import write_pdf, write_pdf_groups
@@ -36,6 +40,45 @@ def source_pdf(path, text="Alpha"):
         doc.set_toc([[1, "Second page", 2]])
         doc[0].insert_link(dict(kind=p.LINK_GOTO, page=1, to=p.Point(0, 0), **{"from": p.Rect(10, 10, 30, 30)}))
         doc.save(path)
+
+
+def test_overwrite_commit_serializes_two_processes(tmp_path, monkeypatch):
+    target = tmp_path / "output.pdf"
+    first, second = tmp_path / "first.pdf", tmp_path / "second.pdf"
+    source_pdf(target)
+    source_pdf(first, "First edit")
+    source_pdf(second, "Second edit")
+    first_bytes = first.read_bytes()
+    expected = output.stamp(target)
+    replace_target = output.os.replace
+    results = []
+
+    def replace_with_competing_commit(source, dest):
+        script = """
+import json
+import sys
+from app.output import commit_file
+
+try:
+    commit_file(sys.argv[1], sys.argv[2], tuple(json.loads(sys.argv[3])))
+except OSError:
+    print("rejected")
+else:
+    print("saved")
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(second), str(target), json.dumps(expected)],
+            cwd=Path(output.__file__).resolve().parent.parent,
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        results.append(result.stdout.strip())
+        replace_target(source, dest)
+
+    monkeypatch.setattr(output.os, "replace", replace_with_competing_commit)
+    output.commit_file(first, target, expected)
+    assert results == ["rejected"]
+    assert target.read_bytes() == first_bytes
+    assert second.exists()
 
 
 def test_process_write_keeps_gui_events_edits_and_registered_metadata(qapp, tmp_path):

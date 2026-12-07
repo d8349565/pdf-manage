@@ -19,11 +19,14 @@ from app.progress import run_operation
 from app import storage
 
 SETTINGS_QSS = CARD_QSS + '''
-QDialog#storageSettings QLineEdit, QDialog#ocrInstaller QLineEdit, QDialog#ocrSettings QLineEdit,
-QDialog#storageSettings QComboBox, QDialog#ocrSettings QComboBox {
+QDialog#storageSettings QLineEdit, QWidget#storageSettingsPanel QLineEdit,
+QDialog#ocrInstaller QLineEdit, QDialog#ocrSettings QLineEdit,
+QDialog#storageSettings QComboBox, QWidget#storageSettingsPanel QComboBox,
+QDialog#ocrSettings QComboBox {
     min-height: 24px; padding: 6px 10px; border-width: 2px;
 }
-QDialog#storageSettings QPushButton, QDialog#ocrInstaller QPushButton, QDialog#ocrSettings QPushButton {
+QDialog#storageSettings QPushButton, QWidget#storageSettingsPanel QPushButton,
+QDialog#ocrInstaller QPushButton, QDialog#ocrSettings QPushButton {
     min-height: 24px; padding: 6px 14px; border-width: 2px;
 }
 '''
@@ -124,27 +127,26 @@ class RuntimeInstallDialog(QDialog):
             self.target.setToolTip(str(path))
 
 
-class StorageDialog(QDialog):
-    def __init__(self, parent=None):
+class StorageSettingsWidget(QWidget):
+    def __init__(self, parent=None, *, embedded: bool = False):
         super().__init__(parent)
-        self.setWindowTitle(tr('存储管理'))
-        self.setObjectName('storageSettings')
-        available = self.screen().availableGeometry()
-        width = min(780, available.width() - 48)
-        self.setMinimumWidth(min(650, width))
-        self.resize(width, min(680, available.height() - 64))
-        set_theme_style(self, SETTINGS_QSS)
+        self.setObjectName('storageSettingsPanel')
+        if embedded:
+            set_theme_style(self, SETTINGS_QSS)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
-        hint(outer, tr('查看文件位置和占用空间。位置更改立即保存，新任务使用新位置。'))
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 4, 0)
-        layout.setSpacing(12)
+        if not embedded:
+            hint(outer, tr('查看文件位置和占用空间。位置更改立即保存，新任务使用新位置。'))
+        layout = outer
+        if not embedded:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            layout.setContentsMargins(0, 0, 4, 0)
+            layout.setSpacing(12)
         self.paths = {}
         for kind, title, explanation in (
             ('ocr', mark_text('OCR 组件'), mark_text('模型、字典与推理程序。迁移会复制并校验，原位置保留。')),
@@ -162,7 +164,7 @@ class StorageDialog(QDialog):
             heading.setFont(font)
             card_layout.addWidget(heading)
             hint(card_layout, tr(explanation))
-            field = _path_field('', tr(title + '位置'))
+            field = _path_field('', tr('{p0} {p1}', p0=tr(title), p1=tr('位置')))
             self.paths[kind] = field
             card_layout.addWidget(field)
             row = QHBoxLayout()
@@ -174,7 +176,7 @@ class StorageDialog(QDialog):
             ):
                 button = QPushButton(tr(text))
                 button.setAutoDefault(False)
-                button.setAccessibleName(tr(title + text))
+                button.setAccessibleName(tr('{p0} {p1}', p0=tr(title), p1=tr(text)))
                 button.clicked.connect(callback)
                 row.addWidget(button)
             row.addStretch()
@@ -240,15 +242,12 @@ class StorageDialog(QDialog):
         details.toggled.connect(self.details.setVisible)
         details.toggled.connect(lambda checked: details.setText(tr('其他文件位置 ▾') if checked else tr('其他文件位置 ▸')))
         layout.addWidget(self.details)
-        layout.addStretch()
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
+        if not embedded:
+            layout.addStretch()
+            scroll.setWidget(content)
+            outer.addWidget(scroll, 1)
         self.feedback = hint(outer, '')
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
-        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        box.button(QDialogButtonBox.StandardButton.Close).setText(tr('关闭'))
-        box.rejected.connect(self.reject)
-        outer.addWidget(box)
         self.refresh_paths()
 
     def refresh_paths(self):
@@ -369,3 +368,27 @@ class StorageDialog(QDialog):
             self.feedback.setText(tr('清理已停止，尚未处理的文件保留，可重新统计用量。'))
         except (OSError, OCRError) as exc:
             self.feedback.setText(str(exc))
+
+
+class StorageDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr('存储管理'))
+        self.setObjectName('storageSettings')
+        available = self.screen().availableGeometry()
+        width = min(780, available.width() - 48)
+        self.setMinimumWidth(min(650, width))
+        self.resize(width, min(680, available.height() - 64))
+        set_theme_style(self, SETTINGS_QSS)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(12)
+        self.panel = StorageSettingsWidget(self, embedded=False)
+        outer.addWidget(self.panel, 1)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        box.button(QDialogButtonBox.StandardButton.Close).setText(tr('关闭'))
+        box.rejected.connect(self.reject)
+        outer.addWidget(box)
+
+    def __getattr__(self, name):
+        return getattr(self.panel, name)

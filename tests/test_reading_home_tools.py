@@ -77,7 +77,8 @@ def test_history_is_bounded_deduplicated_and_checks_missing_off_the_ui_thread(ap
     visited = []
 
     def stat(path, *args, **kwargs):
-        visited.append(QThread.currentThread() != app.thread())
+        if str(path) in (str(existing), paths[0], unavailable, share):
+            visited.append(QThread.currentThread() != app.thread())
         if str(path) == unavailable:
             raise PermissionError('Generated unavailable-path case')
         return original_stat(path, *args, **kwargs)
@@ -93,6 +94,27 @@ def test_history_is_bounded_deduplicated_and_checks_missing_off_the_ui_thread(ap
     assert history.find(paths[0]) is None
     assert history.find(existing) and history.find(unavailable) and history.find(share)
     assert visited and all(visited)
+
+
+def test_shared_history_merges_positions_and_respects_removals(app, tmp_path):
+    profile = str(tmp_path / 'shared-history.ini')
+    first = ReadingHistory(QSettings(profile, QSettings.Format.IniFormat))
+    second = ReadingHistory(QSettings(profile, QSettings.Format.IniFormat))
+    a, b = str(tmp_path / 'a.pdf'), str(tmp_path / 'b.pdf')
+
+    first.touch(a)
+    second.touch(b)
+    second.remember(b, 2, .5)
+    first.remember(a, 4, .25)
+    assert [entry['path'] for entry in first.entries] == [b, a]
+    assert second.find(a)['page'] == 4
+    assert first.find(b)['offset'] == .5
+
+    assert second.remove([a])
+    first.remember(a, 6)
+    first.touch(a, existing_only=True)
+    assert first.find(a) is None
+    assert first.find(b)['page'] == 2
 
 
 def test_home_shows_ten_records_and_management_removes_only_records(reader, tmp_path, app):

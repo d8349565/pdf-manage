@@ -2,8 +2,13 @@
 import json
 import math
 import os
+from uuid import uuid4
 
-from PyQt6.QtCore import QObject, QThreadPool, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, QThreadPool, Qt, pyqtSignal
+
+from app.runtime import settings_lock
+
+HISTORY_KEY = 'reading/history'
 
 
 def path_key(path):
@@ -18,12 +23,17 @@ class ReadingHistory(QObject):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self.entries = []
+        self.entries = self._read_entries()
         self._checking = False
+        self.checked.connect(self._remove_missing, Qt.ConnectionType.QueuedConnection)
+
+    def _read_entries(self):
+        self.settings.sync()
         try:
-            saved = json.loads(settings.value('reading/history', '[]', type=str))
+            saved = json.loads(self.settings.value(HISTORY_KEY, '[]', type=str))
         except (ValueError, TypeError):
             saved = []
+        entries = []
         seen = set()
         for entry in saved if isinstance(saved, list) else []:
             if not isinstance(entry, dict):
@@ -34,10 +44,23 @@ class ReadingHistory(QObject):
                 continue
             seen.add(path_key(path))
             state = self._state(entry)
-            self.entries.append(dict(path=path, **state))
-            if len(self.entries) == self.LIMIT:
+            opened = entry.get('opened')
+            if isinstance(opened, str):
+                state['opened'] = opened
+            entries.append(dict(path=path, **state))
+            if len(entries) == self.LIMIT:
                 break
-        self.checked.connect(self._remove_missing, Qt.ConnectionType.QueuedConnection)
+        return entries
+
+    def _set_entries(self, entries):
+        if entries != self.entries:
+            self.entries = entries
+            self.changed.emit()
+
+    def refresh(self):
+        entries = self._read_entries()
+        if self.settings.status() == QSettings.Status.NoError:
+            self._set_entries(entries)
 
     @staticmethod
     def _state(entry):
@@ -48,38 +71,62 @@ class ReadingHistory(QObject):
                     and math.isfinite(offset) else 0.)
 
     def find(self, path):
+        self.refresh()
         key = path_key(path)
         return next((dict(entry) for entry in self.entries if path_key(entry['path']) == key), None)
 
-    def touch(self, path):
+    def touch(self, path, *, existing_only=False):
         if not path or not path.lower().endswith(('.pdf', '.ofd')):
             return
-        entry = self.find(path) or dict(path=os.path.abspath(path), page=0, offset=0.)
-        self.entries = [entry] + [item for item in self.entries if path_key(item['path']) != path_key(path)]
-        self.entries = self.entries[:self.LIMIT]
-        self._save()
+        key = path_key(path)
+
+        def move_to_front(entries):
+            entry = next((item for item in entries if path_key(item['path']) == key), None)
+            if entry is None and existing_only:
+                return entries
+            if entry is None:
+                entry = dict(path=os.path.abspath(path), page=0, offset=0.)
+            latest = dict(entry, opened=uuid4().hex)
+            return [latest, *(item for item in entries if path_key(item['path']) != key)][:self.LIMIT]
+
+        self._edit_entries(move_to_front)
 
     def remember(self, path, page, offset=0.):
-        entry = next((item for item in self.entries if path_key(item['path']) == path_key(path)), None)
-        if entry is not None:
-            state = self._state(dict(page=page, offset=offset))
-            if any(entry.get(key) != value for key, value in state.items()):
-                entry.update(state)
-                self._save()
+        key = path_key(path)
+        state = self._state(dict(page=page, offset=offset))
+        self._edit_entries(lambda entries: [
+            dict(entry, **state) if path_key(entry['path']) == key else entry for entry in entries
+        ])
 
     def remove(self, paths):
         keys = {path_key(path) for path in paths}
-        remaining = [entry for entry in self.entries if path_key(entry['path']) not in keys]
-        if len(remaining) != len(self.entries):
-            self.entries = remaining
-            self._save()
+        return self._edit_entries(lambda entries: [entry for entry in entries if path_key(entry['path']) not in keys])
 
-    def _save(self):
-        self.settings.setValue('reading/history', json.dumps(self.entries, ensure_ascii=False))
-        self.changed.emit()
+    def clear(self):
+        return self._edit_entries(lambda _entries: [])
+
+    def _edit_entries(self, edit):
+        try:
+            with settings_lock(self.settings, 'reading-history'):
+                previous = self._read_entries()
+                if self.settings.status() != QSettings.Status.NoError:
+                    return False
+                entries = edit(previous)
+                if entries != previous:
+                    self.settings.setValue(HISTORY_KEY, json.dumps(entries, ensure_ascii=False))
+                    self.settings.sync()
+                    if self.settings.status() != QSettings.Status.NoError:
+                        return False
+        except OSError:
+            return False
+        self._set_entries(entries)
+        return True
 
     def check_missing(self):
-        if self._checking or not self.entries:
+        if self._checking:
+            return
+        self.refresh()
+        if not self.entries:
             return
         self._checking = True
         self._checked_entries = {path_key(entry['path']): entry for entry in self.entries}
@@ -108,7 +155,11 @@ class ReadingHistory(QObject):
 
     def _remove_missing(self, paths):
         self._checking = False
-        # A successful open while the worker ran replaces the entry; keep that fresh record.
-        unchanged = {path_key(entry['path']) for entry in self.entries
-                     if self._checked_entries.get(path_key(entry['path'])) is entry}
-        self.remove([path for path in paths if path_key(path) in unchanged])
+        if not paths:
+            return
+        missing = {path_key(path) for path in paths}
+        # Keep records touched by another window while the background check ran.
+        self._edit_entries(lambda entries: [
+            entry for entry in entries if path_key(entry['path']) not in missing
+            or self._checked_entries.get(path_key(entry['path'])) != entry
+        ])

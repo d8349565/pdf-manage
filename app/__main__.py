@@ -108,9 +108,10 @@ def main() -> None:
         raise SystemExit(1)
     from app.runtime import preferences
     from app.i18n import initialize_language
-    initialize_language(preferences(), app)
+    prefs = preferences()
+    initialize_language(prefs, app)
     app.setApplicationDisplayName(tr(APP_NAME))
-    initialize_theme(preferences())
+    initialize_theme(prefs)
     from app.shortcuts import get_manager
     get_manager()
     image_mode = {'--images-to-pdf': 'pdf', '--compress-image': 'compress'}.get(sys.argv[1] if len(sys.argv) > 1 else '')
@@ -134,28 +135,30 @@ def main() -> None:
                 plan = registration_plan(sys.executable)
                 expected = {"merge": plan.clsid, "images": plan.image_clsid, "word": plan.word_clsid}[mode]
                 if clsid != expected:
-                    raise ValueError(tr('此右键入口的位置已改变，请从“文件 → 应用设置 → 右键快捷工具”修复。'))
+                    raise ValueError(tr('此右键入口的位置已改变，请从“文件 → 应用设置 → 更新与系统集成 → 右键快捷工具”修复。'))
             code = serve(app, clsid=clsid, mode=mode)
         except Exception as exc:
             from app.runtime import portable_root
-            hint = (tr('请从“文件 → 应用设置 → 右键快捷工具”修复此版本的菜单。') if portable_root() else
+            hint = (tr('请从“文件 → 应用设置 → 更新与系统集成 → 右键快捷工具”修复此版本的菜单。') if portable_root() else
                     tr('请重新运行安装程序，并勾选右键快捷工具。'))
             QMessageBox.critical(None, tr('右键入口无法启动'), f"{hint}\n{exc}")
             code = 1
         sys.exit(code)
     shell_mode = {"--split-pdf": "split", "--merge-pdf": "merge"}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    force_new_window = "--new-window" in sys.argv[1:]
     paths = sys.argv[2:] if shell_mode else startup_pdf_paths(sys.argv)
     router = None
     if not shell_mode and (len(sys.argv) < 2 or sys.argv[1] not in ('--word-to-pdf', '--markdown-to-pdf')):
-        from app.instance import InstanceRouter
-        from PyQt6.QtWidgets import QMessageBox
-        try:
-            router = InstanceRouter(app)
-            if not router.start_or_forward(paths):
-                return
-        except (RuntimeError, OSError) as exc:
-            QMessageBox.warning(None, tr('无法打开文件'), str(exc))
-            sys.exit(1)
+        from app.instance import InstanceRouter, opens_in_new_window
+        if not force_new_window and not opens_in_new_window(prefs):
+            from PyQt6.QtWidgets import QMessageBox
+            try:
+                router = InstanceRouter(app)
+                if not router.start_or_forward(paths):
+                    return
+            except (RuntimeError, OSError) as exc:
+                QMessageBox.warning(None, tr('无法打开文件'), str(exc))
+                sys.exit(1)
     app.setWindowIcon(_window_icon())
     if paths:
         _start_pdf_warmup()
@@ -173,10 +176,11 @@ def main() -> None:
         set_theme_style(win, STYLESHEET)
         win.show()
         sys.exit(app.exec())
-    win = MainWindow(opening_paths=paths)
+    win = MainWindow(opening_paths=paths, resume_last=not force_new_window)
     if router is not None:
         try:
             router.attach(win)
+            win._instance_router = router
         except RuntimeError as exc:
             QMessageBox.warning(win, tr('无法打开文件'), str(exc))
             win.close()

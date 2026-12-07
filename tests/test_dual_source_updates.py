@@ -139,10 +139,32 @@ def test_check_starts_at_the_saved_source(checker, source, tag):
 
     instance.check()
     network.replies[0].respond(release_payload(source, tag))
-    assert network.urls == [updates.UPDATE_APIS[source]]
+    assert len(network.urls) == 1
+    assert network.urls[0].split('?', 1)[0] == updates.EDGE_UPDATE_APIS[source]
+    assert 'n=1' in network.urls[0] and 'd=1' in network.urls[0] and 'w=1' in network.urls[0] and 'm=1' in network.urls[0]
     assert instance.last_check_succeeded and instance.release_source == source
     assert instance.installer.source == source
     assert instance.update_available == (tag == LATEST)
+
+
+@pytest.mark.parametrize('source', updates.UPDATE_APIS)
+def test_edge_failure_falls_back_to_direct_source_before_other_source(checker, source, monkeypatch):
+    instance, network = checker
+    instance.set_preferred_source(source)
+    instance.check()
+
+    network.replies[0].respond(status=502)
+    network.replies[1].respond(release_payload(source))
+    assert [u.split('?', 1)[0] for u in network.urls] == [updates.EDGE_UPDATE_APIS[source], updates.UPDATE_APIS[source]]
+    assert '?' not in network.urls[1]
+    assert instance.last_check_succeeded and instance.release_source == source
+    assert instance.update_available and instance.installer.source == source
+    if source == updates.GITHUB_SOURCE:
+        opened = []
+        monkeypatch.setattr(updates.QDesktopServices, 'openUrl', lambda url: opened.append(url.toString()) or True)
+        assert instance.open_release_page()
+        assert updates.UpdateChecker(instance.settings).open_release_page()
+        assert opened == [f'{updates.RELEASES_URL}/tag/{LATEST}'] * 2
 
 
 @pytest.mark.parametrize('source', updates.UPDATE_APIS)
@@ -152,9 +174,13 @@ def test_failed_check_uses_the_other_release_source(checker, source):
     instance.set_preferred_source(source)
     instance.check()
 
-    network.replies[0].respond(status=503)
-    network.replies[1].respond(release_payload(other))
-    assert network.urls == [updates.UPDATE_APIS[source], updates.UPDATE_APIS[other]]
+    network.replies[0].respond(status=502)
+    network.replies[1].respond(status=503)
+    network.replies[2].respond(release_payload(other))
+    assert [u.split('?', 1)[0] for u in network.urls] == [
+        updates.EDGE_UPDATE_APIS[source], updates.UPDATE_APIS[source], updates.UPDATE_APIS[other],
+    ]
+    assert '?' not in network.urls[1] and '?' not in network.urls[2]
     assert instance.update_available and instance.installer.source == other
     assert instance.preferred_source == source
 
@@ -164,17 +190,18 @@ def test_invalid_gitee_release_does_not_claim_latest(checker, problem):
     instance, network = checker
     instance.latest_tag = LATEST
     instance.check()
-    network.replies[0].respond(status=503)
+    network.replies[0].respond(status=502)
+    network.replies[1].respond(status=503)
     if problem == 'unreachable':
-        network.replies[1].respond(status=404)
+        network.replies[2].respond(status=404)
     elif problem == 'html':
-        network.replies[1].respond(b'<html>Login required</html>')
+        network.replies[2].respond(b'<html>Login required</html>')
     elif problem == 'missing checksum':
-        network.replies[1].respond(release_payload(updates.GITEE_SOURCE, include_checksums=False))
+        network.replies[2].respond(release_payload(updates.GITEE_SOURCE, include_checksums=False))
     elif problem == 'stale':
-        network.replies[1].respond(release_payload(updates.GITEE_SOURCE, OLDER))
+        network.replies[2].respond(release_payload(updates.GITEE_SOURCE, OLDER))
     else:
-        network.replies[1].respond(release_payload(updates.GITEE_SOURCE).replace(
+        network.replies[2].respond(release_payload(updates.GITEE_SOURCE).replace(
             b'https://gitee.com/', b'https://example.org/'))
     assert not instance.last_check_succeeded and not instance.busy and instance.installer is None
     assert 'GitHub' in instance.error and 'Gitee' in instance.error and '重试' in instance.error

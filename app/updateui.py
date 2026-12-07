@@ -16,7 +16,7 @@ from app import APP_IS_PRERELEASE, APP_NAME, __version__
 from app.icons import brand_icon, toolbar_icon
 from app.runtime import portable_root
 from app.themes import current_theme, set_theme_style, theme_manager
-from app.updates import UPDATE_APIS, UpdateChecker
+from app.updates import UPDATE_APIS, UpdateChecker, update_check_disclosure
 
 LANZOU_URL = "https://leezfy.lanzouq.com/b02qtfd77g"
 LANZOU_PASSWORD = "atxq"
@@ -50,14 +50,14 @@ def release_entries(notes: str) -> list[tuple[str, str]]:
     return entries
 
 
-def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False) -> None:
+def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False, check_now=False) -> None:
     dialog = UpdateDialog(updates, parent)
     if confirm and updates.update_available:
         dialog.confirmed_tag = updates.latest_tag
     if dialog.confirmed_tag and dialog.can_download():
         dialog.confirmed_tag = None
         QTimer.singleShot(0, dialog.confirm_update)
-    elif not updates.busy and ((dialog.installed and not updates.last_check_succeeded)
+    elif not updates.busy and (check_now or (dialog.installed and not updates.last_check_succeeded)
                                or (not dialog.installed and not updates.release_notes)):
         QTimer.singleShot(0, updates.check)
     dialog.exec()
@@ -627,7 +627,7 @@ class UpdateSettingsDialog(QDialog):
         self.update_reminders.setChecked(updates.reminders_enabled)
         self.update_reminders.toggled.connect(updates.set_reminders_enabled)
         layout.addWidget(self.update_reminders)
-        hint(layout, tr('检查更新只查询公开发行信息，不上传文档。'))
+        hint(layout, update_check_disclosure())
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText(tr('关闭'))

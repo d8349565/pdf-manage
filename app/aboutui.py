@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
     QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 
-from app import APP_IS_PRERELEASE, APP_NAME, APP_PROJECT_URL, APP_SLUG, __version__
+from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_NAME, APP_PROJECT_URL, APP_SLUG, __version__
 from app.icons import brand_icon, toolbar_icon
 from app.updates import UpdateChecker
 from app.updateui import LANZOU_PASSWORD, open_lanzou_download, show_update_dialog
@@ -142,7 +142,7 @@ class AboutDialog(QDialog):
         version.setObjectName("aboutVersion")
         details.addWidget(version, 0, 1, Qt.AlignmentFlag.AlignRight)
         project = QLabel(
-            f'<a href="{APP_PROJECT_URL}" style="text-decoration: none;">'
+            f'<a href="{APP_EDGE_URL}/go/repo" style="text-decoration: none;">'
             f'{APP_PROJECT_URL.removeprefix("https://")} ↗</a>'
         )
         project.setObjectName("aboutProjectLink")

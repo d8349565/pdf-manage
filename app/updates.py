@@ -3,29 +3,79 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 
-from app import APP_IS_PRERELEASE, APP_PROJECT_URL, APP_SLUG, APP_VERSION_PARTS, __version__
+from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_PROJECT_URL, APP_SLUG, APP_VERSION_PARTS, __version__
 from app import release_mirror as mirror
 from app.i18n import tr
-from app.runtime import installed_directory, portable_root
+from app.runtime import installed_directory, is_msix, portable_root
 
 RELEASES_URL = f"{APP_PROJECT_URL}/releases"
 LATEST_RELEASE_URL = f"{RELEASES_URL}/latest"
 LATEST_RELEASE_API = "https://api.github.com/repos/" + APP_PROJECT_URL.split("github.com/", 1)[1] + "/releases/latest"
 GITHUB_SOURCE = "GitHub"
 GITEE_SOURCE = "Gitee"
+UPDATE_SOURCE_KEY = "updates/source"
+AUTOMATIC_UPDATES_KEY = "updates/automatic"
+UPDATE_REMINDERS_KEY = "updates/reminders"
 UPDATE_APIS = {
     GITHUB_SOURCE: LATEST_RELEASE_API,
     GITEE_SOURCE: f"{mirror.gitee_api_url()}/releases/latest",
 }
+EDGE_UPDATE_APIS = {
+    GITHUB_SOURCE: f"{APP_EDGE_URL}/latest.json",
+    GITEE_SOURCE: f"{APP_EDGE_URL}/gitee-latest.json",
+}
 CHECK_INTERVAL = 24 * 60 * 60
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_NOTES_CHARS = 64 * 1024
+STATS_TZ = timezone(timedelta(hours=8))
+
+
+def update_check_disclosure() -> str:
+    return tr('自动和手动检查更新优先连接 {p0}，会发送程序版本、安装渠道和首次、日、周、月使用标记。请求不含文档内容、文件路径或设备标识。',
+              p0=QUrl(APP_EDGE_URL).host())
+
+
+def distribution_mode() -> str:
+    if is_msix():
+        return "msix"
+    if portable_root() is not None:
+        return "portable"
+    if installed_directory() is not None:
+        return "setup"
+    return "other" if getattr(sys, "frozen", False) else "dev"
+
+
+def edge_check_url(source: str, settings, *, now: datetime | None = None) -> tuple[str, dict[str, str | bool]]:
+    """Build the anonymous edge check URL with client-side period dedup flags."""
+    current = (now or datetime.now(STATS_TZ)).astimezone(STATS_TZ)
+    day = current.strftime("%Y-%m-%d")
+    iso = current.isocalendar()
+    week = f"{iso.year}-W{iso.week:02d}"
+    month = current.strftime("%Y-%m")
+    params = [("mode", distribution_mode())]
+    pending: dict[str, str | bool] = {}
+    if not settings.value("updates/seenEver", False, type=bool):
+        params.append(("n", "1"))
+        pending["updates/seenEver"] = True
+    if str(settings.value("updates/seenDay", "")) != day:
+        params.append(("d", "1"))
+        pending["updates/seenDay"] = day
+    if str(settings.value("updates/seenWeek", "")) != week:
+        params.append(("w", "1"))
+        pending["updates/seenWeek"] = week
+    if str(settings.value("updates/seenMonth", "")) != month:
+        params.append(("m", "1"))
+        pending["updates/seenMonth"] = month
+    return f"{EDGE_UPDATE_APIS[source]}?{urlencode(params)}", pending
 
 
 @dataclass(frozen=True)
@@ -162,6 +212,7 @@ class UpdateChecker(QObject):
         self.installer = None  # Cached release notes cannot authorize a download.
         self.release_source = self.preferred_source
         self._latest_tag_source = GITHUB_SOURCE
+        self._github_page_uses_edge = True
         self.downloading = False
         self.downloaded = None
         self.latest_tag = str(settings.value("updates/latestTag", ""))
@@ -182,6 +233,8 @@ class UpdateChecker(QObject):
                     source = details.get("source")
                     if isinstance(source, str) and source in UPDATE_APIS:
                         self._latest_tag_source = source
+                        if source == GITHUB_SOURCE:
+                            self._github_page_uses_edge = details.get("via_edge") is not False
             except (ValueError, RecursionError):
                 pass
         self._manager = None
@@ -189,6 +242,8 @@ class UpdateChecker(QObject):
         self._buffer = bytearray()
         self._failure = ""
         self._fallback = False
+        self._using_edge = False
+        self._pending_periods: dict[str, str | bool] = {}
         self._checking_source = self.preferred_source
         self._primary_error = ""
         self._stopping = False
@@ -216,42 +271,47 @@ class UpdateChecker(QObject):
 
     @property
     def automatic(self) -> bool:
-        return self.settings.value("updates/automatic", True, type=bool)
+        return self.settings.value(AUTOMATIC_UPDATES_KEY, True, type=bool)
 
     def set_automatic(self, enabled: bool) -> None:
-        self.settings.setValue("updates/automatic", enabled)
+        self.settings.setValue(AUTOMATIC_UPDATES_KEY, enabled)
         self.settings.sync()
-        if enabled:
-            self.start()
-        else:
-            self._startup_timer.stop()
-            self._automatic_timer.stop()
-        self.changed.emit()
+        self.apply_preferences({AUTOMATIC_UPDATES_KEY})
 
     @property
     def reminders_enabled(self) -> bool:
-        return self.settings.value("updates/reminders", True, type=bool)
+        return self.settings.value(UPDATE_REMINDERS_KEY, True, type=bool)
 
     def set_reminders_enabled(self, enabled: bool) -> None:
-        self.settings.setValue("updates/reminders", enabled)
+        self.settings.setValue(UPDATE_REMINDERS_KEY, enabled)
         self.settings.sync()
-        self.changed.emit()
+        self.apply_preferences({UPDATE_REMINDERS_KEY})
 
     @property
     def preferred_source(self) -> str:
-        source = self.settings.value("updates/source", GITHUB_SOURCE, type=str)
+        source = self.settings.value(UPDATE_SOURCE_KEY, GITHUB_SOURCE, type=str)
         return source if source in UPDATE_APIS else GITHUB_SOURCE
 
     def set_preferred_source(self, source: str) -> None:
         if source not in UPDATE_APIS or source == self.preferred_source or self.busy or self.downloading:
             return
-        self.settings.setValue("updates/source", source)
+        self.settings.setValue(UPDATE_SOURCE_KEY, source)
         self.settings.sync()
-        self.release_source = source
-        self.last_check_succeeded = False
-        self.installer = None
-        self.error = ""
-        self.message = tr("点击检查最新正式版。")
+        self.apply_preferences({UPDATE_SOURCE_KEY})
+
+    def apply_preferences(self, changed_keys) -> None:
+        if UPDATE_SOURCE_KEY in changed_keys:
+            self.release_source = self.preferred_source
+            self.last_check_succeeded = False
+            self.installer = None
+            self.error = ""
+            self.message = tr("点击检查最新正式版。")
+        if AUTOMATIC_UPDATES_KEY in changed_keys:
+            if self.automatic:
+                self.start()
+            else:
+                self._startup_timer.stop()
+                self._automatic_timer.stop()
         self.changed.emit()
 
     def start(self) -> None:
@@ -272,6 +332,7 @@ class UpdateChecker(QObject):
             self._reply.abort()
 
     def check_if_due(self) -> None:
+        self.settings.sync()
         if not self.automatic or self.busy:
             return
         try:
@@ -293,10 +354,12 @@ class UpdateChecker(QObject):
         self.error = ""
         self.installer = None
         self._fallback = False
+        self._using_edge = True
         self._checking_source = self.preferred_source
         self._primary_error = ""
         self._stopping = False
-        self._start_request(UPDATE_APIS[self._checking_source], head=False)
+        url, self._pending_periods = edge_check_url(self._checking_source, self.settings)
+        self._start_request(url, head=False)
         self.changed.emit()
 
     def _start_request(self, url: str, *, head: bool) -> None:
@@ -305,11 +368,11 @@ class UpdateChecker(QObject):
 
         if self._manager is None:
             self._manager = QNetworkAccessManager(self)
-        request = anonymous_request(url, 10000)
+        request = anonymous_request(url, 6000 if self._using_edge else 10000)
         if url == LATEST_RELEASE_API:
             request.setRawHeader(b"Accept", b"application/vnd.github+json")
             request.setRawHeader(b"X-GitHub-Api-Version", b"2026-03-10")
-        elif self._checking_source == GITEE_SOURCE:
+        elif self._using_edge or self._checking_source == GITEE_SOURCE:
             request.setRawHeader(b"Accept", b"application/json")
         self._buffer.clear()
         self._failure = ""
@@ -317,7 +380,7 @@ class UpdateChecker(QObject):
         self._reply.setReadBufferSize(64 * 1024)
         self._reply.readyRead.connect(self._read_response)
         self._reply.finished.connect(self._finished)
-        self._deadline.start()
+        self._deadline.start(8000 if self._using_edge else 15000)
 
     def _read_response(self) -> None:
         if self._reply.bytesAvailable():
@@ -343,11 +406,18 @@ class UpdateChecker(QObject):
         reply.deleteLater()
         if self._stopping:
             self._buffer.clear()
+            self._pending_periods = {}
             self.busy = False
             return
+        if self._using_edge and self._pending_periods:
+            if not self._failure and status is not None:
+                for key, value in self._pending_periods.items():
+                    self.settings.setValue(key, value)
+                self.settings.sync()
+            self._pending_periods = {}
         source = self._checking_source
-        if (not self._failure and not self._fallback and source == GITHUB_SOURCE
-                and status in (403, 429) and self._manager is not None):
+        if (not self._failure and not self._fallback and not self._using_edge
+                and source == GITHUB_SOURCE and status in (403, 429) and self._manager is not None):
             self._fallback = True
             self._start_request(LATEST_RELEASE_URL, head=True)
             return
@@ -386,9 +456,12 @@ class UpdateChecker(QObject):
             self.published_at = info.published_at
             self.installer = info.installer
             self.release_source = self._latest_tag_source = source
+            if source == GITHUB_SOURCE:
+                self._github_page_uses_edge = self._using_edge
             self.settings.setValue("updates/latestTag", self.latest_tag)
             self.settings.setValue("updates/releaseDetails", json.dumps({
-                "tag": self.latest_tag, "notes": self.release_notes, "published_at": self.published_at, "source": source,
+                "tag": self.latest_tag, "notes": self.release_notes, "published_at": self.published_at,
+                "source": source, "via_edge": self._using_edge,
             }, ensure_ascii=False))
             self.settings.sync()
             self.error = ""
@@ -402,10 +475,17 @@ class UpdateChecker(QObject):
         except ValueError as exc:
             self.installer = None
             self.last_check_succeeded = False
+            if self._using_edge and self._manager is not None:
+                self._using_edge = False
+                self._github_page_uses_edge = False
+                self._fallback = False
+                self._start_request(UPDATE_APIS[source], head=False)
+                return
             if not self._primary_error and self._manager is not None:
                 self._primary_error = f'{source} · {exc}'
                 self._checking_source = GITEE_SOURCE if source == GITHUB_SOURCE else GITHUB_SOURCE
                 self._fallback = False
+                self._using_edge = False
                 self.message = tr("正在检查 {p0} 备用源…", p0=self._checking_source)
                 self._start_request(UPDATE_APIS[self._checking_source], head=False)
                 self.changed.emit()
@@ -415,16 +495,27 @@ class UpdateChecker(QObject):
             self.error = self.message
         self._buffer.clear()
         self._fallback = False
+        self._using_edge = False
         self.busy = False
         self.changed.emit()
 
     def open_release_page(self) -> bool:
         # Construct from the fixed repository and a validated tag, not html_url.
         gitee = self.release_source == GITEE_SOURCE
-        release_base = mirror.gitee_releases_url() if gitee else RELEASES_URL
-        url = release_base if gitee else LATEST_RELEASE_URL
-        if self.latest_tag and self.release_source == self._latest_tag_source:
-            url = f"{release_base}/tag/{self.latest_tag}"
+        if gitee:
+            release_base = mirror.gitee_releases_url()
+            url = release_base
+            if self.latest_tag and self.release_source == self._latest_tag_source:
+                url = f"{release_base}/tag/{self.latest_tag}"
+        elif self._github_page_uses_edge:
+            url = f"{APP_EDGE_URL}/go/releases"
+            if self.latest_tag and self.release_source == self._latest_tag_source:
+                tag = self.latest_tag if self.latest_tag.startswith("v") else f"v{self.latest_tag}"
+                url = f"{APP_EDGE_URL}/go/tag/{tag}"
+        else:
+            url = LATEST_RELEASE_URL
+            if self.latest_tag and self.release_source == self._latest_tag_source:
+                url = f"{RELEASES_URL}/tag/{self.latest_tag}"
         if QDesktopServices.openUrl(QUrl(url)):
             return True
         self.message = f"无法打开浏览器，请手动访问：{url}"

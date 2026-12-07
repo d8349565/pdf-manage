@@ -4,11 +4,41 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
 from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, Qt, QTimer
 from app.runtime import portable_data
+
+WINDOW_OPEN_MODE_KEY = 'window/open_mode'
+WINDOW_OPEN_MODES = ('tab', 'window')
+
+
+def window_open_mode(settings) -> str:
+    mode = settings.value(WINDOW_OPEN_MODE_KEY, 'tab') if settings is not None else 'tab'
+    return mode if mode in WINDOW_OPEN_MODES else 'tab'
+
+
+def opens_in_new_window(settings) -> bool:
+    return window_open_mode(settings) == 'window'
+
+
+def new_window_command(paths=None) -> list[str]:
+    clean_paths = [os.path.abspath(path) for path in (paths or ()) if path]
+    if getattr(sys, 'frozen', False):
+        return [sys.executable, '--new-window', *clean_paths]
+    entry = Path(__file__).resolve().parent.parent / 'run.py'
+    return [sys.executable, str(entry), '--new-window', *clean_paths]
+
+
+def launch_new_window(paths=None) -> None:
+    command = new_window_command(paths)
+    kwargs = {'close_fds': True}
+    if sys.platform == 'win32':
+        kwargs['creationflags'] = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    subprocess.Popen(command, **kwargs)
+
 
 
 def instance_scope():
@@ -100,6 +130,18 @@ class InstanceRouter(QObject):
         if self.pending:
             self.timer.start(0)
 
+    def try_attach_if_available(self, window) -> bool:
+        if self.server is not None and self.server.isListening() and self.window is window:
+            return True
+        if not self.lock.tryLock(0):
+            return False
+        try:
+            self.attach(window)
+            return True
+        except RuntimeError:
+            self.close()
+            return False
+
     def _connected(self):
         while self.server.hasPendingConnections():
             socket = self.server.nextPendingConnection()
@@ -122,6 +164,7 @@ class InstanceRouter(QObject):
                     valid = (request.get('version') == 1 and isinstance(identifier, str)
                              and len(identifier) == 32 and isinstance(paths, list)
                              and len(paths) <= 512 and all(isinstance(path, str) for path in paths)
+                             and self.server.isListening()
                              and self.window is not None and not getattr(self.window, '_closing', False))
                 except (ValueError, UnicodeError, KeyError, TypeError):
                     valid, identifier = False, ''
@@ -161,11 +204,17 @@ class InstanceRouter(QObject):
             if self.pending:
                 self.timer.start(0)
 
-    def close(self):
-        self.timer.stop()
-        self.window = None
-        self.pending.clear()
+    def stop_accepting(self):
+        """Release routing for future opens, while delivering acknowledged requests."""
         if self.server is not None:
             self.server.close()
         if self.lock.isLocked():
             self.lock.unlock()
+        if self.pending and not self.timer.isActive():
+            self.timer.start(0)
+
+    def close(self):
+        self.timer.stop()
+        self.window = None
+        self.pending.clear()
+        self.stop_accepting()

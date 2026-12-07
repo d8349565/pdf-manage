@@ -29,8 +29,7 @@ def all_commands(window):
 # Complete user-facing command contract, including nested reading options. This
 # list was checked against the pre-migration runtime menu, not just toolbar IDs.
 EXPECTED={
-    ('文件',):['打开 PDF / OFD / 图片','保存','另存为','关闭当前文件','打印','最近阅读记录','退出'],
-    ('文件','应用设置'):['界面语言 / Language','保存设置','更新设置','存储管理','快捷键管理','翻译设置'],
+    ('文件',):['打开 PDF / OFD / 图片','新建窗口','保存','另存为','关闭当前文件','打印','最近阅读记录','应用设置','退出'],
     ('编辑',):['撤销','重做','复制页面','粘贴为页面','全选','全文搜索','审阅与文字修正','框选导出图片','框选翻译','区域摘录'],
     ('页面',):['插入页面','合并文件','合并已打开文件','交叉合并两个 PDF','提取页面','拆分文件','分割单页',
              '调整页面大小','页码处理','向左旋转 90°','向右旋转 90°','删除页面'],
@@ -54,9 +53,6 @@ def test_complete_menu_contract_has_no_missing_or_unexpected_commands(qapp,tmp_p
     window=MainWindow()
     try:
         expected={(*parent,label) for parent,labels in EXPECTED.items() for label in labels}
-        if sys.platform=='win32':
-            expected.add(('文件','应用设置','设为默认 PDF 应用'))
-            if portable:expected.add(('文件','应用设置','右键快捷工具'))
         actual=all_commands(window)
         assert set(actual)==expected,{'missing':expected-set(actual),'unexpected':set(actual)-expected}
     finally:
@@ -158,8 +154,8 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         assert window.compress_action in menus['工具'].actions()
         assert window.image_compress_action in menus['转换'].actions()
         assert window.image_compress_action.isEnabled() and not window.compress_action.isEnabled()
-        settings=next(action.menu() for action in menus['文件'].actions() if action.text()=='应用设置')
-        assert window.storage_action in settings.actions()
+        assert window.settings_action in menus['文件'].actions()
+        assert window.new_window_action in menus['文件'].actions()
         window._ensure_arrange()
         assert window.arrange_size_button.defaultAction() is window.page_size_action
     finally:

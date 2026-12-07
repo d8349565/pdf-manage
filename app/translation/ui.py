@@ -69,7 +69,7 @@ from app.i18n import tr
 from app.icons import toolbar_icon
 from app.output import OperationCancelled
 from app.pagetoolsui import ClearComboBox
-from app.themes import set_theme_style, theme_manager, ui_color
+from app.themes import CommandMenu, set_theme_style, theme_manager, ui_color
 from app.translation.client import OpenAICompatibleClient, selection_missing_chinese
 from app.translation.reflow import ReflowedPage
 from app.translation.config import (
@@ -77,12 +77,14 @@ from app.translation.config import (
     DEFAULT_PROVIDER,
     PRESETS,
     PRESETS_BY_KEY,
+    SELECTION_BAR_KEY,
     TARGET_LANGUAGES,
     TARGET_LANGUAGE_MAP,
     TranslationSettings,
     endpoint_origin,
     load_settings,
     save_settings,
+    service_revision,
     validate_api_key,
     validate_endpoint,
 )
@@ -350,29 +352,26 @@ QProgressBar#tpProgress::chunk {
 FLOATING_STYLE = """
 QFrame#translationMiniBar {
     background: #FFFFFF;
-    border: 1px solid #99B2AC;
+    border: 1px solid #D7E8E4;
     border-radius: 8px;
 }
-QFrame#translationMiniBar QPushButton {
-    min-height: 24px;
-    padding: 2px 9px;
+QFrame#translationMiniBar QToolButton {
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0;
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: #134E4A;
-    font-size: 12px;
 }
-QFrame#translationMiniBar QPushButton:hover {
+QFrame#translationMiniBar QToolButton:hover {
     background: #F0FDFA;
 }
-QFrame#translationMiniBar QPushButton[primary="true"] {
-    background: #0F766E;
-    color: #FFFFFF;
-    border-color: #0F766E;
-    font-weight: 600;
+QFrame#translationMiniBar QToolButton:pressed {
+    background: #CCFBF1;
 }
-QFrame#translationMiniBar QPushButton[primary="true"]:hover {
-    background: #0D9488;
+QFrame#translationMiniBar QFrame#miniBarDivider {
+    background: #D7E8E4;
+    border: none;
 }
 QFrame#translationBubble {
     background: #FFFFFF;
@@ -433,24 +432,27 @@ DIALOG_STYLE = """
 QDialog#translationSettings {
     background: #F3F6F5;
 }
-QDialog#translationSettings QLabel {
+QWidget#translationSettings {
+    background: transparent;
+}
+QWidget#translationSettings QLabel {
     color: #134E4A;
     background: transparent;
 }
-QDialog#translationSettings QLabel#dlgHint {
+QWidget#translationSettings QLabel#dlgHint {
     color: #4D6B67;
     font-size: 12px;
 }
-QDialog#translationSettings QTabWidget::pane {
+QWidget#translationSettings QTabWidget::pane {
     border: 1px solid #D7E8E4; background: #FFFFFF; border-radius: 6px;
 }
-QDialog#translationSettings QTabBar::tab {
+QWidget#translationSettings QTabBar::tab {
     background: transparent; color: #4D6B67; padding: 6px 12px; border: none;
 }
-QDialog#translationSettings QTabBar::tab:selected {
+QWidget#translationSettings QTabBar::tab:selected {
     color: #134E4A; border-bottom: 2px solid #0F766E; font-weight: 600;
 }
-QDialog#translationSettings QLineEdit {
+QWidget#translationSettings QLineEdit {
     min-height: 30px;
     padding: 4px 10px;
     background: #FFFFFF;
@@ -459,34 +461,34 @@ QDialog#translationSettings QLineEdit {
     border-radius: 8px;
     font-size: 13px;
 }
-QDialog#translationSettings QLineEdit:focus {
+QWidget#translationSettings QLineEdit:focus {
     border: 2px solid #0D9488;
 }
-QDialog#translationSettings QFrame#dlgPrivacyBox {
+QWidget#translationSettings QFrame#dlgPrivacyBox {
     background: #FFFBEB;
     border: 1px solid #FDE68A;
     border-radius: 9px;
 }
-QDialog#translationSettings QFrame#dlgPrivacyBox QLabel,
-QDialog#translationSettings QFrame#dlgPrivacyBox QCheckBox {
+QWidget#translationSettings QFrame#dlgPrivacyBox QLabel,
+QWidget#translationSettings QFrame#dlgPrivacyBox QCheckBox {
     color: #92400E;
     background: transparent;
     font-size: 12px;
 }
-QDialog#translationSettings QFrame#dlgLocalBox {
+QWidget#translationSettings QFrame#dlgLocalBox {
     background: #F0FDFA;
     border: 1px solid #99B2AC;
     border-radius: 9px;
 }
-QDialog#translationSettings QFrame#dlgLocalBox QLabel {
+QWidget#translationSettings QFrame#dlgLocalBox QLabel {
     color: #134E4A;
     font-size: 12px;
 }
-QDialog#translationSettings QLabel#dlgFeedback[tone="ok"] {
+QWidget#translationSettings QLabel#dlgFeedback[tone="ok"] {
     color: #059669;
     font-size: 12px;
 }
-QDialog#translationSettings QLabel#dlgFeedback[tone="error"] {
+QWidget#translationSettings QLabel#dlgFeedback[tone="error"] {
     color: #B91C1C;
     font-size: 12px;
 }
@@ -557,15 +559,19 @@ def _icon_button(parent: QWidget, icon: str, label: str, *, checkable: bool = Fa
     return button
 
 
-class TranslationSettingsDialog(QDialog):
-    """Configure DeepSeek (default) or any OpenAI-compatible translation service."""
+class TranslationSettingsWidget(QWidget):
+    """Reusable translation service & reading preferences panel."""
 
-    def __init__(self, config: TranslationSettings, client: OpenAICompatibleClient, parent=None):
+    saved = pyqtSignal(object, bool, object)
+    cancelled = pyqtSignal()
+    tab_changed = pyqtSignal(int)
+    draft_changed = pyqtSignal()
+
+    def __init__(self, config: TranslationSettings, client: OpenAICompatibleClient, parent=None, *,
+                 initial_tab: int = 0, show_cancel: bool = False, show_save: bool = True,
+                 selection_bar_hidden: bool = False):
         super().__init__(parent)
         self.setObjectName('translationSettings')
-        self.setWindowTitle(tr('翻译设置'))
-        self.setMinimumWidth(520)
-        self.resize(560, min(620, self.screen().availableGeometry().height() - 48))
         set_theme_style(self, DIALOG_STYLE)
 
         self._initial = config
@@ -576,9 +582,10 @@ class TranslationSettingsDialog(QDialog):
         self.result_config: TranslationSettings | None = None
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
         self.tabs = QTabWidget(self)
-        outer.addWidget(self.tabs)
+        outer.addWidget(self.tabs, 1)
         service_scroll = QScrollArea(self.tabs)
         service_scroll.setFrameShape(QFrame.Shape.NoFrame)
         service_scroll.setWidgetResizable(True)
@@ -724,13 +731,12 @@ class TranslationSettingsDialog(QDialog):
         pref_layout = QVBoxLayout(preferences)
         pref_layout.setContentsMargins(14, 16, 14, 16)
         pref_layout.setSpacing(12)
+        self.show_selection_bar_check = QCheckBox(tr('划词时显示快捷浮条'), preferences)
         self.auto_selection_check = QCheckBox(tr('划词后自动翻译'), preferences)
         self.auto_page_check = QCheckBox(tr('翻页后自动翻译当前页'), preferences)
         self.skip_hf_check = QCheckBox(tr('自动跳过页眉、页脚与页码'), preferences)
-        self.auto_selection_check.setChecked(config.auto_translate_selection)
-        self.auto_page_check.setChecked(config.auto_translate_on_page_turn)
-        self.skip_hf_check.setChecked(config.skip_header_footer)
-        for checkbox in (self.auto_selection_check, self.auto_page_check, self.skip_hf_check):
+        self._sync_reading_form(config, selection_bar_hidden)
+        for checkbox in (self.show_selection_bar_check, self.auto_selection_check, self.auto_page_check, self.skip_hf_check):
             pref_layout.addWidget(checkbox)
         pref_layout.addStretch()
         self.tabs.addTab(preferences, tr('阅读偏好'))
@@ -742,15 +748,21 @@ class TranslationSettingsDialog(QDialog):
         self.clear_key_btn.clicked.connect(self._clear_key)
         buttons.addWidget(self.clear_key_btn)
         buttons.addStretch()
-        cancel_btn = QPushButton(tr('取消'), self)
-        cancel_btn.setAutoDefault(False)
-        cancel_btn.clicked.connect(self.reject)
-        buttons.addWidget(cancel_btn)
-        self.save_button = QPushButton(tr('保存并启用'), self)
-        self.save_button.setObjectName('primary')
-        self.save_button.setDefault(True)
-        self.save_button.clicked.connect(self._save)
-        buttons.addWidget(self.save_button)
+        self.cancel_button = None
+        if show_cancel:
+            cancel_btn = QPushButton(tr('取消'), self)
+            cancel_btn.setAutoDefault(False)
+            cancel_btn.clicked.connect(self.cancelled.emit)
+            buttons.addWidget(cancel_btn)
+            self.cancel_button = cancel_btn
+        self.save_button = None
+        if show_save:
+            self.save_button = QPushButton(tr('保存并启用'), self)
+            self.save_button.setObjectName('primary')
+            self.save_button.setAutoDefault(show_cancel)
+            self.save_button.setDefault(show_cancel)
+            self.save_button.clicked.connect(self._save)
+            buttons.addWidget(self.save_button)
         outer.addLayout(buttons)
         self.tabs.currentChanged.connect(self._tab_changed)
 
@@ -761,27 +773,56 @@ class TranslationSettingsDialog(QDialog):
         self.key_edit.textChanged.connect(self._invalidate_connection_test)
         self.lang_combo.currentIndexChanged.connect(self._invalidate_connection_test)
         self.privacy_check.toggled.connect(self._invalidate_connection_test)
-        self.finished.connect(self._cancel_connection_test)
         self._apply_preset_meta(self.provider_combo.currentData(), update_fields=False)
         self._initial_service_form = self._draft_config()
         self.preferences_only = False
+        if initial_tab in (0, 1):
+            self.tabs.setCurrentIndex(initial_tab)
+        for signal in (
+            self.provider_combo.currentIndexChanged, self.endpoint_edit.textChanged, self.model_edit.textChanged,
+            self.deepseek_model_combo.currentTextChanged, self.key_edit.textChanged, self.lang_combo.currentIndexChanged,
+            self.remember_key_check.toggled, self.privacy_check.toggled, self.context_check.toggled,
+            self.show_selection_bar_check.toggled, self.auto_selection_check.toggled,
+            self.auto_page_check.toggled, self.skip_hf_check.toggled,
+        ):
+            signal.connect(lambda *_: self.draft_changed.emit())
 
-        from app.shortcuts import bind_window
-        bind_window(self)
+    def reset_initial(self, config: TranslationSettings, *, selection_bar_hidden: bool = False) -> None:
+        self._initial = config
+        self._clear_key_requested = False
+        self.key_edit.setText(config.api_key)
+        self.remember_key_check.setChecked(bool(config.api_key) and not config.session_only_key)
+        self.privacy_check.setChecked(config.privacy_accepted)
+        self.context_check.setChecked(config.online_selection_context and config.privacy_accepted)
+        self.lang_combo.setCurrentIndex(self.lang_combo.findData(config.target_language))
+        self._initial_service_form = self._draft_config()
+        self._sync_reading_form(config, selection_bar_hidden)
 
     def _tab_changed(self, index: int) -> None:
         self.clear_key_btn.setVisible(index == 0)
-        self.save_button.setText(tr('保存并启用') if index == 0 else tr('保存'))
-        if index == 1:
-            self._service_height = self.height()
-            self.resize(self.width(), max(240, self.minimumSizeHint().height()))
-        else:
-            self.resize(self.width(), self._service_height)
+        if self.save_button is not None:
+            self.save_button.setText(tr('保存并启用') if index == 0 else tr('保存'))
+        self.tab_changed.emit(index)
 
-    def reading_preferences(self) -> dict[str, bool]:
-        return dict(auto_translate_selection=self.auto_selection_check.isChecked(),
+    def _sync_reading_form(self, config: TranslationSettings, selection_bar_hidden: bool) -> None:
+        self.show_selection_bar_check.setChecked(config.show_selection_bar and not selection_bar_hidden)
+        self.show_selection_bar_check.setToolTip(tr('本次已隐藏，重新勾选并保存可恢复。') if selection_bar_hidden else '')
+        self.auto_selection_check.setChecked(config.auto_translate_selection)
+        self.auto_page_check.setChecked(config.auto_translate_on_page_turn)
+        self.skip_hf_check.setChecked(config.skip_header_footer)
+        self._initial_reading_form = self._reading_form()
+
+    def _reading_form(self) -> dict[str, bool]:
+        return dict(show_selection_bar=self.show_selection_bar_check.isChecked(),
+                    auto_translate_selection=self.auto_selection_check.isChecked(),
                     auto_translate_on_page_turn=self.auto_page_check.isChecked(),
                     skip_header_footer=self.skip_hf_check.isChecked())
+
+    def reading_preferences(self) -> dict[str, bool]:
+        return {name: value for name, value in self._reading_form().items() if value != self._initial_reading_form[name]}
+
+    def has_changes(self) -> bool:
+        return self._clear_key_requested or self._draft_config() != self._initial_service_form or bool(self.reading_preferences())
 
     def _toggle_key_echo(self, shown: bool) -> None:
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
@@ -839,7 +880,8 @@ class TranslationSettingsDialog(QDialog):
     def _clear_key(self) -> None:
         self.key_edit.clear()
         self._clear_key_requested = True
-        self._set_feedback(tr('已清空密钥输入框，点击“保存并启用”后生效。'), 'ok')
+        self._set_feedback(tr('已清空密钥输入框，保存后生效。'), 'ok')
+        self.draft_changed.emit()
 
     def _set_feedback(self, message: str, tone: str) -> None:
         self.feedback.setText(message)
@@ -865,7 +907,7 @@ class TranslationSettingsDialog(QDialog):
             target_language=self.lang_combo.currentData() or 'zh-CN',
         )
 
-    def _validate_draft(self, draft: TranslationSettings, *, clearing_key: bool = False) -> str:
+    def _validate_draft(self, draft: TranslationSettings, *, disabling: bool = False) -> str:
         try:
             _, is_local = validate_endpoint(draft.endpoint, provider=draft.provider)
             validate_api_key(draft.api_key, draft.endpoint, draft.model)
@@ -873,7 +915,7 @@ class TranslationSettingsDialog(QDialog):
             return str(exc)
         if not draft.model:
             return tr('请填写模型名称。')
-        if clearing_key:
+        if disabling:
             return ''
         if draft.requires_key and not draft.api_key:
             return tr('请填写 API Key。')
@@ -881,18 +923,21 @@ class TranslationSettingsDialog(QDialog):
             return tr('请先勾选上方的在线翻译数据外发确认。')
         return ''
 
-    def _cancel_connection_test(self, *_args) -> None:
+    def cancel_connection_test(self, *_args) -> None:
         if self._test_handle is not None:
             self._test_handle.cancel()
             self._test_handle = None
         self.test_button.setEnabled(True)
 
+    def _cancel_connection_test(self, *_args) -> None:
+        self.cancel_connection_test()
+
     def _invalidate_connection_test(self, *_args) -> None:
-        self._cancel_connection_test()
+        self.cancel_connection_test()
         self._set_feedback('', '')
 
     def _test_connection(self) -> None:
-        self._cancel_connection_test()
+        self.cancel_connection_test()
         draft = self._draft_config()
         error = self._validate_draft(draft)
         if error:
@@ -914,31 +959,81 @@ class TranslationSettingsDialog(QDialog):
 
         self._test_handle = self._client.test_connection(draft, on_success=on_ok, on_error=on_err)
 
-    def _save(self) -> None:
+    def prepare_save(self) -> tuple[TranslationSettings, bool, dict[str, bool]] | None:
         draft = self._draft_config()
-        self.preferences_only = (self.tabs.currentIndex() == 1 and draft == self._initial_service_form
-                                 and not self._clear_key_requested)
-        if self.preferences_only:
-            self.result_config = replace(self._initial, **self.reading_preferences())
-            self.accept()
-            return
-        clearing_key = self._clear_key_requested and bool(self._initial.api_key) and not draft.api_key
-        error = self._validate_draft(draft, clearing_key=clearing_key)
+        reading_preferences = self.reading_preferences()
+        if (draft == self._initial_service_form and not self._clear_key_requested
+                and (self.tabs.currentIndex() == 1 or reading_preferences)):
+            return replace(self._initial, **reading_preferences), True, reading_preferences
+        clearing_key = self._clear_key_requested and not draft.api_key
+        withdrawing_consent = (self._initial.privacy_accepted and not draft.privacy_accepted
+                               and self._initial.credential_recipient == draft.credential_recipient)
+        error = self._validate_draft(draft, disabling=clearing_key or withdrawing_consent)
         if error:
             self.tabs.setCurrentIndex(0)
             self._set_feedback(error, 'error')
-            return
+            return None
         if clearing_key:
-            draft = replace(draft, privacy_accepted=False)
-        self.result_config = replace(draft, **self.reading_preferences())
+            draft = replace(draft, session_only_key=True, privacy_accepted=False, online_selection_context=False)
+        return replace(draft, **reading_preferences), False, reading_preferences
+
+    def _save(self) -> None:
+        prepared = self.prepare_save()
+        if prepared is not None:
+            self.result_config, self.preferences_only, _preferences = prepared
+            self.saved.emit(*prepared)
+
+
+class TranslationSettingsDialog(QDialog):
+    """Configure DeepSeek (default) or any OpenAI-compatible translation service."""
+
+    def __init__(self, config: TranslationSettings, client: OpenAICompatibleClient, parent=None, *,
+                 initial_tab: int = 0, selection_bar_hidden: bool = False):
+        super().__init__(parent)
+        self.setObjectName('translationSettings')
+        self.setWindowTitle(tr('翻译设置'))
+        self.setMinimumWidth(520)
+        self.resize(560, min(620, self.screen().availableGeometry().height() - 48))
+        set_theme_style(self, DIALOG_STYLE)
+        self._service_height = self.height()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        self.panel = TranslationSettingsWidget(config, client, self, initial_tab=initial_tab, show_cancel=True,
+                                               selection_bar_hidden=selection_bar_hidden)
+        outer.addWidget(self.panel, 1)
+        self.panel.saved.connect(self._on_saved)
+        self.panel.cancelled.connect(self.reject)
+        self.panel.tab_changed.connect(self._tab_changed)
+        self.finished.connect(self.panel.cancel_connection_test)
+        if initial_tab == 1:
+            self._tab_changed(1)
+
+        from app.shortcuts import bind_window
+        bind_window(self)
+
+    def _on_saved(self, *_args) -> None:
         self.accept()
+
+    def _tab_changed(self, index: int) -> None:
+        if index == 1:
+            self._service_height = self.height()
+            self.resize(self.width(), max(240, self.minimumSizeHint().height()))
+        else:
+            self.resize(self.width(), self._service_height)
+
+    def __getattr__(self, name):
+        return getattr(self.panel, name)
 
 
 class SelectionMiniBar(QFrame):
-    """Compact two-step floating toolbar shown near text selection so normal copy stays unobstructed."""
+    """Compact icon-only floating toolbar shown near text selection."""
 
     copy_requested = pyqtSignal()
     translate_requested = pyqtSignal()
+    hide_for_session_requested = pyqtSignal()
+    hide_permanently_requested = pyqtSignal()
+    settings_requested = pyqtSignal()
 
     def __init__(self, viewport: QWidget):
         super().__init__(viewport)
@@ -947,22 +1042,57 @@ class SelectionMiniBar(QFrame):
         set_theme_style(self, FLOATING_STYLE)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 3, 4, 3)
-        layout.setSpacing(3)
+        layout.setSpacing(2)
 
-        self.copy_btn = QPushButton(tr('复制'), self)
-        self.copy_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        def icon_action(icon_name: str, color: str, tip: str, width: int = 26) -> QToolButton:
+            button = QToolButton(self)
+            button.setAutoRaise(True)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            button.setFixedSize(width, 26)
+            button.setIcon(toolbar_icon(icon_name, color, size=15))
+            button.setIconSize(QSize(15, 15))
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            return button
+
+        self.translate_btn = icon_action('translate', '#0F766E', tr('划词翻译'))
+        self.translate_btn.clicked.connect(self.translate_requested.emit)
+
+        self.copy_btn = icon_action('copy', '#134E4A', tr('复制'))
         self.copy_btn.clicked.connect(self.copy_requested.emit)
 
-        self.translate_btn = QPushButton(tr('划词翻译'), self)
-        self.translate_btn.setProperty('primary', True)
-        self.translate_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.translate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.translate_btn.clicked.connect(self.translate_requested.emit)
+        divider = QFrame(self)
+        divider.setObjectName('miniBarDivider')
+        divider.setFixedSize(1, 14)
+
+        self.help_btn = icon_action('help', '#4D6B67', tr('划词浮条选项'), width=24)
+        self.help_btn.clicked.connect(self._open_options_menu)
+
+        self.options_menu = CommandMenu(self)
+        self.hide_session_action = self.options_menu.addAction(tr('本次不显示'))
+        self.hide_session_action.triggered.connect(self.hide_for_session_requested.emit)
+        self.hide_forever_action = self.options_menu.addAction(tr('不再显示'))
+        self.hide_forever_action.triggered.connect(self.hide_permanently_requested.emit)
+        self.options_menu.addSeparator()
+        self.settings_action = self.options_menu.addAction(tr('翻译设置…'))
+        self.settings_action.triggered.connect(self.settings_requested.emit)
+
         layout.addWidget(self.translate_btn)
         layout.addWidget(self.copy_btn)
+        layout.addWidget(divider, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.help_btn)
 
         self.hide()
+
+    def _open_options_menu(self) -> None:
+        self.options_menu.popup(self.help_btn.mapToGlobal(QPoint(0, self.help_btn.height() + 4)))
+
+    def hideEvent(self, event) -> None:
+        if self.options_menu.isVisible():
+            self.options_menu.hide()
+        super().hideEvent(event)
 
     def show_at(self, selection: QRect) -> bool:
         self.adjustSize()
@@ -2538,7 +2668,7 @@ class TranslationController(QObject):
         self.host = host
         self.view = host.preview_view
         self.config = load_settings(host._window_settings)
-        self.client = OpenAICompatibleClient(self, network_manager=network_manager)
+        self.client = OpenAICompatibleClient(self, network_manager=network_manager, settings=host._window_settings)
         self.cache = TranslationCache(max_entries=64)
         self._workspace_pins = WeakKeyDictionary()
         self._pinned: list[tuple[str, str, str]] = self._workspace_pins.setdefault(host.ws, [])
@@ -2567,10 +2697,14 @@ class TranslationController(QObject):
         self._worker_callbacks: dict[int, tuple[Event, Callable]] = {}
 
         # Compact selection controls stay on the document viewport.
+        self._selection_bar_session_hidden = False
         viewport = self.view.viewport()
         self.mini_bar = SelectionMiniBar(viewport)
         self.mini_bar.copy_requested.connect(self._mini_copy)
         self.mini_bar.translate_requested.connect(self.translate_current_selection)
+        self.mini_bar.hide_for_session_requested.connect(self._hide_mini_bar_for_session)
+        self.mini_bar.hide_permanently_requested.connect(self._disable_mini_bar)
+        self.mini_bar.settings_requested.connect(lambda: self.open_settings(tab=1))
 
         self.panel = TranslationPanel(host)
         self.page_original = PageOriginalButton(host.tab_bar)
@@ -2634,36 +2768,80 @@ class TranslationController(QObject):
 
     # --- Settings ---
 
-    def open_settings(self) -> None:
+    @property
+    def selection_bar_hidden_for_session(self) -> bool:
+        return self._selection_bar_session_hidden
+
+    def _sync_selection_bar_preference(self) -> None:
+        enabled = self.host._window_settings.value(SELECTION_BAR_KEY, True, type=bool)
+        if enabled != self.config.show_selection_bar:
+            self.config = replace(self.config, show_selection_bar=enabled)
+        if not enabled:
+            self.mini_bar.hide()
+
+    def refresh_service_settings(self) -> None:
+        settings = self.host._window_settings
+        if service_revision(settings) != self.config.service_revision:
+            self.stop_page_translation()
+            self._dismiss_bubble()
+            self.config = load_settings(settings)
+            self.panel.sync_config(self.config)
+            self.sync_page(force=True)
+        self._sync_selection_bar_preference()
+
+    def apply_settings(self, draft: TranslationSettings, *, preferences_only: bool = False,
+                       reading_preferences: dict[str, bool] | None = None) -> tuple[bool, str]:
+        reading_preferences = reading_preferences or {}
+        if preferences_only:
+            error = self._on_options_changed(reading_preferences)
+            if error:
+                return False, error
+            message = tr('翻译偏好已保存。')
+            self.host.statusBar().showMessage(message, 3000)
+            return True, message
+        if draft != self.config:
+            self.stop_page_translation()
+            self._cancel_bubble_request()
+        reading_fields = set(reading_preferences)
+        if draft.target_language != self.config.target_language:
+            reading_fields.add('target_language')
+        try:
+            self.config = save_settings(self.host._window_settings, draft, reading_fields=reading_fields)
+        except (OSError, ValueError) as exc:
+            message = str(exc)
+            self.host.statusBar().showMessage(message, 6000)
+            return False, message
+        if reading_preferences.get('show_selection_bar'):
+            self._selection_bar_session_hidden = False
+        if not self.config.show_selection_bar:
+            self.mini_bar.hide()
+        self.panel.sync_config(self.config)
+        self.sync_page(force=True)
+        if self.config.session_only_key and not draft.session_only_key:
+            message = tr('系统加密暂不可用，API Key 仅在本次运行有效。')
+        elif self.config.api_key and self.config.session_only_key:
+            message = tr('翻译设置已保存。API Key 仅本次运行有效。')
+        elif self.config.api_key:
+            message = tr('翻译设置已保存，下次打开会自动恢复。')
+        else:
+            message = tr('翻译设置已保存：{p0}。', p0=tr(self.config.provider_label))
+        self.host.statusBar().showMessage(message, 6000)
+        return True, message
+
+    def open_settings(self, *, tab: int = 0) -> None:
         self._cancel_selection_mode()
         self.mini_bar.hide()
         self._dismiss_bubble()
-        dialog = TranslationSettingsDialog(self.config, self.client, self.host)
+        self.refresh_service_settings()
+        dialog = TranslationSettingsDialog(self.config, self.client, self.host, initial_tab=tab,
+                                           selection_bar_hidden=self.selection_bar_hidden_for_session)
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_config is not None:
-                if dialog.preferences_only:
-                    self._on_options_changed(dialog.reading_preferences())
-                    self.host.statusBar().showMessage(tr('翻译偏好已保存。'), 3000)
-                    return
-                draft = dialog.result_config
-                if draft != self.config:
-                    self.stop_page_translation()
-                try:
-                    self.config = save_settings(self.host._window_settings, draft)
-                except ValueError as exc:
-                    self.host.statusBar().showMessage(str(exc), 6000)
-                    return
-                self.panel.sync_config(self.config)
-                self.sync_page(force=True)
-                if self.config.session_only_key and not draft.session_only_key:
-                    message = tr('系统加密暂不可用，API Key 仅在本次运行有效。')
-                elif self.config.api_key and self.config.session_only_key:
-                    message = tr('翻译设置已保存。API Key 仅本次运行有效。')
-                elif self.config.api_key:
-                    message = tr('翻译设置已保存，下次打开会自动恢复。')
-                else:
-                    message = tr('翻译设置已保存：{p0}。', p0=tr(self.config.provider_label))
-                self.host.statusBar().showMessage(message, 6000)
+                self.apply_settings(
+                    dialog.result_config,
+                    preferences_only=dialog.preferences_only,
+                    reading_preferences=dialog.reading_preferences(),
+                )
         finally:
             dialog.deleteLater()
 
@@ -2672,7 +2850,8 @@ class TranslationController(QObject):
             return
         self.stop_page_translation()
         self._dismiss_bubble()
-        self.config = save_settings(self.host._window_settings, replace(self.config, target_language=code), update_key=False)
+        if self._save_reading_preferences({'target_language': code}):
+            return
         self.panel.sync_config(self.config)
         self.sync_page(force=True)
 
@@ -2681,19 +2860,39 @@ class TranslationController(QObject):
             return
         if self.host.text_selection.selecting_translation:
             self.host.text_selection.clear()
-        self.config = save_settings(self.host._window_settings, replace(self.config, view_mode=mode), update_key=False)
+        if self._save_reading_preferences({'view_mode': mode}):
+            return
         self.panel.sync_config(self.config)
         self._refresh_inline_layer()
 
-    def _on_options_changed(self, values: dict) -> None:
-        draft = replace(self.config, **values)
-        skip_changed = self.config.skip_header_footer != draft.skip_header_footer
+    def _save_reading_preferences(self, values: dict) -> str:
+        if not values:
+            return ''
+        try:
+            self.config = save_settings(self.host._window_settings, replace(self.config, **values),
+                                        update_key=False, reading_fields=values)
+        except (OSError, ValueError) as exc:
+            self.panel.sync_config(self.config)
+            self.host.statusBar().showMessage(str(exc), 6000)
+            return str(exc)
+        return ''
+
+    def _on_options_changed(self, values: dict) -> str:
+        previous_skip = self.config.skip_header_footer
+        error = self._save_reading_preferences(values)
+        if error:
+            return error
+        skip_changed = previous_skip != self.config.skip_header_footer
         if skip_changed:
             self.stop_page_translation()
-        self.config = save_settings(self.host._window_settings, draft, update_key=False)
+        if values.get('show_selection_bar'):
+            self._selection_bar_session_hidden = False
+        elif not self.config.show_selection_bar:
+            self.mini_bar.hide()
         self.panel.sync_config(self.config)
         if skip_changed:
             self.sync_page(force=True)
+        return ''
 
     # --- Panel visibility & document lifecycle ---
 
@@ -2918,6 +3117,13 @@ class TranslationController(QObject):
             self.mini_bar.hide()
             self._translate_selection_text(snippet)
             return
+        if self._selection_bar_session_hidden:
+            self.mini_bar.hide()
+            return
+        self.host._window_settings.sync()
+        self._sync_selection_bar_preference()
+        if not self.config.show_selection_bar:
+            return
         selection = self._selection_viewport_rect(page_index, area)
         if not self.mini_bar.show_at(selection):
             self.host.statusBar().showMessage(tr('可右键选择“翻译所选文字”。'), 3500)
@@ -2946,6 +3152,20 @@ class TranslationController(QObject):
     def _mini_copy(self) -> None:
         self.mini_bar.hide()
         self.host.text_selection.copy()
+
+    def _hide_mini_bar_for_session(self) -> None:
+        self._selection_bar_session_hidden = True
+        self.mini_bar.hide()
+        self.host.statusBar().showMessage(tr('本次运行不再显示划词浮条；右键所选文字仍可复制或翻译。'), 4000)
+
+    def _disable_mini_bar(self) -> None:
+        self._selection_bar_session_hidden = True
+        self.mini_bar.hide()
+        if self._on_options_changed({'show_selection_bar': False}):
+            return
+        self._selection_bar_session_hidden = False
+        self.host.statusBar().showMessage(
+            tr('已关闭划词浮条；可在“文件 → 应用设置 → 翻译设置 → 阅读偏好”中重新开启。'), 5000)
 
     def _cancel_selection_mode(self):
         if self.panel.selection_btn.isChecked():

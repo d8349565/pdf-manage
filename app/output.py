@@ -1,6 +1,7 @@
 """File commit helpers shared by PDF, image and Word exporters."""
 from __future__ import annotations
 
+from hashlib import sha256
 import os
 import time
 from pathlib import Path
@@ -49,6 +50,30 @@ def stamp(path):
 
 
 def commit_file(temp, target, expected, *, cancel=None):
+    if expected is None:
+        _commit_file(temp, target, expected, cancel)
+        return
+
+    from PyQt6.QtCore import QLockFile
+
+    from app.i18n import tr
+
+    check_cancel(cancel)
+    path = Path(target).resolve()
+    key = sha256(os.path.normcase(str(path)).encode('utf-8')).hexdigest()[:24]
+    lock = QLockFile(str(path.parent / f'.zhixu-write-{key}.lock'))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        if lock.error() == QLockFile.LockError.LockFailedError:
+            raise OSError(tr("另一个窗口正在保存到此文件，请稍后重试或另存为新文件。"))
+        raise OSError(tr("无法锁定目标文件以安全覆盖，请检查保存位置或另存为新文件。"))
+    try:
+        _commit_file(temp, target, expected, cancel)
+    finally:
+        lock.unlock()
+
+
+def _commit_file(temp, target, expected, cancel):
     # 新文件采用排他创建，避免检查之后出现的同名文件被替换。
     # Windows readers briefly hold newly closed files; retry handles transient locks.
     for attempt in range(20):

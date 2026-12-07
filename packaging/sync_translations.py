@@ -54,6 +54,26 @@ def unmarked_messages():
     return sorted(set(result))
 
 
+def dynamic_tr_calls():
+    """Reject pre-formatted or concatenated strings passed as the first arg to tr()."""
+    result = []
+    for path in sorted((ROOT / 'app').rglob('*.py')):
+        tree = ast.parse(path.read_text(encoding='utf-8-sig'))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == 'tr' and node.args):
+                arg0 = node.args[0]
+                rel = path.relative_to(ROOT).as_posix()
+                if isinstance(arg0, ast.JoinedStr):
+                    result.append(f'{rel}:{node.lineno}: f-string passed to tr(); use placeholder kwargs instead')
+                elif isinstance(arg0, ast.BinOp) and isinstance(arg0.op, (ast.Add, ast.Mod)):
+                    result.append(f'{rel}:{node.lineno}: concatenated/percent-formatted string passed to tr()')
+                elif (isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute)
+                      and arg0.func.attr == 'format'):
+                    result.append(f'{rel}:{node.lineno}: .format() result passed to tr(); pass kwargs to tr()')
+    return sorted(set(result))
+
+
 def messages():
     result = {}
     for path in sorted((ROOT / 'app').rglob('*.py')):
@@ -115,6 +135,12 @@ def main():
     if unmarked:
         print('Unmarked interface text (wrap display text with tr):')
         for entry in unmarked:
+            print(f'  {entry}')
+        failed |= args.check
+    dynamic = dynamic_tr_calls()
+    if dynamic:
+        print('Dynamic or pre-formatted strings passed to tr():')
+        for entry in dynamic:
             print(f'  {entry}')
         failed |= args.check
     if args.check:

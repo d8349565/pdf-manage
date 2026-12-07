@@ -104,6 +104,11 @@ def test_sidebar_opens_pdf_and_saves_attachments(reader, document, tmp_path, mon
     assert opened.name == 'child.pdf' and opened.read_bytes() == embedded
     assert reader.reading_history.find(str(opened)) is None
     assert reader.store._source(reader.ws.pages[0].source_id).requires_copy
+    launched = []
+    monkeypatch.setattr(reader, 'open_new_window', lambda paths: launched.append(paths) or True)
+    assert not reader.open_tab_in_new_window(reader._active_tab_id)
+    assert not reader.open_tab_in_new_window(reader._active_tab_id, close_source=True)
+    assert not launched and opened.exists() and reader._active_tab_id != parent_tab
     wait_for_rows(panel, 0)
     assert reader.close_tab(reader._active_tab_id) and not opened.exists()
     wait_for_rows(panel, 3)

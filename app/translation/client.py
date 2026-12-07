@@ -1,6 +1,7 @@
 """Async OpenAI-compatible translation client built on PyQt6 QtNetwork (Windows Schannel TLS)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import re
 from time import monotonic
@@ -10,9 +11,10 @@ from PyQt6.QtCore import QByteArray, QObject, QTimer, QUrl
 
 from app import APP_SLUG, __version__
 from app.i18n import tr
+from app.runtime import settings_lock
 from app.translation.config import (
     DEFAULT_PROVIDER, TARGET_LANGUAGE_MAP, TranslationSettings,
-    validate_api_key, validate_endpoint,
+    require_current_service, validate_api_key, validate_endpoint,
 )
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -193,9 +195,10 @@ class TranslationRequestHandle:
 class OpenAICompatibleClient(QObject):
     """Non-blocking OpenAI-compatible client using QNetworkAccessManager."""
 
-    def __init__(self, parent=None, *, network_manager=None):
+    def __init__(self, parent=None, *, network_manager=None, settings=None):
         super().__init__(parent)
         self._manager = network_manager
+        self._settings = settings
         self._active: set[TranslationRequestHandle] = set()
 
     def _ensure_manager(self):
@@ -272,7 +275,15 @@ class OpenAICompatibleClient(QObject):
         encoded = QByteArray(json.dumps(body, ensure_ascii=False).encode('utf-8'))
 
         started = monotonic()
-        reply = manager.post(request, encoded)
+        settings = self._settings
+        try:
+            with settings_lock(settings, 'translation') if settings is not None else nullcontext():
+                if settings is not None:
+                    require_current_service(settings, config)
+                reply = manager.post(request, encoded)
+        except (OSError, ValueError) as exc:
+            on_error(str(exc))
+            return None
         reply.setReadBufferSize(128 * 1024)
         buffer = bytearray()
         state = {'done': False, 'failure': '', 'timed_out': False}

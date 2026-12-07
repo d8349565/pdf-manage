@@ -1,19 +1,36 @@
 """Translation providers, local preferences, and request validation."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 import re
 from urllib.parse import parse_qsl, unquote, urlsplit
+from uuid import uuid4
 
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import QSettings, QUrl
 
 from app.i18n import current_language, mark_text, tr
+from app.runtime import settings_lock
 from app.translation import keystore
 
 
 SETTINGS_PREFIX = 'translation/'
 _LEGACY_KEY = SETTINGS_PREFIX + 'apiKeyProtected'
 _SESSION_ONLY = SETTINGS_PREFIX + 'sessionOnlyKey'
+_SERVICE_REVISION = SETTINGS_PREFIX + 'serviceRevision'
+SELECTION_BAR_KEY = SETTINGS_PREFIX + 'showSelectionBar'
+_READING_SWITCHES = {
+    'auto_translate_selection': (SETTINGS_PREFIX + 'autoTranslateSelection', False),
+    'show_selection_bar': (SELECTION_BAR_KEY, True),
+    'show_bilingual': (SETTINGS_PREFIX + 'showBilingual', False),
+    'skip_header_footer': (SETTINGS_PREFIX + 'skipHeaderFooter', True),
+    'auto_translate_on_page_turn': (SETTINGS_PREFIX + 'autoTranslateOnPageTurn', False),
+}
+_READING_KEYS = {
+    'target_language': SETTINGS_PREFIX + 'targetLanguage',
+    'view_mode': SETTINGS_PREFIX + 'viewMode',
+    **{field: key for field, (key, _default) in _READING_SWITCHES.items()},
+}
 _SECRET_QUERY_FIELDS = {'apikey', 'key', 'secret', 'token', 'accesstoken', 'auth', 'authorization', 'password', 'signature'}
 DEFAULT_PROVIDER = 'deepseek'
 COMPATIBLE_PROVIDER = 'custom'
@@ -155,10 +172,12 @@ class TranslationSettings:
     target_language: str = 'zh-CN'
     view_mode: str = 'side'  # 'side' | 'overlay'
     auto_translate_selection: bool = False
+    show_selection_bar: bool = True
     show_bilingual: bool = False
     skip_header_footer: bool = True
     auto_translate_on_page_turn: bool = False
     online_selection_context: bool = False
+    service_revision: str = field(default='', repr=False, compare=False)
 
     @property
     def use_selection_context(self) -> bool:
@@ -213,7 +232,31 @@ class TranslationSettings:
         return f'{self.provider} {scheme}://{host}:{port}'
 
 
+def service_revision(qsettings) -> str:
+    qsettings.sync()
+    return qsettings.value(_SERVICE_REVISION, '', type=str)
+
+
+def require_current_service(qsettings, config: TranslationSettings) -> None:
+    revision = service_revision(qsettings)
+    if qsettings.status() != QSettings.Status.NoError:
+        raise ValueError(tr('无法读取翻译授权，请稍后重试。'))
+    if revision != config.service_revision:
+        raise ValueError(tr('翻译设置已在其他窗口更改，请重新打开“翻译设置”后再试。'))
+
+
+def _reading_values(qsettings) -> dict:
+    target_language = qsettings.value(_READING_KEYS['target_language'], '', type=str)
+    view_mode = qsettings.value(_READING_KEYS['view_mode'], 'side', type=str)
+    return dict(
+        target_language=target_language if target_language in TARGET_LANGUAGE_MAP else default_target_language(),
+        view_mode=view_mode if view_mode in ('side', 'overlay') else 'side',
+        **{field: qsettings.value(key, default, type=bool) for field, (key, default) in _READING_SWITCHES.items()},
+    )
+
+
 def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
+    revision = service_revision(qsettings)
     stored_provider = str(qsettings.value(SETTINGS_PREFIX + 'provider', DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
     provider = stored_provider if stored_provider in PRESETS_BY_KEY else COMPATIBLE_PROVIDER
     preset = PRESETS_BY_KEY[provider]
@@ -228,12 +271,6 @@ def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
             provider = COMPATIBLE_PROVIDER
     session_only = qsettings.value(_SESSION_ONLY, not qsettings.contains(_LEGACY_KEY), type=bool)
     privacy = qsettings.value(SETTINGS_PREFIX + 'privacyAccepted', False, type=bool)
-    target_lang = str(qsettings.value(SETTINGS_PREFIX + 'targetLanguage', '') or '')
-    if target_lang not in TARGET_LANGUAGE_MAP:
-        target_lang = default_target_language()
-    view_mode = str(qsettings.value(SETTINGS_PREFIX + 'viewMode', 'side') or 'side')
-    if view_mode not in ('side', 'overlay'):
-        view_mode = 'side'
     config = TranslationSettings(
         provider=provider,
         endpoint=endpoint,
@@ -243,12 +280,8 @@ def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
         privacy_accepted=privacy and stored_provider == provider,
         online_selection_context=privacy and stored_provider == provider and qsettings.value(
             SETTINGS_PREFIX + 'onlineSelectionContext', False, type=bool),
-        target_language=target_lang,
-        view_mode=view_mode,
-        auto_translate_selection=qsettings.value(SETTINGS_PREFIX + 'autoTranslateSelection', False, type=bool),
-        show_bilingual=qsettings.value(SETTINGS_PREFIX + 'showBilingual', False, type=bool),
-        skip_header_footer=qsettings.value(SETTINGS_PREFIX + 'skipHeaderFooter', True, type=bool),
-        auto_translate_on_page_turn=qsettings.value(SETTINGS_PREFIX + 'autoTranslateOnPageTurn', False, type=bool),
+        service_revision=revision,
+        **_reading_values(qsettings),
     )
     if session_only or not config.credential_recipient:
         return config
@@ -262,15 +295,34 @@ def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
     legacy = keystore.read_legacy_key(str(qsettings.value(_LEGACY_KEY, '') or ''))
     if not legacy:
         return config
-    migrated = keystore.write_key(profile, recipient, legacy)
-    if migrated:
-        qsettings.remove(_LEGACY_KEY)
-        qsettings.setValue(SETTINGS_PREFIX + 'privacyAccepted', False)
-        qsettings.sync()
-    return replace(config, api_key=legacy, privacy_accepted=False, session_only_key=not migrated)
+    try:
+        with settings_lock(qsettings, 'translation'):
+            require_current_service(qsettings, config)
+            migrated = keystore.write_key(profile, recipient, legacy)
+            if migrated:
+                revision = uuid4().hex
+                qsettings.remove(_LEGACY_KEY)
+                qsettings.setValue(SETTINGS_PREFIX + 'privacyAccepted', False)
+                qsettings.setValue(_SERVICE_REVISION, revision)
+                qsettings.sync()
+    except (OSError, ValueError):
+        return replace(config, api_key='', privacy_accepted=False)
+    return replace(config, api_key=legacy, privacy_accepted=False, session_only_key=not migrated,
+                   service_revision=revision)
 
 
-def save_settings(qsettings, config: TranslationSettings, *, update_key: bool = True) -> TranslationSettings:
+def save_settings(qsettings, config: TranslationSettings, *, update_key: bool = True,
+                  reading_fields: Collection[str] | None = None) -> TranslationSettings:
+    with settings_lock(qsettings, 'translation'):
+        if update_key:
+            require_current_service(qsettings, config)
+        else:
+            qsettings.sync()
+        return _write_settings(qsettings, config, update_key=update_key, reading_fields=reading_fields)
+
+
+def _write_settings(qsettings, config: TranslationSettings, *, update_key: bool,
+                    reading_fields: Collection[str] | None) -> TranslationSettings:
     normalized_endpoint = normalize_endpoint(config.endpoint) if config.endpoint.strip() else ''
     saved = replace(config, endpoint=normalized_endpoint, model=config.model.strip(), api_key=config.api_key.strip())
     if update_key:
@@ -295,11 +347,11 @@ def save_settings(qsettings, config: TranslationSettings, *, update_key: bool = 
         qsettings.setValue(SETTINGS_PREFIX + 'model', saved.model)
         qsettings.setValue(SETTINGS_PREFIX + 'privacyAccepted', saved.privacy_accepted)
         qsettings.setValue(SETTINGS_PREFIX + 'onlineSelectionContext', saved.online_selection_context and saved.privacy_accepted)
-    qsettings.setValue(SETTINGS_PREFIX + 'targetLanguage', saved.target_language)
-    qsettings.setValue(SETTINGS_PREFIX + 'viewMode', saved.view_mode)
-    qsettings.setValue(SETTINGS_PREFIX + 'autoTranslateSelection', saved.auto_translate_selection)
-    qsettings.setValue(SETTINGS_PREFIX + 'showBilingual', saved.show_bilingual)
-    qsettings.setValue(SETTINGS_PREFIX + 'skipHeaderFooter', saved.skip_header_footer)
-    qsettings.setValue(SETTINGS_PREFIX + 'autoTranslateOnPageTurn', saved.auto_translate_on_page_turn)
+        saved = replace(saved, service_revision=uuid4().hex)
+        qsettings.setValue(_SERVICE_REVISION, saved.service_revision)
+    for field in _READING_KEYS if reading_fields is None else reading_fields:
+        qsettings.setValue(_READING_KEYS[field], getattr(saved, field))
     qsettings.sync()
-    return saved
+    if qsettings.status() != QSettings.Status.NoError:
+        raise ValueError(tr('无法保存设置，请检查当前用户的写入权限。'))
+    return replace(saved, **_reading_values(qsettings))

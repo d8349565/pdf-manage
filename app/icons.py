@@ -31,6 +31,10 @@ _PATHS: dict[str, str] = {
         '<rect width="13" height="13" x="8" y="8" rx="2"/>'
         '<path d="M4 16V6a2 2 0 0 1 2-2h10"/>'
     ),
+    "copy": (
+        '<rect width="13" height="13" x="8" y="8" rx="2"/>'
+        '<path d="M4 16V6a2 2 0 0 1 2-2h10"/>'
+    ),
     "layout-grid": (
         '<rect width="7" height="7" x="4" y="4" rx="1.5"/>'
         '<rect width="7" height="7" x="13" y="4" rx="1.5"/>'
@@ -178,6 +182,33 @@ _PATHS: dict[str, str] = {
         '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3M16 20h3a1 1 0 0 0 1-1v-3"/>'
         '<path d="M8 9h5M10.5 7.5V9c0 2.5-1.5 4.2-3 5"/>'
         '<path d="m13 16 2-4.5L17 16m-3.2-1.3h2.4"/>'
+    ),
+    "sliders": (
+        '<line x1="4" y1="6" x2="7" y2="6"/>'
+        '<line x1="11" y1="6" x2="20" y2="6"/>'
+        '<circle cx="9" cy="6" r="2"/>'
+        '<line x1="4" y1="12" x2="13" y2="12"/>'
+        '<line x1="17" y1="12" x2="20" y2="12"/>'
+        '<circle cx="15" cy="12" r="2"/>'
+        '<line x1="4" y1="18" x2="8" y2="18"/>'
+        '<line x1="12" y1="18" x2="20" y2="18"/>'
+        '<circle cx="10" cy="18" r="2"/>'
+    ),
+    "hard-drive": (
+        '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+        '<line x1="3" y1="14" x2="21" y2="14"/>'
+        '<line x1="7" y1="17" x2="7.01" y2="17" stroke-width="2.4"/>'
+        '<line x1="11" y1="17" x2="11.01" y2="17" stroke-width="2.4"/>'
+    ),
+    "keyboard": (
+        '<rect x="2.5" y="5" width="19" height="14" rx="2"/>'
+        '<path d="M6.5 9h1M10 9h1M13.5 9h1M17 9h.5M6.5 12.5h1M10 12.5h1M13.5 12.5h1M17 12.5h.5M8 16h8"/>'
+    ),
+    "refresh-cw": (
+        '<path d="M20 11A8.1 8.1 0 0 0 5.5 6.8L3 9"/>'
+        '<path d="M3 4v5h5"/>'
+        '<path d="M4 13a8.1 8.1 0 0 0 14.5 4.2L21 15"/>'
+        '<path d="M21 20v-5h-5"/>'
     ),
 }
 

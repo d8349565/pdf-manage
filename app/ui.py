@@ -2415,6 +2415,32 @@ class _TabPill(QFrame):
             return
         super().mousePressEvent(event)
 
+    def contextMenuEvent(self, event) -> None:
+        host = self._bar._host
+        tab = host._get_tab(self.tab_id)
+        if tab is None:
+            return
+        has_file = bool(tab.ws.path and os.path.isfile(tab.ws.path))
+        attached = host.store.is_temporary_source(tab.ws.path)
+        multiple_tabs = len(host._tabs) > 1
+        menu = CommandMenu(self)
+        open_new = menu.addAction(tr('在新窗口中打开'))
+        open_new.setEnabled(has_file and not attached)
+        open_new.triggered.connect(lambda: host.open_tab_in_new_window(self.tab_id, close_source=False))
+        move_new = menu.addAction(tr('移至新窗口'))
+        move_new.setEnabled(has_file and multiple_tabs and not attached)
+        move_new.triggered.connect(lambda: host.open_tab_in_new_window(self.tab_id, close_source=True))
+        if attached:
+            menu.addSection(tr('请先另存附件，再在新窗口中打开。'))
+        menu.addSeparator()
+        close_self = menu.addAction(tr('关闭此标签页'))
+        close_self.triggered.connect(lambda: host.close_tab(self.tab_id))
+        close_others = menu.addAction(tr('关闭其他标签页'))
+        close_others.setEnabled(multiple_tabs)
+        close_others.triggered.connect(lambda: host.close_other_tabs(self.tab_id))
+        menu.exec(event.globalPos())
+        event.accept()
+
     def _on_drag_hover_timeout(self) -> None:
         if self._bar._host._active_tab_id != self.tab_id:
             self._bar._host.activate_tab(self.tab_id)
@@ -2620,10 +2646,13 @@ class _ExportTools(QScrollArea):
 class MainWindow(QMainWindow):
     first_painted = pyqtSignal()
 
-    def __init__(self, *, opening_paths=()) -> None:
+    def __init__(self, *, opening_paths=(), resume_last: bool = True) -> None:
         mark("window_init_started")
         super().__init__()
         self._window_settings = preferences(QSettings)
+        self._resume_last = resume_last
+        self._instance_router = None
+        self._portable_menu_enabled = portable_root() is not None
         from app.shortcuts import get_manager
         self.shortcut_manager = get_manager(self._window_settings)
         initialize_theme(self._window_settings)
@@ -2784,13 +2813,17 @@ class MainWindow(QMainWindow):
         manager = self.shortcut_manager
         if not self._closing and manager.notices and not getattr(manager, '_recovery_notified', False):
             manager._recovery_notified = True
-            self.statusBar().showMessage(tr('部分快捷键设置需要检查，请打开“文件 → 应用设置 → 快捷键管理”查看说明。'), 15000)
+            self.statusBar().showMessage(
+                tr('部分快捷键设置需要检查，请打开“文件 → 应用设置 → 快捷键 → 打开快捷键管理”查看说明。'),
+                15000,
+            )
 
     def _continue_last_reading(self):
-        if (not self._closing and not self._opening_paths and not self.ws.pages
-                and self._window_settings.value('reading/resumeLast', False, type=bool)
-                and self.reading_history.entries):
-            self.open_recent_file(self.reading_history.entries[0]['path'])
+        if (self._resume_last and not self._closing and not self._opening_paths and not self.ws.pages
+                and self._window_settings.value('reading/resumeLast', False, type=bool)):
+            self.reading_history.refresh()
+            if self.reading_history.entries:
+                self.open_recent_file(self.reading_history.entries[0]['path'])
 
     def open_recent_file(self, path):
         if self._saving or self._confirming_leave or getattr(self, '_task_dialog', None):
@@ -2933,7 +2966,7 @@ class MainWindow(QMainWindow):
         self._ensure_translation().set_panel_visible(on)
 
     def open_translation_settings(self) -> None:
-        self._ensure_translation().open_settings()
+        self.open_settings('translation')
 
     def begin_region_translate(self) -> None:
         if not self.ws.pages or not self._allow_operation('copy'):
@@ -3157,6 +3190,9 @@ class MainWindow(QMainWindow):
         file_menu = CommandMenu.add_to(self._menubar, tr('文件'))
         self.open_action = self._act(tr('打开 PDF / OFD / 图片'), self.open_files)
         file_menu.addAction(self.open_action)
+        self.new_window_action = self._act(tr('新建窗口'), lambda: self.open_new_window())
+        self.new_window_action.setStatusTip(tr('打开一个独立的纸序 PDF 窗口，便于并排核对不同文档'))
+        file_menu.addAction(self.new_window_action)
         file_menu.addAction(self._act(tr('最近阅读记录…'), self.manage_reading_history))
         file_menu.addSeparator()
         self.save_action = self._act(tr('保存'), self.save)
@@ -3169,21 +3205,9 @@ class MainWindow(QMainWindow):
         self.print_action = self._act(tr('打印'), self.print_document)
         file_menu.addAction(self.print_action)
         file_menu.addSeparator()
-        self.storage_action = self._act(tr('存储管理…'), self.manage_storage)
-        self.storage_action.setStatusTip(tr('查看 OCR、缓存和输出位置，选择保存目录或清理旧文件'))
-        settings_menu = CommandMenu.add_to(file_menu, tr('应用设置'))
-        settings_menu.addSection(tr('常规与存储'))
-        settings_menu.addAction(self._act(tr('界面语言 / Language'), self.configure_language))
-        settings_menu.addAction(self._act(tr('保存设置'), self.configure_save_settings))
-        settings_menu.addAction(self._act(tr('更新设置'), self.configure_updates))
-        settings_menu.addAction(self.storage_action)
-        settings_menu.addSection(tr('效率与系统集成'))
-        settings_menu.addAction(self._act(tr('翻译设置…'), self.open_translation_settings))
-        settings_menu.addAction(self._act(tr('快捷键管理'), self.configure_shortcuts))
-        if sys.platform == "win32":
-            if portable_root() is not None:
-                settings_menu.addAction(self._act(tr('右键快捷工具…'), self.manage_context_menus))
-            settings_menu.addAction(self._act(tr('设为默认 PDF 应用…'), self.choose_default_application))
+        self.settings_action = self._act(tr('应用设置'), lambda: self.open_settings('general'))
+        self.settings_action.setStatusTip(tr('集中管理常规、保存、存储、翻译、快捷键与更新设置'))
+        file_menu.addAction(self.settings_action)
         file_menu.addSeparator()
         file_menu.addAction(self._act(tr('退出'), self.close))
         edit = CommandMenu.add_to(self._menubar, tr('编辑'))
@@ -3309,7 +3333,11 @@ class MainWindow(QMainWindow):
         self.theme_group.setExclusive(True)
         self.theme_actions = {}
         for theme in THEMES:
-            label = tr(theme.name + ('（默认）' if theme.key == "graphite" else '（深色）' if theme.key == "night" else ''))
+            label = (
+                tr('石墨（默认）') if theme.key == "graphite"
+                else tr('夜航（深色）') if theme.key == "night"
+                else tr(theme.name)
+            )
             action = QAction(theme_swatch(theme), label, self)
             action.setCheckable(True)
             action.setData(theme.key)
@@ -3431,17 +3459,78 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def open_settings(self, tab: str = 'general') -> None:
+        from app.settingsui import SettingsCenterDialog
+        dialog = SettingsCenterDialog(self, initial_tab=tab)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def sync_window_open_mode(self) -> None:
+        from app.instance import InstanceRouter, opens_in_new_window
+        if opens_in_new_window(self._window_settings):
+            if self._instance_router is not None:
+                self._instance_router.stop_accepting()
+                self._instance_router = None
+            return
+        if self._instance_router is None and not self._closing:
+            app = QApplication.instance()
+            if app is not None:
+                router = InstanceRouter(app)
+                if router.try_attach_if_available(self):
+                    self._instance_router = router
+                else:
+                    router.close()
+
+    def open_new_window(self, paths: list[str] | None = None) -> bool:
+        if isinstance(paths, bool):
+            paths = None
+        from app.instance import launch_new_window
+        try:
+            launch_new_window(paths)
+            return True
+        except OSError as exc:
+            QMessageBox.warning(self, tr('无法新建窗口'), str(exc))
+            return False
+
+    def open_tab_in_new_window(self, tab_id: int, *, close_source: bool = False) -> bool:
+        tab = self._get_tab(tab_id)
+        if tab is None or not tab.ws.path or not os.path.isfile(tab.ws.path):
+            self.statusBar().showMessage(tr('请先保存当前文档，再在新窗口中打开。'), 5000)
+            return False
+        if self.store.is_temporary_source(tab.ws.path):
+            self.statusBar().showMessage(tr('请先另存附件，再在新窗口中打开。'), 5000)
+            return False
+        if close_source:
+            if len(self._tabs) <= 1:
+                return False
+            if tab.ws.dirty:
+                self.statusBar().showMessage(tr('当前标签页有未保存修改，请先保存后再移至新窗口。'), 5000)
+                return False
+        if not self.open_new_window([tab.ws.path]):
+            return False
+        if close_source:
+            if not self.close_tab(tab_id):
+                return False
+            self.statusBar().showMessage(tr('已在新窗口中打开此文档。'), 4000)
+        elif tab.ws.dirty:
+            self.statusBar().showMessage(tr('已在新窗口打开已保存的原文件。'), 5000)
+        else:
+            self.statusBar().showMessage(tr('已在新窗口中打开此文档。'), 4000)
+        return True
+
+    def close_other_tabs(self, keep_tab_id: int) -> None:
+        other_ids = [tab.tab_id for tab in self._tabs if tab.tab_id != keep_tab_id]
+        for tid in other_ids:
+            if not self.close_tab(tid):
+                break
+
     def configure_language(self):
-        from app.languageui import LanguageDialog
-        dialog = LanguageDialog(self, preferences(QSettings))
-        dialog.exec()
-        dialog.deleteLater()
+        self.open_settings('general')
 
     def configure_updates(self) -> None:
-        from app.updateui import UpdateSettingsDialog
-        dialog = UpdateSettingsDialog(self.updates, self)
-        dialog.exec()
-        dialog.deleteLater()
+        self.open_settings('system')
 
     def change_theme(self, key: str) -> None:
         saved = theme_manager().apply(key, self._window_settings)
@@ -3502,22 +3591,10 @@ class MainWindow(QMainWindow):
         self._notified_update_message = message
 
     def manage_storage(self) -> None:
-        from app.storageui import StorageDialog
-        try:
-            dialog = StorageDialog(self)
-            dialog.exec()
-            dialog.deleteLater()
-        except OSError as exc:
-            QMessageBox.warning(self, tr('存储管理'), str(exc))
+        self.open_settings('storage')
 
     def manage_context_menus(self) -> None:
-        from app.contextmenuui import ContextMenuDialog
-        try:
-            dialog = ContextMenuDialog(self)
-            dialog.exec()
-            dialog.deleteLater()
-        except OSError as exc:
-            QMessageBox.warning(self, tr('右键快捷工具'), str(exc))
+        self.open_settings('system')
 
     def _workbench_bar(self) -> QWidget:
         bar = QFrame()
@@ -7265,13 +7342,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr('{p0}\n无法自动打开文件夹：{p1}', p0=f'{saved}', p1=f'{folder}'), 10000)
 
     def configure_save_settings(self):
-        from app.savesettings import SaveSettingsDialog
-        dialog = SaveSettingsDialog(self, self._window_settings)
-        try:
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                self.refresh()
-        finally:
-            dialog.deleteLater()
+        self.open_settings('saving')
 
     def save(self, save_as: bool = False) -> bool:
         # 保存与错误提示都会运行事件循环，期间的重复保存或关闭请求不能再次进入。
@@ -7752,8 +7823,8 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, tr('未能启动更新'), str(exc) + '\n' + tr('可重试，或前往蓝奏云手动更新。'))
                     event.ignore()
                     return
-            if reading_tab is not None and reading_tab.ws.path and self.reading_history.find(reading_tab.ws.path):
-                self.reading_history.touch(reading_tab.ws.path)
+            if reading_tab is not None:
+                self.reading_history.touch(reading_tab.ws.path, existing_only=True)
             self._history_timer.stop()
             self._clipboard_cleanup_timer.stop()
             self._closing = True

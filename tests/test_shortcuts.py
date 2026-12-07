@@ -1,11 +1,13 @@
 """Shortcut configuration and real Qt input, with isolated settings only."""
 import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QMenu
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QMenu
 
 from app.shortcutcommands import COMMANDS
 from app.shortcuts import SETTINGS_KEY, ShortcutManager, conflicts, default_values, get_manager
@@ -199,7 +201,8 @@ def test_every_menu_command_is_managed_and_entry_is_unique(window):
                 assert action.property('shortcutCommand') in COMMANDS, action.text()
                 entries.append(action.text())
     walk(window._menubar)
-    assert entries.count('快捷键管理') == 1
+    assert entries.count('应用设置') == 1
+    assert 'app.shortcuts' in window._shortcut_actions
     assert '阅读快捷键' not in entries
 
 
@@ -502,3 +505,43 @@ def test_tool_catalog_selectors_bind_real_controls(window, qapp, tmp_path, modul
             worker.wait(10000)
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_embedded_settings_shortcuts_follow_the_visible_section(window, qapp, monkeypatch):
+    from app.contextmenuui import ContextMenuWidget
+    from app.settingsui import SettingsCenterDialog
+
+    context_calls = []
+    monkeypatch.setattr(ContextMenuWidget, 'apply', lambda _panel, action: context_calls.append(action))
+    window._portable_menu_enabled = True
+    values = window.shortcut_manager.values()
+    values['storage.details'] = ['F7']
+    values['context.enable'] = ['F7']
+    assert not window.shortcut_manager.apply(values)
+    dialog = SettingsCenterDialog(window, initial_tab='storage')
+    try:
+        dialog.show()
+        qapp.setActiveWindow(dialog)
+        qapp.processEvents()
+        details = next(button for button in dialog.findChildren(QAbstractButton)
+                       if button.property('shortcutCommand') == 'storage.details')
+        assert not details.isChecked()
+        QTest.keyClick(dialog.nav, Qt.Key.Key_F7)
+        assert details.isChecked()
+
+        dialog.select_tab('system')
+        if sys.platform == 'win32':
+            dialog._context_panel.manager = SimpleNamespace(status=lambda: 'off')
+            dialog._context_panel.refresh()
+            assert dialog._context_panel.actions['enable'].property('shortcutCommand') == 'context.enable'
+        QTest.keyClick(dialog.nav, Qt.Key.Key_F7)
+        assert details.isChecked()
+        assert context_calls == (['enable'] if sys.platform == 'win32' else [])
+
+        dialog.select_tab('general')
+        QTest.keyClick(dialog.nav, Qt.Key.Key_F7)
+        assert details.isChecked()
+        assert context_calls == (['enable'] if sys.platform == 'win32' else [])
+    finally:
+        dialog.close()
+        dialog.deleteLater()
