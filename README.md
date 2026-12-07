@@ -16,7 +16,7 @@ For Windows x64. Neither the installer nor the portable edition requires a separ
 2. Drag a PDF, OFD, or image into the window, or open it from the **File** menu, to view its pages.
 3. Switch to the page organizer to reorder, rotate, or copy pages. Choose **File → Save As** to create a new PDF. Open that copy to see the saved result.
 
-In the installed edition, open the update notice and choose **Update now** to download the installer from GitHub. The app verifies the download, prompts for unsaved changes, closes, installs the update, and reopens. If GitHub is unavailable, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
+In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Update settings**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
@@ -89,7 +89,7 @@ https://github.com/user-attachments/assets/d4ac3a3d-a558-4e45-b97b-4613ed64aed1
 - **Watermarks and protection:** Only watermarks added by ZhiXu PDF can be managed. Cross-page stamps are images and do not provide digital signing or signature verification. Print and copy restrictions on PDFs that open without a password depend on the reader honoring them. Digitally signed OFD and some complex OFD files are unsupported; see [OFD compatibility (中文)](docs/USAGE.md#ofd-发票与回单).
 - **Sensitive content:** Pixelated or blurred content may remain recognizable. Use a solid fill for sensitive areas and separately inspect other pages, attachments, and document metadata for the same information.
 
-Documents are processed on your computer. Automatic update checks are enabled by default, run at most once every 24 hours, and can be disabled in **About**. Manual update checks, release notes, and component downloads need an internet connection; documents are not uploaded. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
+Documents are processed on your computer. Automatic update checks are enabled by default, run at most once every 24 hours, and can be disabled in **File → App settings → Update settings**. Manual update checks, release notes, and component downloads need an internet connection; documents are not uploaded. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
 
 ## Troubleshooting
 

@@ -1,12 +1,10 @@
-"""Stage or promote a GitHub Release on the confirmed public Gitee mirror."""
+"""Copy a GitHub Release to the public Gitee mirror and verify its attachments."""
 import argparse
-import base64
 import hashlib
 from http.client import HTTPException
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -201,7 +199,7 @@ def verify_gitee_file(file):
           redirect=lambda target: mirror.gitee_redirect_allowed(target, url))
 
 
-def existing_ocr(original, rows, catalog):
+def existing_ocr(original, rows):
     from dataclasses import replace
 
     current = next((release for release in rows if release.get('tag_name') == original.tag), None)
@@ -210,12 +208,6 @@ def existing_ocr(original, rows, catalog):
     if public_asset(current, original):
         verify_gitee_file(original)
         return original
-    known = next((release.ocr for release in catalog if release.ocr.sha256 == original.sha256), None)
-    if known:
-        record = public_gitee_release(known.tag)
-        if not public_asset(record, known):
-            raise ReleaseError(f'{known.tag}: referenced OCR attachment is missing.')
-        return known
     for release in rows:
         try:
             tag = release.get('tag_name')
@@ -247,7 +239,7 @@ def upload_file(release_id, path, token):
 
 def stage_release(release, folder, current, commit, token):
     if not token:
-        raise ReleaseError('GITEE_TOKEN must be configured in CI Secrets.')
+        raise ReleaseError('Pass the local GITEE_TOKEN to the release process environment.')
     if current is None:
         notes = release.notes
         if release.ocr.tag != release.tag:
@@ -263,32 +255,6 @@ def stage_release(release, folder, current, commit, token):
             upload_file(current['id'], folder / file.name, token)
 
 
-def previous_index():
-    # Anonymous read verifies public visibility. An existing bad signature is a hard stop.
-    record, raw = api(mirror.index_url(), missing=True)
-    if record is None or record == []:  # Gitee can return 200 with [] for a missing file.
-        return [], ''
-    identity = record.get('sha', '')
-    if not re.fullmatch('[0-9a-f]{40}', identity):
-        raise ReleaseError('Invalid Gitee catalog blob SHA.')
-    return mirror.read_index(mirror.index_file(raw)), identity
-
-
-def sign(payload, signing_key):
-    if not signing_key:
-        raise ReleaseError('GITEE_RELEASE_SIGNING_KEY must be configured in CI Secrets.')
-    with tempfile.TemporaryDirectory(prefix='zhixupdf-sign-') as folder:
-        directory = Path(folder)
-        key, document = directory / 'signing-key.pem', directory / 'catalog.json'
-        key.write_text(signing_key, encoding='utf-8')
-        document.write_bytes(payload)
-        result = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(key), str(document)],
-                                capture_output=True, timeout=30)
-        if result.returncode or not mirror.verify_signature(payload, result.stdout):
-            raise ReleaseError('Signing failed or the CI key does not match the embedded public key.')
-        return result.stdout
-
-
 def verify_staged(candidate):
     rows = {}
     for file in (candidate.installer, candidate.portable, candidate.ocr, candidate.checksums):
@@ -300,50 +266,7 @@ def verify_staged(candidate):
         print(f'Verified {file.name}: {file.size:,} bytes, SHA-256 {file.sha256}')
 
 
-def promote(tag, releases, previous, blob_sha, token, signing_key):
-    if releases == previous:
-        print('The verified stable catalog already contains this Release.')
-        return
-    if not mirror.gitee_enabled() or not token:
-        raise ReleaseError('Promotion needs the pinned public key and GITEE_TOKEN in CI Secrets.')
-    branch, _ = api(f'{mirror.gitee_api_url()}/branches/{mirror.INDEX_BRANCH}', missing=True)
-    if branch is None:
-        raise ReleaseError(f'Create the dedicated public Gitee branch {mirror.INDEX_BRANCH} first.')
-    payload = mirror.index_payload(releases)
-    document = mirror.signed_index(payload, sign(payload, signing_key))
-    if mirror.read_index(document) != releases:
-        raise ReleaseError('The signed candidate catalog failed validation.')
-    fields = {'access_token': token, 'branch': mirror.INDEX_BRANCH, 'message': f'Publish verified Release {tag}',
-              'content': base64.b64encode(document).decode('ascii')}
-    if blob_sha:
-        fields['sha'] = blob_sha
-    # The single create/update is the only write to the catalog and the last write in the run.
-    api(f'{mirror.gitee_api_url()}/contents/{mirror.INDEX_NAME}', method='PUT' if blob_sha else 'POST',
-        fields=fields)
-    print(f'Published verified stable catalog for {tag}.')
-
-
-def retention_report(rows, releases):
-    keep = {release.tag for release in releases}
-    ocr_refs = {release.ocr.tag for release in releases}
-    print(f'Installer/portable retention: {", ".join(sorted(keep, key=mirror.version, reverse=True))}')
-    print(f'OCR locations still referenced: {", ".join(sorted(ocr_refs, key=mirror.version, reverse=True))}')
-    if len(keep) < mirror.MAX_RELEASES:
-        return
-    oldest = min(map(mirror.version, keep))
-    for row in rows:
-        tag = row.get('tag_name')
-        try:
-            allowed = (mirror.INSTALLER_NAME, mirror.portable_name(tag))
-        except ValueError:
-            continue
-        if mirror.version(tag) < oldest and row.get('prerelease') is False:
-            for file in row['assets']:
-                if file.get('name') in allowed:
-                    print(f'Candidate for manual cleanup: {tag}/{file["name"]}')
-
-
-def sync(tag, mode, github_token='', gitee_token='', signing_key=''):
+def sync(tag, github_token='', gitee_token=''):
     from dataclasses import replace
 
     mirror.version(tag)
@@ -354,33 +277,20 @@ def sync(tag, mode, github_token='', gitee_token='', signing_key=''):
         if project.get('full_name') != mirror.GITEE_REPOSITORY or project.get('public') is not True:
             raise ReleaseError('The configured Gitee project is not publicly accessible.')
         commit = require_matching_tag(tag)
-        previous, blob_sha = previous_index()
         rows = public_gitee_releases()
-        candidate = replace(candidate, ocr=existing_ocr(candidate.ocr, rows, previous))
-        if mode == 'stage':
-            stage_release(candidate, folder, public_gitee_release(tag, missing=True), commit, gitee_token)
+        candidate = replace(candidate, ocr=existing_ocr(candidate.ocr, rows))
+        stage_release(candidate, folder, public_gitee_release(tag, missing=True), commit, gitee_token)
         verify_staged(candidate)
-        if mode == 'publish':
-            by_tag = {release.tag: release for release in previous}
-            by_tag[tag] = candidate
-            releases = sorted(by_tag.values(), key=lambda value: mirror.version(value.tag), reverse=True)[:mirror.MAX_RELEASES]
-            if candidate not in releases:
-                raise ReleaseError(f'{tag}: older than the retained stable versions. The catalog was not changed.')
-            promote(tag, releases, previous, blob_sha, gitee_token, signing_key)
-            retention_report(rows, releases)
-        else:
-            print('Assets verified. The stable catalog has not been changed.')
+        print(f'{tag}: verified the public Gitee Release attachments.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag', required=True, help='the exact published GitHub tag, e.g. v1.3.1')
-    parser.add_argument('--mode', default='stage', choices=('stage', 'publish'),
-                        help='stage and verify assets, or publish the catalog after Windows acceptance')
+    parser.add_argument('--mode', choices=('stage',), help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        sync(args.tag, args.mode, os.getenv('GITHUB_TOKEN', ''), os.getenv('GITEE_TOKEN', ''),
-             os.getenv('GITEE_RELEASE_SIGNING_KEY', ''))
+        sync(args.tag, os.getenv('GITHUB_TOKEN', ''), os.getenv('GITEE_TOKEN', ''))
     except (ReleaseError, ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         # Unexpected exceptions may carry subprocess output, URLs, or form data.
         sys.exit(str(exc) if isinstance(exc, ReleaseError) else 'Release sync failed while reading or verifying release data.')

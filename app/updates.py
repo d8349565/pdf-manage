@@ -17,6 +17,12 @@ from app.runtime import installed_directory, portable_root
 RELEASES_URL = f"{APP_PROJECT_URL}/releases"
 LATEST_RELEASE_URL = f"{RELEASES_URL}/latest"
 LATEST_RELEASE_API = "https://api.github.com/repos/" + APP_PROJECT_URL.split("github.com/", 1)[1] + "/releases/latest"
+GITHUB_SOURCE = "GitHub"
+GITEE_SOURCE = "Gitee"
+UPDATE_APIS = {
+    GITHUB_SOURCE: LATEST_RELEASE_API,
+    GITEE_SOURCE: f"{mirror.gitee_api_url()}/releases/latest",
+}
 CHECK_INTERVAL = 24 * 60 * 60
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_NOTES_CHARS = 64 * 1024
@@ -28,7 +34,7 @@ class InstallerAsset:
     name: str
     size: int = 0
     sha256: str = ""
-    from_mirror: bool = False
+    source: str = GITHUB_SOURCE
 
 
 @dataclass(frozen=True)
@@ -81,15 +87,17 @@ def anonymous_request(url, timeout):
     return request
 
 
-def release_info(payload: bytes, *, portable=None) -> ReleaseInfo:
-    """Only accept a stable release with a completed Windows installer upload."""
+def release_info(payload: bytes, *, portable=None, source=GITHUB_SOURCE) -> ReleaseInfo:
+    """Read a stable release from the selected official repository."""
     if len(payload) > MAX_RESPONSE_BYTES:
         raise ValueError("更新信息过大，请打开发布页查看。")
     try:
         release = json.loads(payload)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise ValueError("无法读取更新信息，请稍后重试或打开发布页。") from exc
-    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+    # Gitee's public release API does not have a draft field.
+    if (not isinstance(release, dict) or release.get("draft", source != GITEE_SOURCE) is not False
+            or release.get("prerelease") is not False):
         raise ValueError("暂未获取到正式版本，请打开发布页查看。")
     tag = release.get("tag_name")
     # Older Releases used a version suffix; GitHub replaces spaces with dots on upload.
@@ -98,17 +106,28 @@ def release_info(payload: bytes, *, portable=None) -> ReleaseInfo:
     if portable:
         names = (f'{APP_SLUG}-Portable-v{tag.removeprefix("v")}.zip',)
     assets = release.get("assets")
-    selected = next((asset for asset in assets if isinstance(asset, dict) and asset.get("name") in names
-                     and asset.get("state") == "uploaded" and type(asset.get("size")) is int
-                     and asset["size"] > 0), None) if isinstance(assets, list) else None
+    assets = assets if isinstance(assets, list) else []
+    if source == GITEE_SOURCE:
+        # Gitee lists names and URLs, with no upload state, size, or digest.
+        available = {asset['name'] for asset in assets
+                     if isinstance(asset, dict) and asset.get('name') in (*names, mirror.CHECKSUMS_NAME)
+                     and asset.get('browser_download_url') == mirror.gitee_download_url(tag, asset['name'])}
+        name = next((name for name in names if name in available), None)
+        if not name or not portable and mirror.CHECKSUMS_NAME not in available:
+            raise ValueError(tr('Gitee 的正式版下载附件尚未就绪。'))
+        selected = {'name': name, 'size': 0}
+    else:
+        selected = next((asset for asset in assets if isinstance(asset, dict) and asset.get("name") in names
+                         and asset.get("state") == "uploaded" and type(asset.get("size")) is int
+                         and asset["size"] > 0), None)
     if selected is None:
         raise ValueError("正式版" + ('绿色 ZIP' if portable else '安装包') + "尚未就绪，请稍后重试或打开发布页。")
-    published_at = release.get("published_at")
+    published_at = release.get("created_at" if source == GITEE_SOURCE else "published_at")
     digest = selected.get('digest')
     sha256 = digest[7:].lower() if isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest) else ''
     return ReleaseInfo(tag, _notes_text(release.get("body")),
                        published_at if isinstance(published_at, str) and len(published_at) <= 40 else "",
-                       None if portable else InstallerAsset(tag, selected['name'], selected['size'], sha256))
+                       None if portable else InstallerAsset(tag, selected['name'], selected['size'], sha256, source))
 
 
 def release_tag(payload: bytes, *, portable=None) -> str:
@@ -137,11 +156,12 @@ class UpdateChecker(QObject):
         super().__init__(parent)
         self.settings = settings
         self.busy = False
-        self.message = "点击检查最新正式版。"
+        self.message = tr("点击检查最新正式版。")
         self.error = ""
         self.last_check_succeeded = False
-        self.installer = None  # A live GitHub response or a verified catalog is required.
-        self.release_source = "GitHub"
+        self.installer = None  # Cached release notes cannot authorize a download.
+        self.release_source = self.preferred_source
+        self._latest_tag_source = GITHUB_SOURCE
         self.downloading = False
         self.downloaded = None
         self.latest_tag = str(settings.value("updates/latestTag", ""))
@@ -159,6 +179,9 @@ class UpdateChecker(QObject):
                     self.release_notes = _notes_text(details.get("notes"))
                     date = details.get("published_at")
                     self.published_at = date if isinstance(date, str) and len(date) <= 40 else ""
+                    source = details.get("source")
+                    if isinstance(source, str) and source in UPDATE_APIS:
+                        self._latest_tag_source = source
             except (ValueError, RecursionError):
                 pass
         self._manager = None
@@ -166,8 +189,8 @@ class UpdateChecker(QObject):
         self._buffer = bytearray()
         self._failure = ""
         self._fallback = False
-        self._checking_mirror = False
-        self._github_error = ""
+        self._checking_source = self.preferred_source
+        self._primary_error = ""
         self._stopping = False
         self._automatic_timer = QTimer(self)
         self._automatic_timer.setInterval(60 * 60 * 1000)
@@ -214,6 +237,23 @@ class UpdateChecker(QObject):
         self.settings.sync()
         self.changed.emit()
 
+    @property
+    def preferred_source(self) -> str:
+        source = self.settings.value("updates/source", GITHUB_SOURCE, type=str)
+        return source if source in UPDATE_APIS else GITHUB_SOURCE
+
+    def set_preferred_source(self, source: str) -> None:
+        if source not in UPDATE_APIS or source == self.preferred_source or self.busy or self.downloading:
+            return
+        self.settings.setValue("updates/source", source)
+        self.settings.sync()
+        self.release_source = source
+        self.last_check_succeeded = False
+        self.installer = None
+        self.error = ""
+        self.message = tr("点击检查最新正式版。")
+        self.changed.emit()
+
     def start(self) -> None:
         if installed_directory() is not None:
             from app.installerupdate import clear_installed_packages
@@ -253,10 +293,10 @@ class UpdateChecker(QObject):
         self.error = ""
         self.installer = None
         self._fallback = False
-        self._checking_mirror = False
-        self._github_error = ""
+        self._checking_source = self.preferred_source
+        self._primary_error = ""
         self._stopping = False
-        self._start_request(LATEST_RELEASE_API, head=False)
+        self._start_request(UPDATE_APIS[self._checking_source], head=False)
         self.changed.emit()
 
     def _start_request(self, url: str, *, head: bool) -> None:
@@ -269,7 +309,7 @@ class UpdateChecker(QObject):
         if url == LATEST_RELEASE_API:
             request.setRawHeader(b"Accept", b"application/vnd.github+json")
             request.setRawHeader(b"X-GitHub-Api-Version", b"2026-03-10")
-        elif self._checking_mirror:
+        elif self._checking_source == GITEE_SOURCE:
             request.setRawHeader(b"Accept", b"application/json")
         self._buffer.clear()
         self._failure = ""
@@ -305,7 +345,8 @@ class UpdateChecker(QObject):
             self._buffer.clear()
             self.busy = False
             return
-        if (not self._failure and not self._fallback and not self._checking_mirror and not mirror.gitee_enabled()
+        source = self._checking_source
+        if (not self._failure and not self._fallback and source == GITHUB_SOURCE
                 and status in (403, 429) and self._manager is not None):
             self._fallback = True
             self._start_request(LATEST_RELEASE_URL, head=True)
@@ -313,23 +354,7 @@ class UpdateChecker(QObject):
         try:
             if self._failure:
                 raise ValueError(self._failure)
-            if self._checking_mirror:
-                if reply.error() != QNetworkReply.NetworkError.NoError or status != 200:
-                    raise ValueError(tr("无法连接 Gitee 或读取备用发布清单。"))
-                try:
-                    releases = mirror.read_index(mirror.index_file(self._buffer))
-                except ValueError:
-                    raise ValueError(tr("Gitee 备用发布清单未通过校验。")) from None
-                latest = next((item for item in releases if version_parts(item.tag) > APP_VERSION_PARTS
-                               and (not self.latest_tag or version_parts(item.tag) >= version_parts(self.latest_tag))),
-                              None)
-                if latest is None:
-                    raise ValueError(tr("Gitee 暂无可用的已校验新版。"))
-                file = latest.installer
-                info = ReleaseInfo(latest.tag, _notes_text(latest.notes), latest.published_at,
-                                   None if portable_root() else InstallerAsset(
-                                       file.tag, file.name, file.size, file.sha256, from_mirror=True))
-            elif self._fallback:
+            if self._fallback:
                 if reply.error() == QNetworkReply.NetworkError.SslHandshakeFailedError:
                     raise ValueError("安全连接验证失败，请检查系统时间或网络，或打开发布页。")
                 if status == 404:
@@ -345,22 +370,25 @@ class UpdateChecker(QObject):
                                    None if portable_root() else InstallerAsset(tag, mirror.INSTALLER_NAME))
             else:
                 if status in (403, 429):
-                    raise ValueError("GitHub 暂时限制了请求，请稍后重试或打开发布页。")
+                    raise ValueError(tr("{p0} 暂时限制了请求，请稍后重试或打开发布页。", p0=source))
                 if status == 404:
                     raise ValueError("暂未找到正式发布版本，请打开发布页查看。")
                 if reply.error() == QNetworkReply.NetworkError.SslHandshakeFailedError:
                     raise ValueError("安全连接验证失败，请检查系统时间或网络，或打开发布页。")
                 if reply.error() != QNetworkReply.NetworkError.NoError or status != 200:
-                    raise ValueError("无法连接 GitHub，请检查网络后重试，或打开发布页。")
-                info = release_info(bytes(self._buffer))
+                    raise ValueError(tr("无法连接 {p0}，请检查网络后重试，或打开发布页。", p0=source))
+                info = release_info(bytes(self._buffer), source=source)
+                if (source == GITEE_SOURCE and self.latest_tag
+                        and version_parts(info.tag) < version_parts(self.latest_tag)):
+                    raise ValueError(tr("Gitee 尚未同步已发现的新版。"))
             self.latest_tag = info.tag
             self.release_notes = info.notes
             self.published_at = info.published_at
             self.installer = info.installer
-            self.release_source = "Gitee" if self._checking_mirror else "GitHub"
+            self.release_source = self._latest_tag_source = source
             self.settings.setValue("updates/latestTag", self.latest_tag)
             self.settings.setValue("updates/releaseDetails", json.dumps({
-                "tag": self.latest_tag, "notes": self.release_notes, "published_at": self.published_at,
+                "tag": self.latest_tag, "notes": self.release_notes, "published_at": self.published_at, "source": source,
             }, ensure_ascii=False))
             self.settings.sync()
             self.error = ""
@@ -374,25 +402,29 @@ class UpdateChecker(QObject):
         except ValueError as exc:
             self.installer = None
             self.last_check_succeeded = False
-            if not self._checking_mirror and mirror.gitee_enabled():
-                self._checking_mirror = True
-                self._github_error = str(exc)
-                self.message = tr("正在检查 Gitee 备用源…")
-                self._start_request(mirror.index_url(), head=False)
+            if not self._primary_error and self._manager is not None:
+                self._primary_error = f'{source} · {exc}'
+                self._checking_source = GITEE_SOURCE if source == GITHUB_SOURCE else GITHUB_SOURCE
+                self._fallback = False
+                self.message = tr("正在检查 {p0} 备用源…", p0=self._checking_source)
+                self._start_request(UPDATE_APIS[self._checking_source], head=False)
                 self.changed.emit()
                 return
-            details = f'{self._github_error} {exc}' if self._checking_mirror else str(exc)
+            details = f'{self._primary_error} {source} · {exc}' if self._primary_error else str(exc)
             self.message = details + ' ' + tr("可检查网络后重试，或从蓝奏云手动更新。")
             self.error = self.message
         self._buffer.clear()
-        self._checking_mirror = self._fallback = False
+        self._fallback = False
         self.busy = False
         self.changed.emit()
 
     def open_release_page(self) -> bool:
         # Construct from the fixed repository and a validated tag, not html_url.
-        release_base = mirror.gitee_releases_url() if self.release_source == "Gitee" else RELEASES_URL
-        url = f"{release_base}/tag/{self.latest_tag}" if self.latest_tag else LATEST_RELEASE_URL
+        gitee = self.release_source == GITEE_SOURCE
+        release_base = mirror.gitee_releases_url() if gitee else RELEASES_URL
+        url = release_base if gitee else LATEST_RELEASE_URL
+        if self.latest_tag and self.release_source == self._latest_tag_source:
+            url = f"{release_base}/tag/{self.latest_tag}"
         if QDesktopServices.openUrl(QUrl(url)):
             return True
         self.message = f"无法打开浏览器，请手动访问：{url}"

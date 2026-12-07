@@ -7,17 +7,6 @@ on:
         description: Published GitHub Release tag (vX.Y.Z)
         required: true
         type: string
-      mode:
-        description: Stage and verify assets, or publish the signed stable catalog
-        type: choice
-        default: stage
-        options:
-          - stage
-          - publish
-      windows_accepted:
-        description: This Release passed the anonymous, direct Windows download acceptance
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -40,18 +29,12 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Stage the Release and verify public downloads, or promote the verified catalog
+      - name: Sync the Release and verify public downloads
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.tag }}
-          SYNC_MODE: ${{ inputs.mode }}
-          WINDOWS_ACCEPTED: ${{ inputs.windows_accepted }}
           GITHUB_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          GITEE_RELEASE_SIGNING_KEY: ${{ inputs.mode == 'publish' && secrets.GITEE_RELEASE_SIGNING_KEY || '' }}
         run: |
-          if ($env:SYNC_MODE -eq 'publish' -and $env:WINDOWS_ACCEPTED -ne 'true') {
-            throw 'Run Windows direct-download acceptance before publishing the signed catalog.'
-          }
-          python packaging/sync_gitee.py --tag $env:RELEASE_TAG --mode $env:SYNC_MODE
+          python packaging/sync_gitee.py --tag $env:RELEASE_TAG
           exit $LASTEXITCODE

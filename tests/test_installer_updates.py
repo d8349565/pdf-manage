@@ -117,8 +117,12 @@ def test_failed_or_cancelled_transfer_never_exposes_partial_exe(qapp, tmp_path, 
         elif problem == 'digest':
             reply.feed(b'x' * (len(DATA) - 20))
     reply.finished.emit()
+    if not transfer.cancelled:
+        assert len(replies) == 2 and replies[-1].url().host() == 'gitee.com'
+        replies[-1].status = 404
+        replies[-1].finished.emit()
     assert transfer.done and not transfer.result and (transfer.error or transfer.cancelled)
-    assert len(replies) == 1 and not list(tmp_path.iterdir())
+    assert not list(tmp_path.iterdir())
 
 
 def test_downloaded_package_launch_rechecks_bytes_and_install_type(qapp, tmp_path, monkeypatch):

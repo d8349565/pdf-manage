@@ -8,15 +8,15 @@ import re
 from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
+    QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app import APP_IS_PRERELEASE, APP_NAME, __version__
 from app.icons import brand_icon, toolbar_icon
 from app.runtime import portable_root
 from app.themes import current_theme, set_theme_style, theme_manager
-from app.updates import UpdateChecker
+from app.updates import UPDATE_APIS, UpdateChecker
 
 LANZOU_URL = "https://leezfy.lanzouq.com/b02qtfd77g"
 LANZOU_PASSWORD = "atxq"
@@ -592,3 +592,50 @@ class UpdateDialog(QDialog):
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+
+class UpdateSettingsDialog(QDialog):
+    def __init__(self, updates: UpdateChecker, parent=None):
+        super().__init__(parent)
+        from app.exportdialogs import COMPACT_QSS, hint
+        from app.settingwidgets import SettingSwitch
+
+        self.updates = updates
+        self.setWindowTitle(tr('更新设置'))
+        self.setWindowIcon(brand_icon())
+        self.setMinimumWidth(420)
+        set_theme_style(self, COMPACT_QSS)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        source_label = tr('默认更新来源')
+        self.update_source = QComboBox()
+        self.update_source.setAccessibleName(source_label)
+        self.update_source.setToolTip(tr('优先从所选来源检查和下载更新，失败时尝试另一来源。'))
+        self.update_source.addItems(list(UPDATE_APIS))
+        self.update_source.setCurrentText(updates.preferred_source)
+        self.update_source.currentTextChanged.connect(updates.set_preferred_source)
+        form = QFormLayout()
+        form.addRow(source_label, self.update_source)
+        layout.addLayout(form)
+
+        self.auto_updates = SettingSwitch(tr('自动检查更新'), tr('后台检查，每天最多一次。'))
+        self.auto_updates.setChecked(updates.automatic)
+        self.auto_updates.toggled.connect(updates.set_automatic)
+        layout.addWidget(self.auto_updates)
+        self.update_reminders = SettingSwitch(tr('新版本提醒'), tr('在主窗口显示「查看更新」，关闭后仍可手动检查。'))
+        self.update_reminders.setChecked(updates.reminders_enabled)
+        self.update_reminders.toggled.connect(updates.set_reminders_enabled)
+        layout.addWidget(self.update_reminders)
+        hint(layout, tr('检查更新只查询公开发行信息，不上传文档。'))
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText(tr('关闭'))
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        updates.changed.connect(self._refresh_source)
+        self._refresh_source()
+
+    def _refresh_source(self) -> None:
+        self.update_source.setEnabled(not self.updates.busy and not self.updates.downloading)
+        self.update_source.setCurrentText(self.updates.preferred_source)

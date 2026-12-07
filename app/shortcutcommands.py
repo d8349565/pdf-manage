@@ -50,6 +50,7 @@ for _key, _path, _keys in (
     ('file.exit', '文件/退出', ()),
     ('app.storage', '文件/应用设置/存储管理', ()),
     ('app.save_settings', '文件/应用设置/保存设置', ()),
+    ('app.update_settings', '文件/应用设置/更新设置', ()),
     ('app.translation_settings', '文件/应用设置/翻译设置', ()),
     ('app.shortcuts', '文件/应用设置/快捷键管理', ()),
     ('app.shell_tools', '文件/应用设置/右键快捷工具', ()),

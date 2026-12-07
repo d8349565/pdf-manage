@@ -3175,6 +3175,7 @@ class MainWindow(QMainWindow):
         settings_menu.addSection(tr('常规与存储'))
         settings_menu.addAction(self._act(tr('界面语言 / Language'), self.configure_language))
         settings_menu.addAction(self._act(tr('保存设置'), self.configure_save_settings))
+        settings_menu.addAction(self._act(tr('更新设置'), self.configure_updates))
         settings_menu.addAction(self.storage_action)
         settings_menu.addSection(tr('效率与系统集成'))
         settings_menu.addAction(self._act(tr('翻译设置…'), self.open_translation_settings))
@@ -3433,6 +3434,12 @@ class MainWindow(QMainWindow):
     def configure_language(self):
         from app.languageui import LanguageDialog
         dialog = LanguageDialog(self, preferences(QSettings))
+        dialog.exec()
+        dialog.deleteLater()
+
+    def configure_updates(self) -> None:
+        from app.updateui import UpdateSettingsDialog
+        dialog = UpdateSettingsDialog(self.updates, self)
         dialog.exec()
         dialog.deleteLater()
 

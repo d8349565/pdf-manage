@@ -16,7 +16,9 @@ from app.i18n import tr
 from app import release_mirror as mirror
 from app.runtime import installed_directory
 from app.storage import data_directory
-from app.updates import InstallerAsset, RELEASES_URL, anonymous_request, installer_names, newer_than_current
+from app.updates import (
+    GITEE_SOURCE, GITHUB_SOURCE, RELEASES_URL, InstallerAsset, anonymous_request, installer_names, newer_than_current,
+)
 
 MAX_INSTALLER = 512 * 1024 * 1024
 CDN_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'}
@@ -25,10 +27,12 @@ OCR_PACKAGE = InstallerAsset('v1.3.1', mirror.OCR_NAME, 95_931_328,
                              'c7ac06998402d0e8a2bf77f52eb477e29f3dcba153db1422c9a6397390989218')
 
 
-def asset_url(tag, name):
+def asset_url(tag, name, source=GITHUB_SOURCE):
     allowed = installer_names(tag)
     if name not in (*allowed, mirror.CHECKSUMS_NAME, mirror.OCR_NAME):
         raise ValueError(tr('安装包信息不完整。'))
+    if source == GITEE_SOURCE:
+        return QUrl(mirror.gitee_download_url(tag, name))
     return QUrl(f'{RELEASES_URL}/download/{tag}/{quote(name)}')
 
 
@@ -121,8 +125,8 @@ class PackageTransfer(QObject):
         self.hash = hashlib.sha256()
         self.metadata = bytearray()
         self.mode = ''
-        self.source = 'Gitee' if asset.from_mirror else 'GitHub'
-        self.github_error = ''
+        self.source = asset.source
+        self.first_error = ''
         self.error = ''
         self.done = self.cancelled = False
 
@@ -135,20 +139,15 @@ class PackageTransfer(QObject):
             if self.digest and not mirror.digest_valid(self.digest):
                 raise ValueError(tr('无法核对安装包的 SHA-256 校验值。'))
             self.source_changed.emit(self.source)
-            if self.asset.from_mirror:
-                if not mirror.gitee_enabled() or not self.digest or not self.expected:
-                    raise ValueError(tr('Gitee 安装包缺少可信校验信息。'))
-                self.begin_file(mirror.gitee_file_url(self.asset))
-            else:
-                self.begin_github()
+            self.begin_download()
         except (OSError, ValueError) as exc:
             self.finish(str(exc))
 
-    def begin_github(self):
+    def begin_download(self):
         if self.digest:
-            self.begin_file(asset_url(self.asset.tag, self.asset.name))
+            self.begin_file(asset_url(self.asset.tag, self.asset.name, self.source))
         else:
-            self.begin_request('checksums', asset_url(self.asset.tag, mirror.CHECKSUMS_NAME))
+            self.begin_request('checksums', asset_url(self.asset.tag, mirror.CHECKSUMS_NAME, self.source))
 
     def begin_file(self, url):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -184,8 +183,7 @@ class PackageTransfer(QObject):
                     'text/html', 'application/xhtml+xml'):
                 raise ValueError(tr('下载地址返回了网页，请稍后重试。'))
             if self.mode != 'package':
-                limit = mirror.MAX_INDEX_RESPONSE if self.mode == 'index' else mirror.MAX_CHECKSUM_BYTES
-                if len(self.metadata) + len(data) > limit:
+                if len(self.metadata) + len(data) > mirror.MAX_CHECKSUM_BYTES:
                     raise ValueError(tr('下载清单超出大小限制。'))
                 self.metadata.extend(data)
                 return
@@ -222,8 +220,8 @@ class PackageTransfer(QObject):
                 location = reply.attribute(QNetworkRequest.Attribute.RedirectionTargetAttribute)
                 url = reply.url().resolved(location) if location else QUrl()
                 self.redirects += 1
-                allowed = (allowed_redirect(url, self.original) if self.source == 'GitHub' else
-                           self.mode == 'package' and mirror.gitee_redirect_allowed(
+                allowed = (allowed_redirect(url, self.original) if self.source == GITHUB_SOURCE else
+                           mirror.gitee_redirect_allowed(
                                bytes(url.toEncoded()).decode('ascii'), bytes(self.original.toEncoded()).decode('ascii')))
                 if self.redirects > 5 or not allowed:
                     raise ValueError(tr('下载地址无效。'))
@@ -232,18 +230,7 @@ class PackageTransfer(QObject):
                 raise ValueError(tr('无法获取下载文件。'))
             elif self.mode == 'checksums':
                 self.digest = manifest_digest(self.metadata, self.asset.name)
-                self.begin_github()
-            elif self.mode == 'index':
-                try:
-                    releases = mirror.read_index(mirror.index_file(self.metadata))
-                except ValueError:
-                    raise ValueError(tr('Gitee 备用发布清单未通过校验。')) from None
-                file = self.mirror_asset(releases)
-                if (file is None or self.asset.size and file.size != self.asset.size
-                        or self.digest and file.sha256 != self.digest):
-                    raise ValueError(tr('Gitee 缺少同一版本且校验值一致的下载文件。'))
-                self.expected, self.digest = file.size, self.digest or file.sha256
-                self.begin_file(mirror.gitee_file_url(file))
+                self.begin_download()
             else:
                 if not self.received or self.expected and self.received != self.expected or self.hash.hexdigest() != self.digest:
                     raise ValueError(tr('安装包校验失败，请重新下载。'))
@@ -264,34 +251,20 @@ class PackageTransfer(QObject):
             self.cancelled = True
             self.finish()
 
-    def gitee_request(self):
-        if mirror.gitee_enabled():
-            return 'index', mirror.index_url()
-        return None
-
     def fail(self, error):
-        backup = self.gitee_request() if self.source == 'GitHub' else None
-        if backup is not None:
-            self.github_error = error
+        if not self.first_error:
+            self.first_error = f'{self.source} · {error}'
             try:
                 self.discard_attempt()
-                self.source = 'Gitee'
+                self.source = GITEE_SOURCE if self.source == GITHUB_SOURCE else GITHUB_SOURCE
                 self.received, self.expected = 0, self.asset.size
                 self.hash = hashlib.sha256()
                 self.source_changed.emit(self.source)
-                mode, url = backup
-                if mode == 'package':
-                    self.begin_file(url)
-                else:
-                    self.begin_request(mode, url)
+                self.begin_download()
                 return
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 error = str(exc)
-        if self.github_error:
-            error = f'GitHub · {self.github_error} Gitee · {error}'
-        elif self.source == 'Gitee':
-            error = f'Gitee · {error}'
-        self.finish(error)
+        self.finish(f'{self.first_error} {self.source} · {error}')
 
     def discard_attempt(self):
         self.deadline.stop()
@@ -324,10 +297,6 @@ class InstallerTransfer(PackageTransfer):
     def valid_asset(self):
         return self.asset.name in installer_names(self.asset.tag) and newer_than_current(self.asset.tag)
 
-    def mirror_asset(self, releases):
-        return next((item.installer for item in releases
-                     if item.tag == self.asset.tag and item.installer.name == self.asset.name), None)
-
     def publish_file(self):
         with self.partial.open('rb') as package:
             if package.read(2) != b'MZ':
@@ -340,17 +309,6 @@ class InstallerTransfer(PackageTransfer):
 class OcrTransfer(PackageTransfer):
     def valid_asset(self):
         return self.asset == OCR_PACKAGE
-
-    def gitee_request(self):
-        request = super().gitee_request()
-        if request is not None or not self.valid_asset():
-            return request
-        # The OCR ZIP's size and SHA-256 are pinned in OCR_PACKAGE.
-        return 'package', mirror.gitee_file_url(OCR_PACKAGE)
-
-    def mirror_asset(self, releases):
-        return next((item.ocr for item in releases
-                     if item.ocr_compatibility == mirror.OCR_COMPATIBILITY and item.ocr.sha256 == self.digest), None)
 
     def publish_file(self):
         try:

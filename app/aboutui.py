@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import (
 
 from app import APP_IS_PRERELEASE, APP_NAME, APP_PROJECT_URL, APP_SLUG, __version__
 from app.icons import brand_icon, toolbar_icon
-from app.settingwidgets import SettingSwitch
 from app.updates import UpdateChecker
 from app.updateui import LANZOU_PASSWORD, open_lanzou_download, show_update_dialog
 from app.runtime import portable_root, preferences
@@ -42,7 +41,6 @@ class AboutDialog(QDialog):
             QDialog#aboutDialog QLabel#aboutName { font-size: 22px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutMuted { color: #65796E; }
             QDialog#aboutDialog QLabel#aboutUpdateHint { color: #4D6B67; font-size: 12px; }
-            QDialog#aboutDialog QLabel#aboutUpdateSettings { font-size: 13px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutSection { font-size: 18px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutVersion { font-size: 16px; font-weight: 600; }
             QDialog#aboutDialog QFrame#aboutCard {
@@ -203,30 +201,6 @@ class AboutDialog(QDialog):
         self.lanzou_status.setWordWrap(True)
         updates_layout.addWidget(self.lanzou_status)
 
-        update_divider = QFrame()
-        update_divider.setObjectName("aboutDivider")
-        update_divider.setFixedHeight(1)
-        updates_layout.addWidget(update_divider)
-        settings_rows = QVBoxLayout()
-        settings_rows.setSpacing(2)
-        settings_title = QLabel(tr('更新设置'))
-        settings_title.setObjectName("aboutUpdateSettings")
-        settings_rows.addWidget(settings_title)
-        self.auto_updates = SettingSwitch(tr('自动检查更新'), tr('后台检查，每天最多一次。'))
-        self.auto_updates.setObjectName("aboutAutoUpdates")
-        self.auto_updates.setChecked(self.updates.automatic)
-        self.auto_updates.toggled.connect(self.updates.set_automatic)
-        settings_rows.addWidget(self.auto_updates)
-        self.update_reminders = SettingSwitch(tr('新版本提醒'), tr('在主窗口显示「查看更新」，关闭后仍可手动检查。'))
-        self.update_reminders.setObjectName("aboutUpdateReminders")
-        self.update_reminders.setChecked(self.updates.reminders_enabled)
-        self.update_reminders.toggled.connect(self.updates.set_reminders_enabled)
-        settings_rows.addWidget(self.update_reminders)
-        updates_layout.addLayout(settings_rows)
-        update_note = QLabel(tr('仅向 GitHub 查询版本，不上传文档。运行安装包前请关闭软件。'))
-        update_note.setObjectName("aboutUpdateHint")
-        update_note.setWordWrap(True)
-        updates_layout.addWidget(update_note)
         content.addWidget(updates_card)
         self.updates.changed.connect(self._refresh_updates)
         self._refresh_updates()
@@ -288,7 +262,7 @@ class AboutDialog(QDialog):
         footer.addWidget(close_button)
         layout.addLayout(footer)
         close_button.setFocus()
-        height = 960 if not pixmap.isNull() else 610
+        height = 820 if not pixmap.isNull() else 480
         self.resize(620, min(height, self.screen().availableGeometry().height() - 48))
 
     def _refresh_updates(self) -> None:
@@ -305,9 +279,9 @@ class AboutDialog(QDialog):
             if self.updates.error:
                 self.update_status.setText(message + '\n' + tr('可重试，或前往蓝奏云手动更新。'))
         elif portable_root():
-            self.get_update_button.setText(tr('GitHub 绿色版下载 ↗') if self.updates.update_available else tr('GitHub 绿色版发布页 ↗'))
+            self.get_update_button.setText(tr('打开绿色版发布页'))
         else:
-            self.get_update_button.setText(tr('GitHub 下载 ↗') if self.updates.update_available else tr('GitHub 发布页 ↗'))
+            self.get_update_button.setText(tr('打开发布页'))
 
     def _get_update(self):
         if self.installed_updates:
