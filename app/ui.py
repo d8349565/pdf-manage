@@ -1353,7 +1353,7 @@ class PageListView(QListView):
 
 
 class PreviewView(QGraphicsView):
-    zoom_steps = pyqtSignal(int)
+    zoom_steps = pyqtSignal(int, QPointF)
     page_step = pyqtSignal(int)
     view_changed = pyqtSignal()
 
@@ -1754,7 +1754,7 @@ class PreviewView(QGraphicsView):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._acc, steps = wheel_zoom_steps(self._acc, event.angleDelta().y())
             if steps:
-                self.zoom_steps.emit(steps)
+                self.zoom_steps.emit(steps, QPointF(event.position()))
             event.accept()
             return
         delta = event.angleDelta().y() or event.pixelDelta().y()
@@ -2746,6 +2746,7 @@ class MainWindow(QMainWindow):
         self._zoom_animation.valueChanged.connect(self._animate_view_zoom)
         self._zoom_animation.finished.connect(self._finish_zoom_animation)
         self._zoom_animation_context = None
+        self._zoom_anchor = None
         self._thumb_timer = QTimer(self)
         self._thumb_timer.setSingleShot(True)
         self._thumb_timer.setInterval(120)
@@ -4993,24 +4994,25 @@ class MainWindow(QMainWindow):
             return
         self._set_zoom_mode('width', animate=True)
 
-    def _set_zoom_mode(self, mode, *, animate=False) -> None:
+    def _set_zoom_mode(self, mode, *, animate=False, anchor: QPointF | None = None) -> None:
         self._zoom_animation.stop()
+        self._zoom_anchor = None
         self._zoom_mode = mode
         self.reading_zoom_actions[mode].setChecked(True)
         self.reading_orb.sync()
-        self._apply_view_zoom(animate=animate)
+        self._apply_view_zoom(animate=animate, anchor=anchor)
         self._preview_timer.start()
         index = self.ws.preview_index()
         if index is not None and mode != 'custom' and not self._zoom_animation_running():
             self.preview_view.jump_to_page(index)
 
-    def _on_zoom_steps(self, steps: int) -> None:
-        self._set_zoom(zoom_by_steps(self._zoom, steps, ZOOM_STEP), animate=True)
+    def _on_zoom_steps(self, steps: int, anchor: QPointF | None = None) -> None:
+        self._set_zoom(zoom_by_steps(self._zoom, steps, ZOOM_STEP), animate=True, anchor=anchor)
 
-    def _set_zoom(self, value: float, *, animate=False) -> None:
+    def _set_zoom(self, value: float, *, animate=False, anchor: QPointF | None = None) -> None:
         zoom = max(ZOOM_MIN, min(ZOOM_MAX, round(value, 3)))
         self._zoom = zoom
-        self._set_zoom_mode('custom', animate=animate)
+        self._set_zoom_mode('custom', animate=animate, anchor=anchor)
 
     def arrange_zoom_in(self) -> None:
         self._set_arrange_zoom(self._arrange_zoom * ARRANGE_ZOOM_STEP)
@@ -5870,6 +5872,16 @@ class MainWindow(QMainWindow):
     def _zoom_animation_running(self) -> bool:
         return self._zoom_animation.state() == QVariantAnimation.State.Running
 
+    def _scene_anchor_at(self, viewport_anchor: QPointF) -> QPointF:
+        view = self.preview_view
+        inv, invertible = view.viewportTransform().inverted()
+        return inv.map(viewport_anchor) if invertible else view.mapToScene(viewport_anchor.toPoint())
+
+    def _zoom_center_for_anchor(self, scene_anchor: QPointF, viewport_anchor: QPointF, factor: float) -> QPointF:
+        viewport = self.preview_view.viewport()
+        viewport_center = QPointF(viewport.width() / 2.0, viewport.height() / 2.0)
+        return scene_anchor - (viewport_anchor - viewport_center) / max(factor, 0.001)
+
     def _animate_view_zoom(self, value) -> None:
         if not self._zoom_animation_running() or self._closing:
             return
@@ -5880,14 +5892,19 @@ class MainWindow(QMainWindow):
             self._set_zoom_mode('custom')
             return
         animation = self._zoom_animation
-        progress = (value - animation.startValue()) / (animation.endValue() - animation.startValue())
-        center = self._zoom_start_center + (self._zoom_end_center - self._zoom_start_center) * progress
         factor = math.exp(value)
+        anchor = self._zoom_anchor
+        center = None
+        if anchor is None:
+            progress = (value - animation.startValue()) / (animation.endValue() - animation.startValue())
+            center = self._zoom_start_center + (self._zoom_end_center - self._zoom_start_center) * progress
         updating = self._reader_updating
         self._applying_zoom = self._reader_updating = True
         try:
             view = self.preview_view
             view.setTransform(QTransform.fromScale(factor, factor))
+            if anchor is not None:
+                center = self._zoom_center_for_anchor(anchor[0], anchor[1], factor)
             view.centerOn(center)
             view.view_changed.emit()
         finally:
@@ -5897,11 +5914,12 @@ class MainWindow(QMainWindow):
     def _finish_zoom_animation(self) -> None:
         if self._closing:
             return
+        self._zoom_anchor = None
         self._apply_view_zoom()
         self.preview_view.view_changed.emit()
         self._detail_timer.start()
 
-    def _apply_view_zoom(self, *, animate=False) -> None:
+    def _apply_view_zoom(self, *, animate=False, anchor: QPointF | None = None) -> None:
         view = self.preview_view
         index = self.ws.preview_index()
         if (getattr(self, '_applying_zoom', False) or index is None
@@ -5912,11 +5930,16 @@ class MainWindow(QMainWindow):
         if self._zoom_animation_running() and self._zoom_animation_context == context and not animate:
             return  # 新清晰图到达时换图，不打断当前缩放。
         self._zoom_animation.stop()
+        self._zoom_anchor = None
         self._applying_zoom = True
         updating = self._reader_updating
         self._reader_updating = True
         try:
             mode = self._zoom_mode
+            zoom_anchor = None
+            if anchor is not None and mode == 'custom':
+                anchor_point = QPointF(anchor)
+                zoom_anchor = (self._scene_anchor_at(anchor_point), anchor_point)
             one_page = len(view.page_rects) == 1
             one_page_fit = mode == 'page' and one_page
             one_page_width = mode == 'width' and one_page
@@ -5955,7 +5978,10 @@ class MainWindow(QMainWindow):
             keep_center = self._scroll_navigation or self.reader_interaction.busy_gesture()
             if abs(view.transform().m11() - factor) <= 0.00001:
                 if bounds_changed:
-                    view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
+                    if zoom_anchor is not None:
+                        view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+                    else:
+                        view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
                 return
             view.clear_detail()
             self._invalidate_detail_requests()
@@ -5963,10 +5989,13 @@ class MainWindow(QMainWindow):
                         if animate and view.isVisible() and not self.reader_interaction.busy_gesture(buttons=False) else 0)
             if duration > 0:
                 self._detail_timer.stop()
+                self._zoom_anchor = zoom_anchor
                 self._zoom_start_center = center
                 self._zoom_end_center = rect.center() if mode == 'page' and not keep_center else center
                 if mode == 'width':
                     self._zoom_end_center = QPointF(rect.center().x(), rect.top() + view.viewport().height() / factor / 2 - 4)
+                if bounds_changed and zoom_anchor is not None:
+                    view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], view.transform().m11()))
                 self._zoom_animation_context = (id(self.ws), view.layout_generation, index, mode, factor)
                 self._zoom_animation.setDuration(duration)
                 # 对数插值让大跨度缩放也按相近的视觉速度变化。
@@ -5975,7 +6004,10 @@ class MainWindow(QMainWindow):
                 self._zoom_animation.start()
                 return
             view.setTransform(QTransform.fromScale(factor, factor))
-            view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
+            if zoom_anchor is not None:
+                view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+            else:
+                view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
             view.view_changed.emit()
         finally:
             self._reader_updating = updating

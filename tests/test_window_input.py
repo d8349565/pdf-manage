@@ -1124,3 +1124,159 @@ def test_native_maximized_content_stays_inside_the_monitor_work_area(window, mon
     msg.lParam = ctypes.addressof(rect)
     assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, 0)
     assert (rect.left, rect.top, rect.right, rect.bottom) == work_area
+
+
+def _send_ctrl_wheel(target, pos, delta_y):
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QWheelEvent
+
+    pos_f = QPointF(pos)
+    global_pos = QPointF(target.mapToGlobal(pos_f.toPoint()))
+    event = QWheelEvent(
+        pos_f,
+        global_pos,
+        QPoint(0, 0),
+        QPoint(0, delta_y),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.ControlModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(target, event)
+    return event
+
+
+@pytest.mark.parametrize('duration', [0, 160])
+def test_ctrl_wheel_zoom_anchors_under_mouse_cursor_in_and_out(loaded_window, monkeypatch, duration):
+    from PyQt6.QtCore import QPointF
+
+    window = loaded_window
+    window.go_to_page(2)
+    window._set_zoom(2.0)
+    QApplication.processEvents()
+    view = window.preview_view
+    view.centerOn(view.page_rects[1].center())
+    QApplication.processEvents()
+    monkeypatch.setattr(window.immersive, '_animation_duration', lambda: duration)
+
+    vp = view.viewport()
+    anchor_in = QPointF(vp.width() * 0.78, vp.height() * 0.28)
+    scene_before_in = view.viewportTransform().inverted()[0].map(anchor_in)
+    center_before_in = view.mapToScene(vp.rect().center())
+
+    _send_ctrl_wheel(vp, anchor_in, 120)
+    if duration:
+        assert window._zoom_animation_running()
+        window._zoom_animation.setCurrentTime(duration // 2)
+        mid_mapped = view.viewportTransform().map(scene_before_in)
+        assert abs(mid_mapped.x() - anchor_in.x()) <= 1.5
+        assert abs(mid_mapped.y() - anchor_in.y()) <= 1.5
+        window._zoom_animation.setCurrentTime(duration)
+    assert not window._zoom_animation_running()
+    mapped_in = view.viewportTransform().map(scene_before_in)
+    assert abs(mapped_in.x() - anchor_in.x()) <= 1.5
+    assert abs(mapped_in.y() - anchor_in.y()) <= 1.5
+    center_after_in = view.mapToScene(vp.rect().center())
+    assert (center_after_in - center_before_in).manhattanLength() > 20
+
+    anchor_out = QPointF(vp.width() * 0.25, vp.height() * 0.72)
+    scene_before_out = view.viewportTransform().inverted()[0].map(anchor_out)
+    _send_ctrl_wheel(vp, anchor_out, -120)
+    if duration:
+        assert window._zoom_animation_running()
+        window._zoom_animation.setCurrentTime(duration // 2)
+        mid_mapped = view.viewportTransform().map(scene_before_out)
+        assert abs(mid_mapped.x() - anchor_out.x()) <= 1.5
+        assert abs(mid_mapped.y() - anchor_out.y()) <= 1.5
+        window._zoom_animation.setCurrentTime(duration)
+    assert not window._zoom_animation_running()
+    mapped_out = view.viewportTransform().map(scene_before_out)
+    assert abs(mapped_out.x() - anchor_out.x()) <= 1.5
+    assert abs(mapped_out.y() - anchor_out.y()) <= 1.5
+
+
+def test_rapid_ctrl_wheel_retargets_around_live_mouse_position(loaded_window, monkeypatch):
+    from PyQt6.QtCore import QPointF
+
+    window = loaded_window
+    window.go_to_page(2)
+    window._set_zoom(2.0)
+    QApplication.processEvents()
+    view = window.preview_view
+    view.centerOn(view.page_rects[1].center())
+    QApplication.processEvents()
+    monkeypatch.setattr(window.immersive, '_animation_duration', lambda: 160)
+
+    vp = view.viewport()
+    anchor1 = QPointF(vp.width() * 0.72, vp.height() * 0.30)
+    scene1 = view.viewportTransform().inverted()[0].map(anchor1)
+    _send_ctrl_wheel(vp, anchor1, 120)
+    assert window._zoom_animation_running()
+    window._zoom_animation.setCurrentTime(60)
+    # Retarget mid-animation at the same cursor position: scene1 should stay pinned.
+    _send_ctrl_wheel(vp, anchor1, 120)
+    assert window._zoom_animation_running()
+    window._zoom_animation.setCurrentTime(80)
+    mid = view.viewportTransform().map(scene1)
+    assert abs(mid.x() - anchor1.x()) <= 1.5
+    assert abs(mid.y() - anchor1.y()) <= 1.5
+    window._zoom_animation.setCurrentTime(160)
+    end = view.viewportTransform().map(scene1)
+    assert abs(end.x() - anchor1.x()) <= 1.5
+    assert abs(end.y() - anchor1.y()) <= 1.5
+
+
+def test_toolbar_zoom_still_anchors_around_viewport_center(loaded_window, monkeypatch):
+    from PyQt6.QtCore import QPointF
+
+    window = loaded_window
+    window.go_to_page(2)
+    window._set_zoom(2.0)
+    QApplication.processEvents()
+    view = window.preview_view
+    view.centerOn(view.page_rects[1].center())
+    QApplication.processEvents()
+    monkeypatch.setattr(window.immersive, '_animation_duration', lambda: 160)
+
+    vp = view.viewport()
+    # First perform a cursor-anchored Ctrl+wheel zoom so any stale anchor would show up.
+    _send_ctrl_wheel(vp, QPointF(vp.width() * 0.8, vp.height() * 0.2), 120)
+    window._zoom_animation.setCurrentTime(window._zoom_animation.duration())
+    QApplication.processEvents()
+
+    center_before = view.mapToScene(vp.rect().center())
+    window.zoom_in()
+    assert window._zoom_animation_running()
+    window._zoom_animation.setCurrentTime(window._zoom_animation.duration())
+    center_after = view.mapToScene(vp.rect().center())
+    assert abs(center_after.x() - center_before.x()) <= 1.5
+    assert abs(center_after.y() - center_before.y()) <= 1.5
+
+
+def test_reflow_ctrl_wheel_forwards_viewport_anchored_position(loaded_window, monkeypatch):
+    from PyQt6.QtCore import QPointF
+    from app.translation.reflow import ReflowedPage
+
+    window = loaded_window
+    window.go_to_page(2)
+    window._set_zoom(2.0)
+    QApplication.processEvents()
+    view = window.preview_view
+    view.centerOn(view.page_rects[1].center())
+    QApplication.processEvents()
+    monkeypatch.setattr(window.immersive, '_animation_duration', lambda: 0)
+
+    vp = view.viewport()
+    reflow = ReflowedPage(view)
+    try:
+        reflow.setGeometry(120, 90, 320, 260)
+        reflow.show()
+        local_pos = QPointF(210.0, 140.0)
+        expected_vp_pos = local_pos + QPointF(reflow.pos())
+        scene_before = view.viewportTransform().inverted()[0].map(expected_vp_pos)
+        _send_ctrl_wheel(reflow, local_pos, 120)
+        mapped = view.viewportTransform().map(scene_before)
+        assert abs(mapped.x() - expected_vp_pos.x()) <= 1.5
+        assert abs(mapped.y() - expected_vp_pos.y()) <= 1.5
+    finally:
+        reflow.deleteLater()

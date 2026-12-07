@@ -2,8 +2,8 @@
 from html import escape
 from itertools import groupby
 
-from PyQt6.QtCore import QRect, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPalette, QTextCursor, QTextOption
+from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QPalette, QTextCursor, QTextOption, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QFrame, QRubberBand, QTextBrowser
 
 from app.i18n import tr
@@ -128,7 +128,14 @@ class ReflowedPage(QTextBrowser):
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            QApplication.sendEvent(self._view.viewport(), event)
+            viewport = self._view.viewport()
+            forwarded = QWheelEvent(
+                event.position() + QPointF(self.pos()), event.globalPosition(),
+                event.pixelDelta(), event.angleDelta(), event.buttons(), event.modifiers(),
+                event.phase(), event.inverted(), device=event.pointingDevice(),
+            )
+            QApplication.sendEvent(viewport, forwarded)
+            event.accept()
             return
         delta = event.angleDelta().y() or event.pixelDelta().y()
         bar = self.verticalScrollBar()
