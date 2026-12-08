@@ -8,6 +8,7 @@ from functools import lru_cache
 TEXT_SETTINGS = "ZhiXuText"
 WATERMARK_PREFIX = "zhixu-watermark-"
 WATERMARK_DATA = "ZhiXuWatermarkData"
+WATERMARK_ALIGNMENTS = {"left": 0, "center": 1, "right": 2}
 
 
 class TextBoxDoesNotFit(ValueError):
@@ -224,6 +225,14 @@ def watermark_settings(page, annot):
             return None
         if options.get("rotation", 0) not in (0, 90, 180, 270):
             return None
+        align = options.get("align", "center")
+        if align not in WATERMARK_ALIGNMENTS:
+            align = "center"
+        line_spacing = options.get("line_spacing", 1.0)
+        if (isinstance(line_spacing, bool) or not isinstance(line_spacing, (int, float))
+                or not math.isfinite(line_spacing) or not 0.5 <= float(line_spacing) <= 3.0):
+            line_spacing = 1.0
+        options.update(align=align, line_spacing=float(line_spacing))
         watermark_layout(600, 800, 200, 72, options)
         return settings
     except (ValueError, TypeError, KeyError, AttributeError, RuntimeError):
@@ -330,8 +339,8 @@ def add_watermark(page, edit):
         page.set_rotation(rotation)
 
 
-@lru_cache(maxsize=2)
-def watermark_base(text, color, image=""):
+@lru_cache(maxsize=8)
+def watermark_base(text, color, image="", align="center", line_spacing=1.0):
     """Shared unrotated vector source for preview and saved annotations."""
     import pymupdf as p
     from app.pdfedits import replacement_font
@@ -349,16 +358,29 @@ def watermark_base(text, color, image=""):
             original = base.new_page(width=width, height=height)
             original.insert_image(original.rect, stream=data)
         else:
-            if not text.strip() or len(text) > 1000:
+            if align not in WATERMARK_ALIGNMENTS:
+                raise ValueError("水印对齐方式无效。")
+            if (isinstance(line_spacing, bool) or not isinstance(line_spacing, (int, float))
+                    or not math.isfinite(line_spacing) or not 0.5 <= float(line_spacing) <= 3.0):
+                raise ValueError("水印行距无效。")
+            normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+            if not normalized.strip() or len(normalized) > 1000:
                 raise ValueError("文字水印请输入 1～1000 个字符。")
             original = base.new_page()
-            font, name, buffer = replacement_font(original, "".join(c for c in text if c not in "\r\n\t"), "Microsoft YaHei")
-            lines = text.splitlines() or [text]
-            width = max(font.text_length(line, fontsize=36) for line in lines) + 24
-            height = max(72, len(lines) * 60)
+            font, name, buffer = replacement_font(original, "".join(c for c in normalized if c not in "\r\n\t"), "Microsoft YaHei")
+            lines = normalized.split("\n")
+            max_line_width = max((font.text_length(line, fontsize=36) for line in lines), default=0.0)
+            width = max(72.0, max_line_width + 72.0)
+            default_lh = max(1.0, float(font.ascender - font.descender))
+            spacing = float(line_spacing)
+            line_step = max(60.0, default_lh * 36.0 * spacing * 1.15)
+            height = max(72.0, len(lines) * line_step + 48.0)
             original = base.new_page(width=width, height=height)
             original.insert_font(fontname=name, fontbuffer=buffer)
-            if original.insert_textbox(original.rect, text, fontname=name, fontsize=36, color=color, align=1) < 0:
+            textbox_rect = p.Rect(12, 12, width - 12, height - 12)
+            box_kwargs = {} if abs(spacing - 1.0) <= 1e-6 else {"lineheight": default_lh * spacing}
+            if original.insert_textbox(textbox_rect, normalized, fontname=name, fontsize=36, color=color,
+                                       align=WATERMARK_ALIGNMENTS[align], **box_kwargs) < 0:
                 raise ValueError("文字水印放不下，请减少内容。")
             # 用实际字形边界定位，避免文本框下方的空白让旋转水印看起来偏心。
             ink = p.Rect()
@@ -438,7 +460,11 @@ def _add_watermark(page, edit):
     opacity = float(options.get("opacity", .2))
     if not .05 <= opacity <= 1:
         raise ValueError("水印透明度无效。")
-    data, width, height = watermark_base(edit.text, tuple(edit.color), options.get("image", ""))
+    text = edit.text.replace("\r\n", "\n").replace("\r", "\n")
+    data, width, height = watermark_base(
+        text, tuple(edit.color), options.get("image", ""),
+        options.get("align", "center"), options.get("line_spacing", 1.0),
+    )
     mark_width, mark_height, locations = watermark_layout(page.rect.width, page.rect.height, width, height, options)
     angle = float(options.get("angle", 45))
     radians = math.radians(angle)
@@ -452,14 +478,14 @@ def _add_watermark(page, edit):
         metadata = page.parent.get_new_xref()
         page.parent.update_object(metadata, "<<>>")
         saved_options = {key: value for key, value in options.items() if key != "target"}
-        page.parent.update_stream(metadata, json.dumps(dict(version=1, text=edit.text,
+        page.parent.update_stream(metadata, json.dumps(dict(version=1, text=text,
             color=edit.color, options=saved_options), ensure_ascii=False).encode("utf-8"))
         for ordinal, (x, y) in enumerate(locations):
             area = p.Rect(x, y, x + mark_width, y + mark_height) * page.derotation_matrix
             annot = page.add_stamp_annot(area)
             if annot.set_rect(area) is False:
                 raise ValueError("水印位置无法应用。")
-            annot.set_info(title="纸序 PDF 水印", content=edit.text if not options.get("image") else "图片水印")
+            annot.set_info(title="纸序 PDF 水印", content=text if not options.get("image") else "图片水印")
             page.parent.xref_set_key(annot.xref, "NM", p.get_pdf_str(f"{edit.annotation_id}-{ordinal}"))
             page.parent.xref_set_key(annot.xref, "ZhiXuWatermark", p.get_pdf_str("1"))
             page.parent.xref_set_key(annot.xref, WATERMARK_DATA, f"{metadata} 0 R")

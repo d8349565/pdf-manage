@@ -217,6 +217,7 @@ _window('print', 'PrintDialog', '打印窗口', [
     ('zoom_in', '放大打印预览', 'tip:放大', ('Ctrl+=',)),
     ('zoom_out', '缩小打印预览', 'tip:缩小', ('Ctrl+-',)),
     ('fit', '适应窗口', 'attr:btn_fit', ('Ctrl+0',)),
+    ('properties', '打印机属性', 'attr:btn_printer_props'),
     ('submit', '开始打印', 'attr:btn_print'),
     ('advanced', '展开／收起更多设置', 'attr:advanced_toggle'),
     ('previous', '上一张纸', 'tip:上一张纸'), ('next', '下一张纸', 'tip:下一张纸'),

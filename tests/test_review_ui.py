@@ -1387,6 +1387,61 @@ def test_watermark_saved_reopened_selected_and_deleted_through_ui(reader, qapp, 
         reopened.close()
 
 
+def test_watermark_multiline_enter_key_preview_and_reopen(reader, qapp):
+    from PyQt6.QtCore import QElapsedTimer
+    from app.watermarkui import WatermarkDialog
+
+    dialog = WatermarkDialog(reader)
+    try:
+        dialog.show()
+        dialog.text.setText("A" * 1200)
+        assert len(dialog.text.text()) == 1000
+
+        dialog.text.setText("第一行")
+        cursor = dialog.text.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        dialog.text.setTextCursor(cursor)
+        QTest.keyClick(dialog.text, Qt.Key.Key_Return)
+        dialog.text.insertPlainText("第二行")
+        QTest.keyClick(dialog.text, Qt.Key.Key_Return)
+        QTest.keyClicks(dialog.text, "2026")
+        assert not dialog._closed
+        assert dialog.text.text() == "第一行\n第二行\n2026"
+
+        dialog.text_align.setCurrentIndex(dialog.text_align.findData("left"))
+        dialog.line_spacing.setCurrentIndex(dialog.line_spacing.findData(1.35))
+        dialog.tabs.setCurrentIndex(1)
+        assert dialog.text.isHidden() and dialog.text_align.isHidden() and dialog.line_spacing.isHidden()
+        dialog.tabs.setCurrentIndex(0)
+        assert not dialog.text.isHidden() and not dialog.text_align.isHidden() and not dialog.line_spacing.isHidden()
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not dialog.apply_button.isEnabled() and timer.elapsed() < 15000:
+            QTest.qWait(10)
+        assert dialog.apply_button.isEnabled(), dialog.status.text()
+        QTest.mouseClick(dialog.apply_button, Qt.MouseButton.LeftButton)
+        assert dialog._closed
+    finally:
+        if not dialog._closed:
+            dialog.reject()
+        settle(qapp)
+
+    reopened = WatermarkDialog(reader)
+    try:
+        reopened.timer.stop()
+        assert reopened.watermark.count() == 2
+        assert "第一行 / 第二行 / 2026" in reopened.watermark.item(1).text()
+        assert "第一行\n第二行\n2026" in reopened.watermark.item(1).toolTip()
+        assert reopened.text.text() == "第一行\n第二行\n2026"
+        assert reopened.text_align.currentData() == "left"
+        assert reopened.line_spacing.currentData() == pytest.approx(1.35)
+    finally:
+        if not reopened._closed:
+            reopened.reject()
+        settle(qapp)
+
+
 def test_only_notes_open_the_hover_panel(reader):
     reader.open_annotation_tools()
     tools = reader.annotation_tools

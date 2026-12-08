@@ -131,3 +131,89 @@ def test_automatic_tiles_keep_existing_layout():
     options = dict(tile=True, size=25, angle=30)
     assert watermark_layout(600, 800, 200, 72, options) == watermark_layout(
         600, 800, 200, 72, dict(options, tile_rows=0, tile_columns=0))
+
+
+def test_multiline_watermark_alignment_and_line_spacing():
+    text = "仅供内部审阅使用\n短行\n2026-12-08"
+    short_line_x = {}
+    for align in ("left", "center", "right"):
+        data, width, height = watermark_base(text, (.4, .4, .4), "", align=align, line_spacing=1.0)
+        with p.open(stream=data, filetype="pdf") as doc:
+            page = doc[0]
+            assert page.rect.width == pytest.approx(width)
+            assert page.rect.height == pytest.approx(height)
+            lines = [
+                line
+                for block in page.get_text("dict")["blocks"]
+                for line in block.get("lines", ())
+            ]
+            assert len(lines) == 3
+            short = next(line for line in lines if "短行" in "".join(s["text"] for s in line["spans"]))
+            short_line_x[align] = short["bbox"][0]
+    assert short_line_x["left"] < short_line_x["center"] < short_line_x["right"]
+
+    heights = [
+        watermark_base(text, (.4, .4, .4), "", align="center", line_spacing=spacing)[2]
+        for spacing in (0.85, 1.0, 1.35)
+    ]
+    assert heights[0] < heights[1] < heights[2]
+
+    # CRLF normalization, intentional blank lines, and many lines with loose spacing.
+    crlf_data, cw, ch = watermark_base("第一行\r\n第二行", (.4, .4, .4))
+    lf_data, lw, lh = watermark_base("第一行\n第二行", (.4, .4, .4))
+    assert (cw, ch) == pytest.approx((lw, lh))
+    _, _, gap_h = watermark_base("第一行\n\n第三行", (.4, .4, .4))
+    assert gap_h > lh * 1.3
+    many_lines = "\n".join(f"第 {i + 1} 行" for i in range(20))
+    _, _, many_h = watermark_base(many_lines, (.4, .4, .4), "", align="left", line_spacing=1.35)
+    assert many_h > 1000
+
+    with pytest.raises(ValueError):
+        watermark_base(text, (.4, .4, .4), "", align="justify")
+    with pytest.raises(ValueError):
+        watermark_base(text, (.4, .4, .4), "", line_spacing=5.0)
+
+
+def test_multiline_watermark_roundtrip_preserves_text_align_and_spacing():
+    multiline = "机密文件\n部门：研发部\n日期：2026-12-08"
+    operation = PageEdit(
+        "watermark",
+        text=multiline,
+        color=(.3, .3, .3),
+        annotation_id="zhixu-watermark-multiline",
+        details=(
+            ("size", 45), ("angle", 25), ("opacity", .2), ("position", "center-center"),
+            ("tile", False), ("image", ""), ("align", "left"), ("line_spacing", 1.35),
+        ),
+    )
+    with p.open() as doc:
+        page = doc.new_page(width=420, height=600)
+        apply_edits(page, (operation,))
+        data = doc.tobytes(garbage=4, deflate=True)
+    with p.open(stream=data, filetype="pdf") as doc:
+        records = list_watermarks(doc[0])
+        assert len(records) == 1
+        entry = records[0]
+        assert entry["text"] == multiline
+        assert entry["settings"]["text"] == multiline
+        assert entry["settings"]["options"]["align"] == "left"
+        assert entry["settings"]["options"]["line_spacing"] == pytest.approx(1.35)
+
+
+def test_watermark_settings_falls_back_on_unknown_align_or_line_spacing():
+    import json
+    operation = edit("zhixu-watermark-fallback")
+    with p.open() as doc:
+        page = doc.new_page(width=420, height=600)
+        apply_edits(page, (operation,))
+        annot = next(a for a in page.annots() if is_watermark(page, a))
+        _, ref = doc.xref_get_key(annot.xref, WATERMARK_DATA)
+        xref = int(ref.split()[0])
+        payload = json.loads(doc.xref_stream(xref))
+        payload["options"]["align"] = "justify"
+        payload["options"]["line_spacing"] = 99.0
+        doc.update_stream(xref, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        records = list_watermarks(page)
+        assert len(records) == 1
+        assert records[0]["settings"]["options"]["align"] == "center"
+        assert records[0]["settings"]["options"]["line_spacing"] == pytest.approx(1.0)

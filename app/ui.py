@@ -9,6 +9,7 @@ import ctypes
 import math
 import os
 import sys
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from itertools import count
@@ -66,7 +67,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
@@ -1754,7 +1754,9 @@ class PreviewView(QGraphicsView):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._acc, steps = wheel_zoom_steps(self._acc, event.angleDelta().y())
             if steps:
-                self.zoom_steps.emit(steps, QPointF(event.position()))
+                # 统一转换为 viewport 坐标作为缩放锚点，避免将来视图加边框时产生坐标偏移。
+                anchor = QPointF(event.position()) - QPointF(self.viewport().pos())
+                self.zoom_steps.emit(steps, anchor)
             event.accept()
             return
         delta = event.angleDelta().y() or event.pixelDelta().y()
@@ -2776,6 +2778,9 @@ class MainWindow(QMainWindow):
         self._zoom_animation.finished.connect(self._finish_zoom_animation)
         self._zoom_animation_context = None
         self._zoom_anchor = None
+        self._custom_zoom_padding = (0.0, 0.0)
+        self._custom_zoom_padding_key = None
+        self._pending_anchor_pin = None
         self._thumb_timer = QTimer(self)
         self._thumb_timer.setSingleShot(True)
         self._thumb_timer.setInterval(120)
@@ -4775,6 +4780,16 @@ class MainWindow(QMainWindow):
             and not getattr(self, '_applying_zoom', False)
         ):
             self._zoom_animation.stop()
+            pending = getattr(self, '_pending_anchor_pin', None)
+            if pending is not None:
+                scene_anchor, viewport_anchor, factor, generation, deadline = pending
+                if time.monotonic() > deadline:
+                    self._pending_anchor_pin = None
+                elif (preview.layout_generation == generation
+                        and abs(preview.transform().m11() - factor) <= 0.0001):
+                    self._pending_anchor_pin = None
+                    QTimer.singleShot(0, lambda sa=scene_anchor, va=viewport_anchor, f=factor, g=generation:
+                                      self._apply_pending_anchor_pin(sa, va, f, g))
             # 等 Qt 完成本轮滚动条布局再缩放，避免在 Resize 内改变场景后反复触发 Resize。
             # 连续拖动时每帧合并一次，不反复推迟到拖动结束。
             if not self._view_zoom_timer.isActive():
@@ -5081,6 +5096,8 @@ class MainWindow(QMainWindow):
     def _set_zoom_mode(self, mode, *, animate=False, anchor: QPointF | None = None) -> None:
         self._zoom_animation.stop()
         self._zoom_anchor = None
+        if mode != 'custom':
+            self._custom_zoom_padding = (0.0, 0.0)
         self._zoom_mode = mode
         self.reading_zoom_actions[mode].setChecked(True)
         self.reading_orb.sync()
@@ -5091,7 +5108,14 @@ class MainWindow(QMainWindow):
             self.preview_view.jump_to_page(index)
 
     def _on_zoom_steps(self, steps: int, anchor: QPointF | None = None) -> None:
-        self._set_zoom(zoom_by_steps(self._zoom, steps, ZOOM_STEP), animate=True, anchor=anchor)
+        base_zoom = self._zoom
+        if anchor is not None and self._zoom_animation_running():
+            # 若打断正在进行的工具栏缩放动画，从当前可见插值倍率继续算步进，避免画面突然回跳。
+            current_scale = self.preview_view.transform().m11()
+            if current_scale > 0:
+                base_zoom = current_scale / PDF_LOGICAL_SCALE
+        # Ctrl+滚轮带鼠标锚点时直接即时落位，避免 160ms 动画拖尾导致连续换位缩放发漂。
+        self._set_zoom(zoom_by_steps(base_zoom, steps, ZOOM_STEP), animate=anchor is None, anchor=anchor)
 
     def _set_zoom(self, value: float, *, animate=False, anchor: QPointF | None = None) -> None:
         zoom = max(ZOOM_MIN, min(ZOOM_MAX, round(value, 3)))
@@ -5966,6 +5990,60 @@ class MainWindow(QMainWindow):
         viewport_center = QPointF(viewport.width() / 2.0, viewport.height() / 2.0)
         return scene_anchor - (viewport_anchor - viewport_center) / max(factor, 0.001)
 
+    def _apply_pending_anchor_pin(self, scene_anchor: QPointF, viewport_anchor: QPointF,
+                                  factor: float, generation: int) -> None:
+        if self._closing or self._zoom_animation_running():
+            return
+        view = self.preview_view
+        if view.layout_generation != generation or abs(view.transform().m11() - factor) > 0.0001:
+            return
+        updating = self._reader_updating
+        self._applying_zoom = self._reader_updating = True
+        try:
+            self._pin_scene_anchor(scene_anchor, viewport_anchor)
+            view.view_changed.emit()
+        finally:
+            self._reader_updating = updating
+            self._applying_zoom = False
+
+    def _clear_pending_anchor_pin(self, token: tuple) -> None:
+        if self._pending_anchor_pin == token:
+            self._pending_anchor_pin = None
+
+    def _pin_scene_anchor(self, scene_anchor: QPointF, viewport_anchor: QPointF) -> None:
+        """按实际视口坐标精确微调滚动条，消除 centerOn 取整与滚动条显隐引起的跳变。"""
+        view = self.preview_view
+        h = view.horizontalScrollBar()
+        v = view.verticalScrollBar()
+        rtl = view.isRightToLeft()
+        for _ in range(2):
+            mapped = view.viewportTransform().map(scene_anchor)
+            dx = mapped.x() - viewport_anchor.x()
+            dy = mapped.y() - viewport_anchor.y()
+            if abs(dx) <= 0.5 and abs(dy) <= 0.5:
+                break
+            if h.maximum() > h.minimum():
+                h.setValue(h.value() + (-round(dx) if rtl else round(dx)))
+            if v.maximum() > v.minimum():
+                v.setValue(v.value() + round(dy))
+
+    def _custom_padding_for_anchor(self, content: QRectF, scene_anchor: QPointF,
+                                   viewport_anchor: QPointF, factor: float) -> tuple[float, float]:
+        """计算光标锚点缩放所需的画布余量（像素），避免低倍率下因无滚动余量退化为图纸中心缩放。"""
+        viewport = self.preview_view.viewport()
+        vp_w = max(1.0, float(viewport.width()))
+        vp_h = max(1.0, float(viewport.height()))
+        safe_factor = max(factor, 0.001)
+        need_left = scene_anchor.x() - viewport_anchor.x() / safe_factor
+        need_right = scene_anchor.x() + (vp_w - viewport_anchor.x()) / safe_factor
+        need_top = scene_anchor.y() - viewport_anchor.y() / safe_factor
+        need_bottom = scene_anchor.y() + (vp_h - viewport_anchor.y()) / safe_factor
+        req_x = max(0.0, (content.left() - need_left) * safe_factor, (need_right - content.right()) * safe_factor)
+        req_y = max(0.0, (content.top() - need_top) * safe_factor, (need_bottom - content.bottom()) * safe_factor)
+        pad_x = min(vp_w * 0.5, max(10.0, req_x + 4.0)) if req_x > 10.0 else 0.0
+        pad_y = min(vp_h * 0.5, max(12.0, req_y + 4.0)) if req_y > 12.0 else 0.0
+        return (pad_x, pad_y)
+
     def _animate_view_zoom(self, value) -> None:
         if not self._zoom_animation_running() or self._closing:
             return
@@ -5989,7 +6067,10 @@ class MainWindow(QMainWindow):
             view.setTransform(QTransform.fromScale(factor, factor))
             if anchor is not None:
                 center = self._zoom_center_for_anchor(anchor[0], anchor[1], factor)
-            view.centerOn(center)
+                view.centerOn(center)
+                self._pin_scene_anchor(anchor[0], anchor[1])
+            else:
+                view.centerOn(center)
             view.view_changed.emit()
         finally:
             self._reader_updating = updating
@@ -6047,12 +6128,32 @@ class MainWindow(QMainWindow):
             if view.spread and mode in ('page', 'width'):
                 bounds = QRectF(rect.left(), bounds.top(), rect.width(), bounds.height())
             # 留出取整余量，避免“刚好适宽”也出现横向滚动条。
-            horizontal_padding = 10 / max(factor, .001)
+            horizontal_padding = 10.0
             # 单页完整显示由视图居中；按视口高度反算留白会让场景始终比视口高 4 像素。
-            vertical_padding = 10 if one_page_fit else 12
+            vertical_padding = 10.0 if one_page_fit else 12.0
             if mode == 'page' and not one_page_fit:
                 fit_height = rect.height() if view.spread else view.fit_page_size[1]
                 vertical_padding = max(vertical_padding, (view.viewport().height() - fit_height * factor) / 2 + 2)
+            elif mode == 'custom':
+                padding_key = (id(self.ws), view.layout_generation)
+                if self._custom_zoom_padding_key != padding_key:
+                    self._custom_zoom_padding = (0.0, 0.0)
+                    self._custom_zoom_padding_key = padding_key
+                if zoom_anchor is not None:
+                    self._custom_zoom_padding = self._custom_padding_for_anchor(
+                        bounds, zoom_anchor[0], zoom_anchor[1], factor
+                    )
+                elif abs(view.transform().m11() - factor) > 0.00001:
+                    # 同模式下执行无锚点缩放（如工具栏加减）时清空上次光标余量，避免残留多余空白区；
+                    # 倍率未变（如滚动条触发的延迟刷新）则保留余量，防止画面被拽回中心。
+                    self._custom_zoom_padding = (0.0, 0.0)
+                pad_x, pad_y = self._custom_zoom_padding
+                horizontal_padding = max(horizontal_padding, pad_x)
+                vertical_padding = max(vertical_padding, pad_y)
+            else:
+                self._custom_zoom_padding = (0.0, 0.0)
+                self._custom_zoom_padding_key = None
+            horizontal_padding /= max(factor, .001)
             vertical_padding /= max(factor, .001)
             bounds = bounds.adjusted(-horizontal_padding, -vertical_padding,
                                      horizontal_padding, vertical_padding)
@@ -6064,6 +6165,7 @@ class MainWindow(QMainWindow):
                 if bounds_changed:
                     if zoom_anchor is not None:
                         view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+                        self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
                     else:
                         view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
                 return
@@ -6080,6 +6182,7 @@ class MainWindow(QMainWindow):
                     self._zoom_end_center = QPointF(rect.center().x(), rect.top() + view.viewport().height() / factor / 2 - 4)
                 if bounds_changed and zoom_anchor is not None:
                     view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], view.transform().m11()))
+                    self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
                 self._zoom_animation_context = (id(self.ws), view.layout_generation, index, mode, factor)
                 self._zoom_animation.setDuration(duration)
                 # 对数插值让大跨度缩放也按相近的视觉速度变化。
@@ -6090,7 +6193,13 @@ class MainWindow(QMainWindow):
             view.setTransform(QTransform.fromScale(factor, factor))
             if zoom_anchor is not None:
                 view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+                self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
+                # 滚动条显隐触发的 viewport Resize 可能晚于下一拍到达，保留 180ms 窗口兜底补偿并在超时后清理。
+                token = (zoom_anchor[0], zoom_anchor[1], factor, view.layout_generation, time.monotonic() + 0.18)
+                self._pending_anchor_pin = token
+                QTimer.singleShot(200, lambda t=token: self._clear_pending_anchor_pin(t))
             else:
+                self._pending_anchor_pin = None
                 view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
             view.view_changed.emit()
         finally:

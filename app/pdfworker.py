@@ -329,11 +329,12 @@ def _tuples(value):
     return tuple(_tuples(item) for item in value) if isinstance(value, list) else value
 
 
-def render_watermark_asset(text, color, image="", cancel=None):
+def render_watermark_asset(text, color, image="", align="center", line_spacing=1.0, cancel=None):
     """Generate only the watermark in a child process, never process a business page."""
     from PyQt6.QtGui import QImage
     with TemporaryWorkspace("watermark") as folder:
-        result = _worker(folder, dict(operation="watermark_asset", text=text, color=color, image=image), None, cancel)
+        result = _worker(folder, dict(operation="watermark_asset", text=text, color=color, image=image,
+                                      align=align, line_spacing=line_spacing), None, cancel)
         asset = QImage(str(Path(folder) / "watermark.png"))
         if asset.isNull():
             raise PdfError("水印预览素材无法加载，请重试。")
@@ -451,7 +452,10 @@ def worker_main(folder):
         elif request.get("operation") == "watermark_asset":
             import pymupdf
             from app.pdfmarks import watermark_base
-            data, width, height = watermark_base(request["text"], tuple(request["color"]), request.get("image", ""))
+            data, width, height = watermark_base(
+                request["text"], tuple(request["color"]), request.get("image", ""),
+                request.get("align", "center"), request.get("line_spacing", 1.0),
+            )
             with pymupdf.open(stream=data, filetype="pdf") as doc:
                 scale = min(1600 / max(width, 1), 2048 / max(width, height, 1),
                             math.sqrt(4_000_000 / max(1, width * height)))

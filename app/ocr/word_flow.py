@@ -8,20 +8,46 @@ from xml.etree import ElementTree as ET
 
 from app.documentlayout import join_paragraph_text
 from app.output import check_cancel
-from app.ocr.word_export import (W, character_counts, column_settings, element, page_margins,
+from app.ocr.word_export import (W, attach_section, character_counts, column_settings, element, page_margins,
                                  paragraph, picture, scaled_layout, section, write_table)
 from app.pdf2excel.analyzer import text_rows
 
 
 def _footer_runs(text, index):
+    """识别页脚区中与当前页码匹配的装饰型/中英文页码并转为 PAGE/NUMPAGES 域，避免逐页强制分节。
+
+    注：该启发式仅作用于页脚候选区（role='footer'），若页脚恰有与页码同值的 (1) 类编号会合并分节，不影响正文文字。
+    """
+    page_num = index + 1
     value = text.strip()
-    if value.isdecimal() and int(value) == index+1:
+    if value.isdecimal() and int(value) == page_num:
         return (('PAGE', value),)
-    marker = re.search(r'(?:第\s*|\bpage\s+)(\d+)(?:(\s*(?:[/／]|of)\s*)(\d+))?\s*[页頁]?\s*$',
+    decorated = re.match(r'^(\s*[-—–·(\[（【]\s*)(\d+)(\s*[-—–·)\]）】]\s*)$', text)
+    if decorated and int(decorated[2]) == page_num:
+        return ((None, decorated[1]), ('PAGE', decorated[2]), (None, decorated[3]))
+    # 共 N 页 第 X 页 / 共N页，第X页
+    total_first = re.search(
+        r'(共\s*)(\d+)(\s*[页頁][\s,，/|｜·\-—]*第\s*)(\d+)(\s*[页頁]\s*)$',
+        text,
+    )
+    if total_first and int(total_first[4]) == page_num:
+        runs = [(None, text[:total_first.start(2)]), ('NUMPAGES', total_first[2]),
+                (None, total_first[3]), ('PAGE', total_first[4]), (None, total_first[5])]
+        return tuple(runs)
+    # 第 X 页 共 N 页 / 第X页 / 共N页
+    page_first = re.search(
+        r'(第\s*)(\d+)(\s*[页頁][\s,，/／|｜·\-—]*共\s*)(\d+)(\s*[页頁]\s*)$',
+        text,
+    )
+    if page_first and int(page_first[2]) == page_num:
+        runs = [(None, text[:page_first.start(2)]), ('PAGE', page_first[2]),
+                (None, page_first[3]), ('NUMPAGES', page_first[4]), (None, page_first[5])]
+        return tuple(runs)
+    marker = re.search(r'(?:第\s*|\bpage\s+|\bp\.\s*)(\d+)(?:(\s*(?:[/／]|of)\s*)(\d+))?\s*[页頁]?\s*$',
                        text, flags=re.IGNORECASE)
     if not marker:
         marker = re.search(r'(?<!\S)(\d+)(\s*[/／]\s*|\s+of\s+)(\d+)\s*$', text, flags=re.IGNORECASE)
-    if not marker or int(marker[1]) != index+1:
+    if not marker or int(marker[1]) != page_num:
         return ((None, text),)
     runs = [(None, text[:marker.start(1)]), ('PAGE', marker[1])]
     if marker[3]:
@@ -264,9 +290,8 @@ def _write_section(body, layout, width, height, margins, references, break_type,
         new_columns = columns and previous and previous['page'] != item['page'] and item.get('column', 0) <= column
         if settings != columns or new_columns:
             if index:
-                boundary = paragraph(body, size=1, after=0, line_height=1.3)
-                section(boundary.find(f'{{{W}}}pPr'), width, height, break_type=break_type,
-                        references=references, margins=margins, columns=columns)
+                attach_section(body, width, height, break_type=break_type,
+                               references=references, margins=margins, columns=columns)
                 break_type = 'continuous'
             columns, column = settings, item.get('column', 0)
         elif columns and item['column'] != column:
@@ -281,7 +306,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
         if previous and previous['kind'] != 'text' and previous['page'] == item['page']:
             before = max(0, min(72, top_edge - previous['bbox'][3]))
         following = layout[index+1] if index+1 < len(layout) else None
-        after = 4
+        after = 0 if following is None else 4
         if following and following['page'] == item['page']:
             separate_columns = item.get('column_count', 1) > 1 and following.get('column_count', 1) > 1
             if not separate_columns or following.get('column') == item.get('column'):
@@ -401,11 +426,10 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
         references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins)
         start = 'nextPage' if last_section else 'continuous'
         if last_section:
-            boundary = paragraph(body, size=1, after=0, line_height=1.3)
-            section(boundary.find(f'{{{W}}}pPr'), **last_section)
+            attach_section(body, **last_section)
         columns, end = _write_section(body, layout, width, height, margins, references, start, add_picture, cancel)
         last_section = dict(width=width, height=height, margins=margins, references=references,
                             columns=columns, break_type=end)
     if not len(body) or body[-1].tag == f'{{{W}}}tbl':
-        paragraph(body, size=1, after=0, line_height=1.3)
+        paragraph(body, size=1, after=0, line_height=1.0)
     section(body, **last_section)

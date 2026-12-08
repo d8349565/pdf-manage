@@ -118,6 +118,17 @@ _PIXEL_FORMATS = {
 }
 
 
+_PIL_IMAGE = None
+
+
+def _pil_image():
+    global _PIL_IMAGE
+    if _PIL_IMAGE is None:
+        from PIL import Image
+        _PIL_IMAGE = Image
+    return _PIL_IMAGE
+
+
 def _to_qimage(pix: pymupdf.Pixmap) -> QImage:
     """把 pixmap 直接映射成 QImage，省掉一次 PNG 编解码（约占渲染耗时 90%）。"""
     import pymupdf
@@ -930,7 +941,30 @@ class PdfStore:
         return self.cached_annotations(ref)
 
     def render_preview(self, ref, width):
-        return self.render_qimage(ref, width, prepare_annotations=False)
+        """阅读预览渲染：低倍率（如整页显示/大幅面图纸）采用 2× 或 1.5× 超采样 + Lanczos 缩小，提升小字、细线与扫描件清晰度。"""
+        target_w = max(int(width), 1)
+        base_w, base_h = self.page_size(ref)
+        zoom = target_w / (base_w or 1)
+        target_h = max(1, round(base_h * zoom))
+        supersample_factor = 1.0
+        if zoom < 1.5 and target_w >= 200:
+            if target_w * target_h * 4 <= 8_000_000:
+                supersample_factor = 2.0
+            elif target_w * target_h * 2.25 <= 16_000_000:
+                supersample_factor = 1.5
+        render_w = max(target_w + 1, round(target_w * supersample_factor)) if supersample_factor > 1.0 else target_w
+        image = self.render_qimage(ref, render_w, prepare_annotations=False)
+        if supersample_factor > 1.0 and image.width() > target_w and image.height() > target_h:
+            pil_image = _pil_image()
+            rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+            raw_in = bytes(rgb.constBits().asstring(rgb.bytesPerLine() * rgb.height()))
+            source = pil_image.frombytes("RGB", (rgb.width(), rgb.height()), raw_in, "raw", "RGB", rgb.bytesPerLine(), 1)
+            down = source.resize((target_w, target_h), pil_image.Resampling.LANCZOS)
+            raw_out = down.tobytes("raw", "RGB")
+            image = QImage(raw_out, target_w, target_h, target_w * 3, QImage.Format.Format_RGB888).convertToFormat(
+                QImage.Format.Format_RGB32
+            )
+        return image
 
     def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True) -> QImage:
         import pymupdf

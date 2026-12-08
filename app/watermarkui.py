@@ -10,8 +10,8 @@ from PyQt6.QtCore import Qt, QTimer, QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                             QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
-                            QLineEdit, QListWidget, QListWidgetItem, QScrollArea, QSlider, QSpinBox, QTabBar,
-                            QToolButton, QVBoxLayout, QWidget)
+                            QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QScrollArea,
+                            QSlider, QSpinBox, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from app.output import OperationCancelled, check_cancel
 from app.progress import run_operation
@@ -30,7 +30,8 @@ QDialog#watermarkDialog QLabel#watermarkStatus[error="true"] { color: #B91C1C; }
 QDialog#watermarkDialog QGroupBox { background: white; border: 1px solid #E2E8F0; border-radius: 8px; margin-top: 10px; padding: 14px 10px 10px; font-weight: 600; }
 QDialog#watermarkDialog QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: #334155; }
 QDialog#watermarkDialog QLineEdit, QDialog#watermarkDialog QComboBox, QDialog#watermarkDialog QSpinBox { min-height: 26px; max-height: 30px; padding: 2px 7px; border: 1px solid #CBD5E1; border-radius: 5px; background: white; color: #1E293B; font-weight: 400; }
-QDialog#watermarkDialog QLineEdit:focus, QDialog#watermarkDialog QComboBox:focus, QDialog#watermarkDialog QSpinBox:focus { border: 1px solid #0F766E; }
+QDialog#watermarkDialog QPlainTextEdit { min-height: 74px; max-height: 112px; padding: 4px 7px; border: 1px solid #CBD5E1; border-radius: 5px; background: white; color: #1E293B; font-weight: 400; }
+QDialog#watermarkDialog QLineEdit:focus, QDialog#watermarkDialog QPlainTextEdit:focus, QDialog#watermarkDialog QComboBox:focus, QDialog#watermarkDialog QSpinBox:focus { border: 1px solid #0F766E; }
 QDialog#watermarkDialog QListWidget { border: 1px solid #CBD5E1; border-radius: 5px; padding: 4px; background: white; font-weight: 400; }
 QDialog#watermarkDialog QListWidget::item { min-height: 28px; padding: 4px 6px; border-radius: 3px; }
 QDialog#watermarkDialog QListWidget::item:selected { background: #DDF1EA; color: #134E4A; }
@@ -48,6 +49,48 @@ QDialog#watermarkDialog QCheckBox { spacing: 7px; color: #334155; font-weight: 4
 QDialog#watermarkDialog QSlider::groove:horizontal { height: 4px; background: #DDE5E9; border-radius: 2px; }
 QDialog#watermarkDialog QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: #0F766E; border: 1px solid #0F766E; border-radius: 6px; }
 """
+
+
+class WatermarkTextEdit(QPlainTextEdit):
+    """Multi-line watermark text input mirroring QLineEdit's text/setText/maxLength/textChanged/placeholder API."""
+
+    def __init__(self, text="", max_length=1000, parent=None):
+        super().__init__(parent)
+        self._max_length = max(1, int(max_length))
+        self.setTabChangesFocus(True)
+        self.setPlaceholderText(tr('输入水印文字，按 Enter 换行'))
+        if text:
+            self.setText(text)
+        self.textChanged.connect(self._enforce_max_length)
+
+    def maxLength(self):
+        return self._max_length
+
+    def setMaxLength(self, value):
+        self._max_length = max(1, int(value))
+        self._enforce_max_length()
+
+    def text(self):
+        return self.toPlainText().replace("\r\n", "\n").replace("\r", "\n")
+
+    def setText(self, value):
+        normalized = str(value).replace("\r\n", "\n").replace("\r", "\n")[:self._max_length]
+        self.setPlainText(normalized)
+
+    def _enforce_max_length(self):
+        current = self.toPlainText()
+        if len(current) <= self._max_length:
+            return
+        cursor = self.textCursor()
+        position = min(cursor.position(), self._max_length)
+        self.blockSignals(True)
+        try:
+            self.setPlainText(current[:self._max_length])
+            cursor = self.textCursor()
+            cursor.setPosition(position)
+            self.setTextCursor(cursor)
+        finally:
+            self.blockSignals(False)
 
 
 class WatermarkDialog(QDialog):
@@ -131,10 +174,24 @@ class WatermarkDialog(QDialog):
         self.selection_hint.setWordWrap(True)
         selection.addRow(self.selection_hint)
         content, form = self.group("水印内容", left)
-        self.text = QLineEdit("仅供参考")
-        self.text.setMaxLength(1000)
+        self.text = WatermarkTextEdit("仅供参考", max_length=1000)
         self.text.setAccessibleName(tr('水印文字'))
         form.addRow(tr('文字'), self.text)
+        self.text_hint = QLabel(tr('按 Enter 换行，支持多行文字'))
+        self.text_hint.setObjectName("watermarkHint")
+        self.text_hint.setWordWrap(True)
+        form.addRow("", self.text_hint)
+        self.text_align = QComboBox()
+        for label, value in ((tr('居中'), "center"), (tr('左对齐'), "left"), (tr('右对齐'), "right")):
+            self.text_align.addItem(label, value)
+        self.text_align.setAccessibleName(tr('多行文字对齐方式'))
+        form.addRow(tr('对齐'), self.text_align)
+        self.line_spacing = QComboBox()
+        for label, value in ((tr('紧凑'), 0.85), (tr('标准'), 1.0), (tr('宽松'), 1.35)):
+            self.line_spacing.addItem(label, value)
+        self.line_spacing.setCurrentIndex(1)
+        self.line_spacing.setAccessibleName(tr('多行文字行距'))
+        form.addRow(tr('行距'), self.line_spacing)
         self.image_button = QToolButton()
         self.image_button.setText(tr('选择 PNG / JPG 图片…'))
         self.image_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -248,9 +305,14 @@ class WatermarkDialog(QDialog):
         self.apply_button = self.buttons.button(QDialogButtonBox.StandardButton.Apply)
         self.apply_button.setObjectName("watermarkApply")
         self.apply_button.setText(tr('应用水印'))
+        self.apply_button.setAutoDefault(False)
+        self.apply_button.setDefault(False)
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply)
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('关闭'))
+        cancel_button = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel_button.setText(tr('关闭'))
+        cancel_button.setAutoDefault(False)
+        cancel_button.setDefault(False)
         self.buttons.rejected.connect(self.reject)
         footer.addWidget(self.buttons)
         root.addLayout(footer)
@@ -275,6 +337,8 @@ class WatermarkDialog(QDialog):
         for widget in (self.size, self.opacity, self.angle, self.tile_rows, self.tile_columns):
             widget.valueChanged.connect(self.invalidate_preview)
         self.text.textChanged.connect(self.content_changed)
+        self.text_align.currentIndexChanged.connect(self.invalidate_preview)
+        self.line_spacing.currentIndexChanged.connect(self.invalidate_preview)
         self.position.currentIndexChanged.connect(self.invalidate_preview)
         self.range_text.textChanged.connect(self.invalidate_preview)
         self.update_color()
@@ -304,7 +368,9 @@ class WatermarkDialog(QDialog):
             for identifier, entry in self._watermarks.items():
                 settings = entry["settings"]
                 kind = "图片水印" if settings and settings["options"].get("image") else "文字水印" if settings else "水印"
-                name = entry["text"].replace("\n", " ")[:16]
+                lines = [line.strip() for line in entry["text"].splitlines() if line.strip()]
+                joined = " / ".join(lines) if lines else entry["text"].strip()
+                name = joined[:16] + ("…" if len(joined) > 16 else "")
                 indices = entry["indices"]
                 location = f"第 {indices[0] + 1} 页" if len(indices) == 1 else f"共 {len(indices)} 页"
                 item = QListWidgetItem(f"{kind} · {name} · {location}")
@@ -343,6 +409,8 @@ class WatermarkDialog(QDialog):
             for group in (self.appearance_group, self.layout_group):
                 group.setEnabled(editable)
             self.text.setEnabled(editable)
+            self.text_align.setEnabled(editable)
+            self.line_spacing.setEnabled(editable)
             self.image_button.setEnabled(editable)
             if settings:
                 options = settings["options"]
@@ -350,6 +418,14 @@ class WatermarkDialog(QDialog):
                 mode = "image" if self.image else "text"
                 self.tabs.setCurrentIndex(self.kind.findData(mode))
                 self.text.setText(settings["text"])
+                align_index = self.text_align.findData(options.get("align", "center"))
+                self.text_align.setCurrentIndex(align_index if align_index >= 0 else 0)
+                spacing_value = float(options.get("line_spacing", 1.0))
+                spacing_index = min(
+                    range(self.line_spacing.count()),
+                    key=lambda idx: abs(float(self.line_spacing.itemData(idx)) - spacing_value),
+                )
+                self.line_spacing.setCurrentIndex(spacing_index)
                 self.color = QColor.fromRgbF(*settings["color"])
                 self.size.setValue(round(options.get("size", 50)))
                 self.opacity.setValue(round(options.get("opacity", .15) * 100))
@@ -438,7 +514,8 @@ class WatermarkDialog(QDialog):
             self.preview_label.asset = None
             self._asset_key = None
             self.preview_label.set_options({})
-        self.content_form.setRowVisible(self.text, kind == "text")
+        for widget in (self.text, self.text_hint, self.text_align, self.line_spacing):
+            self.content_form.setRowVisible(widget, kind == "text")
         self.content_form.setRowVisible(self.image_button, kind == "image")
         self.appearance_form.setRowVisible(self.color_button, kind == "text")
         self.position.setEnabled(not self.tile.isChecked())
@@ -499,7 +576,8 @@ class WatermarkDialog(QDialog):
         return dict(size=self.size.value(), opacity=self.opacity.value() / 100,
                     angle=self.angle.value(), position=self.position.currentData(), tile=self.tile.isChecked(),
                     offset=self.custom_position, tile_offset=self.tile_offset,
-                    tile_rows=self.tile_rows.value(), tile_columns=self.tile_columns.value())
+                    tile_rows=self.tile_rows.value(), tile_columns=self.tile_columns.value(),
+                    align=self.text_align.currentData(), line_spacing=self.line_spacing.currentData())
 
     def choose_image(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择水印图片'), "", tr('图片 (*.png *.jpg *.jpeg)'))
@@ -604,7 +682,10 @@ class WatermarkDialog(QDialog):
                 text = self.text.text() if self.kind.currentData() == "text" else ""
                 color = (self.color.redF(), self.color.greenF(), self.color.blueF()) if text else (0, 0, 0)
                 image = self.image if self.kind.currentData() == "image" else ""
-                request = (text, color, image)
+                align = self.text_align.currentData() if text else "center"
+                line_spacing = self.line_spacing.currentData() if text else 1.0
+                request = ((text, color, image) if (align == "center" and line_spacing == 1.0)
+                           else (text, color, image, align, line_spacing))
                 self._wanted_asset_key = request
                 self.request_asset(request, request)
             self._settings_valid = editable

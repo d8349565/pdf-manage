@@ -220,6 +220,27 @@ def section(parent, width, height, *, break_type='continuous', references=(), ma
         element(node,'cols',num=1)
 
 
+def _can_host_section(node):
+    if node is None or node.tag != f'{{{W}}}p':
+        return False
+    props = node.find(f'{{{W}}}pPr')
+    if props is not None and (props.find(f'{{{W}}}sectPr') is not None or props.find(f'{{{W}}}framePr') is not None):
+        return False
+    # 含分栏符或硬分页符的段落不宜直接挂 sectPr，避免 Word 在该段末尾再吐一页空白页。
+    return not any(br.get(f'{{{W}}}type') in ('column', 'page') for br in node.iter(f'{{{W}}}br'))
+
+
+def attach_section(body, width, height, *, break_type='continuous', references=(), margins=(36,36,36,36), columns=()):
+    """把分节符直接挂在当前节最后一个普通段落上，避免在满页末尾额外追加空段导致多出空白页。"""
+    host = body[-1] if len(body) and _can_host_section(body[-1]) else paragraph(body, size=1, after=0, line_height=1.0)
+    props = host.find(f'{{{W}}}pPr')
+    if props is None:
+        props = element(host, 'pPr')
+        host.remove(props)
+        host.insert(0, props)
+    section(props, width, height, break_type=break_type, references=references, margins=margins, columns=columns)
+
+
 def page_margins(layout, width, height):
     boxes=[item['bbox'] for item in layout if not item.get('role')]
     if not boxes:
@@ -302,7 +323,16 @@ def write_table(body, table, available=None, available_height=None, *, positione
     font=p.Font('cjk')
     padding=0 if positioned and cell_runs and not structured else min(2,min(table.col_widths,default=50)*ratio*.04)
     # Word adds the half-point grid rule to the specified content height.
-    row_heights=[max(20,round((height*ratio-(0 if source_grid else .5))*20)) for height in table.row_heights]
+    row_scale = ratio
+    if reflow and available_height is not None:
+        total_height = sum(table.row_heights) * ratio
+        border_allowance = (0 if source_grid else 0.5 * table.row_count) + 4.0
+        target_height = max(20.0, available_height - border_allowance)
+        # 仅当单页表格略微超出可用高度（≤8%，常见于 PDF 与 Word 网格线/字体度量差）时整体微缩行高，
+        # 且流式表格采用 hRule='atLeast'，单元格内容不会被裁切；真正跨页大表（>1.08×）不做压缩。
+        if total_height > target_height and total_height <= available_height * 1.08:
+            row_scale = ratio * (target_height / total_height)
+    row_heights=[max(20,round((height*row_scale-(0 if source_grid else .5))*20)) for height in table.row_heights]
     node = element(body, 'tbl')
     properties = element(node, 'tblPr')
     if positioned and inline_left is None:
@@ -500,9 +530,8 @@ def write_layout(layout, width, height, margins, references, parts, links, image
         columns=column_settings(item,available) if not positioned and item.get('column_count',1)>1 else ()
         if columns!=current_columns:
             if len(body):
-                boundary=paragraph(body,size=1,after=0,line_height=1.3)
-                section(boundary.find(f'{{{W}}}pPr'),width,height,break_type=start_type,
-                        references=references,margins=margins,columns=current_columns)
+                attach_section(body, width, height, break_type=start_type,
+                               references=references, margins=margins, columns=current_columns)
                 start_type='continuous'
             current_columns=columns
             current_column=item.get('column',0)
@@ -574,10 +603,10 @@ def write_layout(layout, width, height, margins, references, parts, links, image
                       colour=item.get('colour'),fill_colour=item.get('fill_colour'),
                       after=max(4,min(40,gap)),before=before,first_line_indent=item.get('first_line_indent',0),
                       line_height=(item['bbox'][3]-item['bbox'][1])/item.get('line_count',1))
-    if positioned or any(item.get('positioned') for item in layout):
+    if (positioned or any(item.get('positioned') for item in layout)) and not (len(body) and _can_host_section(body[-1])):
         # Text frames anchor to the next non-frame paragraph, including on the
         # last page where there is no section-break paragraph to act as anchor.
-        paragraph(body,size=1,after=0,line_height=1.3)
+        paragraph(body,size=1,after=0,line_height=1.0)
     return body,current_columns,start_type
 
 
@@ -825,17 +854,17 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                         if character_counts(expected_text)!=character_counts(actual_text):
                             raise ValueError(f'第 {index+1} 页文字完整性校验失败，未提交 Word。')
                     check_cancel(cancel)
-                    if len(page_body) and page_body[-1].tag==f'{{{W}}}tbl':
-                        # Word requires a terminal paragraph after a table.
-                        # Size its empty paragraph mark explicitly to avoid a blank page.
-                        paragraph(page_body,size=1,after=0,line_height=1.3)
                     body.extend(page_body)
                     if not layout:
-                        paragraph(body)
+                        paragraph(body, size=1, after=0, line_height=1.0)
                     if index < doc.page_count - 1:
-                        boundary = paragraph(body,size=1,after=0,line_height=1.3)
-                        section(boundary.find(f'{{{W}}}pPr'),width,height,break_type=end_type,references=references,margins=margins,columns=columns)
+                        attach_section(body, width, height, break_type=end_type, references=references,
+                                       margins=margins, columns=columns)
                     else:
+                        if len(body) and body[-1].tag == f'{{{W}}}tbl':
+                            # Word requires a terminal paragraph after a table.
+                            # Size its empty paragraph mark explicitly to avoid a blank page.
+                            paragraph(body, size=1, after=0, line_height=1.0)
                         section(body,width,height,break_type=end_type,references=references,margins=margins,columns=columns)
                 finally:
                     page.set_rotation(rotation)

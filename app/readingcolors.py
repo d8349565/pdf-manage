@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 
 from PyQt6.QtCore import QRunnable, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QTransform
 from PyQt6.QtWidgets import (
     QColorDialog, QDialog, QDialogButtonBox, QFormLayout,
     QFrame, QGraphicsPixmapItem, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
@@ -86,14 +86,60 @@ class ReadingColorJob(QRunnable):
 
 
 class ReadingPixmapItem(QGraphicsPixmapItem):
+    """页面位图图元：支持阅读配色与 1:1 物理像素对齐绘制。
+
+    注：paint() 直接绘制图像而不调用 super().paint()，调用方仅应使用 setPos/setScale/setTransform
+    （不要依赖 setOffset/setOpacity/QGraphicsEffect）。
+    """
     def __init__(self, view):
         super().__init__()
         self.view = view
+        # QGraphicsPixmapItem 默认使用 FastTransformation（邻近采样），在整页缩放或缓存倍率过渡时
+        # 会覆盖 QGraphicsView 的 SmoothPixmapTransform 并导致细线断裂、文字发虚。
+        self.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
 
     def paint(self, painter, option, widget=None):
-        if not self.view.reading_colors.enabled:
-            return super().paint(painter, option, widget)
-        painter.drawImage(0, 0, self.view.reading_image(self.pixmap()))
+        pixmap = self.pixmap()
+        if pixmap.isNull():
+            return
+        use_colors = self.view.reading_colors.enabled
+        image = self.view.reading_image(pixmap) if use_colors else None
+        source = image if image is not None else pixmap
+        item_dpr = source.devicePixelRatio() or 1.0
+        device = painter.device()
+        device_dpr = device.devicePixelRatioF() if device is not None and device.devicePixelRatioF() > 0 else 1.0
+        transform = painter.transform()
+        pix_w, pix_h = source.width(), source.height()
+        # 当源图已按屏幕物理像素 1:1 渲染（无旋转/错切、尺寸偏差 ≤ 1.5 物理像素）时，
+        # 对齐到整数物理像素直接绘制，既避免邻近采样丢列，也避免半像素偏移导致的双线性发糊。
+        if (item_dpr == 1.0 and abs(transform.m12()) < 1e-6 and abs(transform.m21()) < 1e-6
+                and transform.m11() > 0 and transform.m22() > 0):
+            phys_w = pix_w * transform.m11() * device_dpr
+            phys_h = pix_h * transform.m22() * device_dpr
+            if abs(phys_w - pix_w) <= 1.5 and abs(phys_h - pix_h) <= 1.5:
+                painter.save()
+                try:
+                    snapped_x = round(transform.dx() * device_dpr) / device_dpr
+                    snapped_y = round(transform.dy() * device_dpr) / device_dpr
+                    painter.setTransform(QTransform(1.0 / device_dpr, 0.0, 0.0, 1.0 / device_dpr,
+                                                    snapped_x, snapped_y))
+                    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                    if image is not None:
+                        painter.drawImage(0, 0, image)
+                    else:
+                        painter.drawPixmap(0, 0, pixmap)
+                finally:
+                    painter.restore()
+                return
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            if image is not None:
+                painter.drawImage(0, 0, image)
+            else:
+                painter.drawPixmap(0, 0, pixmap)
+        finally:
+            painter.restore()
 
 
 class ReadingColorPreview(QLabel):

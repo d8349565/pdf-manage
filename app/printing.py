@@ -4,6 +4,7 @@ from app.themes import set_theme_style, ui_color
 
 from collections import OrderedDict
 from bisect import bisect_left
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import math
@@ -45,6 +46,7 @@ from app.pagetoolsui import ClearComboBox, ClearSpinBox
 from app.pdfio import PdfError, PdfStore
 from app.output import OperationCancelled, check_cancel
 from app.progress import run_operation
+from app import APP_NAME, winprint
 from app.workspace import PageRef, Workspace, parse_page_range
 
 DUPLEX_MODES = {
@@ -99,6 +101,7 @@ class PrintOptions:
     booklet_sides: str = "both"  # "both" | "front" | "back"
     two_page_layout: str = "horizontal"  # "horizontal" | "vertical"
     scale_mode: str = "shrink"  # "shrink" | "fit" | "actual"
+    devmode_b64: str = ""  # Windows 打印机属性窗口返回的序列化 DEVMODE（含驱动私有段）
 
 
 @dataclass(frozen=True)
@@ -343,6 +346,37 @@ def _image_for_color_mode(image: QImage, color_mode: str) -> QImage:
     return image.convertToFormat(QImage.Format.Format_Grayscale8) if color_mode == "grayscale" else image
 
 
+def _paper_win_spec(paper: QPageSize.PageSizeId | None) -> tuple[int | None, tuple[float, float] | None]:
+    if paper is None:
+        return None, None
+    size = QPageSize(paper)
+    win_id = size.windowsId()
+    if win_id > 0:
+        return win_id, None
+    mm = size.size(QPageSize.Unit.Millimeter)
+    if mm.width() > 0 and mm.height() > 0:
+        return 0, (mm.width(), mm.height())
+    return None, None
+
+
+def _build_print_faces(
+    pages: list[PageRef], options: PrintOptions, store: PdfStore
+) -> tuple[list[Sheet], list[tuple[tuple[int | None, ...], bool]], str]:
+    sheets = build_sheets(pages, options, store)
+    if not sheets:
+        return [], [], "none"
+    faces: list[tuple[tuple[int | None, ...], bool]] = []
+    for sheet in sheets:
+        if face_pages(sheet) and (not options.booklet or options.booklet_sides in ("both", "front")):
+            faces.append((face_pages(sheet), sheet.front_portrait))
+        if face_pages(sheet, True) and (not options.booklet or options.booklet_sides in ("both", "back")):
+            faces.append((face_pages(sheet, True), sheet.back_portrait))
+    duplex = options.duplex
+    if options.booklet:
+        duplex = ("long_edge" if sheets[0].front_portrait else "short_edge") if options.booklet_sides == "both" else "none"
+    return sheets, faces, duplex
+
+
 @contextmanager
 def _check_windows_print_errors(native_windows: bool):
     """独立打印进程中，Qt 可能只用警告报告驱动设置或提交失败。"""
@@ -385,29 +419,39 @@ def render_pages_to_printer(
     check_cancel(cancel_check)
     if progress_callback:
         progress_callback(0, 0, "正在准备打印排版")
-    sheets = build_sheets(pages, options, store)
-    if not sheets:
-        return
-
-    faces: list[tuple[tuple[int | None, ...], bool]] = []
-    for sheet in sheets:
-        if face_pages(sheet) and (not options.booklet or options.booklet_sides in ("both", "front")):
-            faces.append((face_pages(sheet), sheet.front_portrait))
-        if face_pages(sheet, True) and (not options.booklet or options.booklet_sides in ("both", "back")):
-            faces.append((face_pages(sheet, True), sheet.back_portrait))
-    if not faces:
+    sheets, faces, duplex = _build_print_faces(pages, options, store)
+    if not sheets or not faces:
         return
     check_cancel(cancel_check)
     store.require_operation(pages, "print")
     if progress_callback:
         progress_callback(0, len(faces), "正在准备打印任务")
 
-    duplex = options.duplex
-    if options.booklet:
-        duplex = ("long_edge" if sheets[0].front_portrait else "short_edge") if options.booklet_sides == "both" else "none"
     mode = DUPLEX_MODES.get(duplex, QPrinter.DuplexMode.DuplexNone)
     native_windows = sys.platform == "win32" and printer.outputFormat() == QPrinter.OutputFormat.NativeFormat
+    if native_windows and painter is None and options.devmode_b64:
+        try:
+            devmode_bytes = base64.b64decode(options.devmode_b64, validate=True)
+        except Exception as exc:
+            raise PdfError("打印机属性数据无效，请重新打开打印机属性后重试。") from exc
+        paper_win_id, paper_mm = _paper_win_spec(options.paper)
+        winprint.print_faces_with_devmode(
+            options.printer_name or printer.printerName(),
+            devmode_bytes,
+            faces,
+            store,
+            pages,
+            options,
+            paper_windows_id=paper_win_id,
+            paper_size_mm=paper_mm,
+            duplex=duplex,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+        return
     with _check_windows_print_errors(native_windows):
+        if not printer.docName():
+            printer.setDocName(APP_NAME)
         if mode == QPrinter.DuplexMode.DuplexNone:
             printer.setDuplex(mode)
         printer.setCopyCount(options.copies)
@@ -956,6 +1000,9 @@ class PrintDialog(QDialog):
         self._sheet_index = 0
         self._geometry_cache: dict[tuple, dict[bool, SheetGeometry]] = {}
         self._printing = False
+        self._devmode: bytes | None = None
+        self._devmode_printer = ""
+        self._driver_paper_label = ""
 
         self.setWindowTitle(tr('打印'))
         available = self.screen().availableGeometry()
@@ -1013,6 +1060,23 @@ class PrintDialog(QDialog):
             QPushButton#secondaryBtn:hover {
                 background: #F0FDFA;
                 border-color: #5EEAD4;
+            }
+            QPushButton#propsBtn {
+                background: #FFFFFF;
+                color: #134E4A;
+                border: 1px solid #D7E8E4;
+                border-radius: 6px;
+                padding: 6px 10px;
+                min-width: 54px;
+            }
+            QPushButton#propsBtn:hover {
+                background: #F0FDFA;
+                border-color: #5EEAD4;
+            }
+            QPushButton#propsBtn:disabled {
+                color: #94A3B8;
+                background: #F1F5F9;
+                border-color: #E2E8F0;
             }
             QToolButton#previewBtn {
                 background: #FFFFFF;
@@ -1166,7 +1230,19 @@ class PrintDialog(QDialog):
             self.combo_printer.setPlaceholderText(tr('未找到可用打印机'))
             self.combo_printer.setEnabled(False)
         self.combo_printer.currentIndexChanged.connect(self._on_printer_changed)
-        lay.addWidget(self._field(tr('打印机'), self.combo_printer))
+        self.btn_printer_props = QPushButton(tr('属性…'))
+        self.btn_printer_props.setObjectName("propsBtn")
+        self.btn_printer_props.setAccessibleName(tr('打印机属性'))
+        self.btn_printer_props.setToolTip(tr('打开系统打印机属性/首选项（纸盒、纸张介质、打印质量等）'))
+        self.btn_printer_props.setEnabled(bool(printers) and winprint.is_supported())
+        self.btn_printer_props.clicked.connect(self._open_printer_properties)
+        printer_box = QWidget()
+        printer_row = QHBoxLayout(printer_box)
+        printer_row.setContentsMargins(0, 0, 0, 0)
+        printer_row.setSpacing(8)
+        printer_row.addWidget(self.combo_printer, 1)
+        printer_row.addWidget(self.btn_printer_props)
+        lay.addWidget(self._field(tr('打印机'), printer_box))
 
         self.btn_range_group = QButtonGroup(self)
         self.radio_all = QRadioButton(tr('全部（{p0} 页）', p0=f'{len(self.pages)}'))
@@ -1508,11 +1584,159 @@ class PrintDialog(QDialog):
         self.btn_prev.setEnabled(current > 1)
         self.btn_next.setEnabled(0 < current < total)
 
+    def _active_devmode(self) -> bytes | None:
+        name = self.combo_printer.currentText()
+        if self._devmode and name and self._devmode_printer == name:
+            return self._devmode
+        return None
+
+    def _clear_devmode(self) -> None:
+        self._devmode = None
+        self._devmode_printer = ""
+        self._driver_paper_label = ""
+        self._geometry_cache.clear()
+
     def _on_printer_changed(self) -> None:
         name = self.combo_printer.currentText()
+        if name != self._devmode_printer:
+            self._clear_devmode()
         if name:
             self.printer.setPrinterName(name)
         self._reload_papers()
+        self._refresh()
+
+    def _set_driver_paper_item(self, label: str, tooltip: str = "") -> None:
+        self._driver_paper_label = label
+        index = self.combo_paper.findData(None)
+        if index >= 0:
+            self.combo_paper.setItemText(index, label)
+            if tooltip:
+                self.combo_paper.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
+            self.combo_paper.setCurrentIndex(index)
+        else:
+            self.combo_paper.addItem(label, None)
+            index = self.combo_paper.count() - 1
+            if tooltip:
+                self.combo_paper.setItemData(index, tooltip, Qt.ItemDataRole.ToolTipRole)
+            self.combo_paper.setCurrentIndex(index)
+
+    def _remove_driver_paper_item(self) -> None:
+        self._driver_paper_label = ""
+        index = self.combo_paper.findData(None)
+        if index >= 0:
+            self.combo_paper.removeItem(index)
+
+    def _sync_controls_from_devmode(
+        self,
+        printer_name: str,
+        devmode_bytes: bytes,
+        before: winprint.DevModeInfo,
+        after: winprint.DevModeInfo,
+        previous_options: PrintOptions,
+    ) -> None:
+        controls = (
+            self.combo_paper,
+            self.combo_orient,
+            self.spin_copies,
+            self.combo_color,
+            self.radio_single,
+            self.radio_double,
+            self.combo_duplex_mode,
+        )
+        for control in controls:
+            control.blockSignals(True)
+        try:
+            matched_paper = False
+            if after.paper_windows_id > 0:
+                pid = QPageSize.id(after.paper_windows_id)
+                if pid != QPageSize.PageSizeId.Custom:
+                    index = self.combo_paper.findData(pid)
+                    if index >= 0:
+                        self._remove_driver_paper_item()
+                        index = self.combo_paper.findData(pid)
+                        if index >= 0:
+                            self.combo_paper.setCurrentIndex(index)
+                            matched_paper = True
+            if not matched_paper and (
+                after.paper_windows_id > 0
+                or (after.paper_width_mm and after.paper_length_mm)
+                or after.form_name
+            ):
+                width_mm, height_mm = after.paper_width_mm, after.paper_length_mm
+                if not (width_mm and height_mm):
+                    try:
+                        geo = winprint.query_devmode_geometry(printer_name, devmode_bytes, True, 0.0)
+                        width_mm, height_mm = geo[0], geo[1]
+                    except Exception:
+                        width_mm = height_mm = None
+                base_name = after.form_name or tr('驱动纸张')
+                if width_mm and height_mm:
+                    label = f"{base_name} ({width_mm:.0f} × {height_mm:.0f} mm)"
+                    tooltip = f"{width_mm:.0f} × {height_mm:.0f} 毫米"
+                else:
+                    label = base_name
+                    tooltip = base_name
+                self._set_driver_paper_item(label, tooltip)
+
+            if after.orientation in ("portrait", "landscape") and (
+                previous_options.orientation != "auto" or after.orientation != before.orientation
+            ):
+                index = self.combo_orient.findData(after.orientation)
+                if index >= 0:
+                    self.combo_orient.setCurrentIndex(index)
+
+            if after.copies is not None and after.copies >= 1:
+                self.spin_copies.setValue(max(1, min(999, after.copies)))
+
+            if not previous_options.booklet and after.duplex in ("none", "long_edge", "short_edge"):
+                if after.duplex == "none":
+                    self.radio_single.setChecked(True)
+                    self.combo_duplex_mode.setEnabled(False)
+                else:
+                    self.radio_double.setChecked(True)
+                    self.combo_duplex_mode.setEnabled(True)
+                    index = self.combo_duplex_mode.findData(after.duplex)
+                    if index >= 0:
+                        self.combo_duplex_mode.setCurrentIndex(index)
+
+            if after.color_mode in ("color", "grayscale"):
+                index = self.combo_color.findData(after.color_mode)
+                if index >= 0:
+                    self.combo_color.setCurrentIndex(index)
+        finally:
+            for control in controls:
+                control.blockSignals(False)
+
+    def _open_printer_properties(self) -> None:
+        if self._printing or not winprint.is_supported():
+            return
+        options = self._collect_options()
+        if not options.printer_name:
+            return
+        paper_win_id, paper_mm = _paper_win_spec(options.paper)
+        orient_override = options.orientation if options.orientation in ("portrait", "landscape") else None
+        try:
+            result = winprint.open_printer_properties(
+                options.printer_name,
+                hwnd=int(self.winId()),
+                devmode_bytes=self._active_devmode(),
+                paper_windows_id=paper_win_id,
+                paper_size_mm=paper_mm,
+                orientation=orient_override,
+                copies=options.copies,
+                duplex=options.duplex,
+                color_mode=options.color_mode,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, tr('无法打开打印机属性'), str(exc))
+            return
+        if result is None:
+            return
+        new_devmode, before_info, after_info = result
+        self._devmode = new_devmode
+        self._devmode_printer = options.printer_name
+        self._geometry_cache.clear()
+        self._sync_controls_from_devmode(options.printer_name, new_devmode, before_info, after_info, options)
         self._refresh()
 
     def _on_paper_changed(self) -> None:
@@ -1597,6 +1821,7 @@ class PrintDialog(QDialog):
             duplex = self.combo_duplex_mode.currentData() or "long_edge"
         if booklet:
             duplex = ("long_edge" if orientation == "portrait" else "short_edge") if sides == "both" else "none"
+        active_devmode = self._active_devmode()
         return PrintOptions(
             printer_name=printer_name,
             duplex=duplex,
@@ -1616,17 +1841,33 @@ class PrintDialog(QDialog):
             two_page_layout=("horizontal" if booklet else
                              self.combo_nup.currentData(Qt.ItemDataRole.UserRole + 1) or "horizontal"),
             scale_mode="fit" if booklet else self.combo_scale.currentData() or "shrink",
+            devmode_b64=base64.b64encode(active_devmode).decode("ascii") if active_devmode else "",
         )
 
     def _geometries(self, options: PrintOptions) -> dict[bool, SheetGeometry]:
         """问打印机要纸张尺寸是一趟驱动往返，同一套设置只问一次，输入页码时才不卡。"""
-        key = (self.printer.printerName(), options.paper, options.margin_mm)
+        devmode = self._active_devmode()
+        key = (self.printer.printerName(), options.paper, options.margin_mm, devmode or b"")
         cached = self._geometry_cache.get(key)
         if cached is None:
-            cached = {
-                True: apply_sheet_layout(self.printer, options, True),
-                False: apply_sheet_layout(self.printer, options, False),
-            }
+            if devmode and options.printer_name and winprint.is_supported():
+                paper_win_id, paper_mm = _paper_win_spec(options.paper)
+                try:
+                    cached = {
+                        True: SheetGeometry(*winprint.query_devmode_geometry(
+                            options.printer_name, devmode, True, options.margin_mm,
+                            paper_windows_id=paper_win_id, paper_size_mm=paper_mm)),
+                        False: SheetGeometry(*winprint.query_devmode_geometry(
+                            options.printer_name, devmode, False, options.margin_mm,
+                            paper_windows_id=paper_win_id, paper_size_mm=paper_mm)),
+                    }
+                except Exception:
+                    cached = None
+            if cached is None:
+                cached = {
+                    True: apply_sheet_layout(self.printer, options, True),
+                    False: apply_sheet_layout(self.printer, options, False),
+                }
             self._geometry_cache[key] = cached
         return cached
 
@@ -1671,7 +1912,8 @@ class PrintDialog(QDialog):
             if options.copies > 1:
                 text += f" × {options.copies} 份 = {sheets_n * options.copies} 张"
             geometry = geometries[sheets[0].front_portrait]
-            paper = QPageSize(options.paper).name() if options.paper is not None else "当前纸张"
+            paper = (QPageSize(options.paper).name() if options.paper is not None
+                     else (self._driver_paper_label or "当前纸张"))
             direction = ("自动方向" if options.orientation == "auto" and options.pages_per_face == 1
                          else "纵向" if sheets[0].front_portrait else "横向")
             text += f" · {direction} {paper}"
@@ -1679,10 +1921,14 @@ class PrintDialog(QDialog):
                 text += " · 上下两页" if options.two_page_layout == "vertical" else " · 左右两页"
             scaling = {"shrink": "小页面不放大，过大页面缩小", "fit": "适合纸张", "actual": "实际大小（100%）"}
             text += f" · 实际页边距 {geometry.left:.1f} 毫米 · {scaling[options.scale_mode]}"
+            if (options.devmode_b64 and winprint.is_supported()
+                    and self.printer.outputFormat() == QPrinter.OutputFormat.NativeFormat):
+                text += " · 已应用打印机属性"
         else:
             text = "还没有选定要打印的页面"
         self.label_summary.setText(text)
 
+        self.btn_printer_props.setEnabled(bool(options.printer_name) and winprint.is_supported() and not self._printing)
         self.btn_print.setEnabled(bool(options.printer_name) and sheets_n > 0 and not self._printing)
         self._update_hint()
         self._update_duplex_warning(options)
@@ -1747,6 +1993,7 @@ class PrintDialog(QDialog):
             QMessageBox.warning(self, tr('没有可用的打印机'), tr('请先连接或安装打印机。保存 PDF 请使用“文件 → 另存为”。'))
             return
         self._printing = True
+        self.btn_printer_props.setEnabled(False)
         self.btn_print.setEnabled(False)
         self.canvas.pause_rendering()
         pages = list(self.pages)

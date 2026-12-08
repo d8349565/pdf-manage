@@ -1165,34 +1165,23 @@ def test_ctrl_wheel_zoom_anchors_under_mouse_cursor_in_and_out(loaded_window, mo
     center_before_in = view.mapToScene(vp.rect().center())
 
     _send_ctrl_wheel(vp, anchor_in, 120)
-    if duration:
-        assert window._zoom_animation_running()
-        window._zoom_animation.setCurrentTime(duration // 2)
-        mid_mapped = view.viewportTransform().map(scene_before_in)
-        assert abs(mid_mapped.x() - anchor_in.x()) <= 1.5
-        assert abs(mid_mapped.y() - anchor_in.y()) <= 1.5
-        window._zoom_animation.setCurrentTime(duration)
+    # Ctrl+滚轮缩放应即时落位，不产生动画拖尾。
     assert not window._zoom_animation_running()
+    QApplication.processEvents()
     mapped_in = view.viewportTransform().map(scene_before_in)
-    assert abs(mapped_in.x() - anchor_in.x()) <= 1.5
-    assert abs(mapped_in.y() - anchor_in.y()) <= 1.5
+    assert abs(mapped_in.x() - anchor_in.x()) <= 1.0
+    assert abs(mapped_in.y() - anchor_in.y()) <= 1.0
     center_after_in = view.mapToScene(vp.rect().center())
     assert (center_after_in - center_before_in).manhattanLength() > 20
 
     anchor_out = QPointF(vp.width() * 0.25, vp.height() * 0.72)
     scene_before_out = view.viewportTransform().inverted()[0].map(anchor_out)
     _send_ctrl_wheel(vp, anchor_out, -120)
-    if duration:
-        assert window._zoom_animation_running()
-        window._zoom_animation.setCurrentTime(duration // 2)
-        mid_mapped = view.viewportTransform().map(scene_before_out)
-        assert abs(mid_mapped.x() - anchor_out.x()) <= 1.5
-        assert abs(mid_mapped.y() - anchor_out.y()) <= 1.5
-        window._zoom_animation.setCurrentTime(duration)
     assert not window._zoom_animation_running()
+    QApplication.processEvents()
     mapped_out = view.viewportTransform().map(scene_before_out)
-    assert abs(mapped_out.x() - anchor_out.x()) <= 1.5
-    assert abs(mapped_out.y() - anchor_out.y()) <= 1.5
+    assert abs(mapped_out.x() - anchor_out.x()) <= 1.0
+    assert abs(mapped_out.y() - anchor_out.y()) <= 1.0
 
 
 def test_rapid_ctrl_wheel_retargets_around_live_mouse_position(loaded_window, monkeypatch):
@@ -1208,22 +1197,98 @@ def test_rapid_ctrl_wheel_retargets_around_live_mouse_position(loaded_window, mo
     monkeypatch.setattr(window.immersive, '_animation_duration', lambda: 160)
 
     vp = view.viewport()
-    anchor1 = QPointF(vp.width() * 0.72, vp.height() * 0.30)
-    scene1 = view.viewportTransform().inverted()[0].map(anchor1)
-    _send_ctrl_wheel(vp, anchor1, 120)
+    # Interrupt an active toolbar zoom animation with Ctrl+wheel at a moved cursor position.
+    window.zoom_in()
     assert window._zoom_animation_running()
     window._zoom_animation.setCurrentTime(60)
-    # Retarget mid-animation at the same cursor position: scene1 should stay pinned.
-    _send_ctrl_wheel(vp, anchor1, 120)
-    assert window._zoom_animation_running()
-    window._zoom_animation.setCurrentTime(80)
-    mid = view.viewportTransform().map(scene1)
-    assert abs(mid.x() - anchor1.x()) <= 1.5
-    assert abs(mid.y() - anchor1.y()) <= 1.5
-    window._zoom_animation.setCurrentTime(160)
-    end = view.viewportTransform().map(scene1)
-    assert abs(end.x() - anchor1.x()) <= 1.5
-    assert abs(end.y() - anchor1.y()) <= 1.5
+    moves = [
+        (QPointF(vp.width() * 0.72, vp.height() * 0.30), 120),
+        (QPointF(vp.width() * 0.24, vp.height() * 0.76), -120),
+        (QPointF(vp.width() * 0.80, vp.height() * 0.68), 120),
+        (QPointF(vp.width() * 0.28, vp.height() * 0.22), -120),
+        (QPointF(vp.width() * 0.62, vp.height() * 0.44), 120),
+    ]
+    for anchor, delta in moves:
+        scene_pt = view.viewportTransform().inverted()[0].map(anchor)
+        _send_ctrl_wheel(vp, anchor, delta)
+        assert not window._zoom_animation_running()
+        QApplication.processEvents()
+        QApplication.processEvents()
+        mapped = view.viewportTransform().map(scene_pt)
+        assert abs(mapped.x() - anchor.x()) <= 1.0
+        assert abs(mapped.y() - anchor.y()) <= 1.0
+
+
+@pytest.mark.parametrize('pages, size', [
+    (3, (595, 842)),
+    (1, (1191, 842)),
+])
+def test_ctrl_wheel_zoom_from_fit_page_anchors_from_first_step(window, tmp_path, monkeypatch, pages, size):
+    from PyQt6.QtCore import QPointF
+
+    path = tmp_path / f'fit-page-{pages}-{size[0]}x{size[1]}.pdf'
+    with pymupdf.open() as doc:
+        for _ in range(pages):
+            doc.new_page(width=size[0], height=size[1])
+        doc.save(path)
+    window.resize(1400, 900)
+    window._ingest([str(path)], replace=True)
+    QApplication.processEvents()
+    window._set_zoom_mode('page', animate=False)
+    QApplication.processEvents()
+    monkeypatch.setattr(window.immersive, '_animation_duration', lambda: 160)
+
+    view = window.preview_view
+    vp = view.viewport()
+    page0 = view.page_rects[0]
+    page_pt = QPointF(page0.left() + page0.width() * 0.82, page0.top() + page0.height() * 0.22)
+    cursor = view.viewportTransform().map(page_pt)
+
+    for _ in range(5):
+        scene_before = view.viewportTransform().inverted()[0].map(cursor)
+        _send_ctrl_wheel(vp, cursor, 120)
+        assert not window._zoom_animation_running()
+        QApplication.processEvents()
+        QApplication.processEvents()
+        mapped = view.viewportTransform().map(scene_before)
+        assert abs(mapped.x() - cursor.x()) <= 1.0
+        assert abs(mapped.y() - cursor.y()) <= 1.0
+
+    # A delayed preview refresh calling _apply_view_zoom() must not yank the page back to center.
+    scene_after = view.viewportTransform().inverted()[0].map(cursor)
+    window._apply_view_zoom()
+    QApplication.processEvents()
+    mapped_post = view.viewportTransform().map(scene_after)
+    assert abs(mapped_post.x() - cursor.x()) <= 1.0
+    assert abs(mapped_post.y() - cursor.y()) <= 1.0
+
+    # A late viewport Resize arriving after the initial event tick must still re-pin the anchor.
+    from PyQt6.QtGui import QResizeEvent
+    scene_late = view.viewportTransform().inverted()[0].map(cursor)
+    _send_ctrl_wheel(vp, cursor, 120)
+    QApplication.processEvents()
+    assert window._pending_anchor_pin is not None
+    # Simulate scrollbar-induced scroll drift before a late Resize event arrives.
+    if view.verticalScrollBar().maximum() > view.verticalScrollBar().minimum():
+        view.verticalScrollBar().setValue(view.verticalScrollBar().value() + 6)
+    QApplication.sendEvent(vp, QResizeEvent(vp.size(), vp.size()))
+    QApplication.processEvents()
+    mapped_late = view.viewportTransform().map(scene_late)
+    assert abs(mapped_late.x() - cursor.x()) <= 1.0
+    assert abs(mapped_late.y() - cursor.y()) <= 1.0
+
+    # Unanchored toolbar zoom inside custom mode must clear stale cursor padding.
+    window._set_zoom_mode('page', animate=False)
+    QApplication.processEvents()
+    cursor_edge = view.viewportTransform().map(page_pt)
+    _send_ctrl_wheel(vp, cursor_edge, 120)
+    QApplication.processEvents()
+    assert any(pad > 0.0 for pad in window._custom_zoom_padding)
+    window.zoom_in()
+    if window._zoom_animation_running():
+        window._zoom_animation.setCurrentTime(window._zoom_animation.duration())
+    QApplication.processEvents()
+    assert window._custom_zoom_padding == (0.0, 0.0)
 
 
 def test_toolbar_zoom_still_anchors_around_viewport_center(loaded_window, monkeypatch):
@@ -1241,7 +1306,6 @@ def test_toolbar_zoom_still_anchors_around_viewport_center(loaded_window, monkey
     vp = view.viewport()
     # First perform a cursor-anchored Ctrl+wheel zoom so any stale anchor would show up.
     _send_ctrl_wheel(vp, QPointF(vp.width() * 0.8, vp.height() * 0.2), 120)
-    window._zoom_animation.setCurrentTime(window._zoom_animation.duration())
     QApplication.processEvents()
 
     center_before = view.mapToScene(vp.rect().center())
