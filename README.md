@@ -46,8 +46,8 @@ Translations are stored in shared text catalogues with checks for new messages a
 | PDF comparison (experimental) | Compare two saved PDFs, inspect text changes, and jump to the original pages; optionally check layout and graphics, with offline OCR available for scanned pages |
 | Scanning | Clean backgrounds, crop paper, straighten pages, deskew scans, and remove colored handwriting; install offline OCR to search, copy text, and export editable documents |
 | Conversion | Convert Word, images, and Markdown to PDF; export PDF to Word, Excel, TXT, and images |
-| Printing | Print multiple pages per sheet, grayscale, single- or double-sided, and odd or even pages; impose folded booklets with left or right binding and separate front/back passes |
-| Document tools | Compress PDFs and images; manage passwords and permissions; inspect signatures and protection; add page numbers, text/image watermarks, cross-page stamps, and full stamps on every page |
+| Printing | Print multiple pages per sheet, grayscale, single- or double-sided, and odd or even pages; impose folded booklets with left or right binding and separate front/back passes; open the system printer properties to set the tray and paper type |
+| Document tools | Compress PDFs and images; manage passwords and permissions; inspect signatures and protection; add page numbers, text/image watermarks (multi-line, with alignment and line spacing), cross-page stamps, and full stamps on every page |
 
 </details>
 
