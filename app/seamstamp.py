@@ -14,23 +14,84 @@ SEAM_DATA = 'ZhiXuSeam'
 SEAM_ASSET = 'ZhiXuSeamAsset'
 
 
+def _unit(number):
+    return isinstance(number, (int, float)) and math.isfinite(number) and -1e-6 <= number <= 1 + 1e-6
+
+
 def settings(page, annot):
     kind, value = page.parent.xref_get_key(annot.xref, SEAM_DATA)
     if kind != 'string':
         return None
     value = json.loads(value)
+    placement = value.get('placement', 'edge') if isinstance(value, dict) else None
+    mode = value.get('mode', 'seam') if isinstance(value, dict) else None
+    numbers = ('width', 'height', 'rotation') if placement == 'free' else ('width', 'height', 'position', 'rotation')
     if (not isinstance(value, dict) or value.get('version') != 1
             or not isinstance(value.get('group'), str) or not 1 <= len(value['group']) <= 128
-            or not all(isinstance(value.get(key), (int, float)) and math.isfinite(value[key])
-                       for key in ('width', 'height', 'position', 'rotation'))
-            or value['width'] <= 0 or value['height'] <= 0 or not 0 <= value['position'] <= 1
-            or value.get('edge') not in ('left', 'right', 'top', 'bottom')
-            or value.get('mode', 'seam') not in ('seam', 'per_page')
+            or not all(isinstance(value.get(key), (int, float)) and math.isfinite(value[key]) for key in numbers)
+            or value['width'] <= 0 or value['height'] <= 0
+            or placement not in ('edge', 'free')
+            or mode not in ('seam', 'per_page')
             or not isinstance(value.get('count'), int)
-            or not (1 if value.get('mode') == 'per_page' else 2) <= value['count'] <= 10000
-            or not isinstance(value.get('ordinal'), int) or not 0 <= value['ordinal'] < value['count']):
+            or not (1 if mode == 'per_page' else 2) <= value['count'] <= 10000
+            or not isinstance(value.get('ordinal'), int) or not 0 <= value['ordinal'] < value['count']
+            or placement == 'edge' and (not _unit(value.get('position')) or value.get('edge') not in ('left', 'right', 'top', 'bottom'))
+            or placement == 'free' and (mode != 'per_page' or not _unit(value.get('x')) or not _unit(value.get('y')))):
         raise ValueError('骑缝章信息无法读取，请先撤销当前操作或使用原文件。')
     return value
+
+
+def edge_travel(edge, position):
+    """Legacy edge placement as free travel fractions, identical on every page size."""
+    if edge == 'left':
+        return 0.0, float(position)
+    if edge == 'right':
+        return 1.0, float(position)
+    if edge == 'top':
+        return float(position), 0.0
+    if edge == 'bottom':
+        return float(position), 1.0
+    raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+
+
+def free_rect(width, height, x, y, page_width, page_height):
+    """Top-left travel: 0 is flush to the top or left, 1 is flush to the bottom or right."""
+    if (not all(math.isfinite(v) for v in (width, height, x, y, page_width, page_height))
+            or width <= 0 or height <= 0 or page_width <= 0 or page_height <= 0
+            or not _unit(x) or not _unit(y)):
+        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+    if width > page_width + .001 or height > page_height + .001:
+        raise ValueError('印章超出所选页面，请缩小印章尺寸。')
+    x, y = min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))
+    left, top = (page_width - width) * x, (page_height - height) * y
+    return p.Rect(left, top, left + width, top + height)
+
+
+def page_delta(dx_px, dy_px, paper_width, paper_height, page_width, page_height):
+    """Widget deltas and the paper rectangle share logical pixels, so display scale cancels out."""
+    if paper_width <= 0 or paper_height <= 0:
+        return 0.0, 0.0
+    return dx_px / paper_width * page_width, dy_px / paper_height * page_height
+
+
+def move_travel(x, y, dx_pt, dy_pt, page_width, page_height, width, height):
+    span_x, span_y = page_width - width, page_height - height
+    nx = x if span_x <= 1e-6 else min(1.0, max(0.0, x + dx_pt / span_x))
+    ny = y if span_y <= 1e-6 else min(1.0, max(0.0, y + dy_pt / span_y))
+    return nx, ny
+
+
+def resize_travel(x, y, width, height, delta_pt, page_width, page_height, aspect, *, minimum, maximum):
+    """Resize from the bottom-right and keep the top-left point of the stamp fixed."""
+    if not math.isfinite(aspect) or aspect <= 0 or not math.isfinite(delta_pt) or minimum <= 0 or maximum < minimum:
+        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+    new_width = min(max(width + delta_pt, minimum), maximum, page_width, page_height / aspect)
+    new_height = new_width * aspect
+    left = min(max(0.0, (page_width - width) * x), max(0.0, page_width - new_width))
+    top = min(max(0.0, (page_height - height) * y), max(0.0, page_height - new_height))
+    span_x, span_y = page_width - new_width, page_height - new_height
+    return (0.0 if span_x <= 1e-6 else left / span_x,
+            0.0 if span_y <= 1e-6 else top / span_y, new_width, new_height)
 
 
 @lru_cache(maxsize=2)
@@ -43,14 +104,18 @@ def image_pdf(encoded):
         return doc.tobytes(), width, height
 
 
-def slice_rect(width, height, count, ordinal, edge, position, page_width, page_height, *, mode='seam'):
-    if (not all(math.isfinite(v) for v in (width, height, position))
-            or width <= 0 or height <= 0 or not 0 <= position <= 1
-            or mode not in ('seam', 'per_page')
+def slice_rect(width, height, count, ordinal, edge, position, page_width, page_height, *, mode='seam',
+               placement='edge', x=None, y=None):
+    if (not all(math.isfinite(v) for v in (width, height, position, page_width, page_height))
+            or width <= 0 or height <= 0 or page_width <= 0 or page_height <= 0 or not _unit(position)
+            or mode not in ('seam', 'per_page') or placement not in ('edge', 'free')
             or not isinstance(count, int) or not (1 if mode == 'per_page' else 2) <= count <= 10000
             or not isinstance(ordinal, int) or not 0 <= ordinal < count
-            or edge not in ('left', 'right', 'top', 'bottom')):
+            or placement == 'edge' and edge not in ('left', 'right', 'top', 'bottom')
+            or placement == 'free' and (mode != 'per_page' or not _unit(x) or not _unit(y))):
         raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+    if placement == 'free':
+        return free_rect(width, height, x, y, page_width, page_height), (0, 0, 1, 1)
     if mode == 'per_page':
         count, ordinal = 1, 0
     vertical = edge in ('left', 'right')
@@ -77,8 +142,9 @@ def apply_seam(page, edit):
     try:
         page.set_rotation(options['rotation'])
         area, clip = slice_rect(options['width'], options['height'], options['count'],
-            options['ordinal'], options['edge'], options['position'], page.rect.width, page.rect.height,
-            mode=options.get('mode', 'seam'))
+            options['ordinal'], options.get('edge', 'right'), options.get('position', .5),
+            page.rect.width, page.rect.height, mode=options.get('mode', 'seam'),
+            placement=options.get('placement', 'edge'), x=options.get('x'), y=options.get('y'))
         area *= page.derotation_matrix
         clip = p.Rect(clip)
         clip = p.Rect(clip.x0 * iw, clip.y0 * ih, clip.x1 * iw, clip.y1 * ih)
@@ -89,7 +155,11 @@ def apply_seam(page, edit):
             if annot.set_rect(area) is False:
                 raise ValueError('无法放置骑缝章，本次未修改页面。')
             if options.get('mode') == 'per_page':
-                annot.set_info(title='纸序 PDF 每页盖章', content=f'每页完整盖章 · 第 {options["ordinal"] + 1}/{options["count"]} 页')
+                if options.get('count') == 1:
+                    annot.set_info(title='纸序 PDF 盖章', content='单页盖章')
+                else:
+                    annot.set_info(title='纸序 PDF 每页盖章',
+                                   content=f'每页完整盖章 · 第 {options["ordinal"] + 1}/{options["count"]} 页')
             else:
                 annot.set_info(title='纸序 PDF 骑缝章', content=f'骑缝章 · 第 {options["ordinal"] + 1}/{options["count"]} 片')
             doc = page.parent
@@ -133,7 +203,7 @@ def list_groups(store, pages, progress=None, cancel=None):
                     groups[group] = dict(value, image=base64.b64encode(data).decode('ascii'), members=[])
                 groups[group]['members'].append(index)
         if progress:
-            progress(index + 1, len(pages), '正在查找已有骑缝章')
+            progress(index + 1, len(pages), '正在查找已有印章')
     return groups
 
 
@@ -144,7 +214,7 @@ def prepare_group(store, pages, indices, options, group, *, previous=(), remove=
         if not indices:
             raise ValueError('至少选择一页。')
         if options.get('mode', 'seam') != 'per_page' and len(indices) < 2:
-            raise ValueError('骑缝章需要至少两页；单页可选择“每页完整盖章”。')
+            raise ValueError('骑缝章需要至少两页；单页请使用“单页盖章”。')
     changes = {}
     targets = sorted(set(previous) | set(indices))
     for step, row in enumerate(targets):

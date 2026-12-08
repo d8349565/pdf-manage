@@ -33,7 +33,7 @@ EXPECTED={
     ('编辑',):['撤销','重做','复制页面','粘贴为页面','全选','全文搜索','审阅与文字修正','框选导出图片','框选翻译','区域摘录'],
     ('页面',):['插入页面','合并文件','合并已打开文件','交叉合并两个 PDF','提取页面','拆分文件','分割单页',
              '调整页面大小','页码处理','向左旋转 90°','向右旋转 90°','删除页面'],
-    ('工具',):['扫描件增强','扫描纠偏','去除彩色笔迹','文字识别（OCR）','水印','骑缝章','两份 PDF 对比（实验）','压缩 PDF','签名与保护信息'],
+    ('工具',):['扫描件增强','扫描纠偏','去除彩色笔迹','文字识别（OCR）','水印','盖章','两份 PDF 对比（实验）','压缩 PDF','签名与保护信息'],
     ('工具','安全与副本'):['加密另存','解密另存','制作可编辑副本'],
     ('转换',):['Word 转 PDF','图片转 PDF','Markdown 转 PDF','PDF 转 Word','PDF 转 Excel','PDF 转 TXT','PDF 转图片','PDF 转图片版','压缩图片'],
     ('视图',):['阅读模式','整理页面','阅读配色','恢复文档原色','页面栏','大纲书签','附件','工具面板','翻译面板','侧栏自动隐藏',
@@ -158,6 +158,8 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         assert window.new_window_action in menus['文件'].actions()
         window._ensure_arrange()
         assert window.arrange_size_button.defaultAction() is window.page_size_action
+        assert window.arrange_stamp_button.defaultAction() is window.seam_stamp_action
+        assert window.arrange_stamp_button.text() == '盖章'
     finally:
         window.ws.reset();window.store.close_all();window.close();qapp.processEvents()
 

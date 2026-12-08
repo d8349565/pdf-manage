@@ -1,24 +1,24 @@
-"""Simple stamp setup with continuous, lazy page previews."""
+"""Stamp placement: one page, the same full stamp on many pages, or a seam split."""
 from app.i18n import tr, mark_text
 from app.themes import set_theme_style
 import base64
 import uuid
 
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QAbstractSpinBox, QCheckBox, QDialog, QDialogButtonBox,
-                             QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-                             QMessageBox, QPushButton, QSlider, QToolButton,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractSpinBox, QDialog, QDialogButtonBox, QFileDialog,
+                             QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
+                             QPushButton, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from app.imageui import load_image_asset
 from app.output import OperationCancelled
 from app.pagegeometry import PT_PER_MM
-from app.pagetoolsui import ClearComboBox, PageScope, spin_mm
+from app.pagetoolsui import ClearComboBox, ClearSpinBox, PageScope, spin_mm
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pdfio import PdfError
 from app.progress import run_operation
-from app.seamstamp import list_groups, prepare_group, slice_rect
+from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
+                           resize_travel, slice_rect)
 
 
 class SeamStampDialog(QDialog):
@@ -27,16 +27,24 @@ class SeamStampDialog(QDialog):
         self.host, self.pages, self.groups = host, tuple(host.ws.pages), groups
         self.image, self.asset, self.preview_options = '', QImage(), None
         self.remove_requested, self.loading = False, True
-        self.setWindowTitle(tr('骑缝章'))
+        self.free_x = self.free_y = 0.5
+        self._drag = None
+        self._last_mode = 'single'
+        selected = list(host.ws.target_indices() if selected is None else selected)
+        self.opened_selection = selected
+        preview = host.ws.preview_index()
+        self._single_row = selected[0] if len(selected) == 1 else (0 if preview is None else preview)
+        self._single_row = min(max(0, self._single_row), max(0, len(self.pages) - 1))
+        self.setWindowTitle(tr('盖章'))
         self.setObjectName('seamStampDialog')
         self.setMinimumSize(780, 540)
         self.resize(1000, 620)
         set_theme_style(self, """
             QDialog#seamStampDialog QComboBox { min-height: 28px; padding: 4px 28px 4px 9px; border-radius: 5px; }
             QDialog#seamStampDialog QComboBox::drop-down { width: 25px; border-left: 1px solid #D7E8E4; }
-            QDialog#seamStampDialog QDoubleSpinBox { min-height: 28px; padding: 3px 24px 3px 9px; }
-            QDialog#seamStampDialog QDoubleSpinBox::up-button,
-            QDialog#seamStampDialog QDoubleSpinBox::down-button { width: 23px; background: #EDF5F0; border-left: 1px solid #D7E8E4; }
+            QDialog#seamStampDialog QDoubleSpinBox, QDialog#seamStampDialog QSpinBox { min-height: 28px; padding: 3px 24px 3px 9px; }
+            QDialog#seamStampDialog QDoubleSpinBox::up-button, QDialog#seamStampDialog QDoubleSpinBox::down-button,
+            QDialog#seamStampDialog QSpinBox::up-button, QDialog#seamStampDialog QSpinBox::down-button { width: 23px; background: #EDF5F0; border-left: 1px solid #D7E8E4; }
             QDialog#seamStampDialog QPushButton { min-height: 28px; padding: 5px 12px; border-radius: 5px; }
             QDialog#seamStampDialog QPushButton#primary { background: #0F766E; color: white; border: 1px solid #0F766E; padding: 6px 22px; }
             QDialog#seamStampDialog QPushButton#primary:disabled { background: #D8E4DE; color: #5E7266; border-color: #D8E4DE; }
@@ -55,8 +63,11 @@ class SeamStampDialog(QDialog):
         self.group = ClearComboBox()
         self.group.addItem(tr('＋ 新增盖章'), '')
         for number, (identifier, value) in enumerate(groups.items(), 1):
-            name = '每页盖章' if value.get('mode') == 'per_page' else '骑缝章'
-            self.group.addItem(tr('{p0} {p1} · {p2} 页', p0=f'{name}', p1=f'{number}', p2=f"{len(value['members'])}"), identifier)
+            if value.get('mode') == 'per_page':
+                name = tr('单页盖章') if len(value['members']) <= 1 else tr('多页盖章')
+            else:
+                name = tr('骑缝章')
+            self.group.addItem(tr('{p0} {p1} · {p2} 页', p0=name, p1=f'{number}', p2=f"{len(value['members'])}"), identifier)
         self.group.setVisible(bool(groups))
         self.group.setAccessibleName(tr('已有盖章'))
         controls.addWidget(self.group)
@@ -72,13 +83,24 @@ class SeamStampDialog(QDialog):
         self.choose = QPushButton(tr('选择图片…'))
         self.choose.clicked.connect(self.choose_image)
         controls.addWidget(self.choose)
-        selected = host.ws.target_indices() if selected is None else selected
+        self.stamp_mode = ClearComboBox()
+        for label, value in ((tr('单页盖章'), 'single'), (tr('多页完整盖章'), 'per_page'), (tr('骑缝章'), 'seam')):
+            self.stamp_mode.addItem(label, value)
+        self.stamp_mode.setAccessibleName(tr('盖章方式'))
         self.scope = PageScope(self.pages, selected)
+        self.single_page = ClearSpinBox()
+        self.single_page.setRange(1, max(1, len(self.pages)))
+        self.single_page.setValue(self._single_row + 1)
+        self.single_page.setAccessibleName(tr('盖章页'))
+        pages = QWidget()
+        page_row = QHBoxLayout(pages)
+        page_row.setContentsMargins(0, 0, 0, 0)
+        page_row.addWidget(self.single_page)
+        page_row.addWidget(self.scope, 1)
         form = QFormLayout()
         form.setVerticalSpacing(12)
-        self.per_page = QCheckBox(tr('每页完整盖章'))
-        form.addRow(tr('盖章方式'), self.per_page)
-        form.addRow(tr('盖章页面'), self.scope)
+        form.addRow(tr('盖章方式'), self.stamp_mode)
+        form.addRow(tr('盖章页面'), pages)
         self.width_input, self.height_input = spin_mm(42), spin_mm(42)
         self.height_input.setParent(self)
         self.height_input.hide()
@@ -104,8 +126,8 @@ class SeamStampDialog(QDialog):
         advanced_form = QFormLayout(self.advanced)
         advanced_form.setContentsMargins(0, 0, 0, 0)
         self.edge = ClearComboBox()
-        for title, value in (('右侧', 'right'), ('左侧', 'left'), ('顶部', 'top'), ('底部', 'bottom')):
-            self.edge.addItem(title, value)
+        for label, value in (('右侧', 'right'), ('左侧', 'left'), ('顶部', 'top'), ('底部', 'bottom')):
+            self.edge.addItem(label, value)
         advanced_form.addRow(tr('盖章边'), self.edge)
         self.position = QSlider(Qt.Orientation.Horizontal)
         self.position.setRange(0, 100)
@@ -121,11 +143,15 @@ class SeamStampDialog(QDialog):
         controls.addWidget(self.hint)
         body.addWidget(settings)
         right = QVBoxLayout()
-        self.preview_caption = QLabel(tr('连续预览 · 滚轮查看上下页'))
+        self.preview_caption = QLabel(tr('拖动印章放置'))
         set_theme_style(self.preview_caption, 'color: #53685B; font-size: 12px;')
         right.addWidget(self.preview_caption)
         self.preview = ScrollablePagePreview(host.store, self.pages, draw_content=self.draw_preview)
-        self.preview.page_changed.connect(lambda row: self.preview_caption.setText(tr('第 {p0} 页 · 滚轮查看上下页', p0=f'{row + 1}')))
+        self.preview.page_changed.connect(self.update_preview_caption)
+        self.preview.setToolTip(tr('拖动印章调整位置；拖动右下角调整大小，保持原图比例。'))
+        self.preview.viewport().setMouseTracking(True)
+        self.preview.viewport().setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.preview.viewport().installEventFilter(self)
         right.addWidget(self.preview, 1)
         body.addLayout(right, 1)
         layout.addLayout(body, 1)
@@ -135,7 +161,7 @@ class SeamStampDialog(QDialog):
         layout.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.apply_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.apply_button.setText(tr('添加骑缝章'))
+        self.apply_button.setText(tr('盖一枚章'))
         self.apply_button.setObjectName('primary')
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('取消'))
         self.remove = self.buttons.addButton(tr('删除这组'), QDialogButtonBox.ButtonRole.DestructiveRole)
@@ -145,10 +171,11 @@ class SeamStampDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.group.currentIndexChanged.connect(self.select_group)
-        self.per_page.toggled.connect(self.sync)
+        self.stamp_mode.currentIndexChanged.connect(self.on_mode)
         self.edge.currentIndexChanged.connect(self.sync)
         self.scope.mode.currentIndexChanged.connect(self.sync)
         self.scope.range.textChanged.connect(self.sync)
+        self.single_page.valueChanged.connect(self.sync)
         self.position.valueChanged.connect(self.sync)
         self.width_input.valueChanged.connect(lambda: self.resize_asset(True))
         current = selected[0] if selected else host.ws.preview_index()
@@ -157,23 +184,54 @@ class SeamStampDialog(QDialog):
         self.select_group()
 
     def show_advanced(self, checked):
-        self.advanced.setVisible(checked)
+        self.advanced.setVisible(checked and self.stamp_mode.currentData() == 'seam')
         self.advanced_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+
+    def on_mode(self, *_):
+        if self.loading:
+            return
+        mode = self.stamp_mode.currentData()
+        if mode == 'seam' and self._last_mode != 'seam':
+            edge = self.edge.currentData()
+            along = self.free_y if edge in ('left', 'right') else self.free_x
+            self.position.setValue(round(min(1.0, max(0.0, along)) * 100))
+        elif mode != 'seam' and self._last_mode == 'seam':
+            self.free_x, self.free_y = edge_travel(self.edge.currentData(), self.position.value() / 100)
+        self._last_mode = mode
+        self.sync()
 
     def select_group(self, *_):
         self.loading = True
         value = self.groups.get(self.group.currentData())
         self.remove.setVisible(value is not None)
         if value:
-            self.per_page.setChecked(value.get('mode') == 'per_page')
+            stored = value.get('mode', 'seam')
+            if stored != 'per_page':
+                mode = 'seam'
+            elif len(value['members']) <= 1:
+                mode = 'single'
+            else:
+                mode = 'per_page'
+            self.stamp_mode.setCurrentIndex(self.stamp_mode.findData(mode))
             self.image = value['image']
             self.asset = QImage.fromData(base64.b64decode(self.image))
             self.scope.mode.setCurrentIndex(self.scope.mode.findData('range'))
             self.scope.range.setText(','.join(str(row + 1) for row in value['members']))
-            self.edge.setCurrentIndex(self.edge.findData(value['edge']))
+            self.edge.setCurrentIndex(self.edge.findData(value.get('edge', 'right')))
             self.width_input.setValue(value['width'] / PT_PER_MM)
             self.height_input.setValue(value['height'] / PT_PER_MM)
-            self.position.setValue(round(value['position'] * 100))
+            self.position.setValue(round(value.get('position', .5) * 100))
+            if value.get('placement') == 'free':
+                self.free_x, self.free_y = float(value['x']), float(value['y'])
+            elif stored == 'per_page':
+                self.free_x, self.free_y = edge_travel(value.get('edge', 'right'), value.get('position', .5))
+            if mode == 'single' and value['members']:
+                self.single_page.setValue(value['members'][0] + 1)
+        else:
+            self.stamp_mode.setCurrentIndex(self.stamp_mode.findData('single'))
+            self.single_page.setValue(self._single_row + 1)
+            self.free_x = self.free_y = 0.5
+        self._last_mode = self.stamp_mode.currentData()
         self.loading = False
         self.sync()
 
@@ -195,44 +253,82 @@ class SeamStampDialog(QDialog):
             self.height_input.setValue(self.width_input.value() * self.asset.height() / self.asset.width())
         self.sync()
 
+    def page_indices(self):
+        if self.stamp_mode.currentData() == 'single':
+            return [self.single_page.value() - 1]
+        return self.scope.indices()
+
     def options(self):
         if not self.image:
             raise ValueError('先选择印章图片，再确认盖章范围。')
-        return dict(image=self.image, width=self.width_input.value() * PT_PER_MM,
-                    height=self.height_input.value() * PT_PER_MM, edge=self.edge.currentData(),
-                    position=self.position.value() / 100, mode='per_page' if self.per_page.isChecked() else 'seam')
+        mode = self.stamp_mode.currentData()
+        result = dict(image=self.image, width=self.width_input.value() * PT_PER_MM,
+                      height=self.height_input.value() * PT_PER_MM, edge=self.edge.currentData(),
+                      position=self.position.value() / 100,
+                      mode='seam' if mode == 'seam' else 'per_page')
+        if result['mode'] == 'per_page':
+            result.update(placement='free', x=self.free_x, y=self.free_y)
+        return result
+
+    def update_preview_caption(self, row):
+        if self.stamp_mode.currentData() == 'seam':
+            text = tr('第 {p0} 页 · 滚轮查看上下页', p0=f'{row + 1}')
+        else:
+            text = tr('第 {p0} 页 · 拖动印章放置', p0=f'{row + 1}')
+        self.preview_caption.setText(text)
 
     def sync(self, *_):
         if self.loading:
             return
-        per_page = self.per_page.isChecked()
-        self.apply_button.setText(tr('保存修改') if self.group.currentData() else
-                                  (tr('每页盖章') if per_page else tr('添加骑缝章')))
-        self.hint.setText((tr('每个所选页面盖一枚完整印章。') if per_page else tr('同一枚章按页数分片。')) + '\n' +
-                          tr('支持撤销；保存时另存副本。'))
-        self.seal_preview.setAccessibleName(tr('完整印章预览') if per_page else tr('完整印章及分片线预览'))
+        mode = self.stamp_mode.currentData()
+        single = mode == 'single'
+        self.single_page.setVisible(single)
+        self.scope.setVisible(not single)
+        self.advanced_toggle.setVisible(mode == 'seam')
+        self.advanced.setVisible(mode == 'seam' and self.advanced_toggle.isChecked())
+        if self.group.currentData():
+            action = tr('保存修改')
+        elif single:
+            action = tr('盖一枚章')
+        elif mode == 'per_page':
+            action = tr('多页盖章')
+        else:
+            action = tr('添加骑缝章')
+        self.apply_button.setText(action)
+        hints = {
+            'single': tr('在预览中把印章拖到任意位置，右下角可调整大小。支持撤销；保存时另存副本。'),
+            'per_page': tr('每个所选页面各盖一枚完整印章，可拖到页面任意位置。支持撤销；保存时另存副本。'),
+            'seam': tr('同一枚章按页数分片，贴在页面边缘。支持撤销；保存时另存副本。'),
+        }
+        self.hint.setText(hints[mode])
+        self.preview.setToolTip(tr('拖动印章可沿页面边缘移动。') if mode == 'seam'
+                                else tr('拖动印章调整位置；拖动右下角调整大小，保持原图比例。'))
+        self.seal_preview.setAccessibleName(tr('完整印章预览') if mode != 'seam' else tr('完整印章及分片线预览'))
         place = '居中' if self.position.value() == 50 else f'{self.position.value()}%'
         self.advanced_toggle.setText(tr('更多设置 · {p0}{p1}', p0=f'{self.edge.currentText()}', p1=f'{place}'))
         try:
-            indices = self.scope.indices()
+            indices = self.page_indices()
             self.preview.set_rows(indices, self.group.currentData() or '')
             if not indices:
                 raise ValueError('至少选择一页。')
-            if not per_page and len(indices) < 2:
-                raise ValueError('至少选择两页；单页可勾选“每页完整盖章”。')
+            if mode == 'seam' and len(indices) < 2:
+                raise ValueError('至少选择两页；单页请使用“单页盖章”。')
             options = self.options()
             for ordinal, row in enumerate(indices):
                 slice_rect(options['width'], options['height'], len(indices), ordinal,
                            options['edge'], options['position'], *self.host.store.page_size(self.pages[row]),
-                           mode=options['mode'])
+                           mode=options['mode'], placement=options.get('placement', 'edge'),
+                           x=options.get('x'), y=options.get('y'))
             self.preview_options = options
-            if per_page:
-                detail = '每页一枚完整印章'
+            if single:
+                self.status.setText(tr('{p0} 页 · 可拖到页面任意位置 · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}'))
+            elif mode == 'per_page':
+                self.status.setText(tr('{p0} 页 · 每页一枚完整印章 · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}'))
             else:
                 thickness = (options['width'] if options['edge'] in ('left', 'right') else options['height']) / len(indices) / PT_PER_MM
                 warning = ' · 分片较窄，请核对预览' if thickness < 1 else ''
                 detail = f'每片约 {thickness:.1f} mm{warning}'
-            self.status.setText(tr('{p0} 页 · {p1} · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}', p1=f'{detail}'))
+                self.status.setText(tr('{p0} 页 · {p1} · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}', p1=f'{detail}'))
             enabled = True
         except (ValueError, PdfError) as exc:
             self.preview_options = None
@@ -244,8 +340,126 @@ class SeamStampDialog(QDialog):
             self.dimensions.setText(tr('{p0} × {p1} mm · 保持原图比例', p0=f'{self.width_input.value():g}', p1=f'{self.height_input.value():g}'))
             self.choose.setText(tr('更换图片…'))
             self.update_seal_preview(len(self.preview.rows) if self.preview_options else 1)
+        if self.preview.current_source_row is not None:
+            self.update_preview_caption(self.preview.current_source_row)
         self.preview.refresh_pages()
         self.apply_button.setEnabled(enabled)
+
+    def stamp_geometry(self, row=None, viewport_pos=None):
+        preview = self.preview
+        if viewport_pos is not None:
+            index = preview.indexAt(viewport_pos.toPoint())
+            if not index.isValid():
+                return None
+            row = preview.rows[index.row()]
+        elif row not in preview.rows:
+            return None
+        else:
+            index = preview.model().index(preview.rows.index(row))
+        item = preview.visualRect(index)
+        options = self.preview_options
+        if item.isEmpty() or not options or self.asset.isNull():
+            return None
+        paper = preview.paper_rect(row, item)
+        page_width, page_height = self.host.store.page_size(self.pages[row])
+        area, _fraction = slice_rect(options['width'], options['height'], len(preview.rows), preview.rows.index(row),
+                                      options['edge'], options['position'], page_width, page_height,
+                                      mode=options['mode'], placement=options.get('placement', 'edge'),
+                                      x=options.get('x'), y=options.get('y'))
+        stamp = QRectF(paper.x() + area.x0 / page_width * paper.width(),
+                       paper.y() + area.y0 / page_height * paper.height(),
+                       area.width / page_width * paper.width(),
+                       area.height / page_height * paper.height())
+        return dict(row=row, paper=paper, stamp=stamp, area=area, page=(page_width, page_height))
+
+    def _hit(self, pos):
+        geometry = self.stamp_geometry(viewport_pos=pos)
+        if geometry is None or not geometry['paper'].contains(pos):
+            return None
+        options = self.preview_options
+        stamp = geometry['stamp']
+        handle = QRectF(stamp.right() - 8, stamp.bottom() - 8, 12, 12)
+        if options.get('placement') == 'free' and handle.contains(pos):
+            kind = 'resize'
+        elif stamp.contains(pos):
+            kind = 'move'
+        else:
+            return None
+        return dict(kind=kind, origin=QPointF(pos), paper=geometry['paper'], page=geometry['page'],
+                    x=self.free_x, y=self.free_y, width=options['width'], height=options['height'],
+                    placement=options.get('placement', 'edge'), edge=options['edge'],
+                    position=options['position'], slice_width=geometry['area'].width,
+                    slice_height=geometry['area'].height)
+
+    def _update_drag(self, pos):
+        drag = self._drag
+        if not drag:
+            return
+        dx, dy = page_delta(pos.x() - drag['origin'].x(), pos.y() - drag['origin'].y(),
+                            drag['paper'].width(), drag['paper'].height(), *drag['page'])
+        if drag['kind'] == 'resize':
+            aspect = self.asset.height() / max(1, self.asset.width())
+            self.free_x, self.free_y, width, height = resize_travel(
+                drag['x'], drag['y'], drag['width'], drag['height'], dx, *drag['page'], aspect,
+                minimum=PT_PER_MM, maximum=1000 * PT_PER_MM)
+            self.loading = True
+            self.width_input.setValue(width / PT_PER_MM)
+            self.height_input.setValue(height / PT_PER_MM)
+            self.loading = False
+            self.sync()
+            return
+        if drag['placement'] == 'free':
+            self.free_x, self.free_y = move_travel(
+                drag['x'], drag['y'], dx, dy, *drag['page'], drag['width'], drag['height'])
+            self.sync()
+            return
+        vertical = drag['edge'] in ('left', 'right')
+        moved = move_travel(drag['position'], drag['position'], 0 if vertical else dx, dy if vertical else 0,
+                            *drag['page'], drag['slice_width'], drag['slice_height'])
+        self.position.setValue(round((moved[1] if vertical else moved[0]) * 100))
+
+    def eventFilter(self, watched, event):
+        if watched is self.preview.viewport() and not self.loading and self.preview_options:
+            kind = event.type()
+            if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                hit = self._hit(event.position())
+                if hit:
+                    self._drag = hit
+                    self.preview.viewport().setFocus()
+                    self.preview.viewport().setCursor(Qt.CursorShape.SizeFDiagCursor if hit['kind'] == 'resize'
+                                                      else Qt.CursorShape.ClosedHandCursor)
+                    return True
+            elif kind == QEvent.Type.MouseMove:
+                if self._drag:
+                    self._update_drag(event.position())
+                    return True
+                hit = self._hit(event.position())
+                if hit and hit['kind'] == 'resize':
+                    cursor = Qt.CursorShape.SizeFDiagCursor
+                elif hit:
+                    cursor = Qt.CursorShape.OpenHandCursor
+                else:
+                    cursor = Qt.CursorShape.ArrowCursor
+                self.preview.viewport().setCursor(cursor)
+            elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton and self._drag:
+                self._update_drag(event.position())
+                self._drag = None
+                self.preview.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                return True
+            elif kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape and self._drag:
+                drag, self._drag = self._drag, None
+                if drag['placement'] == 'free':
+                    self.free_x, self.free_y = drag['x'], drag['y']
+                    if drag['kind'] == 'resize':
+                        self.loading = True
+                        self.width_input.setValue(drag['width'] / PT_PER_MM)
+                        self.height_input.setValue(drag['height'] / PT_PER_MM)
+                        self.loading = False
+                else:
+                    self.position.setValue(round(drag['position'] * 100))
+                self.sync()
+                return True
+        return super().eventFilter(watched, event)
 
     def draw_preview(self, painter, rectangle, row, image):
         draw_fitted_page(painter, rectangle, image)
@@ -255,7 +469,9 @@ class SeamStampDialog(QDialog):
         indices = self.preview.rows
         page_width, page_height = self.host.store.page_size(self.pages[row])
         area, fraction = slice_rect(options['width'], options['height'], len(indices), indices.index(row),
-                                   options['edge'], options['position'], page_width, page_height, mode=options['mode'])
+                                   options['edge'], options['position'], page_width, page_height,
+                                   mode=options['mode'], placement=options.get('placement', 'edge'),
+                                   x=options.get('x'), y=options.get('y'))
         target = QRectF(rectangle.x() + area.x0 / page_width * rectangle.width(),
                         rectangle.y() + area.y0 / page_height * rectangle.height(),
                         area.width / page_width * rectangle.width(), area.height / page_height * rectangle.height())
@@ -265,11 +481,17 @@ class SeamStampDialog(QDialog):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(target, self.asset, source)
         painter.setPen(QPen(QColor('#0F766E'), 1, Qt.PenStyle.DashLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(target)
+        if options.get('placement') == 'free':
+            handle = QRectF(target.right() - 7, target.bottom() - 7, 8, 8)
+            painter.setBrush(QColor('#0F766E'))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(handle)
         painter.restore()
 
     def update_seal_preview(self, count):
-        if self.per_page.isChecked():
+        if self.stamp_mode.currentData() != 'seam':
             count = 1
         seal = self.asset.scaled(240, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         painter = QPainter(seal)
@@ -299,7 +521,7 @@ def open_seam_stamps(host):
     before = tuple(host.ws.pages)
     selected = host.ws.target_indices()
     try:
-        groups = run_operation(host, '读取骑缝章', lambda progress, cancel:
+        groups = run_operation(host, tr('读取盖章'), lambda progress, cancel:
                                list_groups(host.store, before, progress, cancel), cancellable=True)
         dialog = SeamStampDialog(host, groups, selected)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -308,7 +530,7 @@ def open_seam_stamps(host):
         group = dialog.group.currentData() or f'zhixu-seam-{uuid.uuid4().hex}'
         previous = groups.get(group, {}).get('members', [])
         remove = dialog.remove_requested
-        indices, options = ([], {}) if remove else (dialog.scope.indices(), dialog.options())
+        indices, options = ([], {}) if remove else (dialog.page_indices(), dialog.options())
         dialog.deleteLater()
         action = '删除盖章' if remove else '应用盖章'
         changes = run_operation(host, action, lambda progress, cancel:
@@ -318,10 +540,15 @@ def open_seam_stamps(host):
             raise ValueError('工作区已改变，请重新操作。')
         host.ws.edit_pages(changes, action)
         host.refresh()
-        message = (tr('已逐页盖完整印章') if options.get('mode') == 'per_page' else tr('已分片盖骑缝章'))
+        if options.get('mode') == 'seam':
+            message = tr('已分片盖骑缝章')
+        elif len(indices) == 1:
+            message = tr('已在当前页盖章')
+        else:
+            message = tr('已逐页盖完整印章')
         host.statusBar().showMessage(host.shortcut_manager.describe(mark_text('这组印章已删除；Ctrl+Z 可撤销。') if remove else
                                     tr('{p0}，共 {p1} 页；Ctrl+Z 可撤销。', p0=f'{message}', p1=f'{len(indices)}')), 6500)
     except OperationCancelled:
         host.statusBar().showMessage(tr('已取消，页面未修改。'), 5000)
     except (ValueError, PdfError) as exc:
-        QMessageBox.warning(host, tr('无法处理骑缝章'), str(exc))
+        QMessageBox.warning(host, tr('无法处理盖章'), str(exc))

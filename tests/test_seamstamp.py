@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import QApplication
 
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore
-from app.seamstamp import list_groups, prepare_group, slice_rect
+from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
+                           resize_travel, slice_rect)
 from app.workspace import Workspace
 
 
@@ -186,5 +187,149 @@ def test_many_narrow_slices_remain_one_manageable_group(tmp_path, qapp):
                 area = annot.rect * page.rotation_matrix
                 assert area.width == pytest.approx(120 / 64, abs=.002)
                 assert area.x1 == pytest.approx(page.rect.width, abs=.002)
+    finally:
+        store.close_all()
+
+
+@pytest.mark.parametrize('edge', ['left', 'right', 'top', 'bottom'])
+@pytest.mark.parametrize('position', [0, .37, 1])
+@pytest.mark.parametrize('page', [(280, 360), (500, 320), (420, 420)])
+def test_legacy_edge_placement_matches_free_travel_on_every_page_size(edge, position, page):
+    x, y = edge_travel(edge, position)
+    edge_area, edge_clip = slice_rect(80, 50, 1, 0, edge, position, *page, mode='per_page')
+    free_area, free_clip = slice_rect(80, 50, 1, 0, edge, position, *page, mode='per_page',
+                                      placement='free', x=x, y=y)
+    assert edge_clip == free_clip == (0, 0, 1, 1)
+    assert (free_area.x0, free_area.y0, free_area.x1, free_area.y1) == pytest.approx(
+        (edge_area.x0, edge_area.y0, edge_area.x1, edge_area.y1))
+
+
+def test_drag_delta_matches_pdf_rect_at_every_widget_scale():
+    base = page_delta(20, 30, 200, 300, 400, 600)
+    scaled = page_delta(30, 45, 300, 450, 400, 600)
+    assert base == pytest.approx(scaled)
+    x, y = move_travel(.5, .5, *base, 400, 600, 80, 40)
+    start, _ = slice_rect(80, 40, 1, 0, 'right', .5, 400, 600, mode='per_page', placement='free', x=.5, y=.5)
+    moved, _ = slice_rect(80, 40, 1, 0, 'right', .5, 400, 600, mode='per_page', placement='free', x=x, y=y)
+    assert (moved.x0 - start.x0, moved.y0 - start.y0) == pytest.approx(base)
+    nx, ny, width, height = resize_travel(.3, .4, 80, 40, 20, 400, 600, .5, minimum=10, maximum=1000)
+    assert height == pytest.approx(width * .5)
+    assert (400 - width) * nx == pytest.approx((400 - 80) * .3)
+    assert (600 - height) * ny == pytest.approx((600 - 40) * .4)
+
+
+def test_free_stamp_persists_on_rotated_pages_of_different_sizes(tmp_path, qapp):
+    path, output = tmp_path / 'generated.pdf', tmp_path / 'placed.pdf'
+    create_pages(path, 3)
+    original, encoded = seal_image()
+    options = dict(image=encoded, width=90, height=60, edge='right', position=.5,
+                   mode='per_page', placement='free', x=.2, y=.75)
+    store = PdfStore()
+    try:
+        refs = store.load(str(path))
+        changes = prepare_group(store, refs, range(3), options, 'zhixu-seam-free')
+        ws = Workspace()
+        ws.open_replace(refs, str(path))
+        ws.edit_pages(changes, '盖章')
+        store.write(ws.pages, str(output))
+        with p.open(output) as doc:
+            for index, page in enumerate(doc):
+                width, height = page.rect.width, page.rect.height
+                area, fraction = slice_rect(90, 60, 3, index, 'right', .5, width, height,
+                                             mode='per_page', placement='free', x=.2, y=.75)
+                assert fraction == (0, 0, 1, 1)
+                assert area.x0 > 1 and area.y0 > 1
+                assert area.x1 < width - 1 and area.y1 < height - 1
+                pixels = page.get_pixmap(clip=area, alpha=False)
+                actual = Image.frombytes('RGB', (pixels.width, pixels.height), pixels.samples)
+                expected_rgba = original.resize((pixels.width, pixels.height))
+                expected = Image.new('RGB', expected_rgba.size, (204, 229, 255))
+                expected.paste(expected_rgba, mask=expected_rgba.getchannel('A'))
+                diff = ImageChops.difference(actual, expected).crop((2, 2, actual.width - 2, actual.height - 2))
+                error = sum(sum(channel * count for channel, count in enumerate(diff.histogram()[i:i + 256]))
+                            for i in (0, 256, 512)) / max(1, diff.width * diff.height * 3)
+                assert error < 5, (index, error, page.rotation)
+        group = list_groups(store, store.load(str(output)))['zhixu-seam-free']
+        assert group['placement'] == 'free' and group['mode'] == 'per_page'
+        assert group['x'] == pytest.approx(.2) and group['y'] == pytest.approx(.75)
+        assert group['members'] == [0, 1, 2]
+        ws.undo_stack.undo()
+        assert ws.pages == refs
+        ws.undo_stack.redo()
+        assert ws.pages == [changes[i] for i in range(3)]
+    finally:
+        store.close_all()
+
+
+def test_legacy_edge_metadata_loads_displays_and_deletes(tmp_path, qapp):
+    path, output = tmp_path / 'generated.pdf', tmp_path / 'legacy.pdf'
+    create_pages(path, 3)
+    _, encoded = seal_image()
+    options = dict(image=encoded, width=120, height=80, edge='left', position=.25, mode='per_page')
+    store = PdfStore()
+    try:
+        refs = store.load(str(path))
+        changes = prepare_group(store, refs, [0, 2], options, 'zhixu-seam-legacy')
+        store.write([changes.get(i, ref) for i, ref in enumerate(refs)], str(output))
+        pages = store.load(str(output))
+        group = list_groups(store, pages)['zhixu-seam-legacy']
+        assert 'placement' not in group and 'x' not in group and 'y' not in group
+        assert group['edge'] == 'left' and group['position'] == pytest.approx(.25)
+        assert group['members'] == [0, 2]
+        with p.open(output) as doc:
+            for index in (0, 2):
+                page = doc[index]
+                area, _ = slice_rect(120, 80, 2, 0 if index == 0 else 1, 'left', .25,
+                                     page.rect.width, page.rect.height, mode='per_page')
+                assert area.x0 == pytest.approx(0, abs=.01)
+                shown = next(page.annots()).rect * page.rotation_matrix
+                assert shown.x0 == pytest.approx(area.x0, abs=.02)
+                assert shown.y0 == pytest.approx(area.y0, abs=.02)
+        removed = prepare_group(store, pages, [], {}, group['group'], previous=group['members'], remove=True)
+        assert not list_groups(store, [removed.get(i, ref) for i, ref in enumerate(pages)])
+    finally:
+        store.close_all()
+
+
+def test_single_multi_and_seam_modes_switch_without_losing_the_group(tmp_path, qapp):
+    path, output, updated = (tmp_path / name for name in ('generated.pdf', 'single.pdf', 'switched.pdf'))
+    create_pages(path, 4)
+    _, encoded = seal_image()
+    single = dict(image=encoded, width=100, height=70, edge='right', position=.5,
+                  mode='per_page', placement='free', x=.15, y=.62)
+    store = PdfStore()
+    try:
+        refs = store.load(str(path))
+        changes = prepare_group(store, refs, [1], single, 'zhixu-seam-modes')
+        store.write([changes.get(i, ref) for i, ref in enumerate(refs)], str(output))
+        pages = store.load(str(output))
+        group = list_groups(store, pages)['zhixu-seam-modes']
+        assert group['members'] == [1] and group['placement'] == 'free'
+        seam = dict(single, mode='seam', placement='edge', edge='bottom', position=.3)
+        seam.pop('x', None)
+        seam.pop('y', None)
+        changes = prepare_group(store, pages, [0, 2, 3], seam, group['group'], previous=group['members'])
+        pages = [changes.get(i, ref) for i, ref in enumerate(pages)]
+        group = list_groups(store, pages)[group['group']]
+        assert group['mode'] == 'seam' and group.get('placement', 'edge') == 'edge'
+        assert group['members'] == [0, 2, 3] and group['edge'] == 'bottom'
+        assert group['position'] == pytest.approx(.3)
+        multi = dict(single, x=.4, y=.1)
+        changes = prepare_group(store, pages, [0, 1], multi, group['group'], previous=group['members'])
+        store.write([changes.get(i, ref) for i, ref in enumerate(pages)], str(updated))
+        reopened = store.load(str(updated))
+        group = list_groups(store, reopened)[group['group']]
+        assert group['mode'] == 'per_page' and group['placement'] == 'free'
+        assert group['members'] == [0, 1]
+        assert group['x'] == pytest.approx(.4) and group['y'] == pytest.approx(.1)
+        with p.open(updated) as doc:
+            assert [len(list(page.annots() or ())) for page in doc] == [1, 1, 0, 0]
+            for index in (0, 1):
+                page = doc[index]
+                area, _ = slice_rect(100, 70, 2, index, 'right', .5, page.rect.width, page.rect.height,
+                                     mode='per_page', placement='free', x=.4, y=.1)
+                shown = next(page.annots()).rect * page.rotation_matrix
+                assert (shown.x0, shown.y0, shown.width, shown.height) == pytest.approx(
+                    (area.x0, area.y0, area.width, area.height), abs=.02)
     finally:
         store.close_all()

@@ -83,7 +83,12 @@ def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
     assert dialog.group.isHidden() and dialog.remove.isHidden()
     assert dialog.advanced.isHidden() and dialog.scope.range.isHidden()
     assert dialog.height_input.isHidden()
-    assert not dialog.per_page.isChecked() and dialog.options()['mode'] == 'seam'
+    assert dialog.stamp_mode.currentData() == 'single'
+    assert dialog.options()['mode'] == 'per_page' and dialog.options()['placement'] == 'free'
+    assert dialog.page_indices() == [0] and dialog.apply_button.isEnabled()
+    assert '至少选择两页' not in dialog.status.text()
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
+    assert dialog.advanced.isHidden() and dialog.scope.isVisible()
     QTest.mouseClick(dialog.advanced_toggle, Qt.MouseButton.LeftButton)
     qapp.processEvents()
     assert dialog.advanced.isVisible()
@@ -111,6 +116,7 @@ def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
 def test_seam_wheel_scrolls_pages_and_reuses_backgrounds(window, qapp):
     host, warnings = window
     dialog = populated_seam_dialog(host)
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
     preview = dialog.preview
     wait_for(qapp, lambda: len(preview.images) >= 2 and not preview.busy)
     original_keys = {key: id(image) for key, image in preview.images.items()}
@@ -273,11 +279,15 @@ def test_real_resize_relayouts_reader_and_survives_undo_redo_and_save(window, qa
     assert host.store._source(before[0].source_id).data == original
 
 
-def test_per_page_stamp_preview_and_single_page_scope(window, qapp):
+def test_stamp_modes_keep_single_page_ready_and_full_preview(window, qapp):
     host, warnings = window
     dialog = populated_seam_dialog(host)
-    QTest.mouseClick(dialog.per_page, Qt.MouseButton.LeftButton, pos=QPoint(8, dialog.per_page.height() // 2))
+    assert dialog.stamp_mode.currentData() == 'single'
+    assert dialog.apply_button.isEnabled() and dialog.page_indices() == [0]
+    assert '至少选择两页' not in dialog.status.text()
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('per_page'))
     assert dialog.apply_button.isEnabled() and dialog.options()['mode'] == 'per_page'
+    assert dialog.options()['placement'] == 'free'
     assert '每页一枚完整印章' in dialog.status.text()
     expected = dialog.asset.scaled(240, 110, Qt.AspectRatioMode.KeepAspectRatio,
                                    Qt.TransformationMode.SmoothTransformation)
@@ -286,10 +296,11 @@ def test_per_page_stamp_preview_and_single_page_scope(window, qapp):
     dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
     dialog.scope.range.setText('2')
     assert dialog.preview.rows == [1] and dialog.apply_button.isEnabled()
-    QTest.mouseClick(dialog.per_page, Qt.MouseButton.LeftButton, pos=QPoint(8, dialog.per_page.height() // 2))
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
     assert not dialog.apply_button.isEnabled() and '至少选择两页' in dialog.status.text()
-    QTest.mouseClick(dialog.per_page, Qt.MouseButton.LeftButton, pos=QPoint(8, dialog.per_page.height() // 2))
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('single'))
     assert dialog.apply_button.isEnabled() and dialog.preview_options['mode'] == 'per_page'
+    assert dialog.page_indices() == [0] and '至少选择两页' not in dialog.status.text()
     assert not warnings
     dialog.reject()
     dialog.deleteLater()
@@ -306,16 +317,87 @@ def test_single_selected_page_stays_selected_when_choosing_stamp_mode(window, qa
     QTest.mouseClick(dialog.choose, Qt.MouseButton.LeftButton)
     assert not dialog.seal_preview.pixmap().isNull(), '导入图片后，即使页数不足也应显示印章图片'
     assert dialog.choose.text() == '更换图片…'
+    assert dialog.stamp_mode.currentData() == 'single'
+    assert dialog.page_indices() == [1] and dialog.apply_button.isEnabled()
+    assert dialog.preview_options['mode'] == 'per_page' and '至少选择两页' not in dialog.status.text()
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
     assert dialog.scope.mode.currentData() == 'selected'
     assert not dialog.apply_button.isEnabled()
     assert dialog.preview_options is None and '至少选择两页' in dialog.status.text()
-    dialog.per_page.setChecked(True)
-    assert dialog.scope.indices() == [1] and dialog.apply_button.isEnabled()
+    dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('per_page'))
+    assert dialog.page_indices() == [1] and dialog.apply_button.isEnabled()
     assert dialog.preview_options['mode'] == 'per_page'
     dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('all'))
-    assert dialog.scope.indices() == [0, 1, 2]
+    assert dialog.page_indices() == [0, 1, 2]
     dialog.reject()
     dialog.deleteLater()
+
+
+def test_dragging_a_stamp_updates_free_coordinates(window, qapp):
+    from app.seamstamp import move_travel, page_delta
+    host, warnings = window
+    dialog = populated_seam_dialog(host)
+    dialog.resize(1040, 620)
+    dialog.show()
+    row = dialog.page_indices()[0]
+    wait_for(qapp, lambda: dialog.preview.image_key(row) in dialog.preview.images)
+    geometry = dialog.stamp_geometry(row)
+    assert geometry is not None and geometry['stamp'].width() > 8
+    start = dialog.options()
+    center = geometry['stamp'].center()
+    origin = QPoint(int(center.x()), int(center.y()))
+    target = QPoint(origin.x() + 36, origin.y() + 28)
+    viewport = dialog.preview.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=origin)
+    QTest.mouseMove(viewport, target)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
+    moved = dialog.options()
+    dx, dy = page_delta(target.x() - origin.x(), target.y() - origin.y(),
+                        geometry['paper'].width(), geometry['paper'].height(), *geometry['page'])
+    expected = move_travel(start['x'], start['y'], dx, dy, *geometry['page'], start['width'], start['height'])
+    assert moved['placement'] == 'free'
+    assert (moved['x'], moved['y']) == pytest.approx(expected)
+    assert moved['x'] != pytest.approx(start['x']) and moved['y'] != pytest.approx(start['y'])
+    assert not warnings
+    dialog.reject()
+    dialog.deleteLater()
+
+
+def test_existing_groups_reopen_in_the_matching_stamp_mode(window, qapp):
+    from PyQt6.QtGui import QImage
+    host, _ = window
+    data = asset()
+    encoded = base64.b64encode(data).decode('ascii')
+    image = QImage.fromData(data)
+    shared = dict(version=1, width=90, height=90, edge='right', position=.25, rotation=0, image=encoded)
+    single = dict(shared, group='one', mode='per_page', placement='free', x=.2, y=.8, count=1, ordinal=0, members=[1])
+    legacy = dict(shared, group='old', mode='per_page', count=3, ordinal=0, members=[0, 1, 2])
+    seam = dict(shared, group='seam', mode='seam', count=3, ordinal=0, edge='bottom', position=.4, members=[0, 1, 2])
+    dialog = SeamStampDialog(host, {'one': single}, [1])
+    dialog.show()
+    assert dialog.group.currentData() == 'one'
+    assert dialog.stamp_mode.currentData() == 'single' and dialog.page_indices() == [1]
+    assert (dialog.options()['x'], dialog.options()['y']) == pytest.approx((.2, .8))
+    assert dialog.asset.size() == image.size()
+    dialog.reject()
+    dialog.deleteLater()
+    legacy_dialog = SeamStampDialog(host, {'old': legacy}, [0])
+    legacy_dialog.show()
+    assert legacy_dialog.stamp_mode.currentData() == 'per_page'
+    assert legacy_dialog.page_indices() == [0, 1, 2]
+    assert (legacy_dialog.options()['x'], legacy_dialog.options()['y']) == pytest.approx((1, .25))
+    legacy_dialog.stamp_mode.setCurrentIndex(legacy_dialog.stamp_mode.findData('seam'))
+    assert legacy_dialog.options()['mode'] == 'seam'
+    legacy_dialog.stamp_mode.setCurrentIndex(legacy_dialog.stamp_mode.findData('single'))
+    assert legacy_dialog.page_indices() == [0] and '至少选择两页' not in legacy_dialog.status.text()
+    legacy_dialog.reject()
+    legacy_dialog.deleteLater()
+    seam_dialog = SeamStampDialog(host, {'seam': seam}, [0])
+    seam_dialog.show()
+    assert seam_dialog.stamp_mode.currentData() == 'seam'
+    assert seam_dialog.options()['mode'] == 'seam' and 'placement' not in seam_dialog.options()
+    seam_dialog.reject()
+    seam_dialog.deleteLater()
 
 
 @pytest.mark.parametrize('per_page', [False, True])
@@ -326,7 +408,7 @@ def test_seam_dialog_apply_reopen_manage_and_cancel(window, qapp, monkeypatch, p
         from PyQt6.QtGui import QImage
         data = asset()
         dialog.image, dialog.asset = base64.b64encode(data).decode('ascii'), QImage.fromData(data)
-        dialog.per_page.setChecked(per_page)
+        dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('per_page' if per_page else 'seam'))
         dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('all'))
         dialog.resize_asset(True)
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
@@ -341,7 +423,7 @@ def test_seam_dialog_apply_reopen_manage_and_cancel(window, qapp, monkeypatch, p
     assert next(iter(groups.values()))['mode'] == ('per_page' if per_page else 'seam')
     def remove(dialog):
         assert dialog.group.currentData() in groups
-        assert dialog.per_page.isChecked() == per_page
+        assert dialog.stamp_mode.currentData() == ('per_page' if per_page else 'seam')
         dialog.remove_requested = True
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(SeamStampDialog, 'exec', remove)
