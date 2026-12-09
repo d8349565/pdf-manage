@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import pymupdf as p
 
+from app.i18n import tr
 from app.output import check_cancel
 from app.pdfimages import validate_image
 from app.workspace import PageEdit
@@ -51,7 +52,7 @@ def edge_travel(edge, position):
         return float(position), 0.0
     if edge == 'bottom':
         return float(position), 1.0
-    raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+    raise ValueError(tr('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。'))
 
 
 def free_rect(width, height, x, y, page_width, page_height):
@@ -59,9 +60,9 @@ def free_rect(width, height, x, y, page_width, page_height):
     if (not all(math.isfinite(v) for v in (width, height, x, y, page_width, page_height))
             or width <= 0 or height <= 0 or page_width <= 0 or page_height <= 0
             or not _unit(x) or not _unit(y)):
-        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+        raise ValueError(tr('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。'))
     if width > page_width + .001 or height > page_height + .001:
-        raise ValueError('印章超出所选页面，请缩小印章尺寸。')
+        raise ValueError(tr('印章超出所选页面，请缩小印章尺寸。'))
     x, y = min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))
     left, top = (page_width - width) * x, (page_height - height) * y
     return p.Rect(left, top, left + width, top + height)
@@ -89,14 +90,14 @@ def resize_delta(dx, dy, aspect):
     mostly downward drag still changes the size.
     """
     if not math.isfinite(aspect) or aspect <= 0 or not all(math.isfinite(v) for v in (dx, dy)):
-        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+        raise ValueError(tr('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。'))
     return (dx + dy * aspect) / (1.0 + aspect * aspect)
 
 
 def resize_travel(x, y, width, height, delta_pt, page_width, page_height, aspect, *, minimum, maximum):
     """Resize from the bottom-right and keep the top-left point of the stamp fixed."""
     if not math.isfinite(aspect) or aspect <= 0 or not math.isfinite(delta_pt) or minimum <= 0 or maximum < minimum:
-        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+        raise ValueError(tr('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。'))
     new_width = min(max(width + delta_pt, minimum), maximum, page_width, page_height / aspect)
     new_height = new_width * aspect
     left = min(max(0.0, (page_width - width) * x), max(0.0, page_width - new_width))
@@ -125,7 +126,7 @@ def slice_rect(width, height, count, ordinal, edge, position, page_width, page_h
             or not isinstance(ordinal, int) or not 0 <= ordinal < count
             or placement == 'edge' and edge not in ('left', 'right', 'top', 'bottom')
             or placement == 'free' and (mode != 'per_page' or not _unit(x) or not _unit(y))):
-        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+        raise ValueError(tr('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。'))
     if placement == 'free':
         return free_rect(width, height, x, y, page_width, page_height), (0, 0, 1, 1)
     if mode == 'per_page':
@@ -133,7 +134,7 @@ def slice_rect(width, height, count, ordinal, edge, position, page_width, page_h
     vertical = edge in ('left', 'right')
     w, h = (width / count, height) if vertical else (width, height / count)
     if w > page_width + .001 or h > page_height + .001:
-        raise ValueError('印章超出所选页面，请缩小印章尺寸。')
+        raise ValueError(tr('印章超出所选页面，请缩小印章尺寸。'))
     x = (page_width - w if edge == 'right' else 0) if vertical else (page_width - w) * position
     y = (page_height - h) * position if vertical else (page_height - h if edge == 'bottom' else 0)
     clip = (ordinal / count, 0, (ordinal + 1) / count, 1) if vertical else (0, ordinal / count, 1, (ordinal + 1) / count)

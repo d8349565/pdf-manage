@@ -2,10 +2,11 @@
 from app.i18n import tr, mark_text
 from app.themes import set_theme_style
 import base64
+import math
 import uuid
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt
+from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractSpinBox, QDialog, QDialogButtonBox, QFileDialog,
                              QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
                              QPushButton, QSlider, QToolButton, QVBoxLayout, QWidget)
@@ -26,6 +27,7 @@ class SeamStampDialog(QDialog):
         super().__init__(host)
         self.host, self.pages, self.groups = host, tuple(host.ws.pages), groups
         self.image, self.asset, self.preview_options = '', QImage(), None
+        self._source_aspect = None
         self.remove_requested, self.loading = False, True
         self.free_x = self.free_y = 0.5
         self._drag = None
@@ -101,11 +103,9 @@ class SeamStampDialog(QDialog):
         form.setVerticalSpacing(12)
         form.addRow(tr('盖章方式'), self.stamp_mode)
         form.addRow(tr('盖章页面'), pages)
-        self.width_input, self.height_input = spin_mm(42), spin_mm(42)
-        self.height_input.setParent(self)
-        self.height_input.hide()
+        self.width_input = spin_mm(42)
+        self._stamp_size = (42 * PT_PER_MM, 42 * PT_PER_MM)
         self.width_input.setRange(1, 1000)
-        self.height_input.setRange(.01, 1000)
         self.width_input.setDecimals(1)
         self.width_input.setSingleStep(1)
         self.width_input.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
@@ -126,7 +126,7 @@ class SeamStampDialog(QDialog):
         advanced_form = QFormLayout(self.advanced)
         advanced_form.setContentsMargins(0, 0, 0, 0)
         self.edge = ClearComboBox()
-        for label, value in (('右侧', 'right'), ('左侧', 'left'), ('顶部', 'top'), ('底部', 'bottom')):
+        for label, value in ((tr('右侧'), 'right'), (tr('左侧'), 'left'), (tr('顶部'), 'top'), (tr('底部'), 'bottom')):
             self.edge.addItem(label, value)
         advanced_form.addRow(tr('盖章边'), self.edge)
         self.position = QSlider(Qt.Orientation.Horizontal)
@@ -215,11 +215,11 @@ class SeamStampDialog(QDialog):
             self.stamp_mode.setCurrentIndex(self.stamp_mode.findData(mode))
             self.image = value['image']
             self.asset = QImage.fromData(base64.b64decode(self.image))
+            self._source_aspect = None  # The stored image is already full-size.
             self.scope.mode.setCurrentIndex(self.scope.mode.findData('range'))
             self.scope.range.setText(','.join(str(row + 1) for row in value['members']))
             self.edge.setCurrentIndex(self.edge.findData(value.get('edge', 'right')))
-            self.width_input.setValue(value['width'] / PT_PER_MM)
-            self.height_input.setValue(value['height'] / PT_PER_MM)
+            self.set_stamp_size(value['width'], value['height'])
             self.position.setValue(round(value.get('position', .5) * 100))
             if value.get('placement') == 'free':
                 self.free_x, self.free_y = float(value['x']), float(value['y'])
@@ -240,18 +240,28 @@ class SeamStampDialog(QDialog):
         if not path:
             return
         try:
-            data, _, _, image = load_image_asset(path)
+            data, width, height, image = load_image_asset(path)
             self.image, self.asset = base64.b64encode(data).decode('ascii'), image
+            self._source_aspect = height / width
             self.resize_asset(True)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, tr('无法使用图片'), str(exc))
+
+    def _aspect_ratio(self):
+        return self._source_aspect or self.asset.height() / self.asset.width()
 
     def resize_asset(self, width_changed=True):
         if self.loading:
             return
         if not self.asset.isNull():
-            self.height_input.setValue(self.width_input.value() * self.asset.height() / self.asset.width())
+            width = self.width_input.value() * PT_PER_MM
+            self._stamp_size = width, width * self._aspect_ratio()
         self.sync()
+
+    def set_stamp_size(self, width, height):
+        self._stamp_size = width, height
+        with QSignalBlocker(self.width_input):
+            self.width_input.setValue(width / PT_PER_MM)
 
     def page_indices(self):
         if self.stamp_mode.currentData() == 'single':
@@ -259,11 +269,11 @@ class SeamStampDialog(QDialog):
         return self.scope.indices()
 
     def options(self):
-        if not self.image:
-            raise ValueError('先选择印章图片，再确认盖章范围。')
+        if not self.image or self.asset.isNull():
+            raise ValueError(tr('先选择印章图片，再确认盖章范围。'))
         mode = self.stamp_mode.currentData()
-        result = dict(image=self.image, width=self.width_input.value() * PT_PER_MM,
-                      height=self.height_input.value() * PT_PER_MM, edge=self.edge.currentData(),
+        width, height = self._stamp_size
+        result = dict(image=self.image, width=width, height=height, edge=self.edge.currentData(),
                       position=self.position.value() / 100,
                       mode='seam' if mode == 'seam' else 'per_page')
         if result['mode'] == 'per_page':
@@ -304,15 +314,15 @@ class SeamStampDialog(QDialog):
         self.preview.setToolTip(tr('拖动印章可沿页面边缘移动。') if mode == 'seam'
                                 else tr('拖动印章调整位置；拖动右下角调整大小，保持原图比例。'))
         self.seal_preview.setAccessibleName(tr('完整印章预览') if mode != 'seam' else tr('完整印章及分片线预览'))
-        place = '居中' if self.position.value() == 50 else f'{self.position.value()}%'
-        self.advanced_toggle.setText(tr('更多设置 · {p0}{p1}', p0=f'{self.edge.currentText()}', p1=f'{place}'))
+        place = tr('居中') if self.position.value() == 50 else f'{self.position.value()}%'
+        self.advanced_toggle.setText(tr('更多设置 · {p0} · {p1}', p0=self.edge.currentText(), p1=place))
         try:
             indices = self.page_indices()
             self.preview.set_rows(indices, self.group.currentData() or '')
             if not indices:
-                raise ValueError('至少选择一页。')
+                raise ValueError(tr('至少选择一页。'))
             if mode == 'seam' and len(indices) < 2:
-                raise ValueError('至少选择两页；单页请使用“单页盖章”。')
+                raise ValueError(tr('至少选择两页；单页请使用“单页盖章”。'))
             options = self.options()
             for ordinal, row in enumerate(indices):
                 slice_rect(options['width'], options['height'], len(indices), ordinal,
@@ -326,9 +336,12 @@ class SeamStampDialog(QDialog):
                 self.status.setText(tr('{p0} 页 · 每页一枚完整印章 · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}'))
             else:
                 thickness = (options['width'] if options['edge'] in ('left', 'right') else options['height']) / len(indices) / PT_PER_MM
-                warning = ' · 分片较窄，请核对预览' if thickness < 1 else ''
-                detail = f'每片约 {thickness:.1f} mm{warning}'
-                self.status.setText(tr('{p0} 页 · {p1} · 图片盖章，不提供数字签名或验签', p0=f'{len(indices)}', p1=f'{detail}'))
+                values = dict(p0=len(indices), p1=f'{thickness:.1f}')
+                if thickness < 1:
+                    status = tr('{p0} 页 · 每片约 {p1} mm · 分片较窄，请核对预览 · 图片盖章，不提供数字签名或验签', **values)
+                else:
+                    status = tr('{p0} 页 · 每片约 {p1} mm · 图片盖章，不提供数字签名或验签', **values)
+                self.status.setText(status)
             enabled = True
         except (ValueError, PdfError) as exc:
             self.preview_options = None
@@ -337,7 +350,8 @@ class SeamStampDialog(QDialog):
         # The imported image must remain visible even while the page range or
         # stamping mode needs correcting. Only a valid seam gets slice lines.
         if not self.asset.isNull():
-            self.dimensions.setText(tr('{p0} × {p1} mm · 保持原图比例', p0=f'{self.width_input.value():g}', p1=f'{self.height_input.value():g}'))
+            height = round(self._stamp_size[1] / PT_PER_MM, 2)
+            self.dimensions.setText(tr('{p0} × {p1} mm · 保持原图比例', p0=f'{self.width_input.value():g}', p1=f'{height:g}'))
             self.choose.setText(tr('更换图片…'))
             self.update_seal_preview(len(self.preview.rows) if self.preview_options else 1)
         if self.preview.current_source_row is not None:
@@ -398,14 +412,20 @@ class SeamStampDialog(QDialog):
         dx, dy = page_delta(pos.x() - drag['origin'].x(), pos.y() - drag['origin'].y(),
                             drag['paper'].width(), drag['paper'].height(), *drag['page'])
         if drag['kind'] == 'resize':
-            aspect = self.asset.height() / max(1, self.asset.width())
-            self.free_x, self.free_y, width, height = resize_travel(
-                drag['x'], drag['y'], drag['width'], drag['height'], resize_delta(dx, dy, aspect),
-                *drag['page'], aspect, minimum=PT_PER_MM, maximum=1000 * PT_PER_MM)
-            self.loading = True
-            self.width_input.setValue(width / PT_PER_MM)
-            self.height_input.setValue(height / PT_PER_MM)
-            self.loading = False
+            aspect, limit = drag['aspect'], drag['limit']
+            minimum = self.width_input.minimum() * PT_PER_MM
+            if limit < minimum:
+                return
+            if pos == drag['origin']:
+                self.free_x, self.free_y = drag['x'], drag['y']
+                width, height = drag['width'], drag['height']
+            else:
+                target = (drag['width'] + resize_delta(dx, dy, aspect)) / PT_PER_MM
+                width_pt = round(target, self.width_input.decimals()) * PT_PER_MM
+                self.free_x, self.free_y, width, height = resize_travel(
+                    drag['x'], drag['y'], drag['width'], drag['height'], width_pt - drag['width'],
+                    *drag['page'], aspect, minimum=minimum, maximum=limit)
+            self.set_stamp_size(width, height)
             self.sync()
             return
         if drag['placement'] == 'free':
@@ -418,12 +438,30 @@ class SeamStampDialog(QDialog):
                             *drag['page'], drag['slice_width'], drag['slice_height'])
         self.position.setValue(round((moved[1] if vertical else moved[0]) * 100))
 
+    def _set_hover_cursor(self, pos):
+        hit = self._hit(pos)
+        if hit and hit['kind'] == 'resize':
+            cursor = Qt.CursorShape.SizeFDiagCursor
+        elif hit:
+            cursor = Qt.CursorShape.OpenHandCursor
+        else:
+            cursor = Qt.CursorShape.ArrowCursor
+        self.preview.viewport().setCursor(cursor)
+
     def eventFilter(self, watched, event):
-        if watched is self.preview.viewport() and not self.loading and self.preview_options:
+        if watched is self.preview.viewport() and not self.loading:
             kind = event.type()
-            if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton and not self._drag:
                 hit = self._hit(event.position())
                 if hit:
+                    if hit['kind'] == 'resize':
+                        aspect = self._aspect_ratio()
+                        page_limit = min(min(w, h / aspect) for w, h in (
+                            self.host.store.page_size(self.pages[row]) for row in self.preview.rows))
+                        limit_mm = min(page_limit / PT_PER_MM, self.width_input.maximum())
+                        # Round the limit down to a width the input can represent.
+                        scale = 10 ** self.width_input.decimals()
+                        hit.update(aspect=aspect, limit=math.floor(limit_mm * scale) / scale * PT_PER_MM)
                     self._drag = hit
                     self.preview.viewport().setFocus()
                     self.preview.viewport().setCursor(Qt.CursorShape.SizeFDiagCursor if hit['kind'] == 'resize'
@@ -433,31 +471,22 @@ class SeamStampDialog(QDialog):
                 if self._drag:
                     self._update_drag(event.position())
                     return True
-                hit = self._hit(event.position())
-                if hit and hit['kind'] == 'resize':
-                    cursor = Qt.CursorShape.SizeFDiagCursor
-                elif hit:
-                    cursor = Qt.CursorShape.OpenHandCursor
-                else:
-                    cursor = Qt.CursorShape.ArrowCursor
-                self.preview.viewport().setCursor(cursor)
+                self._set_hover_cursor(event.position())
             elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton and self._drag:
                 self._update_drag(event.position())
                 self._drag = None
-                self.preview.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                self._set_hover_cursor(event.position())
                 return True
             elif kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape and self._drag:
                 drag, self._drag = self._drag, None
                 if drag['placement'] == 'free':
                     self.free_x, self.free_y = drag['x'], drag['y']
                     if drag['kind'] == 'resize':
-                        self.loading = True
-                        self.width_input.setValue(drag['width'] / PT_PER_MM)
-                        self.height_input.setValue(drag['height'] / PT_PER_MM)
-                        self.loading = False
+                        self.set_stamp_size(drag['width'], drag['height'])
                 else:
                     self.position.setValue(round(drag['position'] * 100))
                 self.sync()
+                self._set_hover_cursor(QPointF(watched.mapFromGlobal(QCursor.pos())))
                 return True
         return super().eventFilter(watched, event)
 

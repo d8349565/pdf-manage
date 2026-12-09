@@ -479,7 +479,7 @@
     "app/storageui.py:179"
   ],
   "{p0} {p1} · {p2} 页": [
-    "app/seamstampui.py:70"
+    "app/seamstampui.py:72"
   ],
   "{p0} · {p1}\n{p2}；点击选择后可修改或删除。": [
     "app/watermarkui.py:378"
@@ -494,7 +494,7 @@
     "app/updateui.py:180"
   ],
   "{p0} × {p1} mm · 保持原图比例": [
-    "app/seamstampui.py:340"
+    "app/seamstampui.py:354"
   ],
   "{p0} × {p1} 像素 · Ctrl+滚轮缩放，拖动查看": [
     "app/regioncapture.py:323"
@@ -548,14 +548,17 @@
   "{p0} 页": [
     "app/ui.py:4609"
   ],
-  "{p0} 页 · {p1} · 图片盖章，不提供数字签名或验签": [
-    "app/seamstampui.py:331"
-  ],
   "{p0} 页 · 可拖到页面任意位置 · 图片盖章，不提供数字签名或验签": [
-    "app/seamstampui.py:324"
+    "app/seamstampui.py:334"
+  ],
+  "{p0} 页 · 每片约 {p1} mm · 分片较窄，请核对预览 · 图片盖章，不提供数字签名或验签": [
+    "app/seamstampui.py:341"
+  ],
+  "{p0} 页 · 每片约 {p1} mm · 图片盖章，不提供数字签名或验签": [
+    "app/seamstampui.py:343"
   ],
   "{p0} 页 · 每页一枚完整印章 · 图片盖章，不提供数字签名或验签": [
-    "app/seamstampui.py:326"
+    "app/seamstampui.py:336"
   ],
   "{p0}_区域摘录.pdf": [
     "app/annotcropui.py:537"
@@ -599,7 +602,7 @@
     "app/ui.py:2399"
   ],
   "{p0}，共 {p1} 页；Ctrl+Z 可撤销。": [
-    "app/seamstampui.py:550"
+    "app/seamstampui.py:579"
   ],
   "{p0}，页面就会跟着移动。也可在“视图 → 阅读布局与适配”选择“手形拖动”，直接拖动页面。": [
     "app/quickstartui.py:78"
@@ -1220,7 +1223,7 @@
   ],
   "保存修改": [
     "app/editingui.py:126",
-    "app/seamstampui.py:290",
+    "app/seamstampui.py:300",
     "app/watermarkui.py:527",
     "app/shortcutcommands.py:note.save"
   ],
@@ -1399,6 +1402,9 @@
   ],
   "先选择“适合页面”或“适合宽度”，再设为默认": [
     "app/readingsettings.py:215"
+  ],
+  "先选择印章图片，再确认盖章范围。": [
+    "app/seamstampui.py:273"
   ],
   "先选红色、蓝色或取色，程序会生成清理预览。可对比原图，放大后检查细节。\n\n擦除：画笔可直接涂抹，矩形或圆形拖出范围后填补形状内部；大小按纸面毫米计算。默认涂白，也可匹配纸面。保留内容：在原图上标记不允许改动的内容。保护区始终优先。每一笔可撤销、重做，换页保留修改。手工擦除只作用于当前页，不复制到其他页。\n\n调整效果中可改颜色容差、浅色识别、清除残影和局部范围。原生批注须逐项勾选，链接和表单保留。复杂图片/矢量页可能不支持，转图片须明确选择，会失去处理页的原生正文和矢量，其他页保留。\n\n有旧 OCR 文字时必须选择保留或移除；保留可能仍能搜索旧答案，移除不会自动重做 OCR。近黑笔尾与正文无法可靠区分，可手工补擦。被完全遮挡的内容无法恢复，同色印刷字和印章需保护。\n\n全程本机处理，另存新的 PDF。取消或保存失败时修改仍留在窗口，原件不变。此功能不是安全脱敏工具。": [
     "app/colorcleanupui.py:889"
@@ -1965,8 +1971,8 @@
     "app/readingsettings.py:224"
   ],
   "单页盖章": [
-    "app/seamstampui.py:87",
-    "app/seamstampui.py:67"
+    "app/seamstampui.py:89",
+    "app/seamstampui.py:69"
   ],
   "单页连续": [
     "app/ui.py:4182",
@@ -1978,6 +1984,10 @@
   ],
   "印章沿页面边缘的位置": [
     "app/seamstampui.py:135"
+  ],
+  "印章超出所选页面，请缩小印章尺寸。": [
+    "app/seamstamp.py:65",
+    "app/seamstamp.py:137"
   ],
   "印记与核对": [
     "app/ui.py:3280"
@@ -2489,6 +2499,9 @@
     "app/ui.py:7934",
     "app/updateui.py:544"
   ],
+  "右侧": [
+    "app/seamstampui.py:129"
+  ],
   "右侧装订": [
     "app/printing.py:1368"
   ],
@@ -2611,7 +2624,7 @@
     "app/settingsui.py:592"
   ],
   "同一枚章按页数分片，贴在页面边缘。支持撤销；保存时另存副本。": [
-    "app/seamstampui.py:301"
+    "app/seamstampui.py:311"
   ],
   "同时显示原文": [
     "app/translation/ui.py:2227"
@@ -2889,7 +2902,7 @@
     "app/ui.py:3177"
   ],
   "在预览中把印章拖到任意位置，右下角可调整大小。支持撤销；保存时另存副本。": [
-    "app/seamstampui.py:299"
+    "app/seamstampui.py:309"
   ],
   "均衡：高分辨率图片按需降至 200 DPI，JPEG 质量 85，兼顾阅读清晰度与文件大小。": [
     "app/compression.py:388"
@@ -3008,11 +3021,11 @@
     "app/printing.py:1414"
   ],
   "多页完整盖章": [
-    "app/seamstampui.py:87"
+    "app/seamstampui.py:89"
   ],
   "多页盖章": [
-    "app/seamstampui.py:67",
-    "app/seamstampui.py:294"
+    "app/seamstampui.py:69",
+    "app/seamstampui.py:304"
   ],
   "夜航": [
     "app/themes.py:night"
@@ -3237,14 +3250,14 @@
     "app/savesettings.py:183"
   ],
   "完整印章及分片线预览": [
-    "app/seamstampui.py:81",
-    "app/seamstampui.py:306"
+    "app/seamstampui.py:83",
+    "app/seamstampui.py:316"
   ],
   "完整印章宽度，保持原图比例": [
     "app/seamstampui.py:112"
   ],
   "完整印章预览": [
-    "app/seamstampui.py:306"
+    "app/seamstampui.py:316"
   ],
   "完整发布说明": [
     "app/updateui.py:295"
@@ -3468,6 +3481,7 @@
     "app/translation/ui.py:2524"
   ],
   "居中": [
+    "app/seamstampui.py:317",
     "app/watermarkui.py:185"
   ],
   "展开全部": [
@@ -3568,6 +3582,9 @@
     "app/shortcutcommands.py:tools.excel",
     "app/shortcutcommands.py:tools.compress"
   ],
+  "左侧": [
+    "app/seamstampui.py:129"
+  ],
   "左侧装订": [
     "app/printing.py:1367"
   ],
@@ -3655,7 +3672,7 @@
     "app/ui.py:7679"
   ],
   "已分片盖骑缝章": [
-    "app/seamstampui.py:544"
+    "app/seamstampui.py:573"
   ],
   "已切换为“{p0}”主题，下次打开时继续使用。": [
     "app/ui.py:3545"
@@ -3739,7 +3756,7 @@
   "已取消，页面未修改。": [
     "app/deskewui.py:256",
     "app/pagetoolsui.py:307",
-    "app/seamstampui.py:552"
+    "app/seamstampui.py:581"
   ],
   "已取消；请重新比较已变化的来源文件。": [
     "app/pdfcontentcompareui.py:236"
@@ -3769,7 +3786,7 @@
     "app/editingui.py:1696"
   ],
   "已在当前页盖章": [
-    "app/seamstampui.py:546"
+    "app/seamstampui.py:575"
   ],
   "已在新窗口中打开此文档。": [
     "app/ui.py:3523",
@@ -3855,7 +3872,7 @@
     "app/watermarkui.py:385"
   ],
   "已有盖章": [
-    "app/seamstampui.py:72"
+    "app/seamstampui.py:74"
   ],
   "已有矩形批注": [
     "app/annotcropui.py:219"
@@ -3943,7 +3960,7 @@
     "app/printing.py:1251"
   ],
   "已逐页盖完整印章": [
-    "app/seamstampui.py:548"
+    "app/seamstampui.py:577"
   ],
   "已通过本机离线 OCR 临时识别 {p0} 段并翻译（原文件未改动）": [
     "app/translation/ui.py:2584"
@@ -4045,6 +4062,9 @@
   ],
   "应用马赛克": [
     "app/mosaicui.py:96"
+  ],
+  "底部": [
+    "app/seamstampui.py:129"
   ],
   "开始使用": [
     "app/contributionui.py:83",
@@ -4901,14 +4921,14 @@
     "app/pdfcompareui.py:125"
   ],
   "拖动印章可沿页面边缘移动。": [
-    "app/seamstampui.py:304"
+    "app/seamstampui.py:314"
   ],
   "拖动印章放置": [
     "app/seamstampui.py:146"
   ],
   "拖动印章调整位置；拖动右下角调整大小，保持原图比例。": [
     "app/seamstampui.py:151",
-    "app/seamstampui.py:305"
+    "app/seamstampui.py:315"
   ],
   "拖动可实时预览位置；也可点击后选位置，Esc 取消": [
     "app/editingui.py:728"
@@ -5162,7 +5182,7 @@
     "app/exportdialogs.py:207"
   ],
   "支持透明 PNG 或 JPEG": [
-    "app/seamstampui.py:77"
+    "app/seamstampui.py:79"
   ],
   "收起使用说明": [
     "app/updateui.py:476"
@@ -5526,7 +5546,7 @@
     "app/rasterui.py:57"
   ],
   "无法使用图片": [
-    "app/seamstampui.py:247"
+    "app/seamstampui.py:248"
   ],
   "无法保存": [
     "app/ui.py:7480"
@@ -5560,7 +5580,7 @@
     "app/scanwhiteui.py:648"
   ],
   "无法处理盖章": [
-    "app/seamstampui.py:554"
+    "app/seamstampui.py:583"
   ],
   "无法定位原文": [
     "app/pdfcontentcompareui.py:376"
@@ -5791,8 +5811,8 @@
     "app/shortcutcommands.py:compare.more",
     "app/shortcutcommands.py:visual_compare.more"
   ],
-  "更多设置 · {p0}{p1}": [
-    "app/seamstampui.py:308"
+  "更多设置 · {p0} · {p1}": [
+    "app/seamstampui.py:318"
   ],
   "更多设置 · 默认右侧居中": [
     "app/seamstampui.py:119"
@@ -5806,7 +5826,7 @@
     "app/wordui.py:387"
   ],
   "更换图片…": [
-    "app/seamstampui.py:341"
+    "app/seamstampui.py:355"
   ],
   "更换水印图片…": [
     "app/watermarkui.py:439"
@@ -6573,7 +6593,7 @@
     "app/shortcuts.py:31"
   ],
   "每个所选页面各盖一枚完整印章，可拖到页面任意位置。支持撤销；保存时另存副本。": [
-    "app/seamstampui.py:300"
+    "app/seamstampui.py:310"
   ],
   "每个拆分文件的页数": [
     "app/filesplitui.py:25"
@@ -6832,7 +6852,7 @@
     "app/watermarkui.py:818"
   ],
   "添加骑缝章": [
-    "app/seamstampui.py:296"
+    "app/seamstampui.py:306"
   ],
   "清晰 · 200 DPI，JPEG（推荐）": [
     "app/rasterui.py:56"
@@ -7075,10 +7095,10 @@
   ],
   "盖一枚章": [
     "app/seamstampui.py:164",
-    "app/seamstampui.py:292"
+    "app/seamstampui.py:302"
   ],
   "盖章": [
-    "app/seamstampui.py:38",
+    "app/seamstampui.py:40",
     "app/shortcutcommands.py:document.seam_stamp",
     "app/shortcutcommands.py:document.seam_stamp"
   ],
@@ -7086,8 +7106,15 @@
     "app/ui.py:3282"
   ],
   "盖章方式": [
-    "app/seamstampui.py:89",
-    "app/seamstampui.py:102"
+    "app/seamstampui.py:91",
+    "app/seamstampui.py:104"
+  ],
+  "盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。": [
+    "app/seamstamp.py:55",
+    "app/seamstamp.py:63",
+    "app/seamstamp.py:93",
+    "app/seamstamp.py:100",
+    "app/seamstamp.py:129"
   ],
   "盖章窗口": [
     "app/shortcutcommands.py:seam.image",
@@ -7103,10 +7130,10 @@
     "app/seamstampui.py:131"
   ],
   "盖章页": [
-    "app/seamstampui.py:94"
+    "app/seamstampui.py:96"
   ],
   "盖章页面": [
-    "app/seamstampui.py:103"
+    "app/seamstampui.py:105"
   ],
   "目录": [
     "app/editingui.py:191"
@@ -7335,10 +7362,10 @@
     "app/annotcropui.py:469"
   ],
   "第 {p0} 页 · 拖动印章放置": [
-    "app/seamstampui.py:277"
+    "app/seamstampui.py:287"
   ],
   "第 {p0} 页 · 滚轮查看上下页": [
-    "app/seamstampui.py:275"
+    "app/seamstampui.py:285"
   ],
   "第 {p0} 页为扫描图片页": [
     "app/translation/ui.py:2533"
@@ -7783,6 +7810,12 @@
   ],
   "至少选择 2 份 PDF。": [
     "app/mergeopenui.py:289"
+  ],
+  "至少选择一页。": [
+    "app/seamstampui.py:323"
+  ],
+  "至少选择两页；单页请使用“单页盖章”。": [
+    "app/seamstampui.py:325"
   ],
   "英语": [
     "app/translation/config.py:75"
@@ -8250,7 +8283,7 @@
     "app/imageui.py:324"
   ],
   "读取盖章": [
-    "app/seamstampui.py:524"
+    "app/seamstampui.py:553"
   ],
   "调整效果": [
     "app/shortcutcommands.py:cleanup.adjust"
@@ -8502,7 +8535,7 @@
     "app/pdfcompareui.py:129"
   ],
   "这组印章已删除；Ctrl+Z 可撤销。": [
-    "app/seamstampui.py:549"
+    "app/seamstampui.py:578"
   ],
   "远山": [
     "app/shortcutcommands.py:theme.mountain",
@@ -8637,7 +8670,7 @@
     "app/storageui.py:173"
   ],
   "选择印章图片": [
-    "app/seamstampui.py:74",
+    "app/seamstampui.py:76",
     "app/seamstampui.py:239",
     "app/shortcutcommands.py:seam.image"
   ],
@@ -8648,7 +8681,7 @@
     "app/shortcutcommands.py:seam.image"
   ],
   "选择图片…": [
-    "app/seamstampui.py:83"
+    "app/seamstampui.py:85"
   ],
   "选择图片输出文件夹": [
     "app/ui.py:7184"
@@ -9192,6 +9225,9 @@
   "页面预览 · 第 {p0} 页": [
     "app/watermarkui.py:670"
   ],
+  "顶部": [
+    "app/seamstampui.py:129"
+  ],
   "项目地址": [
     "app/aboutui.py:137"
   ],
@@ -9286,8 +9322,8 @@
     "app/ui.py:7254"
   ],
   "骑缝章": [
-    "app/seamstampui.py:69",
-    "app/seamstampui.py:87"
+    "app/seamstampui.py:71",
+    "app/seamstampui.py:89"
   ],
   "高": [
     "app/pagesplitui.py:80",
@@ -9384,7 +9420,7 @@
     "app/watermarkui.py:160"
   ],
   "＋ 新增盖章": [
-    "app/seamstampui.py:64"
+    "app/seamstampui.py:66"
   ],
   "，点击立即切换并自动保存。": [
     "app/ui.py:3352"

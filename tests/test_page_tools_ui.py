@@ -51,8 +51,8 @@ def window(qapp, tmp_path, monkeypatch):
     qapp.processEvents()
 
 
-def asset():
-    image = Image.new('RGBA', (80, 80), (200, 20, 20, 170))
+def asset(size=(80, 80)):
+    image = Image.new('RGBA', size, (200, 20, 20, 170))
     buffer = io.BytesIO()
     image.save(buffer, format='PNG')
     return buffer.getvalue()
@@ -78,11 +78,12 @@ def populated_seam_dialog(host):
 
 
 def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
+    from app.pagegeometry import PT_PER_MM
+
     host, warnings = window
     dialog = populated_seam_dialog(host)
     assert dialog.group.isHidden() and dialog.remove.isHidden()
     assert dialog.advanced.isHidden() and dialog.scope.range.isHidden()
-    assert dialog.height_input.isHidden()
     assert dialog.stamp_mode.currentData() == 'single'
     assert dialog.options()['mode'] == 'per_page' and dialog.options()['placement'] == 'free'
     assert dialog.page_indices() == [0] and dialog.apply_button.isEnabled()
@@ -107,7 +108,7 @@ def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
     before = dialog.width_input.value()
     QTest.mouseClick(dialog.width_input, Qt.MouseButton.LeftButton, pos=up.center())
     assert dialog.width_input.value() == before + 1
-    assert dialog.height_input.value() == pytest.approx(before + 1)
+    assert dialog.options()['height'] == pytest.approx((before + 1) * PT_PER_MM)
     assert not warnings
     dialog.reject()
     dialog.deleteLater()
@@ -306,6 +307,31 @@ def test_stamp_modes_keep_single_page_ready_and_full_preview(window, qapp):
     dialog.deleteLater()
 
 
+def test_seam_status_translates_slice_width_and_invalid_page_count(window, monkeypatch):
+    from app import i18n
+
+    host, _ = window
+    monkeypatch.setattr(i18n, '_language', 'en')
+    translations = i18n._load('en')
+    monkeypatch.setattr(i18n, '_catalogue', translations)
+    monkeypatch.setattr(i18n, '_english', translations)
+    dialog = populated_seam_dialog(host)
+    try:
+        dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('all'))
+        dialog.width_input.setValue(2.4)
+        assert '0.8 mm' in dialog.status.text() and 'narrow' in dialog.status.text()
+        assert not any('\u4e00' <= letter <= '\u9fff' for letter in dialog.status.text())
+        assert 'Right' in dialog.advanced_toggle.text()
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
+        dialog.scope.range.setText('1')
+        assert not dialog.apply_button.isEnabled()
+        assert 'Select at least two pages' in dialog.status.text()
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
 def test_single_selected_page_stays_selected_when_choosing_stamp_mode(window, qapp, tmp_path, monkeypatch, request):
     host, _ = window
     dialog = SeamStampDialog(host, {}, [1])
@@ -395,9 +421,123 @@ def test_downward_handle_drag_resizes_with_the_stamp_diagonal(window, qapp):
     # The size box keeps one decimal millimetre; the downward drag still sets that size.
     assert dy > dx * 5 and delta > dx * 2
     assert moved['width'] == pytest.approx(round(width / PT_PER_MM, 1) * PT_PER_MM)
-    assert moved['height'] == pytest.approx(round(height / PT_PER_MM, 2) * PT_PER_MM)
+    assert moved['height'] == pytest.approx(moved['width'] * aspect)
     assert moved['width'] > start['width'] + 8
     assert not warnings
+
+
+def test_full_stamp_resize_stays_visible_at_rotated_crop_limit(window, qapp, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QMouseEvent
+    from app.pagegeometry import PT_PER_MM
+
+    host, warnings = window
+    source, image, output = (tmp_path / name for name in ('mixed.pdf', 'stamp.png', 'stamped.pdf'))
+    with p.open() as doc:
+        doc.new_page(width=420, height=480)
+        small = doc.new_page(width=400, height=400)
+        small.set_cropbox(p.Rect(20, 30, 232.48, 270))
+        small.set_rotation(90)
+        doc.save(source)
+    image.write_bytes(asset((80, 100)))
+    assert host.open_files_in_tabs([str(source)])
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args, **kwargs: (str(image), ''))
+
+    expected_areas = []
+
+    def open_stamp(check):
+        failures = []
+
+        def inspect(dialog):
+            dialog.show()
+            try:
+                check(dialog)
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                if dialog.isVisible():
+                    dialog.reject()
+            return dialog.result()
+
+        monkeypatch.setattr(SeamStampDialog, 'exec', inspect)
+        host.seam_stamp_action.trigger()
+        if failures:
+            raise failures[0]
+        assert not warnings
+
+    def handle(geometry):
+        stamp = geometry['stamp']
+        return QPoint(int(stamp.right()) - 2, int(stamp.bottom()) - 2)
+
+    def resize(dialog):
+        QTest.mouseClick(dialog.choose, Qt.MouseButton.LeftButton)
+        dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('per_page'))
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('all'))
+        wait_for(qapp, lambda: dialog.preview.image_key(0) in dialog.preview.images)
+        viewport = dialog.preview.viewport()
+        initial = dialog.stamp_geometry(0)
+        origin = handle(initial)
+        past_limit = origin + QPoint(100, 120)
+        pulled_back = origin + QPoint(12, 15)
+        left_button = Qt.MouseButton.LeftButton
+
+        QTest.mousePress(viewport, left_button, pos=origin)
+        QTest.mouseMove(viewport, past_limit)
+        assert dialog.apply_button.isEnabled(), '越界拖动时应保留可应用的印章预览'
+        assert viewport.cursor().shape() == Qt.CursorShape.SizeFDiagCursor
+        assert dialog.width_input.value() == 59.9
+        large, small = (dialog.stamp_geometry(row)['area'] for row in range(2))
+        assert (large.x0, large.y0) == pytest.approx((initial['area'].x0, initial['area'].y0))
+        assert small.height == pytest.approx(small.width * 1.25)
+        assert p.Rect(0, 0, 240, 212.48).contains(small)
+
+        QTest.mouseMove(viewport, pulled_back)
+        assert 42 < dialog.width_input.value() < 59.9
+        QTest.mouseRelease(viewport, left_button, pos=pulled_back)
+        released = dialog.width_input.value()
+        # Offscreen QTest may omit unpressed hover events. Deliver a move in
+        # the viewport margin explicitly, to check that release ended the drag.
+        margin = QPoint(3, 3)
+        QApplication.sendEvent(viewport, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(margin), QPointF(viewport.mapToGlobal(margin)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        assert dialog.width_input.value() == released
+        assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+        origin = handle(dialog.stamp_geometry(0))
+        QTest.mousePress(viewport, left_button, pos=origin)
+        QTest.mouseMove(viewport, past_limit)
+        assert dialog.width_input.value() == 59.9
+        QTest.keyClick(viewport, Qt.Key.Key_Escape)
+        assert dialog.isVisible() and dialog.apply_button.isEnabled()
+        assert dialog.width_input.value() == released
+        QTest.mouseRelease(viewport, left_button, pos=past_limit)
+        assert dialog.width_input.value() == released
+
+        QTest.mousePress(viewport, left_button, pos=origin)
+        QTest.mouseRelease(viewport, left_button, pos=past_limit)
+        assert dialog.width_input.value() == 59.9
+        expected_areas.extend(dialog.stamp_geometry(row)['area'] for row in range(2))
+        QTest.mouseClick(dialog.apply_button, left_button)
+
+    open_stamp(resize)
+    host.ws.undo_stack.undo()
+    assert not list_groups(host.store, host.ws.pages)
+    host.ws.undo_stack.redo()
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args, **kwargs: (str(output), ''))
+    assert host.save()
+    with p.open(output) as doc:
+        for page, expected in zip(doc, expected_areas, strict=True):
+            stamp, = page.annots()
+            assert tuple(stamp.rect * page.rotation_matrix) == pytest.approx(tuple(expected), abs=.001)
+    assert host.open_files_in_tabs([str(output)])
+
+    def reopened(dialog):
+        assert dialog.stamp_mode.currentData() == 'per_page'
+        assert dialog.page_indices() == [0, 1] and dialog.apply_button.isEnabled()
+        assert dialog.options()['width'] == pytest.approx(59.9 * PT_PER_MM)
+
+    open_stamp(reopened)
 
 
 def test_existing_groups_reopen_in_the_matching_stamp_mode(window, qapp):
@@ -408,7 +548,7 @@ def test_existing_groups_reopen_in_the_matching_stamp_mode(window, qapp):
     image = QImage.fromData(data)
     shared = dict(version=1, width=90, height=90, edge='right', position=.25, rotation=0, image=encoded)
     single = dict(shared, group='one', mode='per_page', placement='free', x=.2, y=.8, count=1, ordinal=0, members=[1])
-    legacy = dict(shared, group='old', mode='per_page', count=3, ordinal=0, members=[0, 1, 2])
+    legacy = dict(shared, width=90.12, height=79.98, group='old', mode='per_page', count=3, ordinal=0, members=[0, 1, 2])
     seam = dict(shared, group='seam', mode='seam', count=3, ordinal=0, edge='bottom', position=.4, members=[0, 1, 2])
     dialog = SeamStampDialog(host, {'one': single}, [1])
     dialog.show()
@@ -423,6 +563,7 @@ def test_existing_groups_reopen_in_the_matching_stamp_mode(window, qapp):
     assert legacy_dialog.stamp_mode.currentData() == 'per_page'
     assert legacy_dialog.page_indices() == [0, 1, 2]
     assert (legacy_dialog.options()['x'], legacy_dialog.options()['y']) == pytest.approx((1, .25))
+    assert (legacy_dialog.options()['width'], legacy_dialog.options()['height']) == (90.12, 79.98)
     legacy_dialog.stamp_mode.setCurrentIndex(legacy_dialog.stamp_mode.findData('seam'))
     assert legacy_dialog.options()['mode'] == 'seam'
     legacy_dialog.stamp_mode.setCurrentIndex(legacy_dialog.stamp_mode.findData('single'))
