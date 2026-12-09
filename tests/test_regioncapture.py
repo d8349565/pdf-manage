@@ -383,3 +383,27 @@ def test_original_capture_entry_still_opens_preview_without_copying(capture_app,
     assert len(previews) == 1
     assert QApplication.clipboard().image() == sentinel
     assert not capture.active
+
+
+def test_select_and_copy_is_blocked_for_a_pdf_without_copy_permission(capture_app, capture_window, tmp_path, monkeypatch):
+    from app import regioncapture
+    window, previews, sentinel = capture_window
+    path = tmp_path / 'copy-not-allowed.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=300, height=250)
+        page.insert_text((30, 45), 'Printing only')
+        doc.save(path, encryption=p.PDF_ENCRYPT_AES_256, owner_pw='test-owner',
+                 user_pw='', permissions=p.PDF_PERM_PRINT)
+    original = hashlib.sha256(path.read_bytes()).digest()
+    window.ws.open_replace(window.store.load(str(path)), str(path))
+    window.refresh()
+    capture_app.processEvents()
+    assert not window.capture_copy_action.isEnabled()
+
+    notices = []
+    monkeypatch.setattr(regioncapture.QMessageBox, 'information', lambda *args: notices.append(args[1:3]))
+    window.region_capture.begin(copy_only=True)
+    assert not window.region_capture.active and not previews
+    assert len(notices) == 1 and notices[0][0] == '文件保护' and notices[0][1]
+    assert QApplication.clipboard().image() == sentinel and not _hint_visible(window)
+    assert hashlib.sha256(path.read_bytes()).digest() == original
