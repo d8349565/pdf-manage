@@ -81,69 +81,168 @@ def _on_arrowhead(point, item, tolerance):
     return False
 
 
-class NoteViewerDialog(QDialog):
-    def __init__(self, parent, content: str, can_edit: bool = True):
-        super().__init__(parent)
-        self.setWindowTitle(tr('便签备注'))
-        self.resize(380, 260)
-        set_theme_style(self, """
-            QDialog { background: #FFFFFF; }
-            QLabel#noteHeader { color: #0F766E; font-size: 14px; font-weight: 600; }
-            QTextEdit { border: 1.5px solid #FDE047; border-radius: 8px; padding: 10px; font-size: 13px; color: #713F12; background: #FEFCE8; }
-            QPushButton { min-height: 28px; padding: 0 12px; font-size: 12px; border-radius: 6px; }
-            QPushButton#saveBtn { background: #0F766E; color: #FFFFFF; font-weight: 600; border: none; }
-            QPushButton#saveBtn:hover { background: #0D9488; }
-            QPushButton#deleteBtn { background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; }
-            QPushButton#deleteBtn:hover { background: #FEE2E2; }
-            QPushButton#closeBtn { background: #F3F4F6; color: #4B5563; border: 1px solid #E5E7EB; }
-            QPushButton#closeBtn:hover { background: #E5E7EB; }
-        """)
-        self.action = None
-        self.new_text = content
+class InlineNoteEditor(QFrame):
+    def __init__(self, tools, index, ref, area, matrix, edit, *, read_only=False):
+        super().__init__(tools.view.viewport())
+        self.tools, self.workspace = tools, tools.host.ws
+        self.index, self.ref = index, ref
+        self.area, self.matrix, self.edit = area, matrix, edit
+        self.saving = self.preedit = False
+        self.setObjectName('inlineNote')
+        set_theme_style(self, '''
+            QFrame#inlineNote { background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 8px; }
+            QFrame#inlineNote QTextEdit { min-height: 0; padding: 4px; }
+            QFrame#inlineNote QPushButton { min-height: 24px; min-width: 0; padding: 0 9px; }
+        ''')
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-
-        header = QLabel(tr('📌 便签备注内容'))
-        header.setObjectName("noteHeader")
-        layout.addWidget(header)
-
-        self.editor = QTextEdit(content)
-        self.editor.setReadOnly(not can_edit)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(5)
+        title = tr('便签备注')
+        layout.addWidget(QLabel(title))
+        self.editor = QTextEdit(self)
+        self.editor.setPlainText(edit.text)
+        self.editor.setAcceptRichText(False)
+        self.editor.setTabChangesFocus(True)
+        self.editor.setReadOnly(read_only)
+        self.editor.installEventFilter(self)
+        self.editor.setAccessibleName(title)
         self.editor.setPlaceholderText(tr('请输入便签内容…'))
         layout.addWidget(self.editor, 1)
+        row = QHBoxLayout()
+        row.setSpacing(5)
+        row.addStretch()
+        self.cancel_btn = QPushButton(tr('关闭') if read_only else tr('取消'))
+        self.cancel_btn.clicked.connect(self.dismiss)
+        row.addWidget(self.cancel_btn)
+        self.hint = '' if read_only else tr('Enter 换行 · Ctrl+Enter 保存 · Esc 取消')
+        self.help_label = QLabel(self.hint)
+        self.help_label.setObjectName('hint')
+        self.help_label.setWordWrap(True)
+        self.help_label.setVisible(bool(self.hint))
+        layout.addWidget(self.help_label)
+        self.editor.setAccessibleDescription(self.hint)
+        if not read_only:
+            self.save_btn = QPushButton(tr('保存'))
+            self.save_btn.setProperty('primary', True)
+            self.save_btn.clicked.connect(self.apply)
+            self.editor.textChanged.connect(self.sync_save)
+            self.sync_save()
+            row.addWidget(self.save_btn)
+            for key in ('Ctrl+Return', 'Ctrl+Enter'):
+                QShortcut(key, self, self.apply, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        layout.addLayout(row)
 
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(8)
-        if can_edit:
-            self.delete_btn = QPushButton(tr('删除便签'))
-            self.delete_btn.setObjectName("deleteBtn")
-            self.delete_btn.clicked.connect(self._on_delete)
-            btn_layout.addWidget(self.delete_btn)
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.InputMethod:
+            self.preedit = bool(event.preeditString())
+        elif event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            key = event.key()
+            escape = key == Qt.Key.Key_Escape
+            submit = (key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self.editor.isReadOnly()
+                      and event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            if escape or submit:
+                event.accept()
+                if event.type() == QEvent.Type.KeyPress and not self.preedit:
+                    if escape:
+                        self.dismiss()
+                    else:
+                        self.apply()
+                return True
+        return super().eventFilter(watched, event)
 
-            btn_layout.addStretch()
+    def show_hint(self, message):
+        self.help_label.setText(message)
+        self.help_label.setVisible(bool(message))
+        self.editor.setAccessibleDescription(message)
+        self.position()
 
-            self.save_btn = QPushButton(tr('保存修改'))
-            self.save_btn.setObjectName("saveBtn")
-            self.save_btn.clicked.connect(self._on_save)
-            btn_layout.addWidget(self.save_btn)
+    def sync_save(self):
+        self.save_btn.setEnabled(self.edit.kind != 'note' or bool(self.editor.toPlainText().strip()))
+
+    def page_index(self):
+        if self.tools.host.ws is not self.workspace:
+            return None
+        pages = self.workspace.pages
+        if self.index < len(pages) and pages[self.index] is self.ref:
+            return self.index
+        return next((index for index, ref in enumerate(pages) if ref is self.ref), None)
+
+    def anchor(self, index):
+        import pymupdf as p
+        area = p.Rect(self.area) * p.Matrix(self.matrix)
+        bounds = QRectF(area.x0, area.y0, area.width, area.height)
+        return bounds.translated(self.tools.view.page_rects[index].topLeft())
+
+    def position(self):
+        view = self.tools.view
+        if self.workspace is not self.tools.host.ws or not view.isVisible():
+            self.hide()
+            return
+        index = self.page_index()
+        if index is None:
+            # Keep an invalidated draft copyable, but never apply it to a different page revision.
+            anchor = QRect(8, 8, 1, 1)
+        elif index >= len(view.page_rects):
+            self.hide()
+            return
         else:
-            btn_layout.addStretch()
+            area = self.anchor(index)
+            anchor = view.mapFromScene(area).boundingRect().united(QRect(view.mapFromScene(area.topLeft()), QSize(1, 1)))
+            if not view.viewport().rect().intersects(anchor):
+                self.hide()
+                return
+        bounds = view.viewport().rect().adjusted(6, 6, -6, -6)
+        if bounds.width() < self.minimumSizeHint().width() or bounds.height() < self.minimumSizeHint().height():
+            self.hide()
+            return
+        w, h = min(320, bounds.width()), min(max(172, self.minimumSizeHint().height()), bounds.height())
+        x, y = anchor.right() + 8, anchor.top()
+        if x + w > bounds.right() + 1:
+            x = anchor.left() - w - 8
+            if x < bounds.left():
+                x, y = anchor.left(), anchor.bottom() + 8
+                if y + h > bounds.bottom() + 1:
+                    y = anchor.top() - h - 8
+        self.setGeometry(max(bounds.left(), min(x, bounds.right() + 1 - w)),
+                         max(bounds.top(), min(y, bounds.bottom() + 1 - h)), w, h)
+        if self.isHidden():
+            self.show()
+        self.raise_()
 
-        close_btn = QPushButton(tr('关闭'))
-        close_btn.setObjectName("closeBtn")
-        close_btn.clicked.connect(self.reject)
-        btn_layout.addWidget(close_btn)
-        layout.addLayout(btn_layout)
+    def apply(self):
+        if self.saving or self.preedit or not self.save_btn.isEnabled():
+            return
+        index = self.page_index()
+        if index is None:
+            self.show_hint(tr('便签所在页已改变，草稿未保存。'))
+            return
+        text = self.editor.toPlainText()
+        if self.edit.kind == 'note_text' and text == self.edit.text:
+            self.dismiss()
+            return
+        self.saving = True
+        try:
+            if self.tools.commit(replace(self.edit, text=text), page_index=index, expected_ref=self.ref,
+                                 on_error=self.tools._set_feedback):
+                self.saving = False
+                self.dismiss()
+        finally:
+            self.saving = False
 
-    def _on_save(self):
-        self.action = "save"
-        self.new_text = self.editor.toPlainText().strip()
-        self.accept()
+    def has_changes(self):
+        if self.editor.isReadOnly():
+            return False
+        text = self.editor.toPlainText()
+        return bool(text.strip()) if self.edit.kind == 'note' else text != self.edit.text
 
-    def _on_delete(self):
-        self.action = "delete"
-        self.accept()
+    def dismiss(self, *, restore_focus=True):
+        if self.saving:
+            return
+        self.tools._inline_note = None
+        self.hide()
+        self.deleteLater()
+        if restore_focus:
+            self.tools.view.setFocus()
 
 
 class OutlinePanel(QWidget):
@@ -593,7 +692,7 @@ class AnnotationHoverBar(QFrame):
         self.tools = tools
         self.annot = None
         self.annot_id = None
-        self.page_index = None
+        self.page_index = self.page_ref = None
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
@@ -716,11 +815,12 @@ class AnnotationHoverBar(QFrame):
             self.hide()
             return
         self._hide_timer.stop()
-        if self.isVisible() and self.annot_id == annot["id"] and self.page_index == page_index:
+        ref = self.tools.host.ws.pages[page_index]
+        if self.isVisible() and self.annot_id == annot['id'] and self.page_ref is ref:
             return
         self.annot = annot
-        self.annot_id = annot["id"]
-        self.page_index = page_index
+        self.annot_id = annot['id']
+        self.page_index, self.page_ref = page_index, ref
 
         content = (annot.get("content") or "").strip()
         self.content_label.setText(content or tr('（暂无备注内容，点击编辑添加）'))
@@ -757,7 +857,7 @@ class AnnotationHoverBar(QFrame):
 
     def _on_edit(self):
         self.hide()
-        self.tools.open_note_dialog(self.annot_id)
+        self.tools.open_note_editor(self.annot_id, page_index=self.page_index, expected_ref=self.page_ref)
 
     def _on_move_click(self):
         self.hide()
@@ -765,7 +865,7 @@ class AnnotationHoverBar(QFrame):
 
     def _on_delete(self):
         self.hide()
-        self.tools.delete_annot(self.annot_id)
+        self.tools.delete_annot(self.annot_id, page_index=self.page_index, expected_ref=self.page_ref)
 
 
 class _ReviewToolbarStyle(QProxyStyle):
@@ -809,6 +909,7 @@ class AnnotationTools(QWidget):
         self.snapshot = None
         self.snapshot_key = None
         self.snapshot_index = None
+        self._inline_note = None
         self.stroke = []
         self.stroke_page = None
         self.overlay = None
@@ -1000,11 +1101,25 @@ class AnnotationTools(QWidget):
         ''')
         self.text_delete_button.clicked.connect(self._on_text_delete_clicked)
         self.text_delete_button.hide()
+        self.selected_arrow_button = QToolButton(self.view.viewport())
+        self.selected_arrow_button.setFixedSize(28, 26)
+        self.selected_arrow_button.setIcon(toolbar_icon('pen', '#0F766E', 16))
+        self.selected_arrow_button.setToolTip(tr('箭头样式'))
+        self.selected_arrow_button.setAccessibleName(tr('箭头样式'))
+        self.selected_arrow_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        set_theme_style(self.selected_arrow_button, '''
+            QToolButton { min-width: 0; min-height: 0; padding: 0; background: #FFFFFF;
+                          border: 1px solid #D7E8E4; border-radius: 5px; }
+            QToolButton:hover, QToolButton:focus { background: #E4F2ED; border-color: #72A699; }
+        ''')
+        self.selected_arrow_button.clicked.connect(lambda: self.selected_operation('style'))
+        self.selected_arrow_button.hide()
         if hasattr(self.view, "installEventFilter"):
             self.view.installEventFilter(self)
         if hasattr(self.view, "view_changed"):
             self.view.view_changed.connect(self.hover_bar.hide)
             self.view.view_changed.connect(self._position_inline_replace)
+            self.view.view_changed.connect(self._position_inline_note)
             self.view.view_changed.connect(self._move_view_changed)
             self.view.view_changed.connect(self.position_selection)
 
@@ -1055,35 +1170,63 @@ class AnnotationTools(QWidget):
         self.arrow_options.setIcon(arrow_icon(**self.arrow_style, color=self.color,
             ratio=self.devicePixelRatioF(), size=self.arrow_options.iconSize()))
 
-    def choose_arrow_style(self, annot=None):
+    def choose_arrow_style(self, annot=None, *, advanced=False):
+        import pymupdf as p
         from app.arrowstyleui import ArrowStyleDialog
-        color = self.color
-        if annot:
+        color, style, width = self.color, self.arrow_style, self.width.value()
+        if annot is not None:
             index, ref = self.snapshot_index, self.host.ws.pages[self.snapshot_index]
+            matrix, workspace = self.snapshot['matrix'], self.host.ws
+            if not self.host._allow_operation('annotate'):
+                return
+            if self.host.ws is not workspace or index >= len(workspace.pages) or workspace.pages[index] is not ref:
+                return
+            style, width = annot['arrow_style'], annot['width']
             components = annot['color']
             if len(components) == 1:
-                color = QColor.fromRgbF(*(components * 3))
+                color = QColor.fromRgbF(*components * 3)
             elif len(components) == 4:
                 color = QColor.fromCmykF(*components)
             else:
                 color = QColor.fromRgbF(*components)
-        dialog = ArrowStyleDialog(self, annot['arrow_style'] if annot else self.arrow_style,
-                                  color, annot['width'] if annot else self.width.value(), quick=annot is None)
-        if not annot:
+        dialog = ArrowStyleDialog(self, style, color, width, quick=not advanced,
+                                  separate=annot is not None and not advanced)
+        if annot is None:
             dialog.anchor_to(self.arrow_options)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if annot:
-                self.commit(PageEdit('style', annotation_id=annot['id'], color=dialog.color.getRgbF()[:3],
-                                     width=dialog.stroke_width, details=tuple(dialog.chosen.items())),
-                            page_index=index, expected_ref=ref)
-            else:
-                color = (QColorDialog.getColor(dialog.color, self, tr('选择批注颜色'))
-                         if dialog.custom_requested else dialog.color)
-                if color.isValid():
-                    self.arrow_style = dialog.chosen
-                    self.color = self.arrow_color = color
-                    self._update_color_button_style()
-        dialog.deleteLater()
+        elif not advanced:
+            area = p.Rect(annot['rect']) * p.Matrix(matrix)
+            top = self.view.page_rects[index].topLeft()
+            rect = self.view.mapFromScene(QRectF(top.x() + area.x0, top.y() + area.y0,
+                                                  area.width, area.height)).boundingRect()
+            dialog.anchor_to(self.view.viewport(), rect.intersected(self.view.viewport().rect()))
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            picked = (QColorDialog.getColor(dialog.color, self, tr('选择批注颜色'))
+                      if dialog.custom_requested else dialog.color)
+            if not picked.isValid():
+                return
+            if annot is None:
+                self.arrow_style = dialog.chosen
+                self.color = self.arrow_color = picked
+                self._update_color_button_style()
+                return
+            changes = {key: value for key, value in dialog.chosen.items() if value != style[key]}
+            if picked.toRgb() != color.toRgb():
+                changes['color'] = True
+            if advanced and dialog.stroke_width != min(30, max(.1, width)):
+                changes['width'] = True
+            if not changes or self.host.ws is not workspace:
+                return
+            edit = PageEdit('style', annotation_id=annot['id'], color=picked.getRgbF()[:3],
+                            width=dialog.stroke_width, details=(('partial', True), *changes.items()))
+            if self.commit(edit, page_index=index, expected_ref=ref) and self.ensure_annotation_summary(index):
+                updated = next((item for item in self.snapshot['annotations'] if item['id'] == annot['id']), None)
+                self.select_annotation(updated, index)
+        finally:
+            dialog.deleteLater()
+            if annot is not None:
+                self.view.setFocus()
 
     def _on_tool_combo_changed(self, index):
         if 0 <= index < len(self.tool_buttons):
@@ -1323,28 +1466,67 @@ class AnnotationTools(QWidget):
             return item
         return None
 
-    def open_note_dialog(self, identifier: str):
-        if not self.snapshot or not self.snapshot.get("annotations"):
+    def open_note_editor(self, identifier: str, *, page_index=None, expected_ref=None):
+        index = self.snapshot_index if page_index is None else page_index
+        pages = self.host.ws.pages
+        if (index is None or not 0 <= index < len(pages)
+                or expected_ref is not None and pages[index] is not expected_ref
+                or not self.ensure_annotation_summary(index)):
             return
-        annot = next((a for a in self.snapshot["annotations"] if a["id"] == identifier), None)
+        annot = next((a for a in self.snapshot['annotations'] if a['id'] == identifier), None)
         if not annot:
             return
-        index = self.snapshot_index
-        ref = self.host.ws.pages[index]
-        content = annot.get("content", "")
-        if annot.get("watermark"):
+        ref = pages[index]
+        if annot.get('watermark'):
             self._set_feedback(tr('水印请在「工具 → 水印」中选择后调整或删除。'))
             return
-        if annot.get("kind") == 2:
+        if annot['kind'] == 2:
             self.edit_text_box(annot, index, ref)
             return
-        can_edit = self.host._allow_operation("annotate")
-        dialog = NoteViewerDialog(self, content, can_edit=can_edit)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if dialog.action == "save" and dialog.new_text != content:
-                self.commit(PageEdit("note_text", annotation_id=identifier, text=dialog.new_text), page_index=index, expected_ref=ref)
-            elif dialog.action == "delete":
-                self.commit(PageEdit("delete", annotation_id=identifier), page_index=index, expected_ref=ref)
+        edit = PageEdit('note_text', annotation_id=identifier, text=annot.get('content') or '')
+        self._start_inline_note(index, ref, annot['rect'], self.snapshot['matrix'], edit,
+                                read_only=bool(self.host.store.operation_reason(pages, 'annotate')))
+
+    def _start_inline_note(self, index, ref, area, matrix, edit, *, read_only=False):
+        if not self.finish_text_box():
+            return
+        self._close_inline_replace()
+        self.hover_bar.hide()
+        self.clear_selection()
+        note = self._inline_note
+        if (note is not None and note.workspace is not self.host.ws
+                and not any(tab.ws is note.workspace for tab in self.host._tabs)):
+            note.dismiss()
+            note = None
+        if note is None:
+            note = self._inline_note = InlineNoteEditor(self, index, ref, area, matrix, edit, read_only=read_only)
+        elif (note.workspace is not self.host.ws or note.ref.page_id != ref.page_id
+              or note.edit.annotation_id != edit.annotation_id):
+            message = tr('请先保存或取消正在编辑的便签。')
+            if note.workspace is self.host.ws:
+                note.show_hint(message)
+            self._set_feedback(message)
+            return
+        note.show_hint(note.hint)
+        if note.isVisible():
+            note.editor.setFocus()
+
+    def _position_inline_note(self):
+        if self._inline_note is not None and not self._inline_note.saving:
+            self._inline_note.position()
+
+    def confirm_leave_note(self, workspace=None):
+        note = self._inline_note
+        if note is None or (workspace is not None and note.workspace is not workspace) or not note.has_changes():
+            return True
+        discard, cancel = QMessageBox.StandardButton.Discard, QMessageBox.StandardButton.Cancel
+        return QMessageBox.question(self.host, tr('未保存的更改'), tr('便签还未保存。关闭将丢弃草稿。'),
+                                    discard | cancel, cancel) == discard
+
+    def discard_note_for(self, workspace):
+        note = self._inline_note
+        if note is not None and note.workspace is workspace:
+            note.dismiss(restore_focus=False)
 
     def annotation_at_position(self, position):
         """Use cached annotation metadata, including in hand mode."""
@@ -1362,6 +1544,7 @@ class AnnotationTools(QWidget):
     def clear_selection(self):
         self.selection = None
         self.text_delete_button.hide()
+        self.selected_arrow_button.hide()
         if self.selection_border is not None:
             self.view._scene.removeItem(self.selection_border)
             self.selection_border = None
@@ -1394,10 +1577,13 @@ class AnnotationTools(QWidget):
             return
         scene_rect = selection.local_rect.translated(self.view.page_rects[index].topLeft())
         self.selection_border.setRect(scene_rect)
-        button = self.text_delete_button
+        button = (self.text_delete_button if selection.annot['kind'] == 2 else
+                  self.selected_arrow_button if selection.annot.get('arrow_style') else None)
+        if button is None:
+            return
         viewport = self.view.viewport().rect()
         rect = self.view.mapFromScene(scene_rect).boundingRect()
-        if (selection.annot['kind'] != 2 or self._move_state or not viewport.intersects(rect)
+        if (self._move_state or not viewport.intersects(rect)
                 or self.host.store.operation_reason([selection.ref], 'annotate')):
             button.hide()
             return
@@ -1438,10 +1624,12 @@ class AnnotationTools(QWidget):
             self.delete_text_box_group((selected.annot.get('text_settings') or {}).get('group'), selected.index)
         elif name == 'style':
             self.apply_style_to(identifier)
+        elif name == 'arrow_advanced':
+            self.choose_arrow_style(selected.annot, advanced=True)
         elif name == 'move':
             self.start_move_annot(identifier, page_index=selected.index)
         else:
-            self.open_note_dialog(identifier)
+            self.open_note_editor(identifier)
 
     def delete_text_box_group(self, group_id, current_index):
         if not group_id:
@@ -1516,8 +1704,11 @@ class AnnotationTools(QWidget):
             add('note_text', tr('编辑文本框'), editable)
         else:
             add('note_text', tr('查看／修改批注备注'))
-            if info['kind'] != 0:
-                add('style', tr('箭头样式') if info.get('arrow_style') else tr('应用当前选择的颜色与线宽'), editable)
+            if info.get('arrow_style'):
+                add('style', tr('箭头样式'), editable)
+                add('arrow_advanced', tr('箭头高级设置…'), editable)
+            elif info['kind'] != 0:
+                add('style', tr('应用当前选择的颜色与线宽'), editable)
         if info['kind'] in (3, 4):
             add('move', tr('移动批注'), editable)
         menu.addSeparator()
@@ -1541,6 +1732,7 @@ class AnnotationTools(QWidget):
 
     def sync_page(self):
         self.position_selection()
+        self._position_inline_note()
         stroke = self.stroke_page
         if stroke and self.stroke and not self._stroke_is_current(stroke):
             self.clear_overlay()
@@ -1736,6 +1928,13 @@ class AnnotationTools(QWidget):
         self.stroke_page = None
 
     def cancel_tool(self, event):
+        note = self._inline_note
+        if (note is not None and note.isVisible() and not (self.stroke or self._move_state
+                or getattr(self, '_inline_text_box', None) or getattr(self, '_inline_replace', None))):
+            event.accept()
+            if event.type() == QEvent.Type.KeyPress and not note.preedit:
+                note.dismiss()
+            return True
         if self._drag_preparation is not None:
             event.accept()
             if event.type() == QEvent.Type.KeyPress:
@@ -1805,6 +2004,10 @@ class AnnotationTools(QWidget):
         if watched is self.view and event.type() == QEvent.Type.Hide:
             self.cancel_move_annot()
             self.clear_selection()
+            if self._inline_note is not None:
+                self._inline_note.hide()
+        if watched is self.view and event.type() == QEvent.Type.Show:
+            QTimer.singleShot(0, self._position_inline_note)
         state = getattr(self, "_inline_replace", None)
         if state and (watched is state["input"] or state['actions'].isAncestorOf(watched)):
             if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
@@ -1834,6 +2037,7 @@ class AnnotationTools(QWidget):
             return True
         if event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._position_inline_replace)
+            QTimer.singleShot(0, self._position_inline_note)
             if self.selection:
                 QTimer.singleShot(0, self.position_selection)
         if event.type() == QEvent.Type.Leave and not self._move_state:
@@ -1990,11 +2194,15 @@ class AnnotationTools(QWidget):
                 pressed = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
                 if not self.ensure_snapshot(index, geometry_only=kind not in ("highlight", "underline", "replace")):
                     return True
+                owner = (index, self.host.ws.pages[index], self.snapshot, self.view.layout_generation)
+                if kind == 'note':
+                    self.finish(kind, [point], owner)
+                    return True
                 if pressed and not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
                     self._set_feedback("本页批注已准备好，请重新点击或拖动以添加批注。")
                     return True
                 self.stroke = [point]
-                self.stroke_page = (index, self.host.ws.pages[index], self.snapshot, self.view.layout_generation)
+                self.stroke_page = owner
                 if kind == "mosaic":
                     self.view.setFocus(Qt.FocusReason.MouseFocusReason)
                 if kind == "select":
@@ -2546,11 +2754,11 @@ class AnnotationTools(QWidget):
             self.start_text_box(area, index, ref)
             return
         if kind == "note":
-            text, accepted = QInputDialog.getMultiLineText(self, tr('添加备注'), tr('备注内容'))
-            if not accepted or not text.strip():
-                return
-            edit = PageEdit("note", (tuple(canonical[0]),), text=text, color=color, annotation_id=identifier)
-        elif kind == "replace":
+            location = tuple(canonical[0])
+            self._start_inline_note(index, ref, (*location, *location), matrix,
+                                    PageEdit('note', (location,), color=color, annotation_id=identifier))
+            return
+        if kind == "replace":
             from app.pdfedits import selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
             selected = selected_lines(raw_data, area)
@@ -2677,14 +2885,15 @@ class AnnotationTools(QWidget):
                 QMessageBox.information(self, tr('本次操作未应用'), str(exc))
             return False
 
-    def delete_annot(self, identifier: str):
+    def delete_annot(self, identifier: str, *, page_index=None, expected_ref=None):
         if identifier:
-            self.commit(PageEdit("delete", annotation_id=identifier), page_index=self.snapshot_index)
+            self.commit(PageEdit('delete', annotation_id=identifier), expected_ref=expected_ref,
+                        page_index=self.snapshot_index if page_index is None else page_index)
 
     def apply_style_to(self, identifier: str):
         annot = next((a for a in self.snapshot.get("annotations", ()) if a["id"] == identifier), None) if self.snapshot else None
         if annot and annot.get("kind") == 2:
-            self.open_note_dialog(identifier)
+            self.open_note_editor(identifier)
             return
         if annot and annot.get('arrow_style'):
             self.choose_arrow_style(annot)
@@ -2880,4 +3089,4 @@ class AnnotationTools(QWidget):
         identifier = self.annotations.currentData()
         if not identifier:
             return
-        self.open_note_dialog(identifier)
+        self.open_note_editor(identifier)

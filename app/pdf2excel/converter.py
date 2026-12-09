@@ -10,11 +10,13 @@ from app.pdf2excel.analyzer import analyze_page, extract_spans, extract_drawings
 from app.pdf2excel.detector import detect_tables, editable_table_grid
 from app.ocr.export_input import page_has_ocr_text
 from app.pdf2excel.page_merger import merge_cross_page_tables
+from app.pdf2excel.preflight import is_blank_raster
 from app.pdf2excel.excel_builder import build_workbook
 from app.pdf2excel.quality import assess_conversion, QualityReport
 
 ProgressCallback = Callable[[int, int, str], None]  # (current_page, total_pages, status_msg)
 CancelCheck = Callable[[], bool]
+_TARGET_UNCONFIRMED = object()
 
 
 class _CancellableOutput:
@@ -44,6 +46,8 @@ def convert_pdf_to_excel(
     merge_tables: bool = False,
     include_all_content: bool = False,
     content_mode: str | None = None,
+    expected_target=_TARGET_UNCONFIRMED,
+    expected_source=None,
 ) -> tuple[ConversionResult, QualityReport]:
     """
     转换电子版 PDF 为 Excel (XLSX) 格式的主入口。
@@ -62,9 +66,15 @@ def convert_pdf_to_excel(
     include_all_content = content_mode != 'tables'
     check_cancelled()
     output_path = os.path.abspath(output_xlsx_path)
-    require_writable_directory(os.path.dirname(output_path) or '.', cancel=cancel_check)
-    expected_target = stamp(output_path)
+    target_at_start = stamp(output_path)
+    if expected_target is _TARGET_UNCONFIRMED:
+        expected_target = target_at_start
+    elif target_at_start != expected_target:
+        raise OSError('目标文件在处理期间发生变化，未覆盖，请重新选择输出文件。')
     original_source = stamp(pdf_path)
+    if expected_source is not None and original_source != expected_source:
+        raise OSError('源 PDF 在检查后发生变化，请重新打开后再转换。')
+    require_writable_directory(os.path.dirname(output_path) or '.', cancel=cancel_check)
     doc = pymupdf.open(pdf_path)
     total_pages = doc.page_count
     
@@ -86,7 +96,8 @@ def convert_pdf_to_excel(
                 check_cancelled()
                 if 0 <= page_idx < total_pages:
                     page = doc[page_idx]
-                    if page.first_annot and not page.get_text().strip() and page.get_images():
+                    if (page.first_annot and not page.get_text().strip() and page.get_images()
+                            and (not editable_content or not is_blank_raster(page))):
                         annotated_scans.add(page_idx)
             # This document is private to the conversion. Make visible text-box
             # appearances extractable, while keeping the source PDF untouched.
@@ -112,7 +123,10 @@ def convert_pdf_to_excel(
             page_analysis = analyze_page(page)
             if include_all_content:
                 from app.documentlayout import page_layout
-                if page_idx in annotated_scans or page_analysis.text_length == 0 and page_analysis.image_count:
+                raster_without_text = not page_analysis.text_length and page_analysis.image_count
+                if editable_content and raster_without_text and page_idx not in annotated_scans and is_blank_raster(page):
+                    layout, page_warnings = [], []
+                elif page_idx in annotated_scans or raster_without_text:
                     if editable_content:
                         raise ValueError(f"第 {page_idx + 1} 页没有可编辑的扫描正文。请先完成该页 OCR，再导出文字和表格。")
                     # Unrecognized scans still retain their appearance, with no invented OCR text.

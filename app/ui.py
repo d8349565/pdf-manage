@@ -728,6 +728,21 @@ QStatusBar {
     border: none;
     font-size: 13px;
 }
+QStatusBar::item { border: none; }
+QFrame#exportNotice { background: transparent; border: none; }
+QFrame#exportNotice QLabel, QPushButton#exportOpenFolder {
+    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    font-size: 12px; font-weight: 400;
+}
+QFrame#exportNotice QLabel { color: #334155; }
+QPushButton#exportOpenFolder, QToolButton#exportCloseNotice {
+    background: transparent; border: 1px solid transparent;
+    border-radius: 4px; min-height: 0; min-width: 0; padding: 0;
+}
+QPushButton#exportOpenFolder { color: #0F766E; font-size: 12px; padding: 0 5px; }
+QPushButton#exportOpenFolder:hover, QToolButton#exportCloseNotice:hover { background: #E6F1EB; }
+QPushButton#exportOpenFolder:pressed, QToolButton#exportCloseNotice:pressed { background: #E4F2ED; }
+QPushButton#exportOpenFolder:focus, QToolButton#exportCloseNotice:focus { border-color: #0F766E; }
 QSplitter::handle { background: transparent; }
 QSplitter::handle:hover { background: #D1FAE5; }
 QWidget#titleBar {
@@ -1795,6 +1810,9 @@ class ConversionThread(QThread):
         store: PdfStore | None = None,
         pages=None,
         content_mode='tables',
+        expected_target=None,
+        ocr_runtime=None,
+        scan_indices=(),
     ) -> None:
         super().__init__(parent)
         self.pdf_path = pdf_path
@@ -1804,6 +1822,9 @@ class ConversionThread(QThread):
         self.store = store
         self.pages = list(pages) if pages is not None else None
         self.content_mode = content_mode
+        self.expected_target = expected_target
+        self.ocr_runtime = ocr_runtime
+        self.scan_indices = tuple(scan_indices)
         self.result = None
         self.report = None
         self.error_message = None
@@ -1814,6 +1835,7 @@ class ConversionThread(QThread):
     def run(self) -> None:
         scratch = None
         try:
+            from app.output import stamp
             from app.pdf2excel.converter import convert_pdf_to_excel
 
             def p_cb(cur: int, tot: int, msg: str) -> None:
@@ -1826,8 +1848,17 @@ class ConversionThread(QThread):
                 raise InterruptedError()
             source_pdf = self.pdf_path
             indices = self.page_indices
+            expected_source = None
+            if source_pdf and self.store is not None and self.pages:
+                expected_source = self.store._source(self.pages[0].source_id).disk_stamp
+                if stamp(source_pdf) != expected_source:
+                    raise PdfError(tr('源 PDF 在检查后发生变化，请重新打开后再转换。'))
+            if self.scan_indices:
+                candidates = [self.pages[i] for i in self.scan_indices]
+                self.store.require_operation(candidates, 'copy')
+                self.store.require_operation(candidates, 'content_edit')
             # 文件检查及工作区快照都属于耗时工作，不能放在 GUI 线程。
-            if source_pdf is None or is_encrypted_file(source_pdf):
+            if self.scan_indices or source_pdf is None or is_encrypted_file(source_pdf):
                 if self.store is None or not self.pages:
                     raise PdfError("缺少转换所需的页面")
                 p_cb(0, 0, tr('正在准备转换页面...'))
@@ -1838,16 +1869,46 @@ class ConversionThread(QThread):
                 write_pdf(self.store, self.pages, tmp_pdf, progress_callback=p_cb,
                                  options=WriteOptions(preserve_encryption=False, operation="copy"), cancel=c_check)
                 source_pdf = tmp_pdf
+                expected_source = None
                 indices = None
             if c_check():
                 raise InterruptedError()
+            if self.scan_indices:
+                from app.ocr.contracts import OCROptions, OCRError
+                from app.ocr.service import run_ocr
+
+                def ocr_progress(cur, tot, msg):
+                    p_cb(cur, tot, tr('识别扫描页 · {p0}', p0=msg))
+
+                ocr_progress(0, 0, tr('准备离线 OCR'))
+                try:
+                    recognized = run_ocr(
+                        source_pdf, Path(scratch.name) / 'recognized.pdf', self.scan_indices,
+                        OCROptions(runtime_dir=self.ocr_runtime), ocr_progress, c_check,
+                    )
+                except OCRError as exc:
+                    raise PdfError(tr('OCR 未完成，未生成 Excel。\n{p0}', p0=str(exc))) from exc
+                if recognized.failed_pages or set(recognized.processed_pages) != set(self.scan_indices):
+                    details = '\n'.join(tr('所选第 {p0} 页：{p1}', p0=i + 1, p1=reason)
+                                        for i, reason in recognized.failed_pages)
+                    raise PdfError(tr('部分扫描页未完成识别，未生成 Excel。') + ('\n' + details if details else ''))
+                source_pdf = recognized.output_path
+            if c_check():
+                raise InterruptedError()
+
+            def excel_progress(cur, tot, msg):
+                p_cb(cur, tot, tr('转换为 Excel · {p0}', p0=msg))
+
+            excel_progress(0, 0, tr('正在准备工作簿'))
             self.result, self.report = convert_pdf_to_excel(
                 source_pdf,
                 self.output_path,
                 page_indices=indices,
-                progress_callback=p_cb,
+                progress_callback=excel_progress,
                 cancel_check=c_check,
                 content_mode=self.content_mode,
+                expected_target=self.expected_target,
+                expected_source=expected_source,
             )
         except (InterruptedError, OperationCancelled):
             self.error_message = tr('转换已被取消')
@@ -3178,6 +3239,8 @@ class MainWindow(QMainWindow):
         self.update_notice_button.clicked.connect(self.show_updates)
         self.update_notice_button.hide()
         self.statusBar().addPermanentWidget(self.update_notice_button)
+        self._export_notice = self._build_export_notice()
+        self.statusBar().addPermanentWidget(self._export_notice)
         # 只在真的忙的时候轮询，空闲就停表。
         self._render_status_timer = QTimer(self)
         self._render_status_timer.setInterval(120)
@@ -3552,6 +3615,7 @@ class MainWindow(QMainWindow):
         self.theme_button.setIcon(theme_swatch(theme))
         self.theme_button.setToolTip(tr('界面主题：{p0}，点击切换', p0=tr(theme.name)))
         self.theme_button.setAccessibleName(tr('界面主题，当前为{p0}', p0=tr(theme.name)))
+        self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
         self.preview_view.set_reading_colors(self._reading_colors)
 
     def configure_reading_colors(self):
@@ -6381,6 +6445,9 @@ class MainWindow(QMainWindow):
         self.activate_tab(ids[next_idx])
 
     def _confirm_leave_all_tabs(self) -> bool:
+        tools = getattr(self, 'annotation_tools', None)
+        if tools is not None and not tools.confirm_leave_note():
+            return False
         if not self.confirm_leave():
             return False
         for tab in list(self._tabs):
@@ -6400,11 +6467,16 @@ class MainWindow(QMainWindow):
         tab = self._get_tab(tab_id)
         if tab is None:
             return False
+        tools = getattr(self, 'annotation_tools', None)
+        if tools is not None and not tools.confirm_leave_note(tab.ws):
+            return False
         if tab_id == self._active_tab_id or tab.ws.dirty:
             if self._active_tab_id != tab_id and not self.activate_tab(tab_id):
                 return False
             if not self.confirm_leave():
                 return False
+        if tools is not None:
+            tools.discard_note_for(tab.ws)
         if tab_id == self._active_tab_id:
             self._save_current_tab_state()
         if len(self._tabs) <= 1:
@@ -7124,10 +7196,12 @@ class MainWindow(QMainWindow):
                 pdf_to_text(self.ws.path,path,progress,cancel), cancellable=True)
             summary = tr('文字已导出：{p0}', p0=result)
             self.statusBar().showMessage(summary, 6000)
-            self._show_export_result(tr('已完成'), summary, str(Path(result).parent))
+            self._show_export_success(str(Path(result).parent))
         except OperationCancelled:
+            self._clear_export_notice()
             self.statusBar().showMessage(tr('文字导出已取消。'), 4000)
         except (ValueError, OSError) as exc:
+            self._clear_export_notice()
             QMessageBox.warning(self, tr('文字未导出'), str(exc))
 
     def images_to_pdf(self):
@@ -7145,11 +7219,17 @@ class MainWindow(QMainWindow):
         try:
             result = run_operation(self, tr('图片转 PDF'), lambda progress, cancel:
                 images_to_pdf(paths, path, self.store, progress, cancel), cancellable=True)
-            self._show_export_result(tr('已完成'), tr('已完整导出 1 个 PDF：\n{p0}', p0=result.path),
-                                     str(Path(result.path).parent))
+            folder = str(Path(result.path).parent)
+            if result.warnings:
+                self._show_export_details(tr('文件已写出'), tr('已完整导出 1 个 PDF：\n{p0}', p0=result.path),
+                                          folder, details=result.warnings)
+            else:
+                self._show_export_success(folder)
         except OperationCancelled:
+            self._clear_export_notice()
             QMessageBox.information(self, tr('已取消'), tr('已取消，完成 0 个导出文件，原件保留。'))
         except (PdfError, OSError) as exc:
+            self._clear_export_notice()
             QMessageBox.warning(self, tr('图片转换未完成'), str(exc))
 
     def compress_image_file(self):
@@ -7187,9 +7267,18 @@ class MainWindow(QMainWindow):
         try:
             done, renamed, failed, cancelled = run_operation(self, tr('PDF 转图片'), lambda progress, cancel:
                 export(store, selected, indices, folder, prefix, fmt, dpi, overwrite, progress, cancel), cancellable=True)
-            title = tr('已取消') if cancelled else tr('导出结束')
             summary = tr('已完整输出 {p0} 张图片，其中自动改名 {p1} 张，失败 {p2} 张。\n{p3}',
                          p0=len(done), p1=len(renamed), p2=len(failed), p3=done[0] if len(done) == 1 else folder)
+            if done and not (failed or cancelled):
+                if renamed:
+                    self.statusBar().showMessage(summary.splitlines()[0], 6000)
+                    renamed_files = '\n'.join(Path(path).name for path in renamed)
+                    self._show_export_success(folder, detail=f'{summary}\n{renamed_files}')
+                else:
+                    self._show_export_success(folder)
+                return
+            self._clear_export_notice()
+            title = tr('已取消') if cancelled else tr('导出结束')
             box = QMessageBox(QMessageBox.Icon.Information, title, summary, QMessageBox.StandardButton.Ok, self)
             if failed:
                 box.setInformativeText(failed[0])
@@ -7205,6 +7294,7 @@ class MainWindow(QMainWindow):
             if folder_button is not None and box.clickedButton() is folder_button:
                 self._open_output_folder(folder)
         except (PdfError, OSError) as exc:
+            self._clear_export_notice()
             QMessageBox.warning(self, tr('导出未完成'), str(exc))
 
     def encrypt_copy(self):
@@ -7435,7 +7525,49 @@ class MainWindow(QMainWindow):
                 box.setDetailedText("\n".join(warnings))
             box.exec()
 
-    def _show_export_result(self, title, summary, folder, *, details=()):
+    def _build_export_notice(self) -> QFrame:
+        notice = QFrame(self.statusBar())
+        notice.setObjectName('exportNotice')
+        notice.setFixedHeight(26)
+        row = QHBoxLayout(notice)
+        row.setContentsMargins(8, 0, 3, 0)
+        row.setSpacing(4)
+        self._export_check = QLabel()
+        self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
+        row.addWidget(self._export_check)
+        self._export_label = QLabel(tr('已导出'))
+        row.addWidget(self._export_label)
+        open_folder = QPushButton(tr('打开文件夹'))
+        open_folder.setObjectName('exportOpenFolder')
+        open_folder.setFixedHeight(24)
+        open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_folder.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        open_folder.clicked.connect(lambda: self._open_output_folder(self._export_folder))
+        row.addWidget(open_folder)
+        dismiss = QToolButton()
+        dismiss.setObjectName('exportCloseNotice')
+        dismiss.setIcon(toolbar_icon('win-close', 'muted', 13))
+        dismiss.setIconSize(QSize(13, 13))
+        dismiss.setFixedSize(24, 24)
+        dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
+        dismiss.setAccessibleName(tr('关闭'))
+        dismiss.setToolTip(tr('关闭'))
+        dismiss.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        dismiss.clicked.connect(self._clear_export_notice)
+        row.addWidget(dismiss)
+        notice.hide()
+        return notice
+
+    def _show_export_success(self, folder: str, *, detail: str = '') -> None:
+        self._export_folder = folder
+        self._export_label.setToolTip(detail)
+        self._export_notice.show()
+
+    def _clear_export_notice(self) -> None:
+        self._export_notice.hide()
+
+    def _show_export_details(self, title, summary, folder, *, details=()):
+        self._clear_export_notice()
         box = QMessageBox(QMessageBox.Icon.Information, title, summary, QMessageBox.StandardButton.Ok, self)
         if details:
             box.setDetailedText('\n'.join(details))
@@ -7769,8 +7901,6 @@ class MainWindow(QMainWindow):
     def convert_to_excel(self, *, choose_settings=False) -> None:
         if getattr(self, '_conv_thread', None) is not None or getattr(self, '_task_dialog', None) is not None:
             return
-        if not self._allow_operation('copy'):
-            return
         workspace, store = self.ws, self.store
         if not workspace.pages:
             QMessageBox.information(self, tr('转换为 Excel'), tr('工作区没有页面，请先打开或拖入 PDF。'))
@@ -7801,6 +7931,61 @@ class MainWindow(QMainWindow):
                 QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
 
         target_pages = [workspace.pages[i] for i in indices]
+        from app.pdf2excel.preflight import scan_pages
+
+        self._finish_document_checks(target_pages)
+        try:
+            scanned = run_operation(
+                self, tr('检查 Excel 转换页面'),
+                lambda progress, cancel: scan_pages(store, target_pages, progress, cancel),
+                cancellable=True,
+            )
+        except OperationCancelled:
+            self.statusBar().showMessage(tr('已取消检查扫描页，未生成 Excel。'), 6000)
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, tr('转换提示'), tr('无法检查转换页面：{p0}', p0=str(exc)))
+            return
+
+        ocr_runtime = None
+        if scanned:
+            box = QMessageBox(QMessageBox.Icon.Warning, tr('发现扫描页'),
+                              tr('所选 {p0} 页中有 {p1} 页可能是扫描件。',
+                                 p0=len(target_pages), p1=len(scanned)), parent=self)
+            box.setInformativeText(tr('直接转换可能无法提取这些页面的表格和可编辑文字。可先在本机识别，原 PDF 不会改动。'))
+            recognize = box.addButton(tr('OCR 后转换（推荐）'), QMessageBox.ButtonRole.AcceptRole)
+            skip = box.addButton(tr('忽略并直接转换'), QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(recognize)
+            box.exec()
+            clicked = box.clickedButton()
+            box.deleteLater()
+            if clicked is recognize:
+                from app.ocr.contracts import OCRError
+                from app.ocr.model_manager import default_runtime_dir
+                from app.ocrui import install_local_runtime
+
+                reason = store.operation_reason([target_pages[i] for i in scanned], 'content_edit')
+                if reason:
+                    QMessageBox.information(self, tr('无法识别扫描页'), reason)
+                    return
+                try:
+                    ocr_runtime = default_runtime_dir()
+                    if not (ocr_runtime / 'manifest.json').is_file():
+                        if QMessageBox.question(
+                                self, tr('需要 OCR 增强包'),
+                                tr('尚未安装本地 OCR 增强包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。'),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes or not install_local_runtime(self):
+                            self.statusBar().showMessage(tr('未安装 OCR 增强包，本次转换未开始。'), 6000)
+                            return
+                        ocr_runtime = default_runtime_dir()
+                except OCRError as exc:
+                    QMessageBox.warning(self, tr('无法识别扫描页'), str(exc))
+                    return
+            elif clicked is not skip:
+                return
+
         source_path = workspace.path
         default_name = tr('表格导出.xlsx') if content_mode == 'tables' else tr('内容导出.xlsx')
         if source_path:
@@ -7815,22 +8000,37 @@ class MainWindow(QMainWindow):
 
         out_path, _ = QFileDialog.getSaveFileName(
             self, tr('导出 Excel'), export_path(default_name, default_to_downloads=True), tr('Excel 工作簿 (*.xlsx)'),
+            options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if not out_path:
             return
-        if not out_path.lower().endswith(".xlsx"):
-            out_path += ".xlsx"
-            if os.path.exists(out_path) and QMessageBox.question(
-                    self, tr('覆盖现有 Excel？'), tr('补全扩展名后的 Excel 文件已存在，是否覆盖？'),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        if not out_path.lower().endswith('.xlsx'):
+            out_path += '.xlsx'
+
+        from app.output import stamp
+        try:
+            # Pin the version before asking for consent and keep it through OCR and commit.
+            expected_target = stamp(out_path)
+            if store.is_source_destination(out_path) or workspace.blocks_export_to(out_path):
+                QMessageBox.warning(self, tr('不能覆盖来源'), tr('请选择新的 Excel 文件名，不能覆盖源文档。'))
                 return
+        except OSError as exc:
+            QMessageBox.warning(self, tr('转换提示'), str(exc))
+            return
+        if expected_target is not None and QMessageBox.question(
+                self, tr('覆盖现有 Excel？'),
+                tr('“{p0}”已存在，是否覆盖？', p0=os.path.basename(out_path)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
 
         prog = TaskProgressDialog(tr('PDF 转 Excel'), self, cancellable=True)
         prog.show()
 
         thread = ConversionThread(source_pdf, out_path, None, self,
-                                  store=store, pages=target_pages, content_mode=content_mode)
+                                  store=store, pages=target_pages, content_mode=content_mode,
+                                  expected_target=expected_target, ocr_runtime=ocr_runtime,
+                                  scan_indices=scanned if ocr_runtime is not None else ())
         self._conv_thread = thread
         self._conv_prog = prog
 
@@ -7853,14 +8053,22 @@ class MainWindow(QMainWindow):
             error_message = thread.error_message
             cleanup()
             if error_message:
+                self._clear_export_notice()
                 QMessageBox.warning(self, tr('转换提示'), error_message)
                 return
             if not result.tables and not result.pages_exported:
+                self._clear_export_notice()
                 QMessageBox.warning(
                     self,
                     tr('未检测到表格'),
                     tr('所选页面中未检测到可提取的表格，未生成或覆盖 Excel 文件。\n跳过页面：{p0}。\n可选择“全部内容”保留正文与图片；扫描文字需先完成 OCR。', p0=f'{result.pages_skipped}'),
                 )
+                return
+
+            folder = str(Path(out_path).parent)
+            self.statusBar().showMessage(tr('已导出 Excel: {p0}', p0=f'{os.path.basename(out_path)}'))
+            if not report.warning_count and not result.pages_skipped and result.pages_exported == len(target_pages):
+                self._show_export_success(folder)
                 return
 
             page_summary = tr('共导出页面：{p0} 页\n', p0=f'{result.pages_exported}') if result.include_all_content else ""
@@ -7875,8 +8083,7 @@ class MainWindow(QMainWindow):
                     tr('第 {p0} 页 / 表格 {p1}：{p2}', p0=f'{table_report.page_no}', p1=f'{table_report.table_index + 1}', p2=f'{warning}')
                     for warning in table_report.warnings
                 )
-            self.statusBar().showMessage(tr('已导出 Excel: {p0}', p0=f'{os.path.basename(out_path)}'))
-            self._show_export_result(tr('转换成功'), msg, str(Path(out_path).parent), details=details)
+            self._show_export_details(tr('转换提示'), msg, folder, details=details)
 
         def on_cancel():
             thread.cancel()

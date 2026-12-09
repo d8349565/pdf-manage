@@ -408,7 +408,8 @@ def test_arrow_style_controls_roundtrip_and_undo(reader, tmp_path, monkeypatch):
     original = reader.ws.pages[0]
     identifier = original.edits[-1].annotation_id
     chosen[:] = ['open', 'dashed']
-    tools.apply_style_to(identifier)
+    annot = next(a for a in tools.snapshot['annotations'] if a['id'] == identifier)
+    tools.choose_arrow_style(annot, advanced=True)
     updated = reader.ws.pages[0]
     assert updated.edits[-1].kind == 'style'
     reader.ws.undo_stack.undo()
@@ -434,6 +435,138 @@ def test_arrow_style_controls_roundtrip_and_undo(reader, tmp_path, monkeypatch):
         pix = doc[0].get_pixmap()
         rgb = pix.samples
         assert any(r > g + 100 and r > b + 100 for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
+
+
+@pytest.mark.parametrize('stroke', [(.42,), (.1, .2, .3, .4)])
+def test_existing_arrow_quick_gallery_preserves_unselected_pdf_properties(reader, qapp, tmp_path, stroke):
+    from app.arrowstyleui import ArrowStyleDialog
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtCore import QTimer
+
+    source = tmp_path / 'external-arrow.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        arrow = page.add_line_annot((100, 200), (240, 240))
+        arrow.set_line_ends(p.PDF_ANNOT_LE_NONE, p.PDF_ANNOT_LE_CLOSED_ARROW)
+        arrow.set_colors(stroke=stroke, fill=(.9, .4, .1))
+        arrow.set_info(content='External arrow', title='PDF author')
+        arrow.set_opacity(.45)
+        doc.xref_set_key(arrow.xref, 'BS', '<< /W 2.75 /S /D /D [6.5 3.25 1.25 4] >>')
+        doc.xref_set_key(arrow.xref, 'LL', '8')
+        arrow.update()
+        doc.save(source)
+    reader.ws.reset()
+    assert reader._load_one(str(source))
+    reader.refresh()
+    settle(qapp)
+    tools, view = reader.annotation_tools, reader.preview_view
+    default_style, default_color = tools.arrow_style.copy(), QColor(tools.arrow_color)
+    before = reader.ws.pages[0]
+    undo_index = reader.ws.undo_stack.index()
+    pos = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(170, 220))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert tools.selected_arrow_button.isVisible()
+    assert tools.selection.annot['arrow_style'] == {'head': 'filled', 'line': 'dashed'}
+
+    def run_gallery(action):
+        seen = []
+        def in_popup():
+            popup = QApplication.activePopupWidget()
+            if not isinstance(popup, ArrowStyleDialog):
+                for dialog in tools.findChildren(ArrowStyleDialog):
+                    dialog.reject()
+                return
+            seen.append((len(popup.tiles), popup.geometry(), popup._anchor[0]))
+            action(popup)
+            if popup.isVisible():
+                popup.reject()
+        QTimer.singleShot(0, in_popup)
+        tools.selected_arrow_button.click()
+        QTest.qWait(10)
+        assert seen and seen[0][0] == 7 and seen[0][2] is view.viewport()
+        assert reader.frameGeometry().contains(seen[0][1])
+        assert reader.focusWidget() is view
+
+    def escape_preview(popup):
+        tile = popup.tiles['filled', None]
+        tile.setFocus()
+        QTest.keyClick(tile, Qt.Key.Key_Right)
+        seen_preview.append(popup.preview_style.copy())
+        QTest.keyClick(popup.tiles['open', None], Qt.Key.Key_Escape)
+
+    seen_preview = []
+    run_gallery(escape_preview)
+    assert seen_preview == [{'head': 'open', 'line': 'dashed'}]
+    assert reader.ws.pages[0] is before
+    run_gallery(lambda popup: QTest.keyClick(popup.tiles['double_filled', None], Qt.Key.Key_Return))
+    styled = reader.ws.pages[0]
+    assert dict(styled.edits[-1].details) == {'partial': True, 'head': 'double_filled'}
+    run_gallery(lambda popup: QTest.mouseClick(popup.swatches['#2563eb'], Qt.MouseButton.LeftButton))
+    colored = reader.ws.pages[0]
+    assert dict(colored.edits[-1].details) == {'partial': True, 'color': True}
+    run_gallery(lambda popup: QTest.mouseClick(popup.tiles[None, 'solid'], Qt.MouseButton.LeftButton))
+    solid = reader.ws.pages[0]
+    assert dict(solid.edits[-1].details) == {'partial': True, 'line': 'solid'}
+    assert (tools.arrow_style, tools.arrow_color) == (default_style, default_color)
+    assert reader.ws.undo_stack.index() == undo_index + 3
+    reader.ws.undo_stack.undo()
+    assert reader.ws.pages[0] is colored
+
+    for index, ref in enumerate((styled, colored, solid)):
+        output = tmp_path / f'arrow-stage-{index}.pdf'
+        reader.store.write([ref], str(output))
+        with p.open(output) as doc:
+            page = doc[0]
+            arrow = page.first_annot
+            assert arrow.vertices == [(100, 200), (240, 240)] and arrow.border['width'] == 2.75
+            assert doc.xref_get_key(arrow.xref, 'LL')[1] == '8'
+            assert arrow.info['title'] == 'PDF author' and arrow.info['content'] == 'External arrow'
+            assert arrow.opacity == pytest.approx(.45) and arrow.flags & p.PDF_ANNOT_IS_PRINT
+            assert arrow.colors['fill'] == pytest.approx((.9, .4, .1))
+            expected = stroke if index == 0 else QColor('#2563eb').getRgbF()[:3]
+            assert arrow.colors['stroke'] == pytest.approx(expected, abs=1e-6)
+            assert arrow.line_ends == (p.PDF_ANNOT_LE_CLOSED_ARROW,) * 2
+            if index != 2:
+                assert doc.xref_get_key(arrow.xref, 'BS/D')[1] == '[6.5 3.25 1.25 4]'
+            else:
+                assert not arrow.border['dashes']
+
+
+@pytest.mark.parametrize('indirect_dictionary', [False, True])
+def test_quick_arrow_color_does_not_rewrite_shared_appearance(reader, tmp_path, indirect_dictionary):
+    source, result = tmp_path / 'shared-arrows.pdf', tmp_path / 'merged.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=340, height=340)
+        arrows = []
+        for name, y in [('color-first', 70), ('keep-second', 230)]:
+            arrow = page.add_line_annot((35, y), (220, y + 20))
+            arrow.set_line_ends(p.PDF_ANNOT_LE_NONE, p.PDF_ANNOT_LE_OPEN_ARROW)
+            arrow.set_colors(stroke=(.9, .15, .1))
+            arrow.set_border(width=3)
+            arrow.update()
+            doc.xref_set_key(arrow.xref, 'NM', p.get_pdf_str(name))
+            arrows.append(arrow.xref)
+        shared = doc.xref_get_key(arrows[0], 'AP')[1]
+        if indirect_dictionary:
+            wrapper = doc.get_new_xref()
+            doc.update_object(wrapper, shared)
+            shared = f'{wrapper} 0 R'
+        for arrow in arrows:
+            doc.xref_set_key(arrow, 'AP', shared)
+        doc.save(source)
+    first, second = p.Rect(15, 40, 250, 125), p.Rect(15, 205, 250, 280)
+    with p.open(source) as doc:
+        first_before = doc[0].get_pixmap(clip=first).samples
+        second_before = doc[0].get_pixmap(clip=second).samples
+    assert min(second_before) < 60
+    ref, = reader.store.load(str(source))
+    edit = PageEdit('style', annotation_id='color-first', color=(0, .2, .9),
+                    details=(('partial', True), ('color', True)))
+    reader.store.write([ref.edited(edit), reader.ws.pages[0]], str(result))
+    with p.open(result) as merged:
+        assert len(merged) == 2
+        assert merged[0].get_pixmap(clip=first).samples != first_before
+        assert merged[0].get_pixmap(clip=second).samples == second_before
 
 
 def test_text_box_context_delete_and_keyboard_target(reader, qapp, monkeypatch):
@@ -1499,6 +1632,9 @@ def reader(qapp, tmp_path):
         yield win
     finally:
         settle(qapp)
+        tools = getattr(win, 'annotation_tools', None)
+        if tools is not None and tools._inline_note is not None:
+            tools._inline_note.dismiss(restore_focus=False)
         win.ws.reset()
         win.store.close_all()
         win.close()
@@ -2027,26 +2163,40 @@ def test_inline_failed_validation_keeps_input_then_save_and_undo(reader, qapp, t
     assert not reader.ws.pages[1].edits
 
 
-def test_notes_hover_in_reader_and_single_click_does_not_open_dialog(reader, qapp, monkeypatch):
+def _move_pointer(widget, position, *, buttons=Qt.MouseButton.NoButton):
+    from PyQt6.QtGui import QMouseEvent
+
+    # Deliver a Qt mouse move without depending on the system cursor being over this window.
+    QApplication.sendEvent(widget, QMouseEvent(QEvent.Type.MouseMove, QPointF(position),
+                          QPointF(widget.mapToGlobal(position)), Qt.MouseButton.NoButton,
+                          buttons, Qt.KeyboardModifier.NoModifier))
+
+
+def test_notes_hover_in_reader_and_double_click_opens_inline_editor(reader, qapp):
+    QApplication.setActiveWindow(reader)
     tools = reader.annotation_tools
     assert tools.isHidden()
     assert reader.preview_view.hasMouseTracking()
-    calls = []
-    monkeypatch.setattr("app.editingui.NoteViewerDialog.exec", lambda self: calls.append(self) or QDialog.DialogCode.Rejected)
+    viewport = reader.preview_view.viewport()
+
+    def hover(position):
+        assert viewport.rect().contains(position)
+        _move_pointer(viewport, position)
+
     pos = reader.preview_view.mapFromScene(reader.preview_view.page_rects[0].topLeft() + QPointF(348, 158))
-    QTest.mouseMove(reader.preview_view.viewport(), QPoint(1, 1))
-    QTest.mouseMove(reader.preview_view.viewport(), pos)
-    qapp.processEvents()
+    hover(pos)
     assert tools.hover_bar.isVisible()
     assert "第 1 页备注" in tools.hover_bar.content_label.text()
     assert tools.hover_bar.content_label.textFormat() == Qt.TextFormat.PlainText
     QTest.mouseClick(reader.preview_view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
-    assert not calls
+    assert tools._inline_note is None
     QTest.mouseDClick(reader.preview_view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     QTest.mouseRelease(reader.preview_view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
-    assert len(calls) == 1
-    QTest.mouseMove(reader.preview_view.viewport(), pos)
-    QTest.mouseMove(reader.preview_view.viewport(), reader.preview_view.viewport().rect().bottomLeft())
+    assert tools._inline_note.editor.toPlainText() == '第 1 页备注 <b>原样显示</b>'
+    tools._inline_note.cancel_btn.click()
+    assert tools._inline_note is None and reader.focusWidget() is reader.preview_view
+    hover(pos)
+    hover(viewport.rect().bottomLeft())
     QTest.qWait(300)
     assert tools.hover_bar.isHidden()
 
@@ -2057,12 +2207,148 @@ def test_notes_hover_in_reader_and_single_click_does_not_open_dialog(reader, qap
     QTest.qWait(160)
     settle(qapp)
     pos = reader.preview_view.mapFromScene(page_top + QPointF(348, 158))
-    QTest.mouseMove(reader.preview_view.viewport(), pos)
+    hover(pos)
     assert tools.snapshot_index == 1
     assert "第 2 页备注" in tools.hover_bar.content_label.text()
-    tools.delete_annot(tools.hover_bar.annot_id)
+    assert tools.ensure_annotation_summary(0)  # The hover action must not follow a newer snapshot.
+    tools.hover_bar.edit_btn.click()
+    note = tools._inline_note
+    assert note.ref is reader.ws.pages[1] and '第 2 页备注' in note.editor.toPlainText()
+    note.editor.setPlainText('改好的第二页备注')
+    note.save_btn.click()
+    assert tools._inline_note is None and reader.focusWidget() is reader.preview_view
     assert not reader.ws.pages[0].edits
-    assert reader.ws.pages[1].edits[-1].kind == "delete"
+    assert reader.ws.pages[1].edits[-1].kind == 'note_text'
+    reader.ws.undo_stack.undo()
+    reader.refresh()
+    assert not reader.ws.pages[1].edits
+    assert tools.ensure_annotation_summary(1)
+    existing = next(a for a in tools.snapshot['annotations'] if a['kind'] == 0)
+    tools.hover_bar.show_for_annot(existing, 1)
+    assert tools.ensure_annotation_summary(0)
+    tools.hover_bar.delete_btn.click()
+    assert not reader.ws.pages[0].edits
+    assert reader.ws.pages[1].edits[-1].kind == 'delete'
+
+
+def test_inline_note_creation_uses_clicked_page_and_keeps_draft_on_focus_loss(reader, qapp, tmp_path):
+    QApplication.setActiveWindow(reader)
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    viewport = view.viewport()
+    tools.tool.setCurrentIndex(tools.tool.findData('note'))
+    reader._set_zoom(.5)
+    settle(qapp)
+    view.centerOn(view.page_rects[1].topLeft() + QPointF(480, 150))
+    qapp.processEvents()
+    point = view.page_rects[1].topLeft() + QPointF(575, 50)
+    pos = view.mapFromScene(point)
+    assert viewport.rect().contains(pos)
+    before = reader.ws.pages
+    undo_index = reader.ws.undo_stack.index()
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
+    note = tools._inline_note
+    assert note.isVisible() and viewport.rect().contains(note.geometry())
+    assert note.ref is before[1]
+    note.editor.setPlainText('  \n  ')
+    QTest.keyClick(note.editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert tools._inline_note is note and not note.save_btn.isEnabled() and reader.ws.pages is before
+    QTest.keyClick(note.editor, Qt.Key.Key_Escape)
+    assert tools._inline_note is None and reader.focusWidget() is view
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
+    note = tools._inline_note
+    note.editor.setPlainText('First line')
+    note.editor.moveCursor(note.editor.textCursor().MoveOperation.End)
+    QTest.keyClick(note.editor, Qt.Key.Key_Return)
+    QTest.keyClicks(note.editor, 'Second line')
+    text = 'First line\nSecond line'
+    view.setFocus()
+    view.verticalScrollBar().setValue(0)
+    qapp.processEvents()
+    assert tools._inline_note is note and note.editor.toPlainText() == text and reader.ws.pages is before
+    reader._set_zoom(.8)
+    view.centerOn(view.page_rects[1].topLeft() + QPointF(550, 150))
+    settle(qapp)
+    assert note.isVisible() and viewport.rect().contains(note.geometry())
+    note.editor.setFocus()
+    QTest.keyClick(note.editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert tools._inline_note is None and reader.focusWidget() is view
+    assert reader.ws.pages[0] is before[0] and reader.ws.undo_stack.index() == undo_index + 1
+    assert reader.ws.pages[1].edits[-1].points[0] == pytest.approx((575, 50), abs=2)
+    output = tmp_path / 'inline-note.pdf'
+    reader.store.write(reader.ws.pages, str(output))
+    with p.open(output) as doc:
+        page = doc[1]
+        saved = next(a for a in page.annots() if a.info['content'] == text)
+        assert saved.type[0] == p.PDF_ANNOT_TEXT
+    with p.open(before[1].source_path) as doc:
+        assert len(list(doc[1].annots())) == 1
+    reader.ws.undo_stack.undo()
+    assert reader.ws.pages[1] is before[1]
+
+
+def test_other_note_does_not_replace_or_focus_current_draft(reader, qapp):
+    QApplication.setActiveWindow(reader)
+    tools, view = reader.annotation_tools, reader.preview_view
+    viewport = view.viewport()
+    reader._set_zoom(.38)
+    settle(qapp)
+    positions = [view.mapFromScene(rect.topLeft() + QPointF(348, 158)) for rect in view.page_rects]
+    assert all(viewport.rect().contains(pos) for pos in positions)
+
+    def open_note(pos):
+        QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=pos)
+
+    original = reader.ws.pages
+    open_note(positions[0])
+    note = tools._inline_note
+    assert '第 1 页备注' in note.editor.toPlainText()
+    note.editor.setPlainText('未保存的 A 便签')
+    open_note(positions[1])
+    assert tools._inline_note is note and note.ref is original[0]
+    assert note.editor.toPlainText() == '未保存的 A 便签' and not note.editor.hasFocus()
+    assert note.help_label.text() == '请先保存或取消正在编辑的便签。'
+    assert reader.ws.pages is original
+    open_note(positions[0])
+    assert tools._inline_note is note and note.editor.hasFocus() and note.help_label.text() == note.hint
+    note.cancel_btn.click()
+    open_note(positions[1])
+    assert '第 2 页备注' in tools._inline_note.editor.toPlainText()
+    assert reader.ws.pages is original
+
+
+def test_closing_last_document_does_not_leak_its_note_into_another(reader, qapp, tmp_path, monkeypatch):
+    source = tmp_path / 'another-document.pdf'
+    with p.open() as doc:
+        doc.new_page().add_text_annot((160, 100), 'Different document')
+        doc.save(source)
+    tools, view = reader.annotation_tools, reader.preview_view
+    position = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(348, 158))
+    QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    draft = tools._inline_note
+    assert draft is not None
+    draft.editor.setPlainText('Do not show in the next document')
+    choices = iter((QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Discard))
+    prompts = []
+
+    def answer(*args):
+        prompts.append(args[2])
+        return next(choices)
+
+    monkeypatch.setattr(QMessageBox, 'question', answer)
+    assert not reader.close_tab(reader._active_tab_id)
+    assert tools._inline_note is draft and draft.editor.toPlainText() == 'Do not show in the next document'
+    assert reader.close_tab(reader._active_tab_id) and not reader.ws.pages
+    assert len(prompts) == 2 and all('便签' in prompt for prompt in prompts)
+    assert reader.open_files_in_tabs([str(source)])
+    settle(qapp)
+    assert tools._inline_note is None
+    position = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(168, 108))
+    QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert tools._inline_note.editor.toPlainText() == 'Different document'
 
 
 def test_reader_hover_uses_cached_annotations_without_text_or_table_analysis(reader, qapp, monkeypatch):
@@ -2155,18 +2441,18 @@ def test_review_overflow_keeps_hidden_tools_available_and_checked(reader, qapp):
 
 
 def test_note_drag_preserves_pointer_offset(reader, qapp):
+    QApplication.setActiveWindow(reader)
     tools = reader.annotation_tools
-    QTest.mouseMove(reader.preview_view.viewport(), QPoint(1, 1))
     pos = reader.preview_view.mapFromScene(reader.preview_view.page_rects[0].topLeft() + QPointF(348, 158))
-    QTest.mouseMove(reader.preview_view.viewport(), pos)
-    qapp.processEvents()
+    _move_pointer(reader.preview_view.viewport(), pos)
     bar = tools.hover_bar
+    assert bar.isVisible()
     original = bar.annot["rect"]
     scale = reader.preview_view.transform().m11()
     button = bar.move_btn
     center = button.rect().center()
     QTest.mousePress(button, Qt.MouseButton.LeftButton, pos=center)
-    QTest.mouseMove(button, center + QPoint(40, 20))
+    _move_pointer(button, center + QPoint(40, 20), buttons=Qt.MouseButton.LeftButton)
     QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=center)
     assert reader.ws.pages[0].edits[-1].kind == "move"
     snapshot = reader.store.text_snapshot(reader.ws.pages[0])
@@ -2297,8 +2583,7 @@ def test_compact_arrow_stays_native_and_style_keeps_tip_size(reader, tmp_path, r
 
 @pytest.mark.parametrize("kind", ["rect", "arrow", "note"])
 def test_adding_annotations_keeps_scroll_zoom_and_replaces_image_without_blank(reader, qapp, monkeypatch, kind):
-    from PyQt6.QtWidgets import QInputDialog
-    monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *args: ("Test note", True))
+    QApplication.setActiveWindow(reader)
     reader.open_annotation_tools()
     tools = reader.annotation_tools
     tools.tool.setCurrentIndex(tools.tool.findData(kind))
@@ -2336,6 +2621,13 @@ def test_adding_annotations_keeps_scroll_zoom_and_replaces_image_without_blank(r
         assert tools.overlay.path().elementCount() > 2
         assert tools.width.value() == 1.5
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    if kind == 'note':
+        note = tools._inline_note
+        assert note.parentWidget() is view.viewport() and note.isVisible()
+        assert not note.isWindow() and not reader.ws.pages[0].edits
+        note.editor.setPlainText('Test note')
+        note.save_btn.click()
+        assert tools._inline_note is None and reader.focusWidget() is view
     assert reader.ws.pages[0].edits[-1].kind == kind
     settle(qapp)
     after = (view.horizontalScrollBar().value(), view.verticalScrollBar().value(), view.transform().m11())

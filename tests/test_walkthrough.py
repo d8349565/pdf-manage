@@ -8,6 +8,7 @@ from PyQt6.QtCore import QItemSelectionModel, QMimeData, QPoint, QSize, QThreadP
 from PyQt6.QtTest import QTest
 from PyQt6.QtGui import QColor, QDesktopServices, QDragLeaveEvent, QDragMoveEvent, QPainter, QPixmap
 from PyQt6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QDialog,
     QFileDialog,
@@ -126,16 +127,28 @@ def opened_export_folders(monkeypatch):
         opened.append(Path(url.toLocalFile()))
         return True
 
-    def choose_folder(box):
-        button = next((button for button in box.buttons() if button.text() == '打开文件夹'), None)
-        if button is None:
-            return QMessageBox.StandardButton.Ok.value
-        QTimer.singleShot(0, button.click)
-        return QDialog.exec(box)
-
     monkeypatch.setattr(QDesktopServices, 'openUrl', open_url)
-    monkeypatch.setattr(QMessageBox, 'exec', choose_folder)
+    monkeypatch.setattr(QMessageBox, 'exec', lambda box: pytest.fail(f'Unexpected modal: {box.text()}'))
     return opened
+
+
+def _watch_export_success(window, output, monkeypatch):
+    shown = []
+    show = window._show_export_success
+
+    def show_after_write(folder):
+        assert output.stat().st_size > 0
+        shown.append(Path(folder))
+        show(folder)
+
+    monkeypatch.setattr(window, '_show_export_success', show_after_write)
+    return shown
+
+
+def _export_folder_button(window):
+    button = window.findChild(QAbstractButton, 'exportOpenFolder')
+    assert button is not None and button.isVisible()
+    return button
 
 
 @pytest.mark.parametrize('selected,from_menu', [(False, False), (True, False), (True, True)])
@@ -146,6 +159,7 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
     from app import storage
 
     source, output = tmp_path / 'table.pdf', tmp_path / 'out.xlsx'
+    shown = _watch_export_success(window, output, monkeypatch)
     downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
     expected_folder = Path(downloads) if downloads else Path.home() / 'Downloads'
     if selected and not from_menu:
@@ -176,7 +190,7 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
     assert window.open_files_in_tabs([str(source)])
     suggested_paths = []
 
-    def choose_output(parent, title, suggested, file_filter):
+    def choose_output(parent, title, suggested, file_filter, **kwargs):
         suggested_paths.append(Path(suggested))
         return str(output), ''
 
@@ -264,7 +278,9 @@ def test_excel_real_worker_exports(window, qapp, tmp_path, monkeypatch, selected
             qapp.processEvents()
             time.sleep(.002)
         assert window._conv_thread is None
-        assert not messages
+        assert not messages and shown == [output.parent]
+        assert not opened_export_folders
+        _export_folder_button(window).click()
         assert opened_export_folders == [output.parent]
         assert suggested_paths == [expected_folder / 'table.xlsx']
         wb = openpyxl.load_workbook(output)
@@ -287,6 +303,7 @@ def test_simple_conversions_open_the_output_folder(window, tmp_path, monkeypatch
     output_dir = tmp_path / 'out'
     output_dir.mkdir()
     output = output_dir / f'converted.{kind}'
+    shown = _watch_export_success(window, output, monkeypatch)
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args, **kwargs: (str(output), ''))
     if kind == 'txt':
         source = tmp_path / 'source.pdf'
@@ -309,7 +326,103 @@ def test_simple_conversions_open_the_output_folder(window, tmp_path, monkeypatch
         window.images_to_pdf()
         with pymupdf.open(output) as document:
             assert len(document) == 1
+    assert shown == [output_dir] and not opened_export_folders
+    _export_folder_button(window).click()
     assert opened_export_folders == [output_dir]
+
+
+def test_export_notice_persists_without_stealing_focus_and_uses_latest_folder(
+        window, qapp, tmp_path, monkeypatch, opened_export_folders):
+    source = tmp_path / 'source.pdf'
+    _make_pdf(source, 1, 'Generated text')
+    assert window.open_files_in_tabs([str(source)])
+    first, second = tmp_path / 'first', tmp_path / 'second'
+    first.mkdir()
+    second.mkdir()
+    destinations = iter((first / 'out.txt', second / 'out.txt'))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kw: (str(next(destinations)), ''))
+    window.activateWindow()
+    window.preview_view.setFocus()
+    qapp.processEvents()
+    assert qapp.focusWidget() is window.preview_view
+    initial_reader_size = window.centralWidget().size()
+
+    show = window._show_export_success
+
+    def show_without_stealing_focus(folder):
+        focus = qapp.focusWidget()
+        show(folder)
+        assert qapp.focusWidget() is focus
+
+    monkeypatch.setattr(window, '_show_export_success', show_without_stealing_focus)
+    window.export_text()
+    open_folder = _export_folder_button(window)
+    assert window.focusWidget() is window.preview_view
+    open_folder.click()
+    assert opened_export_folders == [first]
+    window.export_text()
+    open_folder = _export_folder_button(window)
+    assert window.focusWidget() is window.preview_view
+    QTest.qWait(6200)  # Even after TXT's ordinary status message expires.
+    assert open_folder.isVisible() and qapp.activeModalWidget() is None
+    assert window.centralWidget().size() == initial_reader_size
+    position = open_folder.mapTo(window, open_folder.rect().center())
+    assert window.rect().contains(position)
+    assert position.x() > window.width() // 2 and position.y() > window.height() // 2
+
+    # Offscreen Qt can deactivate the parent when its progress dialog closes.
+    window.activateWindow()
+    qapp.processEvents()
+    assert qapp.focusWidget() is window.preview_view
+    for _ in range(len(window.findChildren(QAbstractButton))):
+        if qapp.focusWidget() is open_folder:
+            break
+        QTest.keyClick(qapp.focusWidget(), Qt.Key.Key_Tab)
+    assert qapp.focusWidget() is open_folder
+    QTest.keyClick(open_folder, Qt.Key.Key_Space)
+    assert opened_export_folders == [first, second]
+    assert open_folder.isVisible()
+    QTest.keyClick(open_folder, Qt.Key.Key_Tab)
+    dismiss = window.findChild(QAbstractButton, 'exportCloseNotice')
+    assert qapp.focusWidget() is dismiss and dismiss.accessibleName() == '关闭'
+    QTest.keyClick(dismiss, Qt.Key.Key_Space)
+    qapp.processEvents()
+    assert not open_folder.isVisible()
+    assert window.centralWidget().size() == initial_reader_size
+
+
+def test_excel_export_with_structure_warning_keeps_details(window, tmp_path, monkeypatch):
+    source, output = tmp_path / 'scan.pdf', tmp_path / 'scan.xlsx'
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=140, height=180)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), 0)
+        pix.clear_with(100)
+        page.insert_image(page.rect, pixmap=pix)
+        doc.save(source)
+    assert window.open_files_in_tabs([str(source)])
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kwargs: (str(output), ''))
+    details = []
+
+    def capture_box(box):
+        if box.windowTitle() == '发现扫描页':
+            skip = next(button for button in box.buttons() if button.text() == '忽略并直接转换')
+            QTimer.singleShot(0, skip.click)
+            return original_exec(box)
+        details.append((box.windowTitle(), box.detailedText()))
+        return QMessageBox.StandardButton.Ok.value
+
+    original_exec = QMessageBox.exec
+    monkeypatch.setattr(QMessageBox, 'exec', capture_box)
+    window.convert_to_excel()
+    worker = window._conv_thread
+    try:
+        assert worker.wait(10000)
+    finally:
+        QApplication.processEvents()
+    assert window._conv_thread is None and output.stat().st_size > 0
+    assert not any(button.isVisible() for button in window.findChildren(QAbstractButton, 'exportOpenFolder'))
+    [(title, detail)] = details
+    assert title == '转换提示' and '没有可用文本层' in detail
 
 
 def test_excel_preparation_failure_cleans_up(window, qapp, tmp_path, monkeypatch):

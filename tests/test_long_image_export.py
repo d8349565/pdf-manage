@@ -8,7 +8,7 @@ import pytest
 from PIL import Image, ImageChops
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QFileDialog, QLabel, QMessageBox
 
 from app import imaging, ui
 from app.exportdialogs import ImageExportDialog
@@ -142,14 +142,17 @@ def test_default_per_page_and_single_page_png_pixels(exporter, mixed_pdf):
     copy = folder / "mixed_长图 (2).png"
     with Image.open(copy) as image:
         assert image.size == (300, 450)
-    assert "自动改名 1 张" in summaries[-1][1] and copy.name in summaries[-1][1]
+    detail = next(label.toolTip() for label in window.statusBar().findChildren(QLabel) if label.toolTip())
+    assert "自动改名 1 张" in detail and copy.name in detail
+    assert not summaries
 
     _export(window, lambda dialog: _long_settings(dialog, overwrite=True))
     with Image.open(folder / "mixed_0001.png") as single, Image.open(target) as long_image:
         assert single.size == long_image.size == (300, 450)
         assert ImageChops.difference(single, long_image).getbbox() is None
         assert single.info["dpi"] == long_image.info["dpi"]
-    assert "已完整输出 1 张" in summaries[-1][1]
+    assert not summaries and window.findChild(QAbstractButton, "exportOpenFolder").isVisible()
+    assert not any(label.toolTip() for label in window.statusBar().findChildren(QLabel))
     assert not warnings and not list(folder.glob(".pageark-image-*"))
 
 
@@ -170,8 +173,11 @@ def test_per_page_export_keeps_existing_names_and_handles_a_late_collision(expor
 
     monkeypatch.setattr(imaging, "commit_file", another_export_finishes)
     _export(window, lambda dialog: dialog.all_mode.click())
-    assert not warnings and len(summaries) == 1
-    assert "已完整输出 3 张图片" in summaries[0][1] and "自动改名 1 张" in summaries[0][1]
+    assert not warnings and not summaries
+    assert window.findChild(QAbstractButton, "exportOpenFolder").isVisible()
+    detail = next(label.toolTip() for label in window.statusBar().findChildren(QLabel) if label.toolTip())
+    assert "已完整输出 3 张图片" in detail and "自动改名 1 张" in detail
+    assert "mixed_0001 (4).png" in detail
     assert base.read_bytes() == b"original" and second.read_bytes() == b"earlier copy"
     assert third.read_bytes() == b"concurrent export"
     for name in ("mixed_0001 (4).png", "mixed_0002.png", "mixed_0003.png"):
@@ -180,33 +186,37 @@ def test_per_page_export_keeps_existing_names_and_handles_a_late_collision(expor
 
 
 def test_export_result_opens_the_output_folder(exporter, mixed_pdf, monkeypatch):
-    window, folder, _, warnings = exporter
+    window, folder, summaries, warnings = exporter
     assert window.open_files_in_tabs([mixed_pdf])
-    opened_folders = []
-    details = []
+    opened_folders, shown = [], []
+    show = window._show_export_success
 
     def open_url(url):
         opened_folders.append(Path(url.toLocalFile()))
         return True
 
-    def choose_folder(box):
-        details.append(box.detailedText())
-        button = next((button for button in box.buttons() if button.text() == "打开文件夹"), None)
-        if button is None:
-            return QMessageBox.StandardButton.Ok.value
-        QTimer.singleShot(0, button.click)
-        return QDialog.exec(box)
+    def show_after_write(path):
+        with Image.open(folder / "mixed_0001.png") as image:
+            image.verify()
+        shown.append(Path(path))
+        show(path)
 
     monkeypatch.setattr(QDesktopServices, "openUrl", open_url)
-    monkeypatch.setattr(QMessageBox, "exec", choose_folder)
+    monkeypatch.setattr(window, "_show_export_success", show_after_write)
     _export(window, lambda dialog: None)
-    assert (folder / "mixed_0001.png").is_file() and not warnings
-    assert details == [""] and opened_folders == [folder]
+    assert shown == [folder] and not warnings and not summaries and not opened_folders
+    button = window.findChild(QAbstractButton, "exportOpenFolder")
+    assert button.isVisible()
+    button.click()
+    assert opened_folders == [folder] and button.isVisible()
 
 
 def test_export_result_lists_every_failed_page(exporter, mixed_pdf, monkeypatch):
     window, folder, _, warnings = exporter
     assert window.open_files_in_tabs([mixed_pdf])
+    _export(window, lambda dialog: None)
+    button = window.findChild(QAbstractButton, "exportOpenFolder")
+    assert button.isVisible()
     failures = {"mixed_0001.png": "first write failed", "mixed_0003.png": "third write failed"}
     original_save = imaging._save_pdf_image
     results = []
@@ -224,7 +234,7 @@ def test_export_result_lists_every_failed_page(exporter, mixed_pdf, monkeypatch)
     monkeypatch.setattr(imaging, "_save_pdf_image", save)
     monkeypatch.setattr(QMessageBox, "exec", capture_result)
     _export(window, lambda dialog: dialog.all_mode.click())
-    assert (folder / "mixed_0002.png").is_file() and not warnings
+    assert (folder / "mixed_0002.png").is_file() and not warnings and not button.isVisible()
     [(summary, details)] = results
     assert "失败 2 张" in summary
     assert details == ["第 1 页：first write failed", "第 3 页：third write failed"]
@@ -264,7 +274,7 @@ def test_multi_page_layout_order_and_rotation(exporter, mixed_pdf, fmt, dpi, sco
     _export(window, configure)
     target = folder / f"mixed_长图.{fmt}"
     assert list(folder.iterdir()) == [target]
-    assert "已完整输出 1 张" in summaries[-1][1] and not warnings
+    assert not summaries and not warnings and window.findChild(QAbstractButton, "exportOpenFolder").isVisible()
     with Image.open(target) as output, pymupdf.open(mixed_pdf) as source:
         assert output.format == fmt.upper()
         assert output.size == (width, height)

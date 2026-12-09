@@ -18,7 +18,7 @@ def _luminance(color):
 
 
 def draw_arrow(painter, start, end, color, width, head, line):
-    shaft, tips = geometry(start, end, width, head)
+    shaft, tips = geometry(start, end, width, head) if head else ((start, end), ())
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     pen = QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -123,7 +123,7 @@ def update_ink_swatches(swatches, color):
 
 class ArrowStyleDialog(QDialog):
     """An anchored one-click gallery for drawing, or an editor for an existing arrow."""
-    def __init__(self, parent, style, color, width, *, quick=False):
+    def __init__(self, parent, style, color, width, *, quick=False, separate=False):
         super().__init__(parent, Qt.WindowType.Popup if quick else Qt.WindowType.Dialog)
         self.setWindowTitle(tr('箭头样式'))
         self.setObjectName('arrowGallery')
@@ -167,28 +167,43 @@ class ArrowStyleDialog(QDialog):
         grid = QGridLayout()
         grid.setHorizontalSpacing(4)
         grid.setVerticalSpacing(2)
+        def axis_label(text, row, col):
+            label = QLabel(text)
+            label.setProperty('axis', True)
+            if not row:
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(label, row, col)
+
+        self.tile_rows = []
+        if separate:
+            axis_label(tr('箭头样式'), 1, 0)
+            axis_label(tr('线型'), 2, 0)
+            self.tile_rows = [[(head, None) for head in self.heads], [(None, line) for line in self.lines]]
+        else:
+            for col, label in enumerate(self.lines.values(), 1):
+                axis_label(label, 0, col)
+            for row, (head, label) in enumerate(self.heads.items(), 1):
+                axis_label(label, row, 0)
+                self.tile_rows.append([(head, line) for line in self.lines])
         buttons = QButtonGroup(self)
-        for col, label in enumerate(self.lines.values(), 1):
-            axis = QLabel(label)
-            axis.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            axis.setProperty('axis', True)
-            grid.addWidget(axis, 0, col)
-        for row, (head, head_label) in enumerate(self.heads.items(), 1):
-            axis = QLabel(head_label)
-            axis.setProperty('axis', True)
-            grid.addWidget(axis, row, 0)
-            for col, (line, line_label) in enumerate(self.lines.items(), 1):
+        for row, keys in enumerate(self.tile_rows, 1):
+            if separate:
+                buttons = QButtonGroup(self)
+            for col, (head, line) in enumerate(keys, 1):
                 tile = QToolButton()
                 tile.setProperty('tile', True)
-                tile.setAccessibleName(f'{head_label} · {line_label}')
+                label = ' · '.join(x for x in (self.heads.get(head), self.lines.get(line)) if x)
+                tile.setAccessibleName(label)
+                tile.setToolTip(label)
                 tile.setCheckable(True)
-                tile.setIconSize(QSize(69, 20))
-                tile.setIcon(arrow_icon(head, line, QColor(ui_color('#173C36')), self.devicePixelRatioF(), tile.iconSize()))
+                tile.setIconSize(QSize(49 if separate else 69, 20))
+                tile.setIcon(arrow_icon(head, line or 'solid', QColor(ui_color('#173C36')),
+                                        self.devicePixelRatioF(), tile.iconSize()))
                 tile.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                tile.setFixedHeight(30)
+                tile.setFixedHeight(28 if separate else 30)
                 tile.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
                 buttons.addButton(tile)
-                tile.setChecked((head, line) == (style['head'], style['line']))
+                tile.setChecked(head in (None, style['head']) and line in (None, style['line']))
                 tile.clicked.connect(lambda _, h=head, l=line: self.choose(h, l))
                 self.tiles[head, line] = tile
                 tile.installEventFilter(self)
@@ -227,10 +242,10 @@ class ArrowStyleDialog(QDialog):
             box.rejected.connect(self.reject)
             layout.addWidget(box)
         self.preview(style['head'], style['line'])
-        self.tiles[style['head'], style['line']].setFocus()
+        self.tiles[style['head'], None if separate else style['line']].setFocus()
 
-    def anchor_to(self, button):
-        self._anchor = button
+    def anchor_to(self, widget, rect=None):
+        self._anchor = widget, rect
         self.ensurePolished()
         self.adjustSize()
         self._position_popup()
@@ -245,10 +260,11 @@ class ArrowStyleDialog(QDialog):
             self._position_popup()
 
     def _position_popup(self):
-        button = self._anchor
-        if button is None:
+        if self._anchor is None:
             return
-        anchor = QRect(button.mapToGlobal(QPoint()), button.size())
+        button, rect = self._anchor
+        rect = rect if rect is not None else button.rect()
+        anchor = QRect(button.mapToGlobal(rect.topLeft()), rect.size())
         screen = (QGuiApplication.screenAt(anchor.center()) or button.screen()).availableGeometry()
         owner = button.window()
         visible = QRect(owner.mapToGlobal(QPoint()), owner.size()).intersected(screen)
@@ -261,13 +277,16 @@ class ArrowStyleDialog(QDialog):
         self.move(max(left, min(x, right + 1 - self.width())), max(top, min(y, bottom + 1 - self.height())))
 
     def choose(self, head, line):
-        self.chosen = dict(head=head, line=line)
-        self.preview(head, line)
+        self.chosen = self.style_for(head, line)
+        self.preview(**self.chosen)
         if self.quick:
             self.accept()
 
+    def style_for(self, head, line):
+        return dict(head=head or self.chosen['head'], line=line or self.chosen['line'])
+
     def preview(self, head, line):
-        self.preview_style = dict(head=head, line=line)
+        self.preview_style = self.style_for(head, line)
         self.preview_color = self.color
         self.update_sample()
 
@@ -302,10 +321,10 @@ class ArrowStyleDialog(QDialog):
                                Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0)}
                     if event.key() in offsets:
                         dy, dx = offsets[event.key()]
-                        heads, lines = list(self.heads), list(self.lines)
-                        y = min(len(heads) - 1, max(0, heads.index(key[0]) + dy))
-                        x = min(len(lines) - 1, max(0, lines.index(key[1]) + dx))
-                        self.tiles[heads[y], lines[x]].setFocus()
+                        row = next(i for i, keys in enumerate(self.tile_rows) if key in keys)
+                        keys = self.tile_rows[min(len(self.tile_rows) - 1, max(0, row + dy))]
+                        col = min(len(keys) - 1, max(0, self.tile_rows[row].index(key) + dx))
+                        self.tiles[keys[col]].setFocus()
                         return True
                     if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                         watched.click()

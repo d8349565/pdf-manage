@@ -610,6 +610,56 @@ def _write_replacement(page, edit, details):
     return subset
 
 
+def _apply_arrow_style_change(page, annot, edit, changes):
+    from app.arrows import ENDS, dash_pattern, read_style, update_appearance
+    if not read_style(annot):
+        raise ValueError('要修改的箭头已不存在。')
+    doc, xref = page.parent, annot.xref
+    ap_kind, ap_ref = doc.xref_get_key(xref, 'AP/N')
+    compact = False
+    if ap_kind == 'xref':
+        old = int(ap_ref.split()[0])
+        if doc.xref_is_stream(old):
+            compact = doc.xref_stream(old).startswith((b'q\n\n1 J 1 j\n', b'q\n/H gs\n1 J 1 j\n'))
+            # MuPDF updates an existing appearance in place. Neither an indirect
+            # appearance dictionary nor its normal stream is necessarily private.
+            kind, value = doc.xref_get_key(xref, 'AP')
+            if kind == 'xref':
+                doc.xref_set_key(xref, 'AP', doc.xref_object(int(value.split()[0])))
+            private = doc.get_new_xref()
+            doc.update_object(private, '<<>>')
+            doc.xref_copy(old, private)
+            doc.xref_set_key(xref, 'AP/N', f'{private} 0 R')
+    colors = annot.colors
+    if changes.get('color'):
+        annot.set_colors(stroke=edit.color,
+                         fill=edit.color if colors['fill'] and colors['fill'] == colors['stroke'] else None)
+    if 'head' in changes:
+        ends = ENDS[changes['head']]
+        annot.set_line_ends(*ends)
+        if 'filled' in changes['head'] and not colors['fill']:
+            annot.set_colors(fill=annot.colors['stroke'] or (0,))
+    if 'line' in changes or changes.get('width'):
+        width = edit.width if changes.get('width') else annot.border['width']
+        kind, value = doc.xref_get_key(xref, 'BS')
+        if kind == 'xref':  # A shared border dictionary must not change other annotations.
+            doc.xref_set_key(xref, 'BS', doc.xref_object(int(value.split()[0])))
+        if changes.get('width') or kind == 'null' and width >= 0:
+            doc.xref_set_key(xref, 'BS/W', str(width))
+        if 'line' in changes:
+            dashes = dash_pattern(changes['line'], width if width >= 0 else 1)
+            border_kind, border = doc.xref_get_key(xref, 'Border')
+            if border_kind == 'array' and '[' in border[1:]:
+                # Remove only the legacy dash array, not the corner radii or width.
+                doc.xref_set_key(xref, 'Border', border[0] + border[1:].split('[', 1)[0].rstrip() + ']')
+            doc.xref_set_key(xref, 'BS/S', '/D' if dashes else '/S')
+            doc.xref_set_key(xref, 'BS/D', '[' + ' '.join(map(str, dashes)) + ']' if dashes else 'null')
+    # The native appearance respects external arrow metadata (e.g. leader lines and captions).
+    annot.update()
+    if compact:
+        update_appearance(page, annot)
+
+
 def apply_edits(page, edits, *, transforms=None):
     import pymupdf as p
     from app.arrows import read_style, set_style, update_appearance
@@ -682,9 +732,13 @@ def apply_edits(page, edits, *, transforms=None):
             if edit.kind == "delete":
                 page.delete_annot(annot)
                 continue
-            if edit.kind == "note_text":
-                annot.set_info(content=edit.text)
-            elif edit.kind == "move":
+            if edit.kind == 'note_text':
+                page.parent.xref_set_key(annot.xref, 'Contents', p.get_pdf_str(edit.text))
+                continue
+            if edit.kind == 'style' and (changes := dict(edit.details)).get('partial'):
+                _apply_arrow_style_change(page, annot, edit, changes)
+                continue
+            if edit.kind == 'move':
                 new_pt = p.Point(edit.points[0])
                 if not all(math.isfinite(v) for v in new_pt):
                     raise ValueError("批注位置无效。")
