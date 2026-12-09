@@ -1707,13 +1707,13 @@ def reader(qapp, tmp_path):
         qapp.processEvents()
 
 
-def start_edit(win, qapp, y=90):
+def start_edit(win, qapp, y=90, *, x=60):
     win.open_annotation_tools()
     tools = win.annotation_tools
     tools.tool.setCurrentIndex(tools.tool.findData("replace"))
     settle(qapp)
     win._apply_view_zoom()
-    pos = win.preview_view.mapFromScene(win.preview_view.page_rects[0].topLeft() + QPointF(60, y - 6))
+    pos = win.preview_view.mapFromScene(win.preview_view.page_rects[0].topLeft() + QPointF(x, y - 6))
     QTest.mouseClick(win.preview_view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     assert tools._inline_replace is not None
     return tools, tools._inline_replace
@@ -1962,7 +1962,8 @@ def test_original_editor_is_legible_at_large_zoom_in_supported_themes(reader, qa
         reader.ws.reset()
         assert reader._load_one(str(source))
         reader.refresh()
-        tools, state = start_edit(reader, qapp, y=100)
+        # Hit inside the first glyph, not its left edge (which can round out).
+        tools, state = start_edit(reader, qapp, y=100, x=65)
         reader._set_zoom(zoom)
         area = p.Rect(state['area']) * p.Matrix(state['matrix'])
         top = reader.preview_view.page_rects[0].topLeft()
@@ -2794,12 +2795,17 @@ def test_inline_replace_blank_left_click_keeps_invalid_input_without_dialog(read
     bad_text = '过长文字' * 100
     state['input'].setText(bad_text)
     view = reader.preview_view
-    blank = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(350, 250))
-    assert view.viewport().rect().contains(blank)
+    paper = view.page_rects[0]
+    candidates = [view.mapFromScene(paper.topLeft() + QPointF(375, y)) for y in (300, 400, 440, 490)]
+    blank = next(pos for pos in candidates if view.viewport().rect().contains(pos)
+                 and paper.contains(view.mapToScene(pos))
+                 and not any(state[key].geometry().contains(pos) for key in ('widget', 'actions')))
+    feedback = []
+    reader.statusBar().messageChanged.connect(feedback.append)
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=blank)
     assert tools._inline_replace is state and state['input'].text() == bad_text
     assert not messages and not reader.ws.pages[0].edits
-    assert '修改未应用' in reader.statusBar().currentMessage()
+    assert any('修改未应用' in reason for reason in feedback), feedback
     QTest.keyClick(state['input'], Qt.Key.Key_Escape)
     assert tools._inline_replace is None
 
