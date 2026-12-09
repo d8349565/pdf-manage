@@ -6,7 +6,6 @@ from pathlib import Path
 import math
 import os
 import stat
-import tempfile
 from xml.etree import ElementTree as ET
 
 import markdown as md_lib
@@ -17,7 +16,7 @@ from PyQt6.QtGui import (
     QPdfWriter, QTextDocument,
 )
 
-from app.output import check_cancel, commit_file, stamp
+from app.output import check_cancel, commit_file, output_tempdir, stamp
 from app.pdfio import PdfError, PdfStore, WriteResult
 
 
@@ -267,7 +266,7 @@ def markdown_to_pdf(source, target, *, options=None, progress_callback=None, can
     )
     full_html = _build_html_template(body_html, markdown_font(), options.font_size)
 
-    with tempfile.TemporaryDirectory(prefix=".zhixu-md-", dir=target.parent) as folder:
+    with output_tempdir(target.parent, prefix=".zhixu-md-", cancel=cancel) as folder:
         temp = Path(folder) / "output.pdf"
         writer = QPdfWriter(str(temp))
         writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))

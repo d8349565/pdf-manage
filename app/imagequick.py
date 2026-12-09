@@ -3,7 +3,6 @@ from app.i18n import tr
 from app.themes import set_theme_style
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 from dataclasses import replace
 
 from PyQt6.QtCore import QTimer, Qt, QUrl
@@ -11,7 +10,7 @@ from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFormLayout, QHBoxLayout,
                             QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout)
 
-from app.output import OperationCancelled, commit_file, stamp
+from app.output import OperationCancelled, commit_file, output_tempdir, stamp
 from app.progress import OperationThread
 
 
@@ -170,7 +169,7 @@ class ImageQuickDialog(QDialog):
                 original = [stamp(path) for path in self.paths]
                 # Stage on the output volume, then commit exclusively. A file
                 # created by another application during conversion must survive.
-                with TemporaryDirectory(prefix='.zhixu-image-pdf-', dir=target.parent) as folder:
+                with output_tempdir(target.parent, prefix='.zhixu-image-pdf-', cancel=cancel) as folder:
                     result = images_to_pdf(self.paths, str(Path(folder) / 'prepared.pdf'), store, report, cancel)
                     if any(stamp(path) != before for path, before in zip(self.paths, original)):
                         raise OSError('处理期间原图已被其他程序修改，请重新尝试。')

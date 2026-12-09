@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import errno
 import os
+import shutil
 import time
 from pathlib import Path
 from contextlib import contextmanager
@@ -95,3 +97,157 @@ def _commit_file(temp, target, expected, cancel):
             if attempt == 19:
                 raise
             time.sleep(.05)
+
+
+# Windows tempfile treats PermissionError as "that random name is already a
+# directory" and retries up to TMP_MAX (10000) while os.access says the parent
+# is writable. os.access only sees the read-only attribute, not the ACL, so
+# C:\ and other denied folders look writable and the save worker never returns.
+_CREATE_ATTEMPTS = 8
+
+
+def _unwritable_location():
+    from app.i18n import tr
+
+    return OSError(tr('这个位置没有写入权限，请换一个位置保存'))
+
+
+def _name_is_directory(path):
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def require_writable_directory(directory, *, cancel=None):
+    """Prove the folder accepts one new file, without tempfile or os.access."""
+    check_cancel(cancel)
+    directory = Path(directory or '.')
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except PermissionError as exc:
+        raise _unwritable_location() from exc
+    except OSError as exc:
+        if exc.errno == errno.EROFS:
+            raise _unwritable_location() from exc
+        raise
+    for attempt in range(_CREATE_ATTEMPTS):
+        check_cancel(cancel)
+        probe = directory / f'.zhixu-perm-{os.getpid()}-{time.time_ns()}-{attempt}'
+        try:
+            fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        except FileExistsError:
+            continue
+        except PermissionError as exc:
+            if _name_is_directory(probe):
+                continue
+            raise _unwritable_location() from exc
+        except OSError as exc:
+            if exc.errno == errno.EROFS:
+                raise _unwritable_location() from exc
+            raise
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(probe)
+        except OSError:
+            pass
+        return directory
+    raise _unwritable_location()
+
+
+def output_mkstemp(directory, *, prefix='.zhixu-', suffix='', cancel=None):
+    """Create one exclusive file. A denied folder raises immediately."""
+    directory = require_writable_directory(directory, cancel=cancel)
+    for attempt in range(_CREATE_ATTEMPTS):
+        check_cancel(cancel)
+        path = directory / f'{prefix}{os.getpid()}-{time.time_ns()}-{attempt}{suffix}'
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        except FileExistsError:
+            continue
+        except PermissionError as exc:
+            if _name_is_directory(path):
+                continue
+            raise _unwritable_location() from exc
+        except OSError as exc:
+            if exc.errno == errno.EROFS:
+                raise _unwritable_location() from exc
+            raise
+        return fd, str(path)
+    raise _unwritable_location()
+
+
+def output_mkdtemp(directory, *, prefix, cancel=None):
+    directory = require_writable_directory(directory, cancel=cancel)
+    for attempt in range(_CREATE_ATTEMPTS):
+        check_cancel(cancel)
+        path = directory / f'{prefix}{os.getpid()}-{time.time_ns()}-{attempt}'
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        except PermissionError as exc:
+            if _name_is_directory(path):
+                continue
+            raise _unwritable_location() from exc
+        except OSError as exc:
+            if exc.errno == errno.EROFS:
+                raise _unwritable_location() from exc
+            raise
+        return str(path)
+    raise _unwritable_location()
+
+
+@contextmanager
+def output_tempdir(directory, *, prefix, cancel=None):
+    path = output_mkdtemp(directory, prefix=prefix, cancel=cancel)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+class _OutputTempFile:
+    """The slice of NamedTemporaryFile used by download and attachment saves."""
+
+    def __init__(self, fd, name, delete):
+        self._file = os.fdopen(fd, 'w+b')
+        self.name = name
+        self._delete = delete
+        self._closed = False
+
+    def write(self, data):
+        written = self._file.write(data)
+        self._file.flush()
+        return written
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._file.close()
+        if self._delete:
+            try:
+                os.unlink(self.name)
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def output_named_temp(directory, *, prefix='', suffix='', delete=False, cancel=None):
+    fd, path = output_mkstemp(directory, prefix=prefix or '.zhixu-', suffix=suffix, cancel=cancel)
+    return _OutputTempFile(fd, path, delete)

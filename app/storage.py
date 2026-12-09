@@ -12,7 +12,7 @@ from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths
 
 from app import APP_SLUG
 from app.i18n import tr
-from app.output import check_cancel
+from app.output import check_cancel, require_writable_directory
 from app.runtime import portable_data, portable_root, preferences
 
 
@@ -143,9 +143,7 @@ def is_link(path):
 def writable_directory(path):
     path = Path(path).resolve()
     try:
-        path.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=path):
-            pass
+        require_writable_directory(path)
     except OSError:
         raise StorageError(f'文件夹无法创建或写入：{path}\n请在存储管理中选择可用且空间充足的保存位置。') from None
     return path

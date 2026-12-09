@@ -4,13 +4,12 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
-import tempfile
 import time
 import uuid
 import zipfile
 
 from app.ocr.contracts import OCRError
-from app.output import check_cancel
+from app.output import check_cancel, output_mkdtemp
 from app.release_mirror import OCR_COMPATIBILITY, ocr_compatibility
 
 PROTOCOL = OCR_COMPATIBILITY[0]
@@ -124,8 +123,7 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
     moved_old = False
     installed = False
     try:
-        parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix='.ocr-install-', dir=parent))
+        staging = Path(output_mkdtemp(parent, prefix='.ocr-install-', cancel=cancel))
         with _open_archive(archive, expected_sha256) as stream, zipfile.ZipFile(stream) as bundle:
             if expected_sha256 is not None:
                 stream.seek(0)
@@ -203,7 +201,7 @@ def relocate_runtime(source, destination, progress=None, cancel=None):
         return str(destination)
     validate_runtime(source, cancel=cancel)
     paths = list(tree_files(source, cancel))
-    staging = Path(tempfile.mkdtemp(prefix='.ocr-install-', dir=destination.parent))
+    staging = Path(output_mkdtemp(destination.parent, prefix='.ocr-install-', cancel=cancel))
     try:
         _check_runtime_paths(destination, [path.relative_to(source).as_posix() for path in paths], staging)
         for index, path in enumerate(paths):
