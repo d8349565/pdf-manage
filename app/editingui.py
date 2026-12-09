@@ -1995,8 +1995,8 @@ class AnnotationTools(QWidget):
                     return False
                 if event.type() != QEvent.Type.MouseButtonPress:
                     return False
-                # Keep the editor until another line is hit; once a viewport stroke
-                # starts, let its move/release finish instead of leaving it active.
+                # A viewport press starts a selection or finishes this edit on
+                # blank space. Always let the matching move/release through.
 
         hover_bar = getattr(self, "hover_bar", None)
         if self._annotation_press:
@@ -2090,6 +2090,8 @@ class AnnotationTools(QWidget):
                 point = self.view.mapToScene(event.position().toPoint())
                 index = self.view.page_at_point(point)
                 if not 0 <= index < len(self.view.page_rects) or not self.view.page_rects[index].contains(point):
+                    if kind == 'replace' and inline_rep:
+                        inline_rep['apply'](quiet=True)
                     return True
                 # 落笔页就是这次批注的归属页。连续阅读时上一页／下一页的可见部分
                 # 也能直接标注，所以不再为了落笔去切换当前页（切页会打断阅读位置）。
@@ -2253,9 +2255,11 @@ class AnnotationTools(QWidget):
         edit_input.setFont(font)
         color = (QColor.fromRgbF(*style['color']) if 'color' in style else QColor.fromRgb(span.get('color', 0))).name()
         display_family = font.family().replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ')
+        show_source = edit_input.text() == state['original'] and not style and not edit_input._preedit
+        edit_input.show_source(show_source)
         input_blocker = QSignalBlocker(edit_input)
         edit_input.setStyleSheet(
-            f"QTextEdit {{ min-height: 0; padding: 0; border: none; border-radius: 0; background: #FFFFFF; "
+            f"QTextEdit {{ min-height: 0; padding: 0; border: none; border-radius: 0; background: transparent; "
             f'font-family: "{display_family}"; font-size: {pixels}px; font-weight: {700 if font.bold() else 400}; '
             f"font-style: {'italic' if font.italic() else 'normal'}; color: {color}; "
             "selection-background-color: #CCFBF1; selection-color: #134E4A; }"
@@ -2276,8 +2280,13 @@ class AnnotationTools(QWidget):
         text_width = sum(QFontMetrics(face).horizontalAdvance(value) for value, face, _ in preview) + 14
         page_right = self.view.mapFromScene(self.view.page_rects[index].topRight()).x()
         width = max(rect.width() + 10, min(text_width, max(72, page_right - rect.left())))
-        height = max(28, max(QFontMetrics(face).height() for _, face, _ in preview) + 6)
+        height = max(28, rect.height() + 4, max(QFontMetrics(face).height() for _, face, _ in preview) + 6)
         widget, actions = state["widget"], state["actions"]
+        if state.get('show_source') != show_source:
+            state['show_source'] = show_source
+            widget.setStyleSheet('QFrame#inlineReplace { background: ' + ('transparent' if show_source else '#FFFFFF') +
+                                 '; border: 1px solid #0F766E; border-radius: 3px; }')
+            edit_input.viewport().setAutoFillBackground(False)
         left = max(4, min(rect.left() - 5, viewport.width() - 36))
         width = max(24, min(width, min(page_right + 5, viewport.width() - 4) - left))
         height = min(height, viewport.height() - 8)
@@ -2346,9 +2355,6 @@ class AnnotationTools(QWidget):
             return
         container = QFrame(self.view.viewport())
         container.setObjectName("inlineReplace")
-        container.setStyleSheet(
-            "QFrame#inlineReplace { background: #FFFFFF; border: 1px solid #0F766E; border-radius: 3px; }"
-        )
         layout = QHBoxLayout(container)
         layout.setContentsMargins(5, 1, 5, 1)
         layout.setSpacing(0)
@@ -2568,8 +2574,17 @@ class AnnotationTools(QWidget):
         edit_input.setFocus()
         edit_input.selectAll()
         edit_input.textChanged.connect(self._position_inline_replace)
+        edit_input.compositionChanged.connect(self._position_inline_replace)
 
-        def commit():
+        def commit(*, quiet=False):
+            if getattr(self, '_inline_replace', None) is not state or state.get('applying'):
+                return
+            if edit_input._preedit:
+                if quiet:
+                    QApplication.inputMethod().commit()
+                if edit_input._preedit:
+                    edit_input.setFocus()
+                    return
             text = edit_input.text()
             if text == original and not state['style']:
                 self._close_inline_replace()
@@ -2582,28 +2597,38 @@ class AnnotationTools(QWidget):
                 self._close_inline_replace()
                 self._set_feedback("页面已改变，请重新选择需要修改的文字。")
                 return
+            state['applying'] = True
             try:
                 replacement_edit = run_operation(
                     self.host, "检查文字修正",
                     lambda progress: self.host.store.prepare_replacement(ref, area, text, style=state['style'])
                 )
-                if self.commit(replacement_edit, page_index=index, expected_ref=ref):
-                    self._close_inline_replace()
+                on_error = self._set_feedback if quiet else None
+                if self.commit(replacement_edit, page_index=index, expected_ref=ref, on_error=on_error):
+                    if getattr(self, '_inline_replace', None) is state:
+                        self._close_inline_replace()
                     if dict(replacement_edit.details).get("font_fallback"):
                         self._set_feedback("文字已修改；所选或原字体缺少所需字形，已使用替代字体。Ctrl+Z 撤销，Ctrl+S 保存。")
                     else:
                         self._set_feedback("文字修改已应用；Ctrl+Z 撤销，Ctrl+S 保存。")
             except (ValueError, PdfError) as exc:
-                QMessageBox.information(self, tr('修改未应用'), str(exc))
-                edit_input.setFocus()
+                if quiet:
+                    self._set_feedback(f"{tr('修改未应用')}：{exc}")
+                else:
+                    QMessageBox.information(self, tr('修改未应用'), str(exc))
+                if getattr(self, '_inline_replace', None) is state:
+                    edit_input.setFocus()
             except Exception as exc:
                 self._set_feedback(f"修改未应用：{exc}")
+            finally:
+                state['applying'] = False
 
         def cancel():
             self._close_inline_replace()
 
+        state['apply'] = commit
         edit_input.returnPressed.connect(commit)
-        apply_btn.clicked.connect(commit)
+        apply_btn.clicked.connect(lambda: commit())
         cancel_btn.clicked.connect(cancel)
 
     def finish(self, kind, points, state=None):
@@ -2659,20 +2684,23 @@ class AnnotationTools(QWidget):
         elif kind == "replace":
             from app.pdfedits import line_at_point, selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
-            if max(area.width, area.height) < 3:
-                # A plain click: resolve the one line under the pointer. A box that only
-                # overlaps neighbouring (vertically overlapping) lines must not decide it.
+            click = max(area.width, area.height) < 3
+            if click:
+                # A plain click: resolve the one line under the pointer, without
+                # picking a neighbouring line from overlapping boxes.
                 hit = line_at_point(raw_data, canonical[0])
                 selected = [hit] if hit else []
             else:
                 selected = selected_lines(raw_data, area)
             if not selected:
+                active = getattr(self, '_inline_replace', None)
+                if click and active:
+                    active['apply'](quiet=True)
+                    return
                 if not any(block.get('lines') for block in raw_data.get('blocks', ())):
                     raise ValueError(tr("当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。"))
-                # Nothing under the pointer: do nothing (keep any editor already open as is).
-                state = getattr(self, "_inline_replace", None)
-                if state and state.get("input"):
-                    state["input"].setFocus()
+                if active:
+                    active['input'].setFocus()
                 return
             if len(selected) != 1:
                 raise ValueError("一次只能修改一行文字，请缩小选择范围。")

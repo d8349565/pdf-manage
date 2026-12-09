@@ -104,6 +104,7 @@ class _RunPreview(QSyntaxHighlighter):
 class ReplacementInput(QTextEdit):
     """One-line native text input; highlighting never enters the typing undo stack."""
     returnPressed = pyqtSignal()
+    compositionChanged = pyqtSignal()
 
     def __init__(self, text, parent=None):
         super().__init__(parent)
@@ -117,6 +118,22 @@ class ReplacementInput(QTextEdit):
         self.setText(text)
         self._preview = _RunPreview(self.document())
         self._preedit = False
+        self._show_source = False
+
+    def show_source(self, visible):
+        if visible != self._show_source:
+            self._show_source = visible
+            self.viewport().update()
+
+    def paintEvent(self, event):
+        if not self._show_source:
+            return super().paintEvent(event)
+        # The unchanged PDF text remains painted by the page, not approximated
+        # by Qt with a substituted face or rounded font metrics.
+        if self.hasFocus() and not self.textCursor().hasSelection():
+            painter = QPainter(self.viewport())
+            painter.fillRect(self.cursorRect(), QColor('#0F766E'))
+            painter.end()
 
     def text(self):
         return self.document().toRawText()
@@ -133,8 +150,11 @@ class ReplacementInput(QTextEdit):
         self.insertPlainText(source.text().replace('\r\n', ' ').replace('\r', ' ').replace('\n', ' '))
 
     def inputMethodEvent(self, event):
+        was_composing = self._preedit
         self._preedit = bool(event.preeditString())
         super().inputMethodEvent(event)
+        if self._preedit != was_composing:
+            self.compositionChanged.emit()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
