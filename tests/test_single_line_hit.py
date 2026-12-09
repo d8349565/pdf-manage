@@ -82,6 +82,11 @@ def test_click_on_lower_line_edits_only_lower_line(tmp_path, zoom, scroll, size)
 
 def test_blank_click_is_silent(tmp_path):
     raw, lines = make_snapshot(tmp_path)
-    for blank in [(300, 250), (380, 10), (200, 100)]:  # far below, corner, right of the line end
+    right = max(line['bbox'][2] for line in lines)
+    blanks = [(300, 250), (380, 10), (200, 100)]
+    # The empty space immediately after the line is also blank, not an
+    # editable target within an expanded hit box.
+    blanks.extend((right + 1.5, (line['bbox'][1] + line['bbox'][3]) / 2) for line in lines)
+    for blank in blanks:
         started, shown = click(raw, blank)
-        assert started == [] and shown == []
+        assert started == [] and shown == [], blank

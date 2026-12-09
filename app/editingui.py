@@ -1881,7 +1881,7 @@ class AnnotationTools(QWidget):
             return False
 
         inline_rep = getattr(self, "_inline_replace", None)
-        if inline_rep:
+        if inline_rep and not self.stroke:
             w = inline_rep.get("widget")
             if w and w.isVisible() and hasattr(event, "position"):
                 pos = event.position().toPoint()
@@ -1889,8 +1889,8 @@ class AnnotationTools(QWidget):
                     return False
                 if event.type() != QEvent.Type.MouseButtonPress:
                     return False
-                # Pressing outside keeps the editor: it is only replaced when the click
-                # hits another text line (_start_inline_replace); blank clicks leave it alone.
+                # Keep the editor until another line is hit; once a viewport stroke
+                # starts, let its move/release finish instead of leaving it active.
 
         hover_bar = getattr(self, "hover_bar", None)
         if self._annotation_press:

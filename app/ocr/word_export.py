@@ -7,12 +7,11 @@ from itertools import count
 import math
 import os
 import re
-import tempfile
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from app.i18n import tr
-from app.output import check_cancel, commit_file, stamp
+from app.output import check_cancel, commit_file, output_mkstemp, stamp
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 _FIT_IDS=count(1)
@@ -750,7 +749,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
         if enhance_scan:
             from app.ocr.word_scan import ScanWordEnhancer
             enhancer = ScanWordEnhancer(resources, runtime_dir, progress, cancel)
-            fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-word-', suffix='.docx', dir=target.parent)
+            fd, temp = output_mkstemp(target.parent, prefix='.zhixu-ocr-word-', suffix='.docx', cancel=cancel)
             os.close(fd)
             archive = resources.enter_context(ZipFile(temp, 'w', compression=ZIP_DEFLATED))
         with p.open(source) as doc:
@@ -872,7 +871,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                     image_links.clear()
                     del items, all_items, layout, record
         if archive is None:
-            fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-word-', suffix='.docx', dir=target.parent)
+            fd, temp = output_mkstemp(target.parent, prefix='.zhixu-ocr-word-', suffix='.docx', cancel=cancel)
             os.close(fd)
             archive = resources.enter_context(ZipFile(temp, 'w', compression=ZIP_DEFLATED))
         content_types = ('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'

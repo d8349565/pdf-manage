@@ -4,7 +4,6 @@ import hashlib
 from dataclasses import replace
 from contextlib import ExitStack
 from pathlib import Path
-import tempfile
 
 import pymupdf as p
 
@@ -13,7 +12,7 @@ from app.ocr.engine import OCREngine
 from app.ocr.model_manager import validate_runtime
 from app.ocr.page_detector import has_effective_text
 from app.ocr.pdf_export import add_text_layer
-from app.output import check_cancel, commit_file, stamp, OperationCancelled
+from app.output import OperationCancelled, check_cancel, commit_file, output_mkstemp, stamp
 from app.pdfstructure import document_signature, inspect_safety, signature_state
 from app.storage import StorageError, TemporaryWorkspace
 
@@ -152,7 +151,8 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     from app.pdfsecurity import freeze_signatures
                     freeze_signatures(doc, cancel=cancel_check)
                     structure = document_signature(doc)
-                fd, temp = tempfile.mkstemp(prefix='.zhixu-ocr-', suffix='.pdf', dir=destination.parent)
+                fd, temp = output_mkstemp(
+                    destination.parent, prefix='.zhixu-ocr-', suffix='.pdf', cancel=cancel_check)
                 os.close(fd)
                 doc.subset_fonts()
                 doc.save(temp, garbage=4, deflate=True, encryption=p.PDF_ENCRYPT_KEEP, raise_on_repair=True)

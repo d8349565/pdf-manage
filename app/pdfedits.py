@@ -85,33 +85,26 @@ def snapshot_page(page):
     return dict(raw=raw, annotations=annotation_summary(page))
 
 
-def line_at_point(raw, point, tolerance=8):
-    """Return ``(line, chars)`` for the text line a single click refers to, or ``None``.
-
-    Line boxes of tightly set lines overlap, so "first box that contains the
-    point" picks the wrong line. Rank candidates by distance to their glyph
-    boxes, then by distance to the glyph row centre, and only accept a line
-    within ``tolerance`` points of the click.
-    """
+def line_at_point(raw, point):
+    """Find a line whose glyph box contains the click, without expanding into blank space."""
     import pymupdf as p
     point = p.Point(point)
     best = None
     for block in raw.get("blocks", ()):
         for line in block.get("lines", ()):
+            bounds = p.Rect(line["bbox"])
+            if not bounds.contains(point):
+                continue
             chars = [(char, span) for span in line.get("spans", ()) for char in span.get("chars", ())]
-            if not chars:
+            if not any(p.Rect(char["bbox"]).contains(point) for char, _ in chars):
                 continue
-            boxes = [p.Rect(char["bbox"]) for char, _ in chars]
-            gap = min(max(b.x0 - point.x, 0, point.x - b.x1) ** 2 + max(b.y0 - point.y, 0, point.y - b.y1) ** 2
-                      for b in boxes) ** 0.5
-            if gap > tolerance:
-                continue
-            union = p.Rect(boxes[0])
-            for box in boxes[1:]:
-                union |= box
-            key = (round(gap, 3), abs(point.y - (union.y0 + union.y1) / 2))
-            if best is None or key < best[0]:
-                best = (key, (line, chars))
+            # Tight line boxes can overlap. Prefer the closer centre across
+            # the line, also for text whose writing direction is not horizontal.
+            dx, dy = line.get("dir", (1, 0))
+            offset = point - (bounds.tl + bounds.br) / 2
+            distance = abs(dx * offset.y - dy * offset.x)
+            if best is None or distance < best[0]:
+                best = (distance, (line, chars))
     return best[1] if best else None
 
 

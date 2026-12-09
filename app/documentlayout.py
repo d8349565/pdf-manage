@@ -1068,9 +1068,8 @@ def selection_text(raw, rectangle, tables):
 def pdf_to_text(source, destination, progress=None, cancel=None):
     import os
     from pathlib import Path
-    import tempfile
     import pymupdf as p
-    from app.output import check_cancel, commit_file, stamp
+    from app.output import check_cancel, commit_file, output_mkstemp, require_writable_directory, stamp
     from app.wordconvert import validate_pdf_for_word
     validate_pdf_for_word(source)
     target = Path(destination).resolve()
@@ -1078,10 +1077,11 @@ def pdf_to_text(source, destination, progress=None, cancel=None):
         raise ValueError('TXT 输出已存在，请选择新文件名。')
     if target.suffix.lower() != '.txt':
         raise ValueError('输出文件必须使用 .txt 扩展名。')
+    require_writable_directory(target.parent, cancel=cancel)
     original = stamp(source)
     temp = None
     try:
-        fd, temp = tempfile.mkstemp(prefix='.zhixu-text-', suffix='.txt', dir=target.parent)
+        fd, temp = output_mkstemp(target.parent, prefix='.zhixu-text-', suffix='.txt', cancel=cancel)
         with os.fdopen(fd, 'w', encoding='utf-8-sig', newline='') as stream, p.open(source) as doc:
             for index,page in enumerate(doc):
                 check_cancel(cancel)
