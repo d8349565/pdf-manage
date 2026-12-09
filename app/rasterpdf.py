@@ -5,11 +5,10 @@ import hashlib
 import math
 import os
 from pathlib import Path
-import tempfile
 
 import pymupdf as p
 
-from app.output import check_cancel, commit_file, stamp
+from app.output import check_cancel, commit_file, output_mkstemp, require_writable_directory, stamp
 from app.pdfio import EncryptionOptions, PdfError, WriteNeedsConfirmation, WriteResult
 from app.pdfstructure import signature_state
 
@@ -37,6 +36,7 @@ def rasterize_pdf(store, pages, destination, options=None, progress_callback=Non
         raise PdfError('影像副本不能覆盖已打开的原文件，请选择新文件名。')
     if destination.exists():
         raise PdfError('输出文件已存在，请选择新的文件名。')
+    require_writable_directory(destination.parent, cancel=cancel)
     store.require_operation(list(pages), 'raster_copy')
     sources = {ref.source_id: store._source(ref.source_id) for ref in pages}
     if (any(source.safety.encrypted for source in sources.values()) and options.encryption is None
@@ -103,7 +103,8 @@ def rasterize_pdf(store, pages, destination, options=None, progress_callback=Non
             if any(label is not None for label in labels):
                 out.set_page_labels([dict(startpage=i, prefix=label or str(i + 1)) for i, label in enumerate(labels)])
             report(0, 0, '正在保存并核验影像副本')
-            fd, temporary = tempfile.mkstemp(prefix='.zhixu-raster-', suffix='.pdf', dir=destination.parent)
+            fd, temporary = output_mkstemp(
+                destination.parent, prefix='.zhixu-raster-', suffix='.pdf', cancel=cancel)
             os.close(fd)
             encryption = options.encryption
             save = dict(garbage=4, deflate=True, raise_on_repair=True)

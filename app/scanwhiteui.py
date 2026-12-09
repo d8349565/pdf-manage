@@ -5,7 +5,6 @@ from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
-import tempfile
 
 from PIL import Image
 from PyQt6.QtCore import QObject, QPointF, QRunnable, QRectF, Qt, QThreadPool, QTimer, pyqtSignal
@@ -13,7 +12,7 @@ from PyQt6.QtGui import QColor, QImage, QPen, QPolygonF, QRegion
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
-from app.output import OperationCancelled, commit_file, stamp
+from app.output import OperationCancelled, commit_file, output_named_temp, stamp
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import ClearComboBox, PageScope
 from app.pdfio import PdfError
@@ -593,7 +592,7 @@ class WhiteningDialog(QDialog):
         def work(progress,cancel):
             image,_=render_scan(self.host.store,ref,cancel)
             result=whiten_image(image,mode=mode,strength=strength,quad=quad,straighten=straighten,cancel=cancel)
-            with tempfile.NamedTemporaryFile(suffix='.png',dir=Path(dest).parent,delete=False) as handle:
+            with output_named_temp(Path(dest).parent, suffix='.png', delete=False, cancel=cancel) as handle:
                 temporary=Path(handle.name)
             try:
                 result.save(temporary,format='PNG'); commit_file(temporary,dest,expected,cancel=cancel)

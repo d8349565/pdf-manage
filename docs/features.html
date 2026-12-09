@@ -788,8 +788,8 @@
       ['印记与安全', [
         lesson('document.watermark', '水印',
           '在指定页面放置文字或图片水印，用来标出来源、审阅状态或版本。', showWatermark, { keywords: '文字 图片 平铺 删除' }),
-        lesson('document.seam_stamp', '骑缝章',
-          '把章图分配到多页的边缘形成骑缝效果，也可以给每页放完整章图。', showStamp, { keywords: '印章 盖章 每页完整盖章' }),
+        lesson('document.seam_stamp', '盖章',
+          '在当前页盖一枚章并拖到任意位置，也可以给多页各盖完整章，或沿页面边缘做骑缝章。', showStamp, { keywords: '印章 单页盖章 盖一枚章 骑缝章 拖动' }),
         lesson('document.signature', '签名与保护信息',
           '查看文档的数字签名信息和复制、打印、编辑权限，并定位相关页。', showSignature, { sample: 'signed', keywords: '数字签名 权限 签章' }),
         lesson('document.encrypt', '加密另存',
@@ -2908,8 +2908,8 @@
     function showStamp() {
       const doc = currentDocument();
       if (!doc) return openSample();
-      const variants = [['seam', '骑缝章'], ['full', '每页完整盖章']];
-      showDialog('骑缝章', resultBox('示例印章', '印章外观预览') +
+      const variants = [['single', '单页盖章'], ['full', '多页完整盖章'], ['seam', '骑缝章']];
+      showDialog('盖章', resultBox('示例印章', '印章外观预览') +
         selectField('stamp', '盖章方式', variants) + pageRangeFields(doc) +
         '<div class="preview" id="stamp-preview"></div>', '应用印章', () => {
           const indexes = scopePages(doc), stamp = formValue('stamp');

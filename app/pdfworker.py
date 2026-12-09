@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import hashlib
 import uuid
 
-from app.output import OperationCancelled, check_cancel, commit_file, stamp, cancellable_lock
+from app.output import (
+    OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file, output_tempdir, stamp,
+)
 from app.pdfio import PdfError, WriteNeedsConfirmation, WriteOptions, WriteResult
 from app.storage import TemporaryWorkspace
 from app.wordconvert import _read_json, _write_json
@@ -79,6 +80,8 @@ def _worker(folder, request, progress, cancel, *, on_prepared=None):
             raise PdfError("PDF 工作进程意外退出，未提交输出，原文件保留。")
         if result.get("confirmation"):
             raise WriteNeedsConfirmation(result["error"], result["confirmation"])
+        if result.get("error_kind") == "output_permission":
+            raise OutputPermissionError()
         if result.get("error"):
             raise PdfError(result["error"])
         return result
@@ -191,9 +194,9 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
         progress_callback(0, 0, "正在准备保存位置")
     candidate = None
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with TemporaryWorkspace("pdfwrite") as folder, tempfile.TemporaryDirectory(
-                prefix=".zhixu-write-", dir=os.path.dirname(dest)) as staging:
+        directory = os.path.dirname(dest) or "."
+        with output_tempdir(directory, prefix=".zhixu-write-", cancel=cancel) as staging, TemporaryWorkspace(
+                "pdfwrite") as folder:
             sources = _snapshot_sources(store, pages, [dest], folder, progress_callback, cancel)
             payload, assets = _encode_pages(pages, cancel)
             result = _worker(folder, dict(operation="write", sources=sources, assets=assets,
@@ -259,15 +262,14 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
     results = []
     try:
         with ExitStack() as resources:
-            folder = resources.enter_context(TemporaryWorkspace("pdfsplit"))
             staging = {}
             for dest in dests:
                 check_cancel(cancel)
-                directory = os.path.dirname(dest)
+                directory = os.path.dirname(dest) or "."
                 if directory not in staging:
-                    os.makedirs(directory, exist_ok=True)
-                    staging[directory] = resources.enter_context(tempfile.TemporaryDirectory(
-                        prefix=".zhixu-write-", dir=directory))
+                    staging[directory] = resources.enter_context(output_tempdir(
+                        directory, prefix=".zhixu-write-", cancel=cancel))
+            folder = resources.enter_context(TemporaryWorkspace("pdfsplit"))
             used_pages = [pages[index] for index in sorted({i for group in groups for i in group})
                           if 0 <= index < len(pages)]
             sources = _snapshot_sources(store, used_pages, dests, folder, progress_callback, cancel)
@@ -291,6 +293,9 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
     except WriteNeedsConfirmation:
         raise
     except Exception as exc:
+        # Keep the count for partial success without comparing localized text.
+        if not results and isinstance(exc, OutputPermissionError):
+            raise PdfError(str(exc)) from exc
         raise PdfError(f"已完整写出 {len(results)} 个文件。\n{exc}") from exc
 
 
@@ -599,6 +604,8 @@ def worker_main(folder):
         _write_json(root / "result.json", result)
     except WriteNeedsConfirmation as exc:
         _write_json(root / "result.json", dict(error=str(exc), confirmation=exc.kind))
+    except OutputPermissionError as exc:
+        _write_json(root / "result.json", dict(error=str(exc), error_kind="output_permission"))
     except Exception as exc:
         _write_json(root / "result.json", dict(error=str(exc)))
     finally:
