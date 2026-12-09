@@ -64,6 +64,7 @@ for _key, _path, _keys in (
     ('search.open', '编辑/全文搜索', ('Ctrl+F',)),
     ('review.open', '编辑/审阅与文字修正', ()),
     ('reader.capture', '编辑/框选导出图片', ('Ctrl+Shift+C',)),
+    ('reader.capture_copy', '编辑/框选并复制图片', ()),
     ('reader.region_translate', '编辑/框选翻译', ()),
     ('pages.insert', '页面/插入页面', ()),
     ('pages.append', '页面/合并文件', ()),

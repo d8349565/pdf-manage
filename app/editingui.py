@@ -10,7 +10,7 @@ import uuid
 from time import perf_counter
 
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QIcon, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QBoxLayout, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem, QGraphicsView, QHeaderView, QHBoxLayout, QInputDialog, QLabel,
@@ -979,7 +979,8 @@ class AnnotationTools(QWidget):
         actions = {kind: action for (kind, _, _), action in zip(self.TOOL_DEFS, self.tool_actions)}
         actions['image'] = self.insert_image_action
         actions['capture'] = self.host.capture_action
-        groups = (('browse', 'select', 'capture'), ('highlight', 'underline', 'arrow', 'note'),
+        actions['capture_copy'] = self.host.capture_copy_action
+        groups = (('browse', 'select', 'capture', 'capture_copy'), ('highlight', 'underline', 'arrow', 'note'),
                   ('replace', 'mosaic', 'image', 'freetext'), ('ink', 'rect', 'ellipse'))
         for group_index, group in enumerate(groups):
             if group_index:
@@ -995,6 +996,46 @@ class AnnotationTools(QWidget):
         QShortcut('Alt+Down', self.insert_image_button, self.insert_image_button.showMenu,
                   context=Qt.ShortcutContext.WidgetShortcut)
         self.insert_image_button.setAccessibleName(tr('插入图片'))
+        # 马赛克按钮旁的样式下拉：框选前选定样式，松开鼠标即按此样式应用。
+        from app.mosaic import STYLES
+        mosaic_index = [kind for kind, _, _ in self.TOOL_DEFS].index('mosaic')
+        self.mosaic_button = self.tool_buttons[mosaic_index]
+        self.mosaic_style_menu = QMenu(self.mosaic_button)
+        self.mosaic_style_menu.addSection(tr('样式'))
+        self.mosaic_style_group = QActionGroup(self.mosaic_style_menu)
+        self.mosaic_style_actions = {}
+        for style, title in STYLES:
+            action = self.mosaic_style_menu.addAction(tr(title))
+            action.setCheckable(True)
+            action.setData(style)
+            self.mosaic_style_group.addAction(action)
+            action.triggered.connect(lambda checked=False, s=style: self.choose_mosaic_style(s))
+            self.mosaic_style_actions[style] = action
+        # 同一下拉里补回原预览窗口的形状、强度和遮盖颜色；只改后续框选使用的设置，不弹确认窗。
+        from app.mosaic import SHAPES
+        self.mosaic_style_menu.addSection(tr('形状'))
+        self.mosaic_shape_group = QActionGroup(self.mosaic_style_menu)
+        self.mosaic_shape_actions = {}
+        for shape, title in SHAPES:
+            action = self.mosaic_style_menu.addAction(tr(title))
+            action.setCheckable(True)
+            action.setData(shape)
+            self.mosaic_shape_group.addAction(action)
+            action.triggered.connect(lambda checked=False, s=shape: self.choose_mosaic_shape(s))
+            self.mosaic_shape_actions[shape] = action
+        self.mosaic_style_menu.addSeparator()
+        self.mosaic_strength_action = self.mosaic_style_menu.addAction(tr('马赛克强度'))
+        self.mosaic_strength_action.triggered.connect(self.choose_mosaic_strength)
+        self.mosaic_color_action = self.mosaic_style_menu.addAction(tr('遮盖颜色…'))
+        self.mosaic_color_action.triggered.connect(self.choose_mosaic_color)
+        # The default action provides the split-button menu and keeps it
+        # available in the toolbar overflow at narrow widths.
+        actions['mosaic'].setMenu(self.mosaic_style_menu)
+        self.mosaic_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.mosaic_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        QShortcut('Alt+Down', self.mosaic_button, self.mosaic_button.showMenu,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        self._sync_mosaic_style_menu()
         self.tool_actions[0].setChecked(True)
         bar_layout.addWidget(self.tool_bar)
 
@@ -1326,14 +1367,79 @@ class AnnotationTools(QWidget):
             if not self.ensure_snapshot(geometry_only=kind not in ("highlight", "underline", "replace")):
                 return
             self._set_feedback(tr("点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。") if kind == "replace" else
-                               tr("在一页内框选区域，松开后选择马赛克样式并预览；Esc 取消工具。") if kind == "mosaic" else
+                               tr("在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。") if kind == "mosaic" else
                                tr("点一下添加便签；Esc 取消工具。") if kind == "note" else
                                tr("拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。") if kind == "ellipse" else
                                tr("在当前页拖选或绘制；Esc 取消工具。"))
             if kind == "mosaic":
+                self._sync_mosaic_style_menu()
                 self._set_view_cursor(Qt.CursorShape.CrossCursor)
         except Exception as exc:
             self._set_feedback(f"工具切换失败：{exc}")
+
+    def _sync_mosaic_style_menu(self):
+        style = self.mosaic_settings.get("style")
+        for key, action in self.mosaic_style_actions.items():
+            action.setChecked(key == style)
+        shape = self.mosaic_settings.get("shape")
+        for key, action in self.mosaic_shape_actions.items():
+            action.setChecked(key == shape)
+        strength = self.mosaic_settings["strength"]
+        # Strength applies to the pixel/blur modes, color only to solid cover.
+        solid = style == "solid"
+        self.mosaic_strength_action.setEnabled(not solid)
+        self.mosaic_strength_action.setText(f'{self._mosaic_strength_title()}…  {strength}')
+        color = QColor.fromRgbF(*self.mosaic_settings.get("color", (0., 0., 0.)))
+        swatch = QPixmap(16, 16)
+        swatch.fill(color)
+        self.mosaic_color_action.setIcon(QIcon(swatch))
+        self.mosaic_color_action.setText(tr('遮盖颜色…') + '  ' + color.name().upper())
+        self.mosaic_color_action.setEnabled(solid)
+
+    def _mosaic_strength_title(self):
+        style = self.mosaic_settings["style"]
+        if style == "blur":
+            return tr('模糊强度')
+        return tr('马赛克强度') if style == "solid" else tr('像素块大小')
+
+    def _activate_mosaic_tool(self):
+        index = self.tool.findData("mosaic")
+        if self.tool.currentIndex() != index:
+            self.tool.setCurrentIndex(index)
+
+    def choose_mosaic_style(self, style):
+        """Pick the style used by later mosaic selections; never edits the document."""
+        self.mosaic_settings["style"] = style
+        self._sync_mosaic_style_menu()
+        self._activate_mosaic_tool()
+
+    def choose_mosaic_shape(self, shape):
+        """Pick rectangle or ellipse for later mosaic selections; never edits the document."""
+        self.mosaic_settings["shape"] = shape
+        self._sync_mosaic_style_menu()
+        self._activate_mosaic_tool()
+
+    def choose_mosaic_strength(self):
+        """Change the strength before drawing, not when each selection is applied."""
+        if self.mosaic_settings["style"] == "solid":
+            return
+        value, accepted = QInputDialog.getInt(
+            self.host, self._mosaic_strength_title(),
+            tr('数值越大，遮挡越强；效果按页面尺寸计算，不受阅读缩放影响。'),
+            self.mosaic_settings["strength"], 2, 40, 1)
+        if accepted:
+            self.mosaic_settings["strength"] = value
+            self._sync_mosaic_style_menu()
+            self._activate_mosaic_tool()
+
+    def choose_mosaic_color(self):
+        """Pick the solid cover color for later mosaic selections; never edits the document."""
+        current = QColor.fromRgbF(*self.mosaic_settings.get("color", (0., 0., 0.)))
+        color = QColorDialog.getColor(current, self.host, tr('选择马赛克遮盖颜色'))
+        if color.isValid():
+            self.mosaic_settings["color"] = (color.redF(), color.greenF(), color.blueF())
+            self._sync_mosaic_style_menu()
+            self._activate_mosaic_tool()
 
     def ensure_snapshot(self, index=None, *, geometry_only=False):
         started = perf_counter()
@@ -2085,16 +2191,16 @@ class AnnotationTools(QWidget):
             return False
 
         inline_rep = getattr(self, "_inline_replace", None)
-        if inline_rep:
+        if inline_rep and not self.stroke:
             w = inline_rep.get("widget")
             if w and w.isVisible() and hasattr(event, "position"):
                 pos = event.position().toPoint()
                 if w.geometry().contains(pos) or inline_rep['actions'].geometry().contains(pos):
                     return False
-                if event.type() == QEvent.Type.MouseButtonPress:
-                    self._close_inline_replace()
-                else:
+                if event.type() != QEvent.Type.MouseButtonPress:
                     return False
+                # Keep the editor until another line is hit; once a viewport stroke
+                # starts, let its move/release finish instead of leaving it active.
 
         hover_bar = getattr(self, "hover_bar", None)
         if self._annotation_press:
@@ -2735,10 +2841,10 @@ class AnnotationTools(QWidget):
                 raise ValueError("请拖出一个马赛克区域，不能只点击页面。")
             if not self.host._allow_operation("content_edit"):
                 return
-            from app.mosaicui import MosaicDialog
-            dialog = MosaicDialog(self, index, ref, area, self.mosaic_settings)
-            dialog.exec()
-            dialog.deleteLater()
+            from app.mosaic import mosaic_edit
+            # 松开即应用：只写入当前编辑会话（可撤销），不保存、不覆盖原文件。
+            edit = mosaic_edit(tuple(area), **self.mosaic_settings)
+            self.commit(edit, page_index=index, expected_ref=ref)
             return
         if kind == "freetext":
             visible = self.view.page_rects[index]
@@ -2759,26 +2865,23 @@ class AnnotationTools(QWidget):
                                     PageEdit('note', (location,), color=color, annotation_id=identifier))
             return
         if kind == "replace":
-            from app.pdfedits import selected_lines
+            from app.pdfedits import line_at_point, selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
-            selected = selected_lines(raw_data, area)
-            if not selected:
-                # User clicked at a single point; look for intersecting or closest line
-                click_pt = canonical[0]
-                for block in raw_data.get("blocks", ()):
-                    for line in block.get("lines", ()):
-                        box = p.Rect(line["bbox"])
-                        expanded = p.Rect(box.x0 - 8, box.y0 - 8, box.x1 + 8, box.y1 + 8)
-                        if expanded.contains(click_pt):
-                            area = box
-                            selected = selected_lines(raw_data, area)
-                            break
-                    if selected:
-                        break
+            if max(area.width, area.height) < 3:
+                # A plain click: resolve the one line under the pointer. A box that only
+                # overlaps neighbouring (vertically overlapping) lines must not decide it.
+                hit = line_at_point(raw_data, canonical[0])
+                selected = [hit] if hit else []
+            else:
+                selected = selected_lines(raw_data, area)
             if not selected:
                 if not any(block.get('lines') for block in raw_data.get('blocks', ())):
                     raise ValueError(tr("当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。"))
-                raise ValueError("请点击或框选一行需要修改的文字。")
+                # Nothing under the pointer: do nothing (keep any editor already open as is).
+                state = getattr(self, "_inline_replace", None)
+                if state and state.get("input"):
+                    state["input"].setFocus()
+                return
             if len(selected) != 1:
                 raise ValueError("一次只能修改一行文字，请缩小选择范围。")
             chars = selected[0][1]
