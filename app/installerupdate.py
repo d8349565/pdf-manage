@@ -3,7 +3,6 @@ import hashlib
 import os
 import re
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -13,6 +12,7 @@ from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkReques
 
 from app import APP_SLUG
 from app.i18n import tr
+from app.output import output_named_temp
 from app import release_mirror as mirror
 from app.runtime import installed_directory
 from app.storage import data_directory
@@ -150,8 +150,7 @@ class PackageTransfer(QObject):
             self.begin_request('checksums', asset_url(self.asset.tag, mirror.CHECKSUMS_NAME, self.source))
 
     def begin_file(self, url):
-        self.folder.mkdir(parents=True, exist_ok=True)
-        stream = tempfile.NamedTemporaryFile(prefix='.download-', suffix='.part', dir=self.folder, delete=False)
+        stream = output_named_temp(self.folder, prefix='.download-', suffix='.part', delete=False)
         self.stream, self.partial = stream, Path(stream.name)
         self.begin_request('package', url)
 

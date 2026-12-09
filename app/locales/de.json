@@ -2341,6 +2341,7 @@
   "还原": "Wiederherstellen",
   "还差一步即可使用": "Fast einsatzbereit",
   "还没有阅读记录": "Noch kein Leseverlauf",
+  "这个位置没有写入权限，请换一个位置保存": "Dieser Speicherort ist nicht beschreibbar. Wählen Sie einen anderen Ort.",
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": "Der Ausgabeort für diese {p0} ist unvollständig. Doppelklicken Sie zur erneuten Auswahl auf die zweite Spalte:\n{p1}",
   "这份文件已填入。请拖入另一份 PDF；也可拖到指定版本框替换。": "Diese Datei ist bereits ausgewählt. Eine andere PDF ablegen oder gezielt auf ein Versionsfeld ablegen, um sie zu ersetzen.",
   "这组印章已删除；Ctrl+Z 可撤销。": "Diese Stempelgruppe wurde gelöscht; Ctrl+Z zum Rückgängigmachen.",

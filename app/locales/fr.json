@@ -2341,6 +2341,7 @@
   "还原": "Rétablir",
   "还差一步即可使用": "Presque prêt à l’emploi",
   "还没有阅读记录": "Aucun historique de lecture",
+  "这个位置没有写入权限，请换一个位置保存": "Cet emplacement n'est pas accessible en écriture. Choisissez un autre emplacement.",
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": "Emplacement de sortie incomplet pour ce {p0}. Double-cliquez la deuxième colonne pour le choisir à nouveau :\n{p1}",
   "这份文件已填入。请拖入另一份 PDF；也可拖到指定版本框替换。": "Ce fichier est déjà sélectionné. Déposez un autre PDF ou sur une zone de version précise pour la remplacer.",
   "这组印章已删除；Ctrl+Z 可撤销。": "Ce groupe de tampons a été supprimé ; Ctrl+Z pour annuler.",

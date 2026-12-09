@@ -15,13 +15,12 @@ from functools import cache
 import math
 import os
 from pathlib import Path
-import tempfile
 from typing import NamedTuple
 
 import pymupdf as p
 
 from app.i18n import tr
-from app.output import cancellable_lock, check_cancel, commit_file
+from app.output import cancellable_lock, check_cancel, commit_file, output_mkstemp, require_writable_directory
 from app.pdfedits import iter_annotations
 from app.pdfmarks import is_watermark
 from app.workspace import parse_page_range
@@ -317,6 +316,7 @@ def export_annotation_crop(store, pages, options, dest, progress=None, cancel=No
     elif store.is_source_destination(str(dest)):
         raise AnnotationCropError('区域摘录不能覆盖已打开的原文件，请另存新文件。')
     expected = store._check_destination(str(dest))
+    require_writable_directory(dest.parent, cancel=cancel)
     if overwrite_path is not None and expected is None:
         raise AnnotationCropError(tr('磁盘上的文件已改变，请另存副本。'))
     chosen = [pages[index] for index in indices]
@@ -359,7 +359,7 @@ def export_annotation_crop(store, pages, options, dest, progress=None, cancel=No
                 completed += len(sheet.placements)
                 report(50 + round(40 * completed / count), f'已排版 {completed} / {count} 个区域')
             report(95, '正在保存新 PDF…')
-            fd, temporary = tempfile.mkstemp(prefix='.zhixu-extract-', suffix='.pdf', dir=dest.parent)
+            fd, temporary = output_mkstemp(dest.parent, prefix='.zhixu-extract-', suffix='.pdf', cancel=cancel)
             os.close(fd)
             protection = dict(encryption=encryption.algorithm, user_pw=encryption.user_password,
                               owner_pw=encryption.owner_password, permissions=encryption.permissions) if encryption else {}
