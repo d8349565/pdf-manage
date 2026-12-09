@@ -384,8 +384,12 @@ class RegionCapture(QObject):
         self.active = False
         self.start = self.overlay = self.ref = self.index = None
         self.workspace = self.generation = None
+        # 「框选并复制图片」: release copies straight to the clipboard, no preview.
+        self.copy_only = False
 
-    def begin(self):
+    def begin(self, copy_only=None):
+        if copy_only is not None:
+            self.copy_only = copy_only
         if not self.host.ws.pages or not self.host._allow_operation('copy'):
             return
         tools = getattr(self.host, 'annotation_tools', None)
@@ -403,7 +407,10 @@ class RegionCapture(QObject):
         self.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
         # Installed only during capture, ahead of text/image/hover event handlers.
         QApplication.instance().installEventFilter(self)
-        self.host.statusBar().showMessage(tr('在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。'))
+        if self.copy_only:
+            self.host.statusBar().showMessage(tr('框选并复制图片：在一页内拖动框选区域，松开后直接复制图片；Esc 取消。'))
+        else:
+            self.host.statusBar().showMessage(tr('在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。'))
 
     def cancel(self):
         if self.overlay is not None and self.overlay.scene() is not None:
@@ -491,16 +498,24 @@ class RegionCapture(QObject):
                         self.begin()
                         return True
                     region = (local.left(), local.top(), local.right(), local.bottom())
-                    QTimer.singleShot(0, lambda: self.export(ref, index, region))
+                    copy_only = self.copy_only
+                    QTimer.singleShot(0, lambda copy_only=copy_only: self.export(ref, index, region, copy_only))
             return True
         return kind in (QEvent.Type.MouseButtonDblClick, QEvent.Type.ContextMenu, QEvent.Type.Wheel)
 
-    def export(self, ref, index, region):
+    def export(self, ref, index, region, copy_only=False):
         try:
             if index >= len(self.host.ws.pages) or self.host.ws.pages[index].render_key != ref.render_key:
                 raise PdfError('页面已改变，请重新框选。')
             image, count = run_operation(self.host, '生成区域图片', lambda progress, cancel:
                 render_capture(self.host.store, ref, region, progress, cancel), cancellable=True)
+            if copy_only:
+                # Only touch the clipboard after the image was generated successfully.
+                QApplication.clipboard().setImage(image)
+                self.begin(copy_only=True)
+                self.host.statusBar().showMessage(
+                    tr('已复制，可继续框选；Esc 取消。') if self.active else tr('已复制'), 4000)
+                return
             dialog = CaptureDialog(self.host, image, count, index, ref.source_path)
             try:
                 reselect = dialog.exec() == QDialog.DialogCode.Accepted

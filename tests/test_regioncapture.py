@@ -237,3 +237,141 @@ def test_native_window_drag_reaches_capture_instead_of_cancelling(capture_app, t
         window.close()
         QThreadPool.globalInstance().waitForDone(30000)
         capture_app.processEvents()
+
+
+@pytest.fixture
+def capture_window(capture_app, tmp_path, monkeypatch):
+    from app.ui import MainWindow
+    from app import regioncapture
+
+    path = tmp_path / 'copy-region.pdf'
+    with p.open() as document:
+        page = document.new_page(width=300, height=220)
+        page.insert_text((30, 45), 'Amount: 10,000')
+        note = page.add_rect_annot((20, 25, 195, 55))
+        note.set_info(content='核对金额')
+        note.update()
+        document.save(path)
+    previews = []
+
+    class FakeDialog:
+        DialogCode = regioncapture.CaptureDialog.DialogCode
+
+        def __init__(self, host, image, count, index, source_path):
+            previews.append(image)
+
+        def exec(self):
+            return self.DialogCode.Rejected
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(regioncapture, 'CaptureDialog', FakeDialog)
+    window = MainWindow()
+    refs = window.store.load(str(path))
+    window.ws.open_replace(refs, str(path))
+    window.resize(1100, 850)
+    window.show()
+    window.refresh()
+    capture_app.processEvents()
+    sentinel = QImage(7, 5, QImage.Format.Format_RGB32)
+    sentinel.fill(Qt.GlobalColor.red)
+    QApplication.clipboard().setImage(sentinel)
+    try:
+        yield window, previews, sentinel
+    finally:
+        window.region_capture.cancel()
+        window.ws.reset()
+        window.close()
+        QThreadPool.globalInstance().waitForDone(30000)
+        capture_app.processEvents()
+
+
+def _drag(window, start, end):
+    view = window.preview_view
+    bounds = view.page_rects[0]
+    a = view.mapFromScene(bounds.topLeft() + QPointF(*start))
+    b = view.mapFromScene(bounds.topLeft() + QPointF(*end))
+    native = window.windowHandle()
+    QTest.mousePress(native, Qt.MouseButton.LeftButton, pos=view.viewport().mapTo(window, a))
+    QTest.mouseMove(native, view.viewport().mapTo(window, b))
+    QTest.mouseRelease(native, Qt.MouseButton.LeftButton, pos=view.viewport().mapTo(window, b))
+    QTest.qWait(50)
+
+
+def test_select_and_copy_copies_on_release_without_preview_and_stays_active(capture_app, capture_window):
+    window, previews, sentinel = capture_window
+    capture = window.region_capture
+    regions = []
+    original_export = capture.export
+
+    def spy(ref, index, region, copy_only=False):
+        regions.append(region)
+        original_export(ref, index, region, copy_only)
+
+    capture.export = spy
+    window.capture_copy_action.trigger()
+    assert capture.active and capture.copy_only
+    _drag(window, (20, 20), (200, 120))
+    capture_app.processEvents()
+    copied = QApplication.clipboard().image()
+    assert previews == []
+    assert copied != sentinel and not copied.isNull()
+    # Same generation as the preview entry: identical pixels for the same region.
+    ref = window.ws.pages[0]
+    assert regions[0] == pytest.approx((20, 20, 200, 120), abs=2)
+    expected, _ = render_capture(window.store, ref, regions[0], lambda *a: None, lambda: False)
+    assert copied == expected
+    assert '已复制' in window.statusBar().currentMessage()
+    # Continuous selection: still in copy mode for the next drag.
+    assert capture.active and capture.copy_only
+    assert window.stack.currentIndex() == 0
+    _drag(window, (30, 30), (150, 100))
+    capture_app.processEvents()
+    assert previews == [] and QApplication.clipboard().image() != sentinel
+    QTest.keyClick(window.preview_view, Qt.Key.Key_Escape)
+    assert not capture.active
+
+
+def test_select_and_copy_keeps_clipboard_on_invalid_selection_and_escape(capture_app, capture_window):
+    window, previews, sentinel = capture_window
+    capture = window.region_capture
+    window.capture_copy_action.trigger()
+    _drag(window, (50, 50), (50, 50))
+    capture_app.processEvents()
+    assert capture.active and capture.copy_only
+    QTest.keyClick(window.preview_view, Qt.Key.Key_Escape)
+    capture_app.processEvents()
+    assert not capture.active
+    assert previews == [] and QApplication.clipboard().image() == sentinel
+
+
+def test_select_and_copy_keeps_clipboard_when_generation_fails(capture_app, capture_window, monkeypatch):
+    from app import regioncapture
+    window, previews, sentinel = capture_window
+    warnings = []
+    monkeypatch.setattr(regioncapture.QMessageBox, 'warning', lambda *a, **k: warnings.append(a[2]))
+
+    def fail(*args, **kwargs):
+        raise PdfError('生成失败')
+
+    monkeypatch.setattr(regioncapture, 'render_capture', fail)
+    window.capture_copy_action.trigger()
+    _drag(window, (20, 20), (200, 120))
+    capture_app.processEvents()
+    assert warnings == ['生成失败']
+    assert previews == [] and QApplication.clipboard().image() == sentinel
+
+
+def test_original_capture_entry_still_opens_preview_without_copying(capture_app, capture_window):
+    window, previews, sentinel = capture_window
+    capture = window.region_capture
+    window.capture_copy_action.trigger()
+    capture.cancel()
+    window.capture_action.trigger()
+    assert capture.active and not capture.copy_only
+    _drag(window, (20, 20), (200, 120))
+    capture_app.processEvents()
+    assert len(previews) == 1
+    assert QApplication.clipboard().image() == sentinel
+    assert not capture.active

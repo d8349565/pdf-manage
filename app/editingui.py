@@ -878,7 +878,8 @@ class AnnotationTools(QWidget):
         actions = {kind: action for (kind, _, _), action in zip(self.TOOL_DEFS, self.tool_actions)}
         actions['image'] = self.insert_image_action
         actions['capture'] = self.host.capture_action
-        groups = (('browse', 'select', 'capture'), ('highlight', 'underline', 'arrow', 'note'),
+        actions['capture_copy'] = self.host.capture_copy_action
+        groups = (('browse', 'select', 'capture', 'capture_copy'), ('highlight', 'underline', 'arrow', 'note'),
                   ('replace', 'mosaic', 'image', 'freetext'), ('ink', 'rect', 'ellipse'))
         for group_index, group in enumerate(groups):
             if group_index:
