@@ -4,12 +4,11 @@ from io import BytesIO
 from math import isfinite
 from pathlib import Path
 import os
-import tempfile
 import struct
 
 from PIL import Image, ImageFile, ImageOps, JpegImagePlugin, PngImagePlugin
 
-from app.output import available_path, check_cancel, commit_file, stamp
+from app.output import available_path, check_cancel, commit_file, output_mkstemp, stamp
 
 
 IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff')
@@ -186,7 +185,7 @@ def compress_image(source, *, folder=None, progress=None, cancel=None, output_fo
     target = available_path(source, suffix, tag='_压缩', folder=folder, cancel=cancel)
     temporary = None
     try:
-        fd, temporary = tempfile.mkstemp(prefix='.zhixu-image-', suffix=suffix, dir=target.parent)
+        fd, temporary = output_mkstemp(target.parent, prefix='.zhixu-image-', suffix=suffix, cancel=cancel)
         with os.fdopen(fd, 'wb') as output:
             output.write(data)
         check_cancel(cancel)

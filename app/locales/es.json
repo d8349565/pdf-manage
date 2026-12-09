@@ -2375,6 +2375,7 @@
   "还原": "Restaurar",
   "还差一步即可使用": "Casi listo para usar",
   "还没有阅读记录": "Aún no hay historial de lectura",
+  "这个位置没有写入权限，请换一个位置保存": "Esta ubicación no tiene permiso de escritura. Elija otro lugar para guardar.",
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": "La ubicación de salida de este {p0} está incompleta. Haga doble clic en la segunda columna y vuelva a elegir:\n{p1}",
   "这份文件已填入。请拖入另一份 PDF；也可拖到指定版本框替换。": "Este archivo ya está seleccionado. Suelte otro PDF o reemplácelo en el cuadro de la versión correspondiente.",
   "这组印章已删除；Ctrl+Z 可撤销。": "Este grupo de sellos se ha eliminado; Ctrl+Z permite deshacer.",

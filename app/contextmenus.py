@@ -4,11 +4,11 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import tempfile
 import uuid
 
 from app import APP_NAME, APP_SLUG
 from app.imagecompress import IMAGE_SUFFIXES
+from app.output import output_mkstemp
 from app.runtime import portable_root
 from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, WORD_PDF_CLSID
 
@@ -194,7 +194,8 @@ class ContextMenus:
 
     def _save_receipt(self):
         data = json.dumps({'executable': self.plan.executable, 'portable': self.plan.portable}, ensure_ascii=False)
-        fd, temporary = tempfile.mkstemp(prefix='.context-menu-', suffix='.tmp', dir=self.state_file.parent)
+        fd, temporary = output_mkstemp(
+            self.state_file.parent, prefix='.context-menu-', suffix='.tmp')
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                 stream.write(data)

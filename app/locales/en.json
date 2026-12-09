@@ -2375,6 +2375,7 @@
   "还原": "Restore",
   "还差一步即可使用": "Almost ready to use",
   "还没有阅读记录": "No reading history yet",
+  "这个位置没有写入权限，请换一个位置保存": "This location is not writable. Choose a different place to save.",
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": "The output location for this {p0} is incomplete. Double-click the second column to choose it again:\n{p1}",
   "这份文件已填入。请拖入另一份 PDF；也可拖到指定版本框替换。": "This file is already selected. Drop another PDF, or drop onto a specific version box to replace it.",
   "这组印章已删除；Ctrl+Z 可撤销。": "This stamp group was deleted; Ctrl+Z to undo.",

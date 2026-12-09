@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import math
-import tempfile
 import threading
 from collections import Counter, OrderedDict
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -12,7 +11,10 @@ from uuid import uuid4
 from PyQt6.QtGui import QImage
 
 from app.workspace import PageRef
-from app.output import check_cancel, commit_file, OperationCancelled, cancellable_lock
+from app.output import (
+    OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file,
+    output_mkstemp, require_writable_directory,
+)
 from app.startup import mark
 
 
@@ -1493,6 +1495,9 @@ class PdfStore:
         candidate = None
         result_sid = None
         try:
+            # Reject an unwritable folder before assembly. The staging directory
+            # is already on a writable volume; the parent checked the real destination.
+            require_writable_directory(_staging_dir or folder, cancel=cancel)
             with ExitStack() as locks:
                 for source in sources.values():
                     locks.enter_context(cancellable_lock(source.lock, cancel))
@@ -1555,8 +1560,7 @@ class PdfStore:
             expected = document_signature(out, annotation_pages=edited_pages)
             if recovery_signature is not None and expected != recovery_signature:
                 raise PdfError("恢复后的页面、批注或文档结构与本次编辑不符，已停止写入。")
-            os.makedirs(folder, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".pdfasm-", dir=_staging_dir or folder)
+            fd, tmp = output_mkstemp(_staging_dir or folder, prefix=".pdfasm-", suffix=".pdf", cancel=cancel)
             os.close(fd)
             if progress_callback:
                 progress_callback(0, 0, f"正在压缩并写入 · {os.path.basename(dest)}")
@@ -1638,6 +1642,10 @@ class PdfStore:
             return result
         except (PdfError, OperationCancelled):
             raise
+        except OutputPermissionError as exc:
+            if _prepare_only:
+                raise
+            raise PdfError(str(exc)) from exc
         except Exception as exc:
             raise PdfError(str(exc)) from exc
         finally:
