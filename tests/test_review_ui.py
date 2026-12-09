@@ -118,8 +118,34 @@ def test_mosaic_style_dropdown_applies_on_release_and_single_step_undo(reader, q
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
     reader.open_annotation_tools()
     tools = reader.annotation_tools
-    assert tools.mosaic_button.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
-    assert tools.mosaic_button.menu() is tools.mosaic_style_menu
+    reader.act_pages.setChecked(False)
+    reader.act_tools.setChecked(False)
+    reader.resize(1500, 1000)
+    settle(qapp)
+    mosaic = tools.tool_actions[tools.tool.findData('mosaic')]
+    button = tools.tool_bar.widgetForAction(mosaic)
+    assert button.isVisible() and button.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+    menu = tools.mosaic_style_menu
+    assert mosaic.menu() is menu
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QStyle, QStyleOptionToolButton
+    option = QStyleOptionToolButton()
+    button.initStyleOption(option)
+    arrow = button.style().subControlRect(QStyle.ComplexControl.CC_ToolButton, option,
+                                          QStyle.SubControl.SC_ToolButtonMenu, button)
+    assert not arrow.isEmpty()
+    opened = []
+    def close_popup():
+        opened.append(True)
+        QTimer.singleShot(0, menu.hide)
+    menu.aboutToShow.connect(close_popup)
+    try:
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=arrow.center())
+        qapp.processEvents()
+    finally:
+        menu.aboutToShow.disconnect(close_popup)
+        menu.hide()
+    assert opened == [True]
     assert list(tools.mosaic_style_actions) == ["pixelate", "blur", "solid"]
     original = reader.ws.pages[0]
 
@@ -167,7 +193,7 @@ def _mosaic_details(reader):
 
 def test_mosaic_dropdown_shape_strength_color_defaults_and_enablement(reader, qapp, monkeypatch):
     from PyQt6.QtGui import QColor
-    from app.editingui import QColorDialog
+    from PyQt6.QtWidgets import QColorDialog, QInputDialog
     from app.mosaic import DEFAULTS
     from app.mosaicui import MosaicDialog
     dialogs = []
@@ -180,21 +206,22 @@ def test_mosaic_dropdown_shape_strength_color_defaults_and_enablement(reader, qa
     assert tools.mosaic_settings == DEFAULTS == dict(style="pixelate", shape="rect", strength=12, color=(0., 0., 0.))
     assert list(tools.mosaic_shape_actions) == ["rect", "ellipse"]
     assert tools.mosaic_shape_actions["rect"].isChecked() and not tools.mosaic_shape_actions["ellipse"].isChecked()
-    assert (tools.mosaic_strength_spin.minimum(), tools.mosaic_strength_spin.maximum()) == (2, 40)
-    assert tools.mosaic_strength_spin.value() == 12
-    # Pixel blocks: strength enabled, cover color disabled.
-    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_spin.isEnabled()
+    strength = tools.mosaic_strength_action
+    assert strength.isEnabled() and strength.text().startswith('像素块大小') and '12' in strength.text()
     assert not tools.mosaic_color_action.isEnabled()
-    assert tools.mosaic_strength_label.text() == "像素块大小"
 
     original = reader.ws.pages[0]
     tools.mosaic_shape_actions["ellipse"].trigger()
     assert tools.mosaic_settings["shape"] == "ellipse" and tools.mosaic_shape_actions["ellipse"].isChecked()
     assert tools.mosaic_style_actions["pixelate"].isChecked()  # shape and style groups are independent
-    tools.mosaic_strength_spin.setValue(30)
-    assert tools.mosaic_settings["strength"] == 30
-    tools.mosaic_strength_spin.setValue(18)
-    assert tools.mosaic_settings["strength"] == 18
+    requests = []
+    monkeypatch.setattr(QInputDialog, 'getInt', lambda *args: requests.append(args[3:]) or (18, True))
+    strength.trigger()
+    assert requests == [(12, 2, 40, 1)]
+    assert tools.mosaic_settings['strength'] == 18 and '18' in strength.text()
+    monkeypatch.setattr(QInputDialog, 'getInt', lambda *args: (30, False))
+    strength.trigger()
+    assert tools.mosaic_settings['strength'] == 18
     assert tools.tool.currentData() == "mosaic"
     assert reader.ws.pages[0] is original  # changing options never edits the document
 
@@ -205,11 +232,10 @@ def test_mosaic_dropdown_shape_strength_color_defaults_and_enablement(reader, qa
 
     # Blur keeps strength enabled with its own label; solid disables strength and enables color.
     tools.mosaic_style_actions["blur"].trigger()
-    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_label.text() == "模糊强度"
+    assert strength.isEnabled() and strength.text().startswith('模糊强度') and '18' in strength.text()
     assert not tools.mosaic_color_action.isEnabled()
     tools.mosaic_style_actions["solid"].trigger()
-    assert not tools.mosaic_strength_row.isEnabled()
-    assert not tools.mosaic_strength_spin.isEnabled()
+    assert not strength.isEnabled()
     assert tools.mosaic_color_action.isEnabled()
 
     chosen = []
@@ -230,12 +256,45 @@ def test_mosaic_dropdown_shape_strength_color_defaults_and_enablement(reader, qa
 
     # Back to pixel blocks: the remembered strength and shape are restored, color is kept but disabled.
     tools.mosaic_style_actions["pixelate"].trigger()
-    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_spin.value() == 18
+    assert strength.isEnabled() and '18' in strength.text()
     assert not tools.mosaic_color_action.isEnabled()
     _mosaic_drag(qapp, reader, (50, 400), (220, 450))
     details, _ = _mosaic_details(reader)[-1]
     assert details == {"style": "pixelate", "shape": "ellipse", "strength": 18}
     assert not dialogs
+
+
+def test_mosaic_strength_is_keyboard_reachable_from_toolbar_overflow(reader, qapp, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    menu = tools.mosaic_style_menu
+    assert all(action.text() for action in menu.actions() if not action.isSeparator())
+    tools.tool_bar.setFixedWidth(198)
+    settle(qapp)
+    more = tools.tool_bar.findChild(QToolButton, 'qt_toolbar_ext_button')
+    mosaic = tools.tool_actions[tools.tool.findData('mosaic')]
+    assert tools.tool_bar.widgetForAction(mosaic).isHidden() and more.isVisible()
+    assert mosaic in more.menu().actions() and mosaic.menu() is menu
+
+    before = reader.ws.pages[0]
+    requests = []
+    monkeypatch.setattr(QInputDialog, 'getInt', lambda *args: requests.append(args[3:]) or (24, True))
+    try:
+        menu.popup(tools.bar.mapToGlobal(QPoint(4, tools.bar.height())))
+        qapp.processEvents()
+        menu.setActiveAction(tools.mosaic_shape_actions['ellipse'])
+        QTest.keyClick(menu, Qt.Key.Key_Down)
+        strength = tools.mosaic_strength_action
+        assert menu.activeAction() is strength
+        assert menu.rect().contains(menu.actionGeometry(strength))
+        QTest.keyClick(menu, Qt.Key.Key_Return)
+        qapp.processEvents()
+    finally:
+        menu.hide()
+    assert requests == [(12, 2, 40, 1)]
+    assert tools.mosaic_settings['strength'] == 24 and '24' in strength.text()
+    assert reader.ws.pages[0] is before
 
 
 def test_mosaic_failed_preview_and_stale_page_cannot_apply(reader, qapp, monkeypatch):

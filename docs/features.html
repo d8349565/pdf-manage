@@ -1034,6 +1034,7 @@
         docs: [newDocument(sample)], tab: 0, mode: 'read', layout: 'single', zoom: 100, fit: 'page',
         theme: 'graphite', paper: 'original', sidebar: null, sidebarMode: 'pages', panel: null, autoSidebar: true,
         orb: true, immersion: null, review: false, reviewTool: 'browse', annotationColor: '#b93846',
+        mosaic: { pattern: 'pixel', shape: '' },
         search: null, crop: null, region: null, hand: false, feedback: '就绪', copy: [],
         bookmarkIndex: 0, collapsedOutline: false, context: null,
         saveMode: '新文件', recent: [{ sample, name: samples[sample].name, index: 0 }]
@@ -1434,6 +1435,7 @@
         html += '<div class="review-toolstrip" aria-label="审阅工具">' + reviewGroups.map(group =>
           '<div class="tool-group">' + group.map(id => tool(id === 'capture' ? 'reader.capture' : 'review.' + id,
             reviewIcons[id], id === 'capture' ? {} : { pressed: session.reviewTool === id })).join('') + '</div>').join('') + '</div>';
+        if (session.reviewTool === 'mosaic') html += control('马赛克设置', 'data-act="mosaic-settings"');
         if (marked) {
           html += featureButton('annotation.choose_color', '批注颜色') + featureButton('annotation.style', '批注样式') +
             featureButton('annotation.note_text', '备注') + featureButton('annotation.move', '移动批注') +
@@ -2280,9 +2282,21 @@
       renderApp();
       const next = {
         select: '在页面上点一处已有批注，可查看备注或修改样式。',
-        browse: '拖动页面浏览，也可以用左侧缩略图切换页码。'
+        browse: '拖动页面浏览，也可以用左侧缩略图切换页码。',
+        mosaic: '先选马赛克设置，在一页内框选，松手即应用；可继续框选或撤销。'
       }[kind] || '在页面上拖出标注。键盘用户可在示例页按 Enter 放置。';
       setFeedback(label, next);
+    }
+
+    function showMosaicSettings() {
+      showDialog('马赛克设置', selectField('pattern', '遮盖方式',
+        [['pixel', '像素块'], ['soft', '柔化模糊'], ['', '纯色遮盖']], session.mosaic.pattern) +
+        selectField('shape', '选区形状', [['', '矩形'], ['rounded', '椭圆']], session.mosaic.shape),
+        '确认设置', () => {
+          session.mosaic = { pattern: formValue('pattern'), shape: formValue('shape') };
+          dialog.close();
+          setFeedback('设置已更新，仅影响接下来的框选。');
+        });
     }
 
     function markFromRegion(kind, rect, text = '', options = {}) {
@@ -2315,25 +2329,7 @@
           '<div class="preview">' + paperMarkup(samples.png.pages[0], { width: 160 }) + '</div>',
           '插入', () => { dialog.close(); append('示例图片'); });
       } else if (kind === 'mosaic') {
-        showDialog('马赛克', selectField('pattern', '遮盖方式', ['纯色遮盖', '像素块', '柔化模糊']) +
-          selectField('shape', '选区形状', ['矩形', '椭圆']) +
-          '<div class="preview"><b>选区效果</b><p class="sample-card" id="mosaic-example">验收记录编号</p></div>',
-          '应用', () => {
-            const pattern = { '纯色遮盖': '', '像素块': 'pixel', '柔化模糊': 'soft' }[formValue('pattern')];
-            const shape = formValue('shape') === '椭圆' ? ' rounded' : '';
-            dialog.close();
-            append('', { pattern: pattern + shape });
-          });
-        const refresh = () => {
-          const item = $('mosaic-example');
-          const option = formValue('pattern');
-          item.style.borderRadius = formValue('shape') === '椭圆' ? '50%' : '6px';
-          item.style.background = option === '纯色遮盖' ? '#383d3a' : '#b2bcb6';
-          item.style.color = option === '纯色遮盖' ? 'transparent' : '#455b50';
-          item.style.filter = option === '柔化模糊' ? 'blur(3px)' : '';
-        };
-        dialog.querySelector('form').addEventListener('change', refresh);
-        refresh();
+        append('', { pattern: [session.mosaic.pattern, session.mosaic.shape].filter(Boolean).join(' ') });
       } else append('');
     }
 
@@ -3416,6 +3412,7 @@
       'attachment-sample': () => { ensureSample('attached'); renderApp(); },
       'leave-immersion': () => setImmersion(session.immersion),
       'sample-region': sampleRegion,
+      'mosaic-settings': showMosaicSettings,
       'cancel-region': () => { session.region = null; renderApp(); setFeedback('已取消示例选区。'); },
       'copy-capture': () => { dialog.close(); setFeedback('已在演示中复制整张图片。'); },
       'close-crop': () => { session.crop = null; renderApp(true); setFeedback('已退出区域摘录。'); },
