@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import sys
+from uuid import uuid4
 
 from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths
 
@@ -65,22 +66,19 @@ def display_name():
 
 def prepare_profile():
     folder = portable_data()
-    if folder is not None:
-        import tempfile
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryFile(dir=folder):
-                pass
-        except OSError as exc:
-            raise OSError(PORTABLE_DATA_ERROR) from exc
+    if folder is not None and not directory_accepts_files(folder):
+        raise OSError(PORTABLE_DATA_ERROR)
 
 
 def directory_accepts_files(folder: Path) -> bool:
     """当前进程能否在该目录创建并删除文件。"""
-    probe = folder / f'.zhixu-write-probe-{os.getpid()}'
+    probe = folder / f'.zhixu-write-probe-{uuid4().hex}'
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        probe.write_text('ok', encoding='utf-8')
+        # Windows ACL may deny creation even when os.access reports writable.
+        # Try an exclusive create once; tempfile may retry that denial as a collision.
+        with probe.open('xb'):
+            pass
         probe.unlink()
         return True
     except OSError:

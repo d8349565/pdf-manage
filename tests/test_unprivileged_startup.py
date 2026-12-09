@@ -1,10 +1,11 @@
 """普通权限启动不能因为锁或设置目录不可写而停在界面线程上。
 
-Linux 无法复现 Windows 的完整性级别。这里用只读目录，以及一个删不掉的锁路径
-（把锁文件做成非空目录），模拟“文件在，但当前用户不能替换它”。
+Windows 测试对独立临时目录设置 ACL；其他系统用只读目录。锁文件路径上的非空目录
+则模拟“锁已存在，但当前用户不能替换它”。
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -14,22 +15,40 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
+@pytest.fixture(scope='session', autouse=True)
 def qapp():
     from PyQt6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
 
 
-def _readonly(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
-    os.chmod(path, 0o555)
-    return path
+@pytest.fixture
+def readonly_directory(request):
+    def make(path: Path) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        if sys.platform == 'win32':
+            # chmod on Windows does not prevent creating children of a directory.
+            account = subprocess.check_output(['whoami.exe', '/user', '/fo', 'csv', '/nh'], timeout=5)
+            sid = '*' + re.search(rb'S-1-[\d-]+', account).group().decode('ascii')
+            command = ['icacls.exe', str(path)]
+            subprocess.run([*command, '/deny', f'{sid}:(WD,AD)'], check=True, capture_output=True, timeout=5)
+            request.addfinalizer(lambda: subprocess.run(
+                [*command, '/remove:d', sid], check=True, capture_output=True, timeout=5))
+        else:
+            original_mode = path.stat().st_mode & 0o777
+            path.chmod(0o555)
+            request.addfinalizer(lambda: path.chmod(original_mode))
+            if os.access(path, os.W_OK):
+                pytest.skip('执行账户可绕过目录写入权限')
+        with pytest.raises(PermissionError):
+            (path / 'permission-probe').write_bytes(b'probe')
+        return path
+    return make
 
 
-def test_readonly_data_location_opens_without_waiting(tmp_path, qapp, monkeypatch):
+def test_readonly_data_location_opens_without_waiting(tmp_path, qapp, monkeypatch, readonly_directory):
     from app import instance
 
-    blocked = _readonly(tmp_path / 'blocked')
+    blocked = readonly_directory(tmp_path / 'blocked')
     monkeypatch.setattr(instance, 'portable_data', lambda: None)
     monkeypatch.setattr(instance, 'app_local_data_folder', lambda: blocked)
     router = None
@@ -147,32 +166,39 @@ raise SystemExit(0 if router.start_or_forward([]) is False else 2)
             first.close()
 
 
-def test_unwritable_portable_data_reports_immediately(tmp_path, monkeypatch):
+def test_unwritable_portable_data_reports_immediately(tmp_path, monkeypatch, readonly_directory):
     from app import instance, runtime
 
     root = tmp_path / 'portable'
     root.mkdir()
     (root / 'portable.ini').write_text('', encoding='utf-8')
-    data = _readonly(root / 'Data')
+    readonly_directory(root / 'Data')
+    command = '''
+import sys
+from pathlib import Path
+from PyQt6.QtWidgets import QMessageBox
+from app import runtime, __main__
+
+runtime.application_directory = lambda: Path(sys.argv[1])
+QMessageBox.critical = lambda _parent, _title, text: print(text)
+__main__.main()
+'''
+    result = subprocess.run(
+        [sys.executable, '-c', command, str(root)], cwd=ROOT, capture_output=True,
+        encoding='utf-8', env={**os.environ, 'PYTHONUTF8': '1'}, timeout=6,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert '数据目录无法写入' in result.stdout
     monkeypatch.setattr(runtime, 'application_directory', lambda: root)
-    try:
-        started = time.monotonic()
-        with pytest.raises(OSError, match='数据目录无法写入'):
-            runtime.prepare_profile()
-        assert time.monotonic() - started < 1.5
-        started = time.monotonic()
-        with pytest.raises(OSError, match='数据目录无法写入'):
-            instance.instance_scope()
-        assert time.monotonic() - started < 1.5
-    finally:
-        os.chmod(data, 0o755)
+    with pytest.raises(OSError, match='数据目录无法写入'):
+        instance.instance_scope()
 
 
-def test_readonly_settings_directory_saves_without_blocking(tmp_path, qapp, monkeypatch):
+def test_readonly_settings_directory_saves_without_blocking(tmp_path, qapp, monkeypatch, readonly_directory):
     from PyQt6.QtCore import QSettings
     from app import runtime
 
-    blocked = _readonly(tmp_path / 'cfg')
+    blocked = readonly_directory(tmp_path / 'cfg')
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(blocked))
     monkeypatch.setattr(runtime, 'portable_data', lambda: None)
@@ -226,10 +252,10 @@ def test_undeletable_settings_lock_does_not_hang_sync(tmp_path):
         os.chmod(wedge, 0o755)
 
 
-def test_chevron_icons_fail_open_when_temp_cannot_be_written(tmp_path, monkeypatch):
+def test_chevron_icons_fail_open_when_temp_cannot_be_written(tmp_path, monkeypatch, readonly_directory):
     from app import themes
 
-    blocked = _readonly(tmp_path / 'icons')
+    blocked = readonly_directory(tmp_path / 'icons')
     previous = themes._CHEVRON_ICON_DIR
     monkeypatch.setattr(themes.tempfile, 'gettempdir', lambda: str(blocked))
     themes._CHEVRON_ICON_DIR = None
