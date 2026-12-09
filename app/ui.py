@@ -3234,6 +3234,7 @@ class MainWindow(QMainWindow):
         edit.addAction(self.find_action)
         edit.addSection(tr('审阅与框选处理'))
         edit.addAction(self._act(tr('审阅与文字修正…'), self.open_annotation_tools))
+        edit.addAction(self._act(tr('球标标注'), self.open_balloon_tools))
         self.capture_action = self._act(tr('框选导出图片…'), lambda: self.region_capture.begin())
         self.capture_action.setIcon(toolbar_icon('annotation-select'))
         self.capture_action.setToolTip(tr('框选原文，连同批注说明复制或保存为图片'))
@@ -7404,9 +7405,23 @@ class MainWindow(QMainWindow):
             self.annotation_tools = AnnotationTools(self)
             from app.imageui import ImageTools
             self.image_tools = ImageTools(self)
+            from app.balloonui import BalloonTools
+            self.balloon_tools = BalloonTools(self)
             self._reader_layout.insertWidget(0, self.annotation_tools)
             self.annotation_tools.hide()
         return self.annotation_tools
+
+    def open_balloon_tools(self):
+        if not self.ws.pages:
+            QMessageBox.information(self, tr('请先打开 PDF'), tr('打开 PDF 后即可添加球标。'))
+            return
+        self.stack.setCurrentIndex(0)
+        self._ensure_annotation_tools()
+        self.balloon_tools.set_active(True)
+
+    def toggle_balloon_tools(self):
+        self._ensure_annotation_tools()
+        self.balloon_tools.set_active(not self.balloon_tools.active)
 
     def toggle_annotation_tools(self):
         if hasattr(self, "annotation_tools") and self.annotation_tools.isVisible():
@@ -7939,6 +7954,8 @@ class MainWindow(QMainWindow):
             self._closing = True
             if hasattr(self, 'attachments_panel'):
                 self.attachments_panel.stop_loading()
+            if hasattr(self, 'balloon_tools'):
+                self.balloon_tools.shutdown()
             self.reader_interaction.reset()
             QApplication.instance().removeEventFilter(self)
             self._preparation_timer.stop()

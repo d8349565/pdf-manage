@@ -63,6 +63,7 @@ for _key, _path, _keys in (
     ('edit.select_all', '编辑/全选', ('Ctrl+A',)),
     ('search.open', '编辑/全文搜索', ('Ctrl+F',)),
     ('review.open', '编辑/审阅与文字修正', ()),
+    ('review.balloons', '编辑/球标标注', ()),
     ('reader.capture', '编辑/框选导出图片', ('Ctrl+Shift+C',)),
     ('reader.region_translate', '编辑/框选翻译', ()),
     ('pages.insert', '页面/插入页面', ()),

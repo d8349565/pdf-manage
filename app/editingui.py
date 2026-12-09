@@ -1256,7 +1256,8 @@ class AnnotationTools(QWidget):
         self.annotations.blockSignals(True)
         self.annotations.clear()
         annots = [item for item in snapshot.get("annotations", ())
-                  if not item.get('image_settings') and not item.get("watermark")]
+                  if not item.get('image_settings') and not item.get("watermark")
+                  and not item.get('balloon')]
         if annots:
             self.annotations.addItem(tr('选择当前页批注…'), None)
             self.annotations.setEnabled(True)
@@ -1287,7 +1288,7 @@ class AnnotationTools(QWidget):
             return None
         local = self.canonical(point)
         for item in reversed(self.snapshot["annotations"]):
-            if item.get('image_settings') or item.get("watermark"):
+            if item.get('image_settings') or item.get("watermark") or item.get('balloon'):
                 continue
             rect = p.Rect(item["rect"])
             padding = max(6, 12 / max(self.view.transform().m11(), .001)) if item['kind'] == 0 else 6
@@ -1356,7 +1357,7 @@ class AnnotationTools(QWidget):
         return None
 
     def can_drag_annotation(self, annot):
-        return (annot and annot['kind'] in (0, 2, 3, 4)
+        return (annot and annot['kind'] in (0, 2, 3, 4) and not annot.get('balloon')
                 and not self.host.store.operation_reason([self.host.ws.pages[self.snapshot_index]], 'annotate'))
 
     def clear_selection(self):
