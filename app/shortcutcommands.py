@@ -79,7 +79,7 @@ for _key, _path, _keys in (
     ('document.signature', '工具/签名与保护信息', ()),
     ('document.numbers', '页面/页码处理', ()),
     ('document.watermark', '工具/水印', ()),
-    ('document.seam_stamp', '工具/骑缝章', ()),
+    ('document.seam_stamp', '工具/盖章', ()),
     ('document.crop', '编辑/区域摘录', ('Ctrl+Shift+R',)),
     ('document.compress', '工具/压缩 PDF', ()),
     ('document.compress_image', '转换/压缩图片', ()),
@@ -330,7 +330,7 @@ _window('history', 'ReadingHistoryDialog', '最近阅读记录窗口', [
     ('clear', '清空记录', 'text:清空记录'),
 ])
 _window('deskew', 'DeskewDialog', '扫描纠偏窗口', [('analyze', '自动分析角度', 'text:自动分析角度')])
-_window('seam', 'SeamStampDialog', '骑缝章窗口', [('image', '选择印章图片', 'text:选择图片')])
+_window('seam', 'SeamStampDialog', '盖章窗口', [('image', '选择印章图片', 'text:选择图片')])
 _window('ocr', 'OCRDialog', '文字识别窗口', [
     ('install', '安装本地 OCR 增强包', 'text:安装本地 OCR 增强包'),
     ('storage', '存储位置', 'text:存储位置'), ('output', '选择输出位置', 'text:选择位置'),
@@ -371,8 +371,8 @@ _window('watermark', 'WatermarkDialog', '水印窗口', [
     ('color', '选择文字水印颜色', 'attr:color_button'), ('reset', '复位水印位置', 'attr:reset_button'),
     ('preview', '刷新预览', 'attr:preview_button'),
 ])
-_window('seam', 'SeamStampDialog', '骑缝章窗口', [
-    ('advanced', '展开／收起更多设置', 'attr:advanced_toggle'), ('remove', '删除这组骑缝章', 'attr:remove'),
+_window('seam', 'SeamStampDialog', '盖章窗口', [
+    ('advanced', '展开／收起更多设置', 'attr:advanced_toggle'), ('remove', '删除这组印章', 'attr:remove'),
 ])
 _window('mosaic', 'MosaicDialog', '马赛克设置窗口', [('color', '选择遮盖颜色', 'attr:color_button')])
 _window('context', 'ContextMenuDialog', '右键快捷工具窗口', [
@@ -399,7 +399,7 @@ for _prefix, _owner, _title in (
     ('pairing', 'PairingDialog', '页面配对窗口'),
     ('raster', 'RasterDialog', '图片版 PDF 窗口'),
     ('colors', 'ReadingColorsDialog', '阅读配色窗口'),
-    ('seam', 'SeamStampDialog', '骑缝章窗口'),
+    ('seam', 'SeamStampDialog', '盖章窗口'),
     ('watermark', 'WatermarkDialog', '水印窗口'),
     ('runtime', 'RuntimeInstallDialog', '组件安装窗口'),
 ):
