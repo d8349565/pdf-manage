@@ -1010,7 +1010,6 @@
   "已复制当前页全部译文（{p0} 段）。": "Toutes les traductions de cette page ({p0} segments) ont été copiées.",
   "已复制整张图片，可直接粘贴到聊天窗口。": "Image entière copiée. Collez-la directement dans une fenêtre de discussion.",
   "已复制译文。": "Traduction copiée.",
-  "已复制，可继续框选；Esc 取消。": "Copié. Faites glisser pour sélectionner une autre zone ; Échap pour annuler.",
   "已完成": "Terminé avec succès",
   "已完成 {p0} / {p1}": "{p0} / {p1} terminés",
   "已完整导出 1 个 PDF：\n{p0}": "1 PDF entièrement exporté :\n{p0}",
