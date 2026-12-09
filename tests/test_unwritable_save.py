@@ -2,13 +2,15 @@
 
 On Windows, CPython tempfile retries PermissionError up to TMP_MAX while
 os.access reports the directory writable. That check ignores ACLs, so C:\\
-looks writable and the save worker never returns. Linux cannot reproduce the
-retry itself; a mode 0555 directory stands in for the denied folder, and one
-test forces the Windows tempfile condition with a hard cap on create attempts.
+looks writable and the save worker never returns. Use real ACLs on Windows
+and a mode 0555 directory on POSIX to reproduce creation denial.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import csv
+from hashlib import sha256
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 
@@ -28,8 +30,26 @@ def chinese_ui():
 
 
 @contextmanager
-def readonly_dir(path):
+def windows_deny(path, root, *rights):
+    path = path.resolve(strict=True)
+    assert path != root.resolve() and path.is_relative_to(root.resolve())
+    user = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True)
+    sid = '*' + next(csv.reader(user.splitlines()))[1]
+    try:
+        subprocess.run(['icacls', str(path), '/deny', *(f'{sid}:{right}' for right in rights)],
+                       check=True, capture_output=True)
+        yield
+    finally:
+        subprocess.run(['icacls', str(path), '/remove:d', sid], check=True, capture_output=True)
+
+
+@contextmanager
+def readonly_dir(path, root):
     path.mkdir(parents=True, exist_ok=True)
+    if os.name == 'nt':
+        with windows_deny(path, root, '(WD,AD)'):
+            yield path
+        return
     path.chmod(0o555)
     try:
         yield path
@@ -40,7 +60,7 @@ def readonly_dir(path):
 def _pdf(path):
     with pymupdf.open() as document:
         page = document.new_page(width=240, height=320)
-        page.insert_text((72, 72), '权限')
+        page.insert_text((72, 72), 'Permission test')
         document.save(path)
 
 
@@ -102,7 +122,7 @@ def _pretend_windows_tempfile(monkeypatch):
 
 def test_windows_tempfile_retries_when_access_lies(tmp_path, monkeypatch):
     blocked = tmp_path / 'denied'
-    with readonly_dir(blocked):
+    with readonly_dir(blocked, tmp_path):
         _pretend_windows_tempfile(monkeypatch)
         monkeypatch.setattr(tempfile, 'TMP_MAX', 6)
         attempts = _cap_creates(monkeypatch, blocked, limit=8)
@@ -114,7 +134,7 @@ def test_windows_tempfile_retries_when_access_lies(tmp_path, monkeypatch):
 def test_require_writable_directory_stops_on_the_first_denial(tmp_path, monkeypatch, chinese_ui):
     from app.output import require_writable_directory
     blocked = tmp_path / 'denied'
-    with readonly_dir(blocked):
+    with readonly_dir(blocked, tmp_path):
         _pretend_windows_tempfile(monkeypatch)
         attempts = _cap_creates(monkeypatch, blocked)
         started = time.monotonic()
@@ -131,15 +151,18 @@ def test_helpers_round_trip_a_writable_directory(tmp_path):
     from app.output import output_mkstemp, output_named_temp, output_tempdir, require_writable_directory
     created = require_writable_directory(tmp_path / 'nested' / 'out')
     assert created.is_dir()
+    binary = b'\x00\n\r\n\x1a\xff'
     fd, path = output_mkstemp(tmp_path, prefix='.zhixu-ok-', suffix='.pdf')
-    os.write(fd, b'ok')
-    os.close(fd)
-    assert Path(path).read_bytes() == b'ok'
+    try:
+        assert os.write(fd, binary) == len(binary)
+    finally:
+        os.close(fd)
+    assert Path(path).read_bytes() == binary
     os.unlink(path)
     with output_named_temp(tmp_path, prefix='.download-', suffix='.part', delete=False) as handle:
-        assert handle.write(b'abc') == 3
+        assert handle.write(binary) == len(binary)
         name = Path(handle.name)
-    assert name.read_bytes() == b'abc'
+    assert name.read_bytes() == binary
     name.unlink()
     with output_tempdir(tmp_path, prefix='.zhixu-dir-') as folder:
         assert Path(folder).is_dir()
@@ -161,7 +184,7 @@ def test_save_entries_reject_a_readonly_directory(tmp_path, chinese_ui, entry):
     blocked = tmp_path / 'denied'
     try:
         pages = store.load(str(source))
-        with readonly_dir(blocked):
+        with readonly_dir(blocked, tmp_path):
             started = time.monotonic()
             with pytest.raises((PdfError, OSError)) as caught:
                 if entry == 'store':
@@ -193,7 +216,7 @@ def test_worker_save_does_not_retry_when_windows_access_lies(tmp_path, monkeypat
     blocked = tmp_path / 'denied'
     try:
         pages = store.load(str(source))
-        with readonly_dir(blocked):
+        with readonly_dir(blocked, tmp_path):
             _pretend_windows_tempfile(monkeypatch)
             attempts = _cap_creates(monkeypatch, blocked)
             started = time.monotonic()
@@ -222,6 +245,183 @@ def test_writable_save_still_commits(tmp_path):
         assert not list(tmp_path.glob('.zhixu-perm-*'))
         assert not list(tmp_path.glob('.zhixu-write-*'))
         assert not list(tmp_path.glob('.pdfasm-*'))
+    finally:
+        store.close_all()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows ACLs')
+@pytest.mark.parametrize('entry', ['save', 'text'])
+def test_create_without_delete_refuses_output_without_leaving_files(tmp_path, chinese_ui, entry):
+    from app.documentlayout import pdf_to_text
+    from app.pdfio import PdfError, PdfStore
+    from app.pdfworker import write_pdf
+
+    source = tmp_path / 'source.pdf'
+    _pdf(source)
+    original = sha256(source.read_bytes()).digest()
+    blocked = tmp_path / 'create-only'
+    blocked.mkdir()
+    marker = blocked / 'acl-check'
+    store = PdfStore()
+    try:
+        pages = store.load(str(source))
+        if entry == 'save':
+            target = tmp_path / 'out.pdf'
+
+            def export(destination):
+                write_pdf(store, pages, str(destination))
+        else:
+            target = tmp_path / 'out.txt'
+
+            def export(destination):
+                pdf_to_text(str(source), str(destination))
+
+        with windows_deny(blocked, tmp_path, '(DC)', '(OI)(IO)(DE)'):
+            marker.write_bytes(b'create works')
+            with pytest.raises(PermissionError):
+                marker.unlink()
+            with pytest.raises((PdfError, OSError)) as caught:
+                export(blocked / target.name)
+            assert list(blocked.iterdir()) == [marker]
+            assert str(caught.value) == MESSAGE
+        marker.unlink()
+
+        export(target)
+        if entry == 'save':
+            with pymupdf.open(target) as saved:
+                assert saved[0].get_text().strip() == 'Permission test'
+        else:
+            assert target.read_text(encoding='utf-8-sig').strip() == 'Permission test'
+        assert sha256(source.read_bytes()).digest() == original
+    finally:
+        store.close_all()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows overwrite semantics')
+@pytest.mark.parametrize('protection', ['readonly', 'acl'])
+def test_overwrite_denial_keeps_original_and_can_save_elsewhere(tmp_path, monkeypatch, chinese_ui, protection):
+    from app.pdfio import PdfError, PdfStore
+    from app.pdfworker import write_pdf
+
+    folder = tmp_path / 'protected'
+    folder.mkdir()
+    source = folder / 'source.pdf'
+    later = tmp_path / 'later.pdf'
+    _pdf(source)
+    original = sha256(source.read_bytes()).digest()
+    store = PdfStore()
+    real_replace = os.replace
+    failures = []
+
+    def track_replace(temp, target):
+        try:
+            return real_replace(temp, target)
+        except PermissionError as exc:
+            if Path(target) == source:
+                failures.append(exc.winerror)
+            raise
+
+    monkeypatch.setattr(os, 'replace', track_replace)
+    try:
+        pages = [store.load(str(source))[0].rotated(90)]
+        with ExitStack() as protection_scope:
+            if protection == 'readonly':
+                source.chmod(0o444)
+                protection_scope.callback(source.chmod, 0o666)
+            else:
+                protection_scope.enter_context(windows_deny(folder, tmp_path, '(DC)'))
+                protection_scope.enter_context(windows_deny(source, tmp_path, '(DE)'))
+            with pytest.raises(PdfError) as caught:
+                write_pdf(store, pages, str(source))
+            assert failures == [5]
+            assert str(caught.value) == MESSAGE
+            assert list(folder.iterdir()) == [source]
+
+            write_pdf(store, pages, str(later))
+            with pymupdf.open(later) as saved:
+                assert saved[0].rotation == 90
+            assert sha256(source.read_bytes()).digest() == original
+    finally:
+        store.close_all()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows overwrite semantics')
+def test_group_save_keeps_completed_count_when_later_overwrite_is_denied(tmp_path, chinese_ui):
+    from app.pdfio import PdfError, PdfStore
+    from app.pdfworker import write_pdf_groups
+
+    source, first, protected = (tmp_path / name for name in ('source.pdf', 'first.pdf', 'protected.pdf'))
+    _pdf(source)
+    _pdf(protected)
+    original = sha256(protected.read_bytes()).digest()
+    store = PdfStore()
+    protected.chmod(0o444)
+    try:
+        pages = [store.load(str(source))[0].rotated(90)]
+        with pytest.raises(PdfError) as caught:
+            write_pdf_groups(store, pages, [[0], [0]], [str(first), str(protected)])
+        assert str(caught.value) == f'已完整写出 1 个文件。\n{MESSAGE}'
+        with pymupdf.open(first) as saved:
+            assert saved[0].rotation == 90
+        assert sha256(protected.read_bytes()).digest() == original
+        assert set(tmp_path.glob('*.pdf')) == {source, first, protected}
+        assert not list(tmp_path.glob('.zhixu-*'))
+    finally:
+        protected.chmod(0o666)
+        store.close_all()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows file sharing')
+def test_worker_overwrites_after_existing_reader_releases_target(tmp_path, monkeypatch):
+    from app.pdfio import PdfStore
+    from app.pdfworker import write_pdf
+
+    source = tmp_path / 'source.pdf'
+    _pdf(source)
+    real_replace = os.replace
+    failures = []
+    store = PdfStore()
+    try:
+        pages = [store.load(str(source))[0].rotated(90)]
+        with source.open('rb') as reader:
+            def replace_after_one_conflict(temp, target):
+                if Path(target) == source and failures:
+                    reader.close()
+                try:
+                    return real_replace(temp, target)
+                except PermissionError as exc:
+                    if Path(target) == source:
+                        failures.append(exc.winerror)
+                    raise
+
+            monkeypatch.setattr(os, 'replace', replace_after_one_conflict)
+            write_pdf(store, pages, str(source))
+        assert failures in ([5], [32])
+        with pymupdf.open(source) as saved:
+            assert saved[0].rotation == 90
+        assert not list(tmp_path.glob('.zhixu-*'))
+    finally:
+        store.close_all()
+
+
+def test_group_save_does_not_treat_matching_error_text_as_a_permission_error(tmp_path, chinese_ui):
+    from app.pdfio import PdfError, PdfStore
+    from app.pdfworker import write_pdf_groups
+
+    source = tmp_path / 'source.pdf'
+    target = tmp_path / 'part.pdf'
+    _pdf(source)
+    store = PdfStore()
+
+    def fail_progress(*args):
+        raise OSError(MESSAGE)
+
+    try:
+        with pytest.raises(PdfError) as caught:
+            write_pdf_groups(store, store.load(str(source)), [[0]], [str(target)],
+                             progress_callback=fail_progress)
+        assert str(caught.value) == f'已完整写出 0 个文件。\n{MESSAGE}'
+        assert not target.exists()
     finally:
         store.close_all()
 
@@ -338,7 +538,7 @@ def test_ui_save_to_readonly_directory_closes_progress_and_can_continue(
     try:
         window.ws.select_index(0)
         window.ws.rotate(90)
-        with readonly_dir(blocked):
+        with readonly_dir(blocked, tmp_path):
             def choose(*args, **kwargs):
                 if mode == 'overwrite':
                     pytest.fail('覆盖保存不应再弹出另存为')
@@ -366,5 +566,4 @@ def test_ui_save_to_readonly_directory_closes_progress_and_can_continue(
         assert window.ws.dirty
         assert not list(Path(later).parent.glob('.zhixu-perm-*'))
     finally:
-        blocked.chmod(0o755)
         _close_window(qapp, window)

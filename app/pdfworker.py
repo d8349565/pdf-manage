@@ -14,7 +14,7 @@ import hashlib
 import uuid
 
 from app.output import (
-    OperationCancelled, cancellable_lock, check_cancel, commit_file, output_tempdir, stamp,
+    OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file, output_tempdir, stamp,
 )
 from app.pdfio import PdfError, WriteNeedsConfirmation, WriteOptions, WriteResult
 from app.storage import TemporaryWorkspace
@@ -80,6 +80,8 @@ def _worker(folder, request, progress, cancel, *, on_prepared=None):
             raise PdfError("PDF 工作进程意外退出，未提交输出，原文件保留。")
         if result.get("confirmation"):
             raise WriteNeedsConfirmation(result["error"], result["confirmation"])
+        if result.get("error_kind") == "output_permission":
+            raise OutputPermissionError()
         if result.get("error"):
             raise PdfError(result["error"])
         return result
@@ -291,10 +293,8 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
     except WriteNeedsConfirmation:
         raise
     except Exception as exc:
-        from app.output import _unwritable_location
-        # Nothing was committed: show the permission sentence by itself.
-        # A later file can still keep the count of outputs already finished.
-        if not results and str(exc) == str(_unwritable_location()):
+        # Keep the count for partial success without comparing localized text.
+        if not results and isinstance(exc, OutputPermissionError):
             raise PdfError(str(exc)) from exc
         raise PdfError(f"已完整写出 {len(results)} 个文件。\n{exc}") from exc
 
@@ -604,6 +604,8 @@ def worker_main(folder):
         _write_json(root / "result.json", result)
     except WriteNeedsConfirmation as exc:
         _write_json(root / "result.json", dict(error=str(exc), confirmation=exc.kind))
+    except OutputPermissionError as exc:
+        _write_json(root / "result.json", dict(error=str(exc), error_kind="output_permission"))
     except Exception as exc:
         _write_json(root / "result.json", dict(error=str(exc)))
     finally:

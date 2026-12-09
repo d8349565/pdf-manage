@@ -2345,7 +2345,7 @@
     "app/signatureui.py:107"
   ],
   "另一个窗口正在保存到此文件，请稍后重试或另存为新文件。": [
-    "app/output.py:70"
+    "app/output.py:80"
   ],
   "另存为": [
     "app/ui.py:3204",
@@ -5616,7 +5616,7 @@
     "app/translation/client.py:178"
   ],
   "无法锁定目标文件以安全覆盖，请检查保存位置或另存为新文件。": [
-    "app/output.py:71"
+    "app/output.py:81"
   ],
   "无法预览页面": [
     "app/ui.py:7656"
@@ -8437,7 +8437,7 @@
     "app/recentui.py:327"
   ],
   "这个位置没有写入权限，请换一个位置保存": [
-    "app/output.py:112"
+    "app/output.py:24"
   ],
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": [
     "app/wordui.py:739"

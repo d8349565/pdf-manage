@@ -12,8 +12,8 @@ from PyQt6.QtGui import QImage
 
 from app.workspace import PageRef
 from app.output import (
-    OperationCancelled, cancellable_lock, check_cancel, commit_file, output_mkstemp,
-    require_writable_directory,
+    OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file,
+    output_mkstemp, require_writable_directory,
 )
 from app.startup import mark
 
@@ -1642,6 +1642,10 @@ class PdfStore:
             return result
         except (PdfError, OperationCancelled):
             raise
+        except OutputPermissionError as exc:
+            if _prepare_only:
+                raise
+            raise PdfError(str(exc)) from exc
         except Exception as exc:
             raise PdfError(str(exc)) from exc
         finally:
