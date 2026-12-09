@@ -4,11 +4,13 @@ from __future__ import annotations
 import io
 import math
 
+from app.i18n import mark_text
+
 from app.workspace import PageEdit
 
 
-STYLES = (("pixelate", "像素块"), ("blur", "柔化模糊"), ("solid", "纯色遮盖"))
-SHAPES = (("rect", "矩形"), ("ellipse", "椭圆"))
+STYLES = (("pixelate", mark_text("像素块")), ("blur", mark_text("柔化模糊")), ("solid", mark_text("纯色遮盖")))
+SHAPES = (("rect", mark_text("矩形")), ("ellipse", mark_text("椭圆")))
 DEFAULTS = dict(style="pixelate", shape="rect", strength=12, color=(0., 0., 0.))
 
 

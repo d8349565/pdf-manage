@@ -158,7 +158,7 @@
     "app/translation/config.py:57"
   ],
   "Enter 应用修改 · Esc 取消": [
-    "app/editingui.py:2254"
+    "app/editingui.py:2359"
   ],
   "Esc 保留用于取消当前操作，请选择其他组合。": [
     "app/shortcuts.py:46"
@@ -438,10 +438,10 @@
     "app/imaging.py:249"
   ],
   "{action}（{scope}）": [
-    "app/editingui.py:1691"
+    "app/editingui.py:1796"
   ],
   "{count} 页因页面过小未插入。": [
-    "app/editingui.py:1699"
+    "app/editingui.py:1804"
   ],
   "{error} 原配置已保留，本次使用默认快捷键。": [
     "app/shortcuts.py:165"
@@ -1026,7 +1026,7 @@
     "app/printing.py:1276"
   ],
   "仅删除当前页": [
-    "app/editingui.py:1419"
+    "app/editingui.py:1524"
   ],
   "仅反面（手动双面第 2 步）": [
     "app/printing.py:1375"
@@ -1065,7 +1065,7 @@
     "app/editingui.py:875"
   ],
   "从本机字体中选择，应用于当前框选的文字": [
-    "app/editingui.py:2311"
+    "app/editingui.py:2416"
   ],
   "从页面取色": [
     "app/shortcutcommands.py:cleanup.pick"
@@ -1271,7 +1271,7 @@
     "app/mergeopenui.py:186"
   ],
   "保存时会移除所选旧文字并写入新文字。请核对字体和位置。": [
-    "app/editingui.py:2627"
+    "app/editingui.py:2732"
   ],
   "保存时选择新文件位置": [
     "app/ui.py:3929"
@@ -1332,7 +1332,7 @@
     "app/colorcleanupui.py:492"
   ],
   "保留混合样式": [
-    "app/editingui.py:2388"
+    "app/editingui.py:2493"
   ],
   "保留的原组件及缓存位置": [
     "app/storageui.py:225"
@@ -1356,7 +1356,7 @@
     "app/pdfcontentcompareui.py:294"
   ],
   "修改未应用": [
-    "app/editingui.py:2492"
+    "app/editingui.py:2597"
   ],
   "候选第 {p0} 页": [
     "app/pdfcontentcompareui.py:292"
@@ -1367,7 +1367,11 @@
   "停止翻译": [
     "app/translation/ui.py:2406"
   ],
+  "像素块": [
+    "app/mosaic.py:12"
+  ],
   "像素块大小": [
+    "app/editingui.py:1260",
     "app/mosaicui.py:132"
   ],
   "允许": [
@@ -1387,10 +1391,10 @@
     "app/mergeopenui.py:354"
   ],
   "先在页面中选中批注": [
-    "app/editingui.py:1283"
+    "app/editingui.py:1388"
   ],
   "先在页面或下拉框中选中批注": [
-    "app/editingui.py:960"
+    "app/editingui.py:1000"
   ],
   "先横向，再纵向": [
     "app/printing.py:1415"
@@ -1471,7 +1475,7 @@
     "app/printing.py:1276"
   ],
   "全部页面": [
-    "app/editingui.py:1632",
+    "app/editingui.py:1737",
     "app/exportdialogs.py:760",
     "app/ocrui.py:128",
     "app/rasterui.py:48",
@@ -1748,7 +1752,7 @@
     "app/translation/ui.py:1343"
   ],
   "删除": [
-    "app/editingui.py:1525",
+    "app/editingui.py:1630",
     "app/imageui.py:179",
     "app/ui.py:4361"
   ],
@@ -1760,9 +1764,9 @@
     "app/shortcutcommands.py:note.delete"
   ],
   "删除全部页同组文本框": [
-    "app/editingui.py:1458",
-    "app/editingui.py:1420",
-    "app/editingui.py:1527"
+    "app/editingui.py:1563",
+    "app/editingui.py:1525",
+    "app/editingui.py:1632"
   ],
   "删除图片（Delete）": [
     "app/imageui.py:181"
@@ -1784,8 +1788,8 @@
     "app/ui.py:3685"
   ],
   "删除文本框": [
-    "app/editingui.py:995",
-    "app/editingui.py:996"
+    "app/editingui.py:1035",
+    "app/editingui.py:1036"
   ],
   "删除条款": [
     "app/pdfcontentcompareui.py:29"
@@ -1882,7 +1886,7 @@
     "app/exportdialogs.py:95"
   ],
   "加粗": [
-    "app/editingui.py:2332"
+    "app/editingui.py:2437"
   ],
   "加载已取消，点击左侧这一项可重试。": [
     "app/pdfcontentcompareui.py:366"
@@ -2093,7 +2097,7 @@
     "app/shortcutcommands.py:whitening.compare"
   ],
   "原处文字修改": [
-    "app/editingui.py:2253"
+    "app/editingui.py:2358"
   ],
   "原工作区已改变，请关闭后重新打开清理工具。": [
     "app/colorcleanupui.py:897"
@@ -2121,13 +2125,13 @@
     "app/pdfcontentcompareui.py:364"
   ],
   "原文字体": [
-    "app/editingui.py:2310"
+    "app/editingui.py:2415"
   ],
   "原文字号": [
-    "app/editingui.py:2322"
+    "app/editingui.py:2427"
   ],
   "原文颜色": [
-    "app/editingui.py:2352"
+    "app/editingui.py:2457"
   ],
   "原有 OCR 组件保留。": [
     "app/ocrui.py:84"
@@ -2294,7 +2298,7 @@
     "app/annotcropui.py:267",
     "app/arrowstyleui.py:225",
     "app/deskewui.py:74",
-    "app/editingui.py:2646",
+    "app/editingui.py:2751",
     "app/exportdialogs.py:60",
     "app/imagequick.py:130",
     "app/imagequick.py:196",
@@ -2322,7 +2326,7 @@
     "app/ui.py:7076"
   ],
   "取消 (Esc)": [
-    "app/editingui.py:2379"
+    "app/editingui.py:2484"
   ],
   "取消中": [
     "app/progress.py:112"
@@ -2339,7 +2343,7 @@
     "app/immersivereading.py:152"
   ],
   "取消文字修改": [
-    "app/editingui.py:2378"
+    "app/editingui.py:2483"
   ],
   "取消文本框输入": [
     "app/textboxui.py:162"
@@ -2631,7 +2635,7 @@
     "app/translation/ui.py:2227"
   ],
   "同步文本框": [
-    "app/editingui.py:1631"
+    "app/editingui.py:1736"
   ],
   "同页的多个框合并为一个区域，会包含框之间的内容。": [
     "app/annotcropui.py:230"
@@ -2849,9 +2853,6 @@
   "在一页内拖动框选要翻译的区域（文字、图表或扫描区均可）；Esc 或右键取消。": [
     "app/translation/ui.py:1456"
   ],
-  "在一页内框选区域，松开后选择马赛克样式并预览；Esc 取消工具。": [
-    "app/editingui.py:1187"
-  ],
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": [
     "app/settingsui.py:776",
     "app/updateui.py:626"
@@ -2875,7 +2876,7 @@
     "app/editingui.py:210"
   ],
   "在当前页拖选或绘制；Esc 取消工具。": [
-    "app/editingui.py:1190"
+    "app/editingui.py:1230"
   ],
   "在当前页点击放置图片；Esc 取消。": [
     "app/imageui.py:347"
@@ -2904,6 +2905,9 @@
   ],
   "在预览中把印章拖到任意位置，右下角可调整大小。支持撤销；保存时另存副本。": [
     "app/seamstampui.py:309"
+  ],
+  "在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。": [
+    "app/editingui.py:1227"
   ],
   "均衡：高分辨率图片按需降至 200 DPI，JPEG 质量 85，兼顾阅读清晰度与文件大小。": [
     "app/compression.py:387"
@@ -2959,7 +2963,7 @@
     "app/pagetoolsui.py:118"
   ],
   "备注内容": [
-    "app/editingui.py:2550"
+    "app/editingui.py:2655"
   ],
   "备用快捷键": [
     "app/shortcutui.py:370",
@@ -3094,7 +3098,7 @@
     "app/pdfcontentcompareui.py:274"
   ],
   "字号（pt）": [
-    "app/editingui.py:2321"
+    "app/editingui.py:2426"
   ],
   "存储位置": [
     "app/shortcutcommands.py:ocr.storage",
@@ -3510,9 +3514,9 @@
     "app/printing.py:1233"
   ],
   "工作区已改变，请重新应用修改。": [
-    "app/editingui.py:1614",
-    "app/editingui.py:1482",
-    "app/editingui.py:1685"
+    "app/editingui.py:1719",
+    "app/editingui.py:1587",
+    "app/editingui.py:1790"
   ],
   "工作区已改变，请重新选择插入位置。": [
     "app/ui.py:6590"
@@ -3618,7 +3622,7 @@
     "app/attachmentui.py:56"
   ],
   "已从 {count} 页删除同组文本框。": [
-    "app/editingui.py:1493"
+    "app/editingui.py:1598"
   ],
   "已使用 {p0} 加密，原件保留：\n{p1}": [
     "app/ui.py:7233"
@@ -3698,8 +3702,8 @@
     "app/ui.py:7279"
   ],
   "已取消任务。": [
-    "app/editingui.py:1495",
-    "app/editingui.py:1703"
+    "app/editingui.py:1600",
+    "app/editingui.py:1808"
   ],
   "已取消保存，修改仍保留，可继续编辑。": [
     "app/colorcleanupui.py:927"
@@ -3714,7 +3718,7 @@
     "app/scanwhiteui.py:644"
   ],
   "已取消当前工具，返回浏览。": [
-    "app/editingui.py:1765"
+    "app/editingui.py:1870"
   ],
   "已取消打印": [
     "app/printing.py:2009"
@@ -3781,10 +3785,10 @@
     "app/translation/ui.py:1971"
   ],
   "已在 {count} 页同步文本框。": [
-    "app/editingui.py:1696"
+    "app/editingui.py:1801"
   ],
   "已在 {count} 页插入文本框。": [
-    "app/editingui.py:1697"
+    "app/editingui.py:1802"
   ],
   "已在当前页盖章": [
     "app/seamstampui.py:575"
@@ -4009,10 +4013,10 @@
     "app/translation/ui.py:708"
   ],
   "应用修改": [
-    "app/editingui.py:2644"
+    "app/editingui.py:2749"
   ],
   "应用修改 (Enter)": [
-    "app/editingui.py:2371"
+    "app/editingui.py:2476"
   ],
   "应用到文档": [
     "app/scanwhiteui.py:329",
@@ -4028,10 +4032,10 @@
     "app/deskewui.py:73"
   ],
   "应用当前选择的颜色与线宽": [
-    "app/editingui.py:1521"
+    "app/editingui.py:1626"
   ],
   "应用文字修改": [
-    "app/editingui.py:2370"
+    "app/editingui.py:2475"
   ],
   "应用水印": [
     "app/watermarkui.py:307"
@@ -4192,7 +4196,7 @@
     "app/translation/client.py:155"
   ],
   "当前选区包含不同样式；调整字号将统一当前选区的字号（pt）": [
-    "app/editingui.py:2390"
+    "app/editingui.py:2495"
   ],
   "当前页": [
     "app/exportdialogs.py:546",
@@ -4203,11 +4207,11 @@
     "app/ui.py:4427"
   ],
   "当前页及之后": [
-    "app/editingui.py:1632",
+    "app/editingui.py:1737",
     "app/textboxui.py:145"
   ],
   "当前页批注": [
-    "app/editingui.py:946"
+    "app/editingui.py:986"
   ],
   "当前页文字已准备好，可继续拖动选择。": [
     "app/textselection.py:200"
@@ -4217,13 +4221,13 @@
     "app/textselection.py:222"
   ],
   "当前页暂无批注": [
-    "app/editingui.py:1265"
+    "app/editingui.py:1370"
   ],
   "当前页未检测到可翻译的文字段落。": [
     "app/translation/ui.py:3502"
   ],
   "当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。": [
-    "app/editingui.py:2566"
+    "app/editingui.py:2671"
   ],
   "当前页没有可选择的文字层。": [
     "app/textselection.py:192"
@@ -4235,13 +4239,16 @@
     "app/outputui.py:407"
   ],
   "当前页面批注": [
-    "app/editingui.py:947"
+    "app/editingui.py:987"
   ],
   "当前页面预览": [
     "app/readingcolors.py:253"
   ],
   "当前页（第 {p0} 页）": [
     "app/colorcleanupui.py:675"
+  ],
+  "形状": [
+    "app/editingui.py:915"
   ],
   "彩色": [
     "app/printing.py:1321"
@@ -4390,8 +4397,8 @@
     "app/shortcutcommands.py:storage.cache_reset"
   ],
   "恢复原样式": [
-    "app/editingui.py:2362",
-    "app/editingui.py:2363"
+    "app/editingui.py:2467",
+    "app/editingui.py:2468"
   ],
   "恢复原色": [
     "app/readingcolors.py:270",
@@ -4810,10 +4817,10 @@
   "批注线宽": [
     "app/arrowstyleui.py:217",
     "app/arrowstyleui.py:219",
-    "app/editingui.py:923"
+    "app/editingui.py:963"
   ],
   "批注线宽（pt）": [
-    "app/editingui.py:924"
+    "app/editingui.py:964"
   ],
   "批量 {p0} 转 {p1}": [
     "app/wordui.py:148"
@@ -4954,7 +4961,7 @@
     "app/watermarkpreview.py:61"
   ],
   "拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。": [
-    "app/editingui.py:1189"
+    "app/editingui.py:1229"
   ],
   "拖动缩略图，调整页序": [
     "app/quickstartui.py:79"
@@ -4972,7 +4979,7 @@
     "app/translation/ui.py:3200"
   ],
   "拖选或点击操作；Ctrl+Z 撤销": [
-    "app/editingui.py:965"
+    "app/editingui.py:1005"
   ],
   "拼到 A4 上，便于打印": [
     "app/annotcropui.py:224"
@@ -5113,7 +5120,7 @@
     "app/editingui.py:872"
   ],
   "插入文本框": [
-    "app/editingui.py:1631"
+    "app/editingui.py:1736"
   ],
   "插入页面": [
     "app/shortcutcommands.py:pages.insert",
@@ -5195,8 +5202,8 @@
     "app/immersivereading.py:276"
   ],
   "收起审阅工具": [
-    "app/editingui.py:977",
-    "app/editingui.py:978",
+    "app/editingui.py:1017",
+    "app/editingui.py:1018",
     "app/shortcutcommands.py:annotation.deactivate"
   ],
   "收起更多打印设置": [
@@ -5257,6 +5264,7 @@
     "app/scanwhiteui.py:237"
   ],
   "数值越大，遮挡越强；效果按页面尺寸计算，不受阅读缩放影响。": [
+    "app/editingui.py:1285",
     "app/mosaicui.py:133"
   ],
   "数值越小，水印越淡": [
@@ -5377,7 +5385,7 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "文字修正预览": [
-    "app/editingui.py:2622"
+    "app/editingui.py:2727"
   ],
   "文字和表格": [
     "app/exportdialogs.py:753"
@@ -5415,7 +5423,7 @@
     "app/textboxui.py:316"
   ],
   "文字颜色": [
-    "app/editingui.py:2348",
+    "app/editingui.py:2453",
     "app/readingcolors.py:233",
     "app/textboxui.py:228"
   ],
@@ -5469,7 +5477,7 @@
     "app/pdfcompareui.py:349"
   ],
   "斜体": [
-    "app/editingui.py:2333"
+    "app/editingui.py:2438"
   ],
   "新 PDF 的排版方式": [
     "app/annotcropui.py:226"
@@ -5799,8 +5807,8 @@
     "app/themes.py:terracotta"
   ],
   "更多审阅工具": [
-    "app/editingui.py:1022",
-    "app/editingui.py:1023"
+    "app/editingui.py:1062",
+    "app/editingui.py:1063"
   ],
   "更多快捷键操作": [
     "app/shortcutui.py:247"
@@ -6006,7 +6014,7 @@
     "app/pdfcontentcompareui.py:384"
   ],
   "未找到需要删除的同组文本框。": [
-    "app/editingui.py:1484"
+    "app/editingui.py:1589"
   ],
   "未提供": [
     "app/signatureui.py:131",
@@ -6034,7 +6042,7 @@
     "app/ui.py:7939"
   ],
   "未能在所选页面插入文本框。": [
-    "app/editingui.py:1687"
+    "app/editingui.py:1792"
   ],
   "未能复制密码，请手动输入：{p0}。": [
     "app/updateui.py:31"
@@ -6082,9 +6090,9 @@
     "app/printing.py:1377"
   ],
   "本次操作未应用": [
-    "app/editingui.py:1497",
-    "app/editingui.py:2084",
-    "app/editingui.py:2675"
+    "app/editingui.py:1602",
+    "app/editingui.py:2189",
+    "app/editingui.py:2780"
   ],
   "本次未检出正文修改": [
     "app/pdfcontentcompareui.py:307",
@@ -6132,6 +6140,9 @@
   ],
   "松开鼠标放置选区，按 Esc 取消这次移动。": [
     "app/annotcropui.py:485"
+  ],
+  "柔化模糊": [
+    "app/mosaic.py:12"
   ],
   "查看功能全览（{p0}）": [
     "app/quickstartui.py:120"
@@ -6197,7 +6208,7 @@
     "app/ui.py:3373"
   ],
   "查看／修改批注备注": [
-    "app/editingui.py:1519",
+    "app/editingui.py:1624",
     "app/shortcutcommands.py:annotation.note_text"
   ],
   "查看／微调识别原文": [
@@ -6219,8 +6230,11 @@
     "app/updateui.py:360",
     "app/updateui.py:574"
   ],
+  "样式": [
+    "app/editingui.py:903"
+  ],
   "样式设置作用于当前框选的已有文字；可直接应用，无需重新输入": [
-    "app/editingui.py:2274"
+    "app/editingui.py:2379"
   ],
   "根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。": [
     "app/scanwhiteui.py:248"
@@ -6318,6 +6332,7 @@
     "app/colorcleanupui.py:488"
   ],
   "椭圆": [
+    "app/mosaic.py:13",
     "app/shortcutcommands.py:review.ellipse"
   ],
   "椭圆（按住 Shift 画正圆）": [
@@ -6335,6 +6350,7 @@
     "app/translation/ui.py:3576"
   ],
   "模糊强度": [
+    "app/editingui.py:1259",
     "app/mosaicui.py:132"
   ],
   "横向": [
@@ -6374,7 +6390,7 @@
   ],
   "正在准备预览…": [
     "app/compressionpreview.py:95",
-    "app/editingui.py:2731",
+    "app/editingui.py:2836",
     "app/mosaicui.py:91"
   ],
   "正在分析第 {p0} 页版面与段落…": [
@@ -6396,8 +6412,8 @@
     "app/ui.py:7936"
   ],
   "正在处理本次操作，请稍候。": [
-    "app/editingui.py:1607",
-    "app/editingui.py:1451"
+    "app/editingui.py:1712",
+    "app/editingui.py:1556"
   ],
   "正在处理，请稍候": [
     "app/progress.py:71"
@@ -6717,10 +6733,10 @@
     "app/shortcutcommands.py:watermark.nudge_down_fast"
   ],
   "水印请在「工具 → 水印」中调整。": [
-    "app/editingui.py:2691"
+    "app/editingui.py:2796"
   ],
   "水印请在「工具 → 水印」中选择后调整或删除。": [
-    "app/editingui.py:1337",
+    "app/editingui.py:1442",
     "app/pdfedits.py:704"
   ],
   "水印页码范围": [
@@ -6770,8 +6786,8 @@
     "app/pdfcontentcompareui.py:221"
   ],
   "沿用原字体": [
-    "app/editingui.py:2307",
-    "app/editingui.py:2309"
+    "app/editingui.py:2412",
+    "app/editingui.py:2414"
   ],
   "沿短边装订": [
     "app/printing.py:1430"
@@ -6828,7 +6844,7 @@
     "app/exportdialogs.py:230"
   ],
   "添加备注": [
-    "app/editingui.py:2550"
+    "app/editingui.py:2655"
   ],
   "添加备用快捷键": [
     "app/shortcutui.py:221"
@@ -6972,7 +6988,7 @@
     "app/printing.py:1322"
   ],
   "点一下添加便签；Esc 取消工具。": [
-    "app/editingui.py:1188"
+    "app/editingui.py:1228"
   ],
   "点击“统计用量”查看当前组件、可清理缓存和旧备份的占用空间。": [
     "app/storageui.py:195"
@@ -6990,7 +7006,7 @@
     "app/translation/ui.py:1580"
   ],
   "点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。": [
-    "app/editingui.py:1186"
+    "app/editingui.py:1226"
   ],
   "点击检查最新正式版。": [
     "app/updates.py:209",
@@ -7181,6 +7197,9 @@
   "相同内容": [
     "app/pdfcontentcompareui.py:294"
   ],
+  "矩形": [
+    "app/mosaic.py:13"
+  ],
   "矩形方式": [
     "app/shortcutcommands.py:cleanup.rectangle"
   ],
@@ -7267,7 +7286,7 @@
     "app/shortcutcommands.py:annotation.move"
   ],
   "移动批注": [
-    "app/editingui.py:1523"
+    "app/editingui.py:1628"
   ],
   "移动文本框": [
     "app/textboxui.py:98",
@@ -7473,9 +7492,9 @@
   ],
   "箭头样式": [
     "app/arrowstyleui.py:128",
-    "app/editingui.py:929",
-    "app/editingui.py:932",
-    "app/editingui.py:1521"
+    "app/editingui.py:969",
+    "app/editingui.py:972",
+    "app/editingui.py:1626"
   ],
   "米色纸面": [
     "app/readingcolors.py:205"
@@ -7514,6 +7533,9 @@
   ],
   "红色": [
     "app/arrowstyleui.py:101"
+  ],
+  "纯色遮盖": [
+    "app/mosaic.py:12"
   ],
   "纵向": [
     "app/pagesplitui.py:70",
@@ -7620,7 +7642,7 @@
     "app/ui.py:7301"
   ],
   "编辑文本框": [
-    "app/editingui.py:1517"
+    "app/editingui.py:1622"
   ],
   "缩小": [
     "app/pdfcontentcompareui.py:133",
@@ -8465,7 +8487,7 @@
     "app/textboxui.py:45"
   ],
   "输入文字，拖动边框移动，拖动控制点调整大小。{apply}，Esc 取消。": [
-    "app/editingui.py:1591"
+    "app/editingui.py:1696"
   ],
   "输入水印文字，按 Enter 换行": [
     "app/watermarkui.py:61"
@@ -8634,13 +8656,13 @@
     "app/regioncapture.py:298"
   ],
   "选区含不同样式；只调整需要改变的属性，其余保留": [
-    "app/editingui.py:2389"
+    "app/editingui.py:2494"
   ],
   "选区来源": [
     "app/annotcropui.py:222"
   ],
   "选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。": [
-    "app/editingui.py:2586"
+    "app/editingui.py:2691"
   ],
   "选择 PDF": [
     "app/pdfcompareui.py:386",
@@ -8728,7 +8750,7 @@
     "app/watermarkui.py:162"
   ],
   "选择当前页批注…": [
-    "app/editingui.py:1262"
+    "app/editingui.py:1367"
   ],
   "选择或拖入{p0} PDF": [
     "app/pdfcompareui.py:293",
@@ -8741,11 +8763,11 @@
     "app/pdfcompareui.py:383"
   ],
   "选择批注颜色": [
-    "app/editingui.py:909",
-    "app/editingui.py:910",
-    "app/editingui.py:1103",
-    "app/editingui.py:1081",
-    "app/editingui.py:1099",
+    "app/editingui.py:949",
+    "app/editingui.py:950",
+    "app/editingui.py:1143",
+    "app/editingui.py:1121",
+    "app/editingui.py:1139",
     "app/shortcutcommands.py:annotation.choose_color"
   ],
   "选择操作后修改快捷键": [
@@ -8835,6 +8857,9 @@
   "选择颜色 · ": [
     "app/mosaicui.py:130"
   ],
+  "选择马赛克遮盖颜色": [
+    "app/editingui.py:1295"
+  ],
   "选择默认输出位置": [
     "app/shortcutcommands.py:storage.output_choose"
   ],
@@ -8846,6 +8871,10 @@
   ],
   "逐页纠偏角度与确认状态": [
     "app/deskewui.py:46"
+  ],
+  "遮盖颜色…": [
+    "app/editingui.py:928",
+    "app/editingui.py:1253"
   ],
   "部分快捷键设置需要检查，请打开“文件 → 应用设置 → 快捷键 → 打开快捷键管理”查看说明。": [
     "app/ui.py:2822"
@@ -9283,7 +9312,7 @@
   ],
   "颜色": [
     "app/arrowstyleui.py:199",
-    "app/editingui.py:1045",
+    "app/editingui.py:1085",
     "app/textboxui.py:119",
     "app/watermarkui.py:217"
   ],
@@ -9321,6 +9350,8 @@
     "app/mosaicui.py:25"
   ],
   "马赛克强度": [
+    "app/editingui.py:926",
+    "app/editingui.py:1260",
     "app/mosaicui.py:58"
   ],
   "马赛克强度数值": [
