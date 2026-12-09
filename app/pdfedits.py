@@ -85,6 +85,36 @@ def snapshot_page(page):
     return dict(raw=raw, annotations=annotation_summary(page))
 
 
+def line_at_point(raw, point, tolerance=8):
+    """Return ``(line, chars)`` for the text line a single click refers to, or ``None``.
+
+    Line boxes of tightly set lines overlap, so "first box that contains the
+    point" picks the wrong line. Rank candidates by distance to their glyph
+    boxes, then by distance to the glyph row centre, and only accept a line
+    within ``tolerance`` points of the click.
+    """
+    import pymupdf as p
+    point = p.Point(point)
+    best = None
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            chars = [(char, span) for span in line.get("spans", ()) for char in span.get("chars", ())]
+            if not chars:
+                continue
+            boxes = [p.Rect(char["bbox"]) for char, _ in chars]
+            gap = min(max(b.x0 - point.x, 0, point.x - b.x1) ** 2 + max(b.y0 - point.y, 0, point.y - b.y1) ** 2
+                      for b in boxes) ** 0.5
+            if gap > tolerance:
+                continue
+            union = p.Rect(boxes[0])
+            for box in boxes[1:]:
+                union |= box
+            key = (round(gap, 3), abs(point.y - (union.y0 + union.y1) / 2))
+            if best is None or key < best[0]:
+                best = (key, (line, chars))
+    return best[1] if best else None
+
+
 def selected_lines(raw, rectangle):
     import pymupdf as p
     area = p.Rect(rectangle)
