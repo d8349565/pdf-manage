@@ -1270,7 +1270,7 @@
     "app/mergeopenui.py:186"
   ],
   "保存时会移除所选旧文字并写入新文字。请核对字体和位置。": [
-    "app/editingui.py:2629"
+    "app/editingui.py:2626"
   ],
   "保存时选择新文件位置": [
     "app/ui.py:3924"
@@ -2293,7 +2293,7 @@
     "app/annotcropui.py:267",
     "app/arrowstyleui.py:225",
     "app/deskewui.py:74",
-    "app/editingui.py:2648",
+    "app/editingui.py:2645",
     "app/exportdialogs.py:60",
     "app/imagequick.py:130",
     "app/imagequick.py:196",
@@ -4005,7 +4005,7 @@
     "app/translation/ui.py:708"
   ],
   "应用修改": [
-    "app/editingui.py:2646"
+    "app/editingui.py:2643"
   ],
   "应用修改 (Enter)": [
     "app/editingui.py:2370"
@@ -4219,7 +4219,7 @@
     "app/translation/ui.py:3502"
   ],
   "当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。": [
-    "app/editingui.py:2572"
+    "app/editingui.py:2565"
   ],
   "当前页没有可选择的文字层。": [
     "app/textselection.py:192"
@@ -5373,7 +5373,7 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "文字修正预览": [
-    "app/editingui.py:2624"
+    "app/editingui.py:2621"
   ],
   "文字和表格": [
     "app/exportdialogs.py:753"
@@ -6080,7 +6080,7 @@
   "本次操作未应用": [
     "app/editingui.py:1496",
     "app/editingui.py:2083",
-    "app/editingui.py:2677"
+    "app/editingui.py:2674"
   ],
   "本次未检出正文修改": [
     "app/pdfcontentcompareui.py:307",
@@ -6359,7 +6359,7 @@
   ],
   "正在准备预览…": [
     "app/compressionpreview.py:95",
-    "app/editingui.py:2733",
+    "app/editingui.py:2730",
     "app/mosaicui.py:91"
   ],
   "正在分析第 {p0} 页版面与段落…": [
@@ -6702,11 +6702,11 @@
     "app/shortcutcommands.py:watermark.nudge_down_fast"
   ],
   "水印请在「工具 → 水印」中调整。": [
-    "app/editingui.py:2693"
+    "app/editingui.py:2690"
   ],
   "水印请在「工具 → 水印」中选择后调整或删除。": [
     "app/editingui.py:1336",
-    "app/pdfedits.py:681"
+    "app/pdfedits.py:704"
   ],
   "水印页码范围": [
     "app/watermarkui.py:266"
@@ -8623,7 +8623,7 @@
     "app/annotcropui.py:222"
   ],
   "选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。": [
-    "app/editingui.py:2588"
+    "app/editingui.py:2585"
   ],
   "选择 PDF": [
     "app/pdfcompareui.py:386",
