@@ -894,6 +894,26 @@ class AnnotationTools(QWidget):
         QShortcut('Alt+Down', self.insert_image_button, self.insert_image_button.showMenu,
                   context=Qt.ShortcutContext.WidgetShortcut)
         self.insert_image_button.setAccessibleName(tr('插入图片'))
+        # 马赛克按钮旁的样式下拉：框选前选定样式，松开鼠标即按此样式应用。
+        from app.mosaic import STYLES
+        mosaic_index = [kind for kind, _, _ in self.TOOL_DEFS].index('mosaic')
+        self.mosaic_button = self.tool_buttons[mosaic_index]
+        self.mosaic_style_menu = QMenu(self.mosaic_button)
+        self.mosaic_style_group = QActionGroup(self.mosaic_style_menu)
+        self.mosaic_style_actions = {}
+        for style, title in STYLES:
+            action = self.mosaic_style_menu.addAction(tr(title))
+            action.setCheckable(True)
+            action.setData(style)
+            self.mosaic_style_group.addAction(action)
+            action.triggered.connect(lambda checked=False, s=style: self.choose_mosaic_style(s))
+            self.mosaic_style_actions[style] = action
+        self.mosaic_button.setMenu(self.mosaic_style_menu)
+        self.mosaic_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.mosaic_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        QShortcut('Alt+Down', self.mosaic_button, self.mosaic_button.showMenu,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        self._sync_mosaic_style_menu()
         self.tool_actions[0].setChecked(True)
         bar_layout.addWidget(self.tool_bar)
 
@@ -1183,14 +1203,28 @@ class AnnotationTools(QWidget):
             if not self.ensure_snapshot(geometry_only=kind not in ("highlight", "underline", "replace")):
                 return
             self._set_feedback(tr("点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。") if kind == "replace" else
-                               tr("在一页内框选区域，松开后选择马赛克样式并预览；Esc 取消工具。") if kind == "mosaic" else
+                               tr("在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。") if kind == "mosaic" else
                                tr("点一下添加便签；Esc 取消工具。") if kind == "note" else
                                tr("拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。") if kind == "ellipse" else
                                tr("在当前页拖选或绘制；Esc 取消工具。"))
             if kind == "mosaic":
+                self._sync_mosaic_style_menu()
                 self._set_view_cursor(Qt.CursorShape.CrossCursor)
         except Exception as exc:
             self._set_feedback(f"工具切换失败：{exc}")
+
+    def _sync_mosaic_style_menu(self):
+        style = self.mosaic_settings.get("style")
+        for key, action in self.mosaic_style_actions.items():
+            action.setChecked(key == style)
+
+    def choose_mosaic_style(self, style):
+        """Pick the style used by later mosaic selections; never edits the document."""
+        self.mosaic_settings["style"] = style
+        self._sync_mosaic_style_menu()
+        index = self.tool.findData("mosaic")
+        if self.tool.currentIndex() != index:
+            self.tool.setCurrentIndex(index)
 
     def ensure_snapshot(self, index=None, *, geometry_only=False):
         started = perf_counter()
@@ -2527,10 +2561,10 @@ class AnnotationTools(QWidget):
                 raise ValueError("请拖出一个马赛克区域，不能只点击页面。")
             if not self.host._allow_operation("content_edit"):
                 return
-            from app.mosaicui import MosaicDialog
-            dialog = MosaicDialog(self, index, ref, area, self.mosaic_settings)
-            dialog.exec()
-            dialog.deleteLater()
+            from app.mosaic import mosaic_edit
+            # 松开即应用：只写入当前编辑会话（可撤销），不保存、不覆盖原文件。
+            edit = mosaic_edit(tuple(area), **self.mosaic_settings)
+            self.commit(edit, page_index=index, expected_ref=ref)
             return
         if kind == "freetext":
             visible = self.view.page_rects[index]

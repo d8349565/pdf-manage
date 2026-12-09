@@ -751,7 +751,7 @@
   "在“成品预览”里把正面拖到上半页，反面拖到下半页。点缩略图可放大检查。“另存为”会保留原件，保存后可打开副本。“覆盖当前 PDF”会在确认后用摘录结果替换整份文件。": "Ziehen Sie in der „Ausgabevorschau“ die Vorderseite in die obere Hälfte und die Rückseite in die untere. Ein Klick auf das Vorschaubild vergrößert es. „Speichern unter…“ erhält das Original. Die Kopie lässt sich anschließend öffnen. Wenn Sie „Aktuelle PDF überschreiben“ bestätigen, ersetzen die extrahierten Seiten die gesamte Datei.",
   "在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。": "Auf einer Seite einen Bereich aufziehen und loslassen, um das Bild anzusehen und zu kopieren oder zu speichern. Esc zum Abbrechen drücken.",
   "在一页内拖动框选要翻译的区域（文字、图表或扫描区均可）；Esc 或右键取消。": "Ziehen Sie auf einer Seite einen Rahmen um Text, Diagramme oder Scans; Esc oder Rechtsklick bricht ab.",
-  "在一页内框选区域，松开后选择马赛克样式并预览；Esc 取消工具。": "Bereich auf einer Seite aufziehen und loslassen, um den Mosaikstil auszuwählen und vorab anzusehen; Esc beendet das Werkzeug.",
+  "在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。": "Wählen Sie im Dropdown neben der Mosaik-Schaltfläche einen Stil, ziehen Sie dann einen Bereich auf einer Seite auf und lassen Sie los, um ihn anzuwenden; Esc beendet das Werkzeug.",
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": "Zeigt „Updates ansehen“ im Hauptfenster. Auch bei Deaktivierung können Sie manuell nach Updates suchen.",
   "在原文位置显示译文": "Übersetzung über dem Originaltext anzeigen",
   "在右侧栏显示译文": "Übersetzung in der rechten Seitenleiste anzeigen",

@@ -64,11 +64,7 @@ def test_mosaic_preview_settings_apply_cancel_and_undo(reader, qapp):
     assert reader.ws.pages[0] is before
 
 
-def test_mosaic_drag_on_neighbor_page_and_escape_cancel(reader, qapp, monkeypatch):
-    from app.mosaicui import MosaicDialog
-    calls = []
-    monkeypatch.setattr(MosaicDialog, "exec", lambda self:
-                        calls.append((self.index, self.ref, self.area)) or QDialog.DialogCode.Rejected)
+def test_mosaic_drag_on_neighbor_page_and_escape_cancel(reader, qapp):
     reader.open_annotation_tools()
     tools = reader.annotation_tools
     tools.tool.setCurrentIndex(tools.tool.findData("mosaic"))
@@ -85,14 +81,84 @@ def test_mosaic_drag_on_neighbor_page_and_escape_cancel(reader, qapp, monkeypatc
     assert tools.stroke and tools.overlay is not None
     QTest.keyClick(view, Qt.Key.Key_Escape)
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
-    assert not calls and not tools.stroke
+    assert not tools.stroke
     assert tools.tool.currentData() == 'browse'
+    assert not any(page.edits for page in reader.ws.pages)
     tools.tool.setCurrentIndex(tools.tool.findData('mosaic'))
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(view.viewport(), end)
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
-    assert len(calls) == 1 and calls[0][0] == 1 and calls[0][1] is reader.ws.pages[1]
-    assert not any(page.edits for page in reader.ws.pages)
+    settle(qapp)
+    assert [edit.kind for edit in reader.ws.pages[1].edits] == ["mosaic"]
+    assert not reader.ws.pages[0].edits
+
+
+def _mosaic_drag(qapp, reader, start, end, *, cancel=False):
+    view = reader.preview_view
+    top = view.page_rects[0].topLeft()
+    a = view.mapFromScene(top + QPointF(*start))
+    b = view.mapFromScene(top + QPointF(*end))
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=a)
+    QTest.mouseMove(view.viewport(), b)
+    if cancel:
+        QTest.mousePress(view.viewport(), Qt.MouseButton.RightButton, pos=b)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.RightButton, pos=b)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=b)
+    settle(qapp)
+
+
+def _mosaic_styles(reader):
+    return [dict(edit.details)["style"] for edit in reader.ws.pages[0].edits if edit.kind == "mosaic"]
+
+
+def test_mosaic_style_dropdown_applies_on_release_and_single_step_undo(reader, qapp, monkeypatch):
+    from app.mosaicui import MosaicDialog
+    dialogs = []
+    monkeypatch.setattr(MosaicDialog, "exec", lambda self: dialogs.append(self) or QDialog.DialogCode.Rejected)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    assert tools.mosaic_button.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+    assert tools.mosaic_button.menu() is tools.mosaic_style_menu
+    assert list(tools.mosaic_style_actions) == ["pixelate", "blur", "solid"]
+    original = reader.ws.pages[0]
+
+    # Pick a style from the dropdown before selecting: activates the tool, edits nothing.
+    tools.mosaic_style_actions["blur"].trigger()
+    assert tools.tool.currentData() == "mosaic"
+    assert tools.mosaic_settings["style"] == "blur" and tools.mosaic_style_actions["blur"].isChecked()
+    assert reader.ws.pages[0] is original
+
+    # Two consecutive regions both apply on release, with no confirmation dialog.
+    _mosaic_drag(qapp, reader, (50, 200), (220, 250))
+    assert _mosaic_styles(reader) == ["blur"]
+    assert tools.tool.currentData() == "mosaic"
+    _mosaic_drag(qapp, reader, (50, 300), (220, 350))
+    assert _mosaic_styles(reader) == ["blur", "blur"]
+    assert not dialogs
+
+    # Switching style mid-way only affects later regions.
+    tools.mosaic_style_actions["solid"].trigger()
+    assert [a.isChecked() for a in tools.mosaic_style_actions.values()] == [False, False, True]
+    _mosaic_drag(qapp, reader, (50, 400), (220, 450))
+    assert _mosaic_styles(reader) == ["blur", "blur", "solid"]
+
+    # Invalid selection (click without drag) and cancelled drag make no edit.
+    before = reader.ws.pages[0]
+    _mosaic_drag(qapp, reader, (300, 500), (300, 500))
+    assert reader.ws.pages[0] is before
+    tools.tool.setCurrentIndex(tools.tool.findData("mosaic"))
+    _mosaic_drag(qapp, reader, (50, 500), (220, 550), cancel=True)
+    assert reader.ws.pages[0] is before and not tools.stroke
+
+    # The most recent apply is undone in one step.
+    reader.ws.undo_stack.undo()
+    reader.refresh()
+    assert _mosaic_styles(reader) == ["blur", "blur"]
+    reader.ws.undo_stack.undo()
+    reader.refresh()
+    assert _mosaic_styles(reader) == ["blur"]
+    assert not dialogs
 
 
 def test_mosaic_failed_preview_and_stale_page_cannot_apply(reader, qapp, monkeypatch):
@@ -2458,8 +2524,8 @@ def test_drawing_survives_scroll_to_another_page(reader, qapp, monkeypatch, tmp_
     assert not messages
     assert not reader.ws.pages[1].edits
     if kind == "mosaic":
-        assert len(mosaics) == 1 and mosaics[0][0] == 0 and mosaics[0][1] is owner
-        assert not reader.ws.pages[0].edits
+        assert not mosaics and reader.ws.pages[0] is not owner
+        assert [edit.kind for edit in reader.ws.pages[0].edits] == ["mosaic"]
     else:
         assert reader.ws.pages[0].edits[-1].kind == kind
         reader.ws.undo_stack.undo()

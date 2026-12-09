@@ -751,7 +751,7 @@
   "在“成品预览”里把正面拖到上半页，反面拖到下半页。点缩略图可放大检查。“另存为”会保留原件，保存后可打开副本。“覆盖当前 PDF”会在确认后用摘录结果替换整份文件。": "Dans « Aperçu du résultat », faites glisser le recto dans la moitié supérieure et le verso dans la moitié inférieure. Cliquez sur la miniature pour agrandir. « Enregistrer sous… » conserve l’original et permet d’ouvrir la copie après l’enregistrement. Confirmer « Écraser le PDF actuel » remplace tout le fichier par les pages extraites.",
   "在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。": "Tracez une zone sur une page, puis relâchez pour prévisualiser et copier ou enregistrer l’image. Échap pour annuler.",
   "在一页内拖动框选要翻译的区域（文字、图表或扫描区均可）；Esc 或右键取消。": "Tracez un rectangle sur une page pour traduire texte, schéma ou scan ; Échap ou clic droit pour annuler.",
-  "在一页内框选区域，松开后选择马赛克样式并预览；Esc 取消工具。": "Tracez une zone sur une page, puis relâchez pour choisir et prévisualiser le style de mosaïque ; Esc quitte l’outil.",
+  "在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。": "Choisissez un style dans la liste déroulante à côté du bouton Mosaïque, puis tracez une zone sur une page et relâchez pour l’appliquer ; Esc quitte l’outil.",
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": "Affiche « Voir les nouveautés » dans la fenêtre principale. La vérification manuelle reste possible si désactivé.",
   "在原文位置显示译文": "Afficher la traduction à la place du texte d’origine",
   "在右侧栏显示译文": "Afficher la traduction dans le volet de droite",
