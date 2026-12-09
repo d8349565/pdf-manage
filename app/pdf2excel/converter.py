@@ -1,11 +1,10 @@
 from __future__ import annotations
 from typing import Callable
 import os
-import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 import pymupdf
 from openpyxl.writer.excel import ExcelWriter
-from app.output import OperationCancelled, commit_file, stamp
+from app.output import OperationCancelled, commit_file, output_mkstemp, require_writable_directory, stamp
 from app.pdf2excel.models import TableModel, ConversionResult
 from app.pdf2excel.analyzer import analyze_page, extract_spans, extract_drawings
 from app.pdf2excel.detector import detect_tables, editable_table_grid
@@ -63,6 +62,7 @@ def convert_pdf_to_excel(
     include_all_content = content_mode != 'tables'
     check_cancelled()
     output_path = os.path.abspath(output_xlsx_path)
+    require_writable_directory(os.path.dirname(output_path) or '.', cancel=cancel_check)
     expected_target = stamp(output_path)
     original_source = stamp(pdf_path)
     doc = pymupdf.open(pdf_path)
@@ -192,8 +192,9 @@ def convert_pdf_to_excel(
             temp_path = None
             try:
                 check_cancelled()
-                fd, temp_path = tempfile.mkstemp(
-                    prefix=".pdf2excel-", suffix=".xlsx", dir=os.path.dirname(output_path)
+                fd, temp_path = output_mkstemp(
+                    os.path.dirname(output_path) or '.', prefix=".pdf2excel-", suffix=".xlsx",
+                    cancel=cancel_check,
                 )
                 os.close(fd)
                 with open(temp_path, 'w+b') as stream:

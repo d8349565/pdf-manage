@@ -1882,16 +1882,16 @@ class AnnotationTools(QWidget):
             return False
 
         inline_rep = getattr(self, "_inline_replace", None)
-        if inline_rep:
+        if inline_rep and not self.stroke:
             w = inline_rep.get("widget")
             if w and w.isVisible() and hasattr(event, "position"):
                 pos = event.position().toPoint()
                 if w.geometry().contains(pos) or inline_rep['actions'].geometry().contains(pos):
                     return False
-                if event.type() == QEvent.Type.MouseButtonPress:
-                    self._close_inline_replace()
-                else:
+                if event.type() != QEvent.Type.MouseButtonPress:
                     return False
+                # Keep the editor until another line is hit; once a viewport stroke
+                # starts, let its move/release finish instead of leaving it active.
 
         hover_bar = getattr(self, "hover_bar", None)
         if self._annotation_press:
@@ -2552,26 +2552,23 @@ class AnnotationTools(QWidget):
                 return
             edit = PageEdit("note", (tuple(canonical[0]),), text=text, color=color, annotation_id=identifier)
         elif kind == "replace":
-            from app.pdfedits import selected_lines
+            from app.pdfedits import line_at_point, selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
-            selected = selected_lines(raw_data, area)
-            if not selected:
-                # User clicked at a single point; look for intersecting or closest line
-                click_pt = canonical[0]
-                for block in raw_data.get("blocks", ()):
-                    for line in block.get("lines", ()):
-                        box = p.Rect(line["bbox"])
-                        expanded = p.Rect(box.x0 - 8, box.y0 - 8, box.x1 + 8, box.y1 + 8)
-                        if expanded.contains(click_pt):
-                            area = box
-                            selected = selected_lines(raw_data, area)
-                            break
-                    if selected:
-                        break
+            if max(area.width, area.height) < 3:
+                # A plain click: resolve the one line under the pointer. A box that only
+                # overlaps neighbouring (vertically overlapping) lines must not decide it.
+                hit = line_at_point(raw_data, canonical[0])
+                selected = [hit] if hit else []
+            else:
+                selected = selected_lines(raw_data, area)
             if not selected:
                 if not any(block.get('lines') for block in raw_data.get('blocks', ())):
                     raise ValueError(tr("当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。"))
-                raise ValueError("请点击或框选一行需要修改的文字。")
+                # Nothing under the pointer: do nothing (keep any editor already open as is).
+                state = getattr(self, "_inline_replace", None)
+                if state and state.get("input"):
+                    state["input"].setFocus()
+                return
             if len(selected) != 1:
                 raise ValueError("一次只能修改一行文字，请缩小选择范围。")
             chars = selected[0][1]

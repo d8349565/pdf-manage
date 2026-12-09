@@ -4,7 +4,6 @@ from app.i18n import tr
 from app.themes import set_theme_style
 
 import os
-import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QSignalBlocker, QSize, Qt
@@ -15,7 +14,7 @@ from PyQt6.QtWidgets import (
 
 from app.exportdialogs import hint, new_pdf_path
 from app.icons import toolbar_icon
-from app.output import OperationCancelled
+from app.output import OperationCancelled, output_mkstemp
 from app.pdfio import PdfError, WriteOptions
 from app.progress import run_operation
 from app.compressionpreview import CompressionPreview
@@ -464,7 +463,7 @@ class CompressionDialog(QDialog):
             path = os.path.join(self.folder.name, f"after-{key}.pdf")
             # Use a fresh target on repeated calculation; the old preview may still be loaded.
             if os.path.exists(path):
-                fd, path = tempfile.mkstemp(suffix=".pdf", dir=self.folder.name)
+                fd, path = output_mkstemp(self.folder.name, suffix=".pdf")
                 os.close(fd)
                 Path(path).unlink()
             self.result = self.lossless if key == "quality" else self.owner._write_pdf(

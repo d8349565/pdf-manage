@@ -9,13 +9,12 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 from itertools import count
 from pathlib import Path
 
-from app.output import OperationCancelled, check_cancel, commit_file, stamp
+from app.output import OperationCancelled, check_cancel, commit_file, output_tempdir, stamp
 
 WORD_SUFFIXES = {".doc", ".docx"}
 TIMEOUT_SECONDS = 180
@@ -206,7 +205,7 @@ def _convert_one(source, target, overwrite, progress, cancel, *, direction="word
     process = None
     owned_word = None
     completed = None
-    with tempfile.TemporaryDirectory(prefix=".pageark-word-", dir=str(Path(target).parent)) as folder:
+    with output_tempdir(Path(target).parent, prefix=".pageark-word-", cancel=cancel) as folder:
         root = Path(folder)
         job_name = "PageArkWord-" + uuid.uuid4().hex
         _write_json(root / "request.json", dict(source=source, target=target, overwrite=overwrite,

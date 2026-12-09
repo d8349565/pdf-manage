@@ -1,6 +1,5 @@
 """List and use attached files from the reading sidebar."""
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
@@ -8,7 +7,7 @@ from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMes
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from app.i18n import tr
-from app.output import OperationCancelled, check_cancel, commit_file, stamp
+from app.output import OperationCancelled, check_cancel, commit_file, output_named_temp, stamp
 from app.pdfattachments import EmbeddedPdfLink
 from app.pdfio import PdfError
 from app.progress import OperationThread, run_operation
@@ -86,7 +85,8 @@ def save_attachment(host, attachment):
         def write(progress, cancel):
             _, data = host.store.read_attachment(ref, attachment.key, cancel)
             check_cancel(cancel)
-            temporary = NamedTemporaryFile(prefix='.zhixu-attachment-', dir=target.parent, delete=False)
+            temporary = output_named_temp(
+                target.parent, prefix='.zhixu-attachment-', delete=False, cancel=cancel)
             try:
                 with temporary:
                     temporary.write(data)

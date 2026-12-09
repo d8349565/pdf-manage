@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import math
 import os
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +11,10 @@ from PyQt6.QtCore import QBuffer, QIODevice
 from PyQt6.QtGui import QImageReader
 
 from app.i18n import tr
-from app.output import OperationCancelled, available_path, cancellable_lock, check_cancel, commit_file, stamp
+from app.output import (
+    OperationCancelled, available_path, cancellable_lock, check_cancel, commit_file,
+    output_mkstemp, require_writable_directory, stamp,
+)
 from app.pdfio import PdfError, PdfStore
 from app.storage import TemporaryWorkspace
 
@@ -162,6 +164,7 @@ def images_to_pdf(paths, dest, safety_store, progress, cancel):
     if safety_store.is_source_destination(dest):
         raise PdfError("图片转 PDF 请另存新文件，不能覆盖已打开的 PDF。")
     safety_store._check_destination(dest)
+    require_writable_directory(os.path.dirname(os.path.abspath(dest)) or '.', cancel=cancel)
     with TemporaryWorkspace('images') as folder:
         intermediate = os.path.join(folder, "images.pdf")
         Path(intermediate).write_bytes(image_pdf_data(paths, progress, cancel))
@@ -184,7 +187,7 @@ def _save_pdf_image(pix, target, expected, dpi, cancel, *, overwrite, verify_siz
     check_cancel(cancel)
     pix.set_dpi(dpi, dpi)
     target_path = Path(target)
-    fd, temp = tempfile.mkstemp(prefix=".pageark-image-", suffix=target_path.suffix, dir=target_path.parent)
+    fd, temp = output_mkstemp(target_path.parent, prefix=".pageark-image-", suffix=target_path.suffix, cancel=cancel)
     try:
         os.close(fd)
         check_cancel(cancel)
@@ -214,6 +217,7 @@ def _save_pdf_image(pix, target, expected, dpi, cancel, *, overwrite, verify_siz
 def pdf_to_images(store, pages, indices, folder, prefix, fmt, dpi, overwrite, progress, cancel):
     store.require_operation(pages, "copy")
     require_saved_image_pages(pages)
+    require_writable_directory(folder, cancel=cancel)
     completed, renamed, failed = [], [], []
     cancelled = False
     for number, (ref, index) in enumerate(zip(pages, indices), 1):
@@ -245,6 +249,7 @@ def pdf_to_long_image(store, pages, indices, folder, prefix, fmt, dpi, overwrite
     target = str(Path(folder) / (prefix + tr('_长图') + '.' + fmt))
     try:
         check_cancel(cancel)
+        require_writable_directory(folder, cancel=cancel)
         expected = stamp(target) if overwrite else None
         if overwrite and store.is_source_destination(target):
             raise PdfError(tr('不能覆盖已打开的来源文件，请选择新的文件名。'))

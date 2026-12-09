@@ -4,7 +4,6 @@ from app.i18n import tr
 
 import math
 import os
-import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
@@ -14,7 +13,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QGraphicsRectIt
                              QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
                              QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from app.output import OperationCancelled, check_cancel, commit_file, stamp
+from app.output import OperationCancelled, check_cancel, commit_file, output_mkstemp, stamp
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.storage import export_path
@@ -196,7 +195,7 @@ def render_capture(store, ref, region, progress, cancel):
 
 def save_capture(image, target, expected):
     """Only replace a confirmed destination, after the whole PNG is encoded."""
-    fd, temp = tempfile.mkstemp(prefix='.zhixu-capture-', suffix='.png', dir=Path(target).parent)
+    fd, temp = output_mkstemp(Path(target).parent, prefix='.zhixu-capture-', suffix='.png')
     os.close(fd)
     try:
         if not image.save(temp, 'PNG'):

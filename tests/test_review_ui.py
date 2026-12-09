@@ -2544,6 +2544,41 @@ def test_neighbor_inline_replace_stays_open_and_can_save(reader, qapp, tmp_path,
     assert not reader.ws.pages[0].edits
 
 
+def test_inline_replace_blank_click_finishes_stroke_then_can_select_other_line(reader, qapp, tmp_path, monkeypatch):
+    messages = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: messages.append(args[2]))
+    tools, first = start_edit(reader, qapp)
+    assert first['original'] == '附件一：系统技术规格'
+    first['input'].setText('未提交的草稿')
+    view = reader.preview_view
+
+    def click(x, y):
+        pos = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, y))
+        assert view.viewport().rect().contains(pos)
+        current = tools._inline_replace
+        assert not any(current[key].geometry().contains(pos) for key in ('widget', 'actions'))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        qapp.processEvents()
+        assert not tools.stroke and tools.overlay is None
+
+    click(350, 250)
+    assert tools._inline_replace is first and first['input'].text() == '未提交的草稿'
+    assert not reader.ws.pages[0].edits and not messages
+
+    click(62, 155)
+    second = tools._inline_replace
+    assert second is not first and second['original'] == '内存推荐：至少 2GB'
+    second['input'].setText('内存推荐：至少 4GB')
+    QTest.keyClick(second['input'], Qt.Key.Key_Return)
+    assert tools._inline_replace is None and not messages
+    output = tmp_path / 'changed-second-line.pdf'
+    reader.store.write(reader.ws.pages, str(output))
+    with p.open(output) as saved:
+        text = saved[0].get_text()
+        assert '附件一：系统技术规格' in text and '未提交的草稿' not in text
+        assert '4GB' in text and '2GB' not in text
+
+
 def test_drawing_is_cancelled_when_its_page_is_replaced(reader, qapp):
     reader.open_annotation_tools()
     tools = reader.annotation_tools
