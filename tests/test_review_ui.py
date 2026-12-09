@@ -161,6 +161,83 @@ def test_mosaic_style_dropdown_applies_on_release_and_single_step_undo(reader, q
     assert not dialogs
 
 
+def _mosaic_details(reader):
+    return [(dict(edit.details), tuple(edit.color)) for edit in reader.ws.pages[0].edits if edit.kind == "mosaic"]
+
+
+def test_mosaic_dropdown_shape_strength_color_defaults_and_enablement(reader, qapp, monkeypatch):
+    from PyQt6.QtGui import QColor
+    from app.editingui import QColorDialog
+    from app.mosaic import DEFAULTS
+    from app.mosaicui import MosaicDialog
+    dialogs = []
+    monkeypatch.setattr(MosaicDialog, "exec", lambda self: dialogs.append(self) or QDialog.DialogCode.Rejected)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+
+    # Defaults match the old preview dialog: pixel blocks, rectangle, strength 12, black.
+    assert tools.mosaic_settings == DEFAULTS == dict(style="pixelate", shape="rect", strength=12, color=(0., 0., 0.))
+    assert list(tools.mosaic_shape_actions) == ["rect", "ellipse"]
+    assert tools.mosaic_shape_actions["rect"].isChecked() and not tools.mosaic_shape_actions["ellipse"].isChecked()
+    assert (tools.mosaic_strength_spin.minimum(), tools.mosaic_strength_spin.maximum()) == (2, 40)
+    assert tools.mosaic_strength_spin.value() == 12
+    # Pixel blocks: strength enabled, cover color disabled.
+    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_spin.isEnabled()
+    assert not tools.mosaic_color_action.isEnabled()
+    assert tools.mosaic_strength_label.text() == "像素块大小"
+
+    original = reader.ws.pages[0]
+    tools.mosaic_shape_actions["ellipse"].trigger()
+    assert tools.mosaic_settings["shape"] == "ellipse" and tools.mosaic_shape_actions["ellipse"].isChecked()
+    assert tools.mosaic_style_actions["pixelate"].isChecked()  # shape and style groups are independent
+    tools.mosaic_strength_spin.setValue(30)
+    assert tools.mosaic_settings["strength"] == 30
+    tools.mosaic_strength_spin.setValue(18)
+    assert tools.mosaic_settings["strength"] == 18
+    assert tools.tool.currentData() == "mosaic"
+    assert reader.ws.pages[0] is original  # changing options never edits the document
+
+    _mosaic_drag(qapp, reader, (50, 200), (220, 250))
+    (details, color), = _mosaic_details(reader)
+    assert details == {"style": "pixelate", "shape": "ellipse", "strength": 18}
+    assert color == (0., 0., 0.)
+
+    # Blur keeps strength enabled with its own label; solid disables strength and enables color.
+    tools.mosaic_style_actions["blur"].trigger()
+    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_label.text() == "模糊强度"
+    assert not tools.mosaic_color_action.isEnabled()
+    tools.mosaic_style_actions["solid"].trigger()
+    assert not tools.mosaic_strength_row.isEnabled()
+    assert not tools.mosaic_strength_spin.isEnabled()
+    assert tools.mosaic_color_action.isEnabled()
+
+    chosen = []
+    monkeypatch.setattr(QColorDialog, "getColor", lambda initial, parent, title: chosen.append(initial.name()) or QColor("#FF0000"))
+    tools.mosaic_color_action.trigger()
+    assert chosen == ["#000000"]
+    assert tuple(round(c, 3) for c in tools.mosaic_settings["color"]) == (1., 0., 0.)
+    assert "#FF0000" in tools.mosaic_color_action.text()
+    _mosaic_drag(qapp, reader, (50, 300), (220, 350))
+    (_, _), (details, color) = _mosaic_details(reader)
+    assert details["style"] == "solid" and details["shape"] == "ellipse"
+    assert tuple(round(c, 3) for c in color) == (1., 0., 0.)
+
+    # Cancelling the color dialog keeps the previous color.
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *a: QColor())
+    tools.mosaic_color_action.trigger()
+    assert tuple(round(c, 3) for c in tools.mosaic_settings["color"]) == (1., 0., 0.)
+
+    # Back to pixel blocks: the remembered strength and shape are restored, color is kept but disabled.
+    tools.mosaic_style_actions["pixelate"].trigger()
+    assert tools.mosaic_strength_row.isEnabled() and tools.mosaic_strength_spin.value() == 18
+    assert not tools.mosaic_color_action.isEnabled()
+    _mosaic_drag(qapp, reader, (50, 400), (220, 450))
+    details, _ = _mosaic_details(reader)[-1]
+    assert details == {"style": "pixelate", "shape": "ellipse", "strength": 18}
+    assert not dialogs
+
+
 def test_mosaic_failed_preview_and_stale_page_cannot_apply(reader, qapp, monkeypatch):
     from PyQt6.QtCore import QElapsedTimer
     from app.mosaicui import MosaicDialog

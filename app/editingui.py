@@ -10,11 +10,11 @@ import uuid
 from time import perf_counter
 
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QIcon, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QBoxLayout, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem, QGraphicsView, QHeaderView, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMenu, QMessageBox, QProxyStyle, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QMenu, QMessageBox, QProxyStyle, QPushButton, QSizePolicy, QSpinBox, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.icons import toolbar_icon
@@ -899,6 +899,7 @@ class AnnotationTools(QWidget):
         mosaic_index = [kind for kind, _, _ in self.TOOL_DEFS].index('mosaic')
         self.mosaic_button = self.tool_buttons[mosaic_index]
         self.mosaic_style_menu = QMenu(self.mosaic_button)
+        self.mosaic_style_menu.addSection(tr('样式'))
         self.mosaic_style_group = QActionGroup(self.mosaic_style_menu)
         self.mosaic_style_actions = {}
         for style, title in STYLES:
@@ -908,6 +909,53 @@ class AnnotationTools(QWidget):
             self.mosaic_style_group.addAction(action)
             action.triggered.connect(lambda checked=False, s=style: self.choose_mosaic_style(s))
             self.mosaic_style_actions[style] = action
+        # 同一下拉里补回原预览窗口的形状、强度和遮盖颜色；只改后续框选使用的设置，不弹确认窗。
+        from app.mosaic import SHAPES
+        self.mosaic_style_menu.addSection(tr('形状'))
+        self.mosaic_shape_group = QActionGroup(self.mosaic_style_menu)
+        self.mosaic_shape_actions = {}
+        for shape, title in SHAPES:
+            action = self.mosaic_style_menu.addAction(tr(title))
+            action.setCheckable(True)
+            action.setData(shape)
+            self.mosaic_shape_group.addAction(action)
+            action.triggered.connect(lambda checked=False, s=shape: self.choose_mosaic_shape(s))
+            self.mosaic_shape_actions[shape] = action
+        self.mosaic_style_menu.addSeparator()
+        strength_row = QWidget()
+        strength_layout = QHBoxLayout(strength_row)
+        strength_layout.setSpacing(8)
+        self.mosaic_strength_label = QLabel(strength_row)
+        self.mosaic_strength_spin = QSpinBox(strength_row)
+        self.mosaic_strength_spin.setRange(2, 40)
+        self.mosaic_strength_spin.setValue(self.mosaic_settings["strength"])
+        self.mosaic_strength_spin.setFixedWidth(64)
+        self.mosaic_strength_spin.setKeyboardTracking(False)
+        tip = tr('数值越大，遮挡越强；效果按页面尺寸计算，不受阅读缩放影响。')
+        for widget in (self.mosaic_strength_label, self.mosaic_strength_spin):
+            widget.setToolTip(tip)
+        self.mosaic_strength_spin.setAccessibleName(tr('马赛克强度数值'))
+        self.mosaic_strength_label.setBuddy(self.mosaic_strength_spin)
+        self.mosaic_strength_spin.valueChanged.connect(self.choose_mosaic_strength)
+        strength_layout.addWidget(self.mosaic_strength_label)
+        strength_layout.addStretch(1)
+        strength_layout.addWidget(self.mosaic_strength_spin)
+        # Linux/offscreen 下 QWidgetAction 会在窗口关闭时崩溃，改为把强度行作为菜单的普通子控件，
+        # 叠放在一个占位菜单项上，并在菜单显示时对齐位置。
+        self.mosaic_strength_row = strength_row
+        strength_row.setParent(self.mosaic_style_menu)
+        strength_row.setObjectName("mosaicStrengthRow")
+        strength_layout.setContentsMargins(12, 2, 12, 2)
+        self.mosaic_strength_spin.setFixedHeight(24)
+        set_theme_style(strength_row, '#mosaicStrengthRow { background: transparent; }')
+        self.mosaic_strength_placeholder = QAction("", self.mosaic_style_menu)
+        # 占位项保持可用外观（禁用会整行变灰）。
+        self.mosaic_style_menu.addAction(self.mosaic_strength_placeholder)
+        self.mosaic_strength_spacer = QAction("", self.mosaic_style_menu)
+        self.mosaic_style_menu.addAction(self.mosaic_strength_spacer)
+        self.mosaic_style_menu.aboutToShow.connect(self._place_mosaic_strength_row)
+        self.mosaic_color_action = self.mosaic_style_menu.addAction(tr('遮盖颜色…'))
+        self.mosaic_color_action.triggered.connect(self.choose_mosaic_color)
         self.mosaic_button.setMenu(self.mosaic_style_menu)
         self.mosaic_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.mosaic_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -1217,14 +1265,62 @@ class AnnotationTools(QWidget):
         style = self.mosaic_settings.get("style")
         for key, action in self.mosaic_style_actions.items():
             action.setChecked(key == style)
+        shape = self.mosaic_settings.get("shape")
+        for key, action in self.mosaic_shape_actions.items():
+            action.setChecked(key == shape)
+        strength = self.mosaic_settings.get("strength", 12)
+        with QSignalBlocker(self.mosaic_strength_spin):
+            self.mosaic_strength_spin.setValue(strength)
+        # 强度只影响像素块和模糊，遮盖颜色只用于纯色遮盖。
+        solid = style == "solid"
+        self.mosaic_strength_row.setEnabled(not solid)
+        self.mosaic_strength_label.setText(tr('模糊强度') if style == "blur" else
+                                           tr('马赛克强度') if solid else tr('像素块大小'))
+        color = QColor.fromRgbF(*self.mosaic_settings.get("color", (0., 0., 0.)))
+        swatch = QPixmap(16, 16)
+        swatch.fill(color)
+        self.mosaic_color_action.setIcon(QIcon(swatch))
+        self.mosaic_color_action.setText(tr('遮盖颜色…') + '  ' + color.name().upper())
+        self.mosaic_color_action.setEnabled(solid)
+
+    def _place_mosaic_strength_row(self):
+        menu = self.mosaic_style_menu
+        rect = menu.actionGeometry(self.mosaic_strength_placeholder).united(
+            menu.actionGeometry(self.mosaic_strength_spacer))
+        self.mosaic_strength_row.setGeometry(rect.adjusted(0, 1, 0, -1))
+        self.mosaic_strength_row.show()
+        self.mosaic_strength_row.raise_()
+
+    def _activate_mosaic_tool(self):
+        index = self.tool.findData("mosaic")
+        if self.tool.currentIndex() != index:
+            self.tool.setCurrentIndex(index)
 
     def choose_mosaic_style(self, style):
         """Pick the style used by later mosaic selections; never edits the document."""
         self.mosaic_settings["style"] = style
         self._sync_mosaic_style_menu()
-        index = self.tool.findData("mosaic")
-        if self.tool.currentIndex() != index:
-            self.tool.setCurrentIndex(index)
+        self._activate_mosaic_tool()
+
+    def choose_mosaic_shape(self, shape):
+        """Pick rectangle or ellipse for later mosaic selections; never edits the document."""
+        self.mosaic_settings["shape"] = shape
+        self._sync_mosaic_style_menu()
+        self._activate_mosaic_tool()
+
+    def choose_mosaic_strength(self, value):
+        """Remember the pixel block size / blur strength for later mosaic selections."""
+        self.mosaic_settings["strength"] = int(value)
+        self._activate_mosaic_tool()
+
+    def choose_mosaic_color(self):
+        """Pick the solid cover color for later mosaic selections; never edits the document."""
+        current = QColor.fromRgbF(*self.mosaic_settings.get("color", (0., 0., 0.)))
+        color = QColorDialog.getColor(current, self.host, tr('选择马赛克遮盖颜色'))
+        if color.isValid():
+            self.mosaic_settings["color"] = (color.redF(), color.greenF(), color.blueF())
+            self._sync_mosaic_style_menu()
+            self._activate_mosaic_tool()
 
     def ensure_snapshot(self, index=None, *, geometry_only=False):
         started = perf_counter()
