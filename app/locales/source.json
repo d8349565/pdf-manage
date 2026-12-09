@@ -1888,7 +1888,7 @@
     "app/colorcleanupui.py:434"
   ],
   "区域图片未生成": [
-    "app/regioncapture.py:529"
+    "app/regioncapture.py:549"
   ],
   "区域图片预览": [
     "app/regioncapture.py:293"
@@ -3682,14 +3682,14 @@
     "app/ui.py:6950"
   ],
   "已取消框选。": [
-    "app/regioncapture.py:456"
+    "app/regioncapture.py:477"
   ],
   "已取消框选翻译。": [
     "app/translation/ui.py:1507",
     "app/translation/ui.py:1517"
   ],
   "已取消生成区域图片。": [
-    "app/regioncapture.py:527"
+    "app/regioncapture.py:547"
   ],
   "已取消解密，原加密文件保留。": [
     "app/ui.py:7277"
@@ -3762,7 +3762,7 @@
     "app/scanwhiteui.py:643"
   ],
   "已复制": [
-    "app/regioncapture.py:517"
+    "app/regioncapture.py:428"
   ],
   "已复制 {p0} 字": [
     "app/textselection.py:319"
@@ -3781,9 +3781,6 @@
   ],
   "已复制译文。": [
     "app/translation/ui.py:1337"
-  ],
-  "已复制，可继续框选；Esc 取消。": [
-    "app/regioncapture.py:517"
   ],
   "已完成": [
     "app/ui.py:7130",

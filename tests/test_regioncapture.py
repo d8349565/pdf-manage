@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QPointF, QRectF, QThreadPool, Qt
 from PyQt6.QtGui import QFont, QImage
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from app.output import OperationCancelled
 from app.pdfedits import annotation_summary
@@ -299,6 +299,11 @@ def _drag(window, start, end):
     QTest.qWait(50)
 
 
+def _hint_visible(window):
+    hint = window.preview_view.viewport().findChild(QLabel, 'captureCopiedHint')
+    return hint is not None and hint.isVisible()
+
+
 def test_select_and_copy_copies_on_release_without_preview_and_stays_active(capture_app, capture_window):
     window, previews, sentinel = capture_window
     capture = window.region_capture
@@ -322,7 +327,8 @@ def test_select_and_copy_copies_on_release_without_preview_and_stays_active(capt
     assert regions[0] == pytest.approx((20, 20, 200, 120), abs=2)
     expected, _ = render_capture(window.store, ref, regions[0], lambda *a: None, lambda: False)
     assert copied == expected
-    assert '已复制' in window.statusBar().currentMessage()
+    hint = window.preview_view.viewport().findChild(QLabel, 'captureCopiedHint')
+    assert hint is not None and hint.isVisible() and hint.text() == '已复制'
     # Continuous selection: still in copy mode for the next drag.
     assert capture.active and capture.copy_only
     assert window.stack.currentIndex() == 0
@@ -344,6 +350,7 @@ def test_select_and_copy_keeps_clipboard_on_invalid_selection_and_escape(capture
     capture_app.processEvents()
     assert not capture.active
     assert previews == [] and QApplication.clipboard().image() == sentinel
+    assert not _hint_visible(window)
 
 
 def test_select_and_copy_keeps_clipboard_when_generation_fails(capture_app, capture_window, monkeypatch):
@@ -361,6 +368,7 @@ def test_select_and_copy_keeps_clipboard_when_generation_fails(capture_app, capt
     capture_app.processEvents()
     assert warnings == ['生成失败']
     assert previews == [] and QApplication.clipboard().image() == sentinel
+    assert not _hint_visible(window)
 
 
 def test_original_capture_entry_still_opens_preview_without_copying(capture_app, capture_window):

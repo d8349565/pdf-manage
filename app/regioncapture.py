@@ -412,6 +412,27 @@ class RegionCapture(QObject):
         else:
             self.host.statusBar().showMessage(tr('在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。'))
 
+    def _show_copied_hint(self):
+        # Floating hint on the canvas: the status bar is rewritten by page/selection
+        # updates, so a status message alone can disappear immediately.
+        hint = getattr(self, '_copied_hint', None)
+        if hint is None or hint.parent() is not self.view.viewport():
+            hint = self._copied_hint = QLabel(self.view.viewport())
+            hint.setObjectName('captureCopiedHint')
+            hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            hint.setStyleSheet('QLabel#captureCopiedHint { background: rgba(15, 118, 110, 225); color: white;'
+                               ' padding: 6px 14px; border-radius: 6px; font-weight: 600; }')
+            self._copied_hint_timer = QTimer(hint)
+            self._copied_hint_timer.setSingleShot(True)
+            self._copied_hint_timer.timeout.connect(hint.hide)
+        hint.setText(tr('已复制'))
+        hint.adjustSize()
+        viewport = self.view.viewport()
+        hint.move((viewport.width() - hint.width()) // 2, max(0, viewport.height() - hint.height() - 24))
+        hint.show()
+        hint.raise_()
+        self._copied_hint_timer.start(2500)
+
     def cancel(self):
         if self.overlay is not None and self.overlay.scene() is not None:
             self.overlay.scene().removeItem(self.overlay)
@@ -513,8 +534,7 @@ class RegionCapture(QObject):
                 # Only touch the clipboard after the image was generated successfully.
                 QApplication.clipboard().setImage(image)
                 self.begin(copy_only=True)
-                self.host.statusBar().showMessage(
-                    tr('已复制，可继续框选；Esc 取消。') if self.active else tr('已复制'), 4000)
+                self._show_copied_hint()
                 return
             dialog = CaptureDialog(self.host, image, count, index, ref.source_path)
             try:
