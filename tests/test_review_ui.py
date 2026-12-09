@@ -1843,13 +1843,13 @@ def reader(qapp, tmp_path):
         qapp.processEvents()
 
 
-def start_edit(win, qapp, y=90):
+def start_edit(win, qapp, y=90, *, x=60):
     win.open_annotation_tools()
     tools = win.annotation_tools
     tools.tool.setCurrentIndex(tools.tool.findData("replace"))
     settle(qapp)
     win._apply_view_zoom()
-    pos = win.preview_view.mapFromScene(win.preview_view.page_rects[0].topLeft() + QPointF(60, y - 6))
+    pos = win.preview_view.mapFromScene(win.preview_view.page_rects[0].topLeft() + QPointF(x, y - 6))
     QTest.mouseClick(win.preview_view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     assert tools._inline_replace is not None
     return tools, tools._inline_replace
@@ -2034,14 +2034,14 @@ def test_original_editor_previews_mixed_colors_and_keeps_typing_undo(reader, qap
     assert '混合' in state['actions'].findChild(QComboBox, 'replacementFont').lineEdit().placeholderText()
     editor = state['input']
     QTest.keyClick(editor, Qt.Key.Key_End)
+    QTest.keyClicks(editor, '!')
+    assert editor.text() == 'Due 2020 now!'
     image = editor.grab().toImage()
     colors = [image.pixelColor(x, y) for y in range(image.height()) for x in range(image.width())]
     assert any(c.red() > 170 and c.green() < 80 and c.blue() < 80 for c in colors), 'The red bold run should remain visible while editing'
     assert any(c.blue() > 170 and c.red() < 80 and c.green() < 80 for c in colors), 'The blue italic run should remain visible while editing'
-    QTest.keyClicks(editor, '!')
-    assert editor.text() == 'Due 2020 now!'
     QTest.keyClick(editor, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-    assert editor.text() == 'Due 2020 now'
+    assert editor.text() == 'Due 2020 now' and state['show_source']
     reader.grab().save(str(tmp_path / 'mixed-preview.png'))
 
 
@@ -2098,7 +2098,8 @@ def test_original_editor_is_legible_at_large_zoom_in_supported_themes(reader, qa
         reader.ws.reset()
         assert reader._load_one(str(source))
         reader.refresh()
-        tools, state = start_edit(reader, qapp, y=100)
+        # Hit inside the first glyph, not its left edge (which can round out).
+        tools, state = start_edit(reader, qapp, y=100, x=65)
         reader._set_zoom(zoom)
         area = p.Rect(state['area']) * p.Matrix(state['matrix'])
         top = reader.preview_view.page_rects[0].topLeft()
@@ -3055,39 +3056,111 @@ def test_neighbor_inline_replace_stays_open_and_can_save(reader, qapp, tmp_path,
     assert not reader.ws.pages[0].edits
 
 
-def test_inline_replace_blank_click_finishes_stroke_then_can_select_other_line(reader, qapp, tmp_path, monkeypatch):
+@pytest.mark.parametrize('changed', [False, True])
+@pytest.mark.parametrize('on_paper', [False, True])
+def test_inline_replace_blank_left_click_finishes_without_saving(reader, qapp, tmp_path, monkeypatch, changed, on_paper):
+    from hashlib import sha256
+
     messages = []
     monkeypatch.setattr(QMessageBox, 'information', lambda *args: messages.append(args[2]))
-    tools, first = start_edit(reader, qapp)
-    assert first['original'] == '附件一：系统技术规格'
-    first['input'].setText('未提交的草稿')
+    tools, state = start_edit(reader, qapp)
+    assert state['original'] == '附件一：系统技术规格'
+    source = tmp_path / 'review.pdf'
+    original_bytes = sha256(source.read_bytes()).digest()
+    if changed:
+        state['input'].setText('附件一：更新技术规格')
     view = reader.preview_view
+    top = view.page_rects[0].topLeft()
+    blank = view.mapFromScene(top + QPointF(350, 250)) if on_paper else QPoint(4, view.viewport().height() // 2)
+    assert view.viewport().rect().contains(blank)
+    assert view.page_rects[0].contains(view.mapToScene(blank)) == on_paper
+    assert not any(state[key].geometry().contains(blank) for key in ('widget', 'actions'))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+    qapp.processEvents()
+    assert tools._inline_replace is None and state['widget'].isHidden() and state['actions'].isHidden()
+    assert not tools.stroke and tools.overlay is None and not messages
+    assert sha256(source.read_bytes()).digest() == original_bytes
+    assert [e.kind for e in reader.ws.pages[0].edits] == (['replace'] if changed else [])
+    if changed:
+        output = tmp_path / 'changed-first-line.pdf'
+        reader.store.write(reader.ws.pages, str(output))
+        with p.open(output) as saved:
+            text = saved[0].get_text()
+            assert '更新技术规格' in text and '系统技术规格' not in text
+            assert '内存推荐：至少 2GB' in text
+        reader.ws.undo_stack.undo()
+        reader.refresh()
+        assert not reader.ws.pages[0].edits
 
-    def click(x, y):
-        pos = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, y))
-        assert view.viewport().rect().contains(pos)
-        current = tools._inline_replace
-        assert not any(current[key].geometry().contains(pos) for key in ('widget', 'actions'))
-        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
-        qapp.processEvents()
-        assert not tools.stroke and tools.overlay is None
+    other = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(62, 155))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=other)
+    assert tools._inline_replace['original'] == '内存推荐：至少 2GB'
 
-    click(350, 250)
-    assert tools._inline_replace is first and first['input'].text() == '未提交的草稿'
-    assert not reader.ws.pages[0].edits and not messages
 
-    click(62, 155)
-    second = tools._inline_replace
-    assert second is not first and second['original'] == '内存推荐：至少 2GB'
-    second['input'].setText('内存推荐：至少 4GB')
-    QTest.keyClick(second['input'], Qt.Key.Key_Return)
-    assert tools._inline_replace is None and not messages
-    output = tmp_path / 'changed-second-line.pdf'
-    reader.store.write(reader.ws.pages, str(output))
-    with p.open(output) as saved:
-        text = saved[0].get_text()
-        assert '附件一：系统技术规格' in text and '未提交的草稿' not in text
-        assert '4GB' in text and '2GB' not in text
+def test_inline_replace_blank_left_click_keeps_invalid_input_without_dialog(reader, qapp, monkeypatch):
+    messages = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: messages.append(args[2]))
+    tools, state = start_edit(reader, qapp)
+    bad_text = '过长文字' * 100
+    state['input'].setText(bad_text)
+    view = reader.preview_view
+    paper = view.page_rects[0]
+    candidates = [view.mapFromScene(paper.topLeft() + QPointF(375, y)) for y in (300, 400, 440, 490)]
+    blank = next(pos for pos in candidates if view.viewport().rect().contains(pos)
+                 and paper.contains(view.mapToScene(pos))
+                 and not any(state[key].geometry().contains(pos) for key in ('widget', 'actions')))
+    feedback = []
+    reader.statusBar().messageChanged.connect(feedback.append)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+    assert tools._inline_replace is state and state['input'].text() == bad_text
+    assert not messages and not reader.ws.pages[0].edits
+    assert any('修改未应用' in reason for reason in feedback), feedback
+    QTest.keyClick(state['input'], Qt.Key.Key_Escape)
+    assert tools._inline_replace is None
+
+
+@pytest.mark.parametrize('zoom', [.75, 1.50])
+def test_selecting_original_text_keeps_the_rendered_glyph_pixels(reader, qapp, tmp_path, zoom):
+    source = tmp_path / 'tinted-text.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=490, height=410)
+        page.draw_rect((35, 65, 455, 145), color=None, fill=(.90, .95, 1))
+        page.insert_font(fontname='DemoCJK', fontbuffer=cjk_font_buffer())
+        origin = p.Point(57, 116)
+        page.insert_text(origin, '留在原位置：Technical PDF', fontname='DemoCJK', fontsize=16,
+                         color=(.06, .30, .45), morph=(origin, p.Matrix(1.12, 1)))
+        doc.subset_fonts()
+        doc.save(source)
+    reader.ws.reset()
+    assert reader._load_one(str(source))
+    reader.refresh()
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    tools.tool.setCurrentIndex(tools.tool.findData('replace'))
+    reader._set_zoom(zoom)
+    assert tools.ensure_snapshot(0)
+    settle(qapp)
+    line = tools.snapshot['raw']['blocks'][0]['lines'][0]
+    area = p.Rect(line['bbox']) * p.Matrix(tools.snapshot['matrix'])
+    top = view.page_rects[0].topLeft()
+    scene = QRectF(top.x() + area.x0, top.y() + area.y0, area.width, area.height)
+    view.centerOn(scene.center())
+    settle(qapp)
+    rect = view.mapFromScene(scene).boundingRect().adjusted(2, 2, -2, -2)
+    viewport = view.viewport()
+    assert viewport.rect().contains(rect)
+    before = viewport.grab(rect).toImage()
+    assert len({before.pixel(x, y) for y in range(before.height()) for x in range(before.width())}) > 10
+    hit = view.mapFromScene(top + QPointF(area.x0 + 6, (area.y0 + area.y1) / 2))
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=hit)
+    state = tools._inline_replace
+    assert state is not None and state['input'].text().startswith('留在原位置')
+    assert state['widget'].isVisible() and not state['actions'].geometry().intersects(rect)
+    after = viewport.grab(rect).toImage()
+    mismatches = sum(before.pixel(x, y) != after.pixel(x, y) for y in range(before.height()) for x in range(before.width()))
+    assert mismatches == 0, f'Selecting changed {mismatches} pixels in the existing line'
+    QTest.keyClick(state['input'], Qt.Key.Key_Escape)
+    assert tools._inline_replace is None and not reader.ws.pages[0].edits
 
 
 def test_drawing_is_cancelled_when_its_page_is_replaced(reader, qapp):
