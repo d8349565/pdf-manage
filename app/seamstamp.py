@@ -81,6 +81,18 @@ def move_travel(x, y, dx_pt, dy_pt, page_width, page_height, width, height):
     return nx, ny
 
 
+def resize_delta(dx, dy, aspect):
+    """Width change for a bottom-right drag that keeps the stamp's aspect ratio.
+
+    With the top-left fixed, the corner can only travel along (1, aspect).
+    Projecting the pointer movement onto that diagonal uses both axes, so a
+    mostly downward drag still changes the size.
+    """
+    if not math.isfinite(aspect) or aspect <= 0 or not all(math.isfinite(v) for v in (dx, dy)):
+        raise ValueError('盖章方式、尺寸、页数或位置无效；骑缝章至少选择两页，每页完整盖章至少选择一页。')
+    return (dx + dy * aspect) / (1.0 + aspect * aspect)
+
+
 def resize_travel(x, y, width, height, delta_pt, page_width, page_height, aspect, *, minimum, maximum):
     """Resize from the bottom-right and keep the top-left point of the stamp fixed."""
     if not math.isfinite(aspect) or aspect <= 0 or not math.isfinite(delta_pt) or minimum <= 0 or maximum < minimum:

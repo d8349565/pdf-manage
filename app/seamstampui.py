@@ -18,7 +18,7 @@ from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
-                           resize_travel, slice_rect)
+                           resize_delta, resize_travel, slice_rect)
 
 
 class SeamStampDialog(QDialog):
@@ -400,8 +400,8 @@ class SeamStampDialog(QDialog):
         if drag['kind'] == 'resize':
             aspect = self.asset.height() / max(1, self.asset.width())
             self.free_x, self.free_y, width, height = resize_travel(
-                drag['x'], drag['y'], drag['width'], drag['height'], dx, *drag['page'], aspect,
-                minimum=PT_PER_MM, maximum=1000 * PT_PER_MM)
+                drag['x'], drag['y'], drag['width'], drag['height'], resize_delta(dx, dy, aspect),
+                *drag['page'], aspect, minimum=PT_PER_MM, maximum=1000 * PT_PER_MM)
             self.loading = True
             self.width_input.setValue(width / PT_PER_MM)
             self.height_input.setValue(height / PT_PER_MM)

@@ -363,6 +363,43 @@ def test_dragging_a_stamp_updates_free_coordinates(window, qapp):
     dialog.deleteLater()
 
 
+def test_downward_handle_drag_resizes_with_the_stamp_diagonal(window, qapp):
+    from app.pagegeometry import PT_PER_MM
+    from app.seamstamp import page_delta, resize_delta, resize_travel
+    host, warnings = window
+    dialog = populated_seam_dialog(host)
+    dialog.resize(1040, 620)
+    dialog.show()
+    row = dialog.page_indices()[0]
+    wait_for(qapp, lambda: dialog.preview.image_key(row) in dialog.preview.images)
+    geometry = dialog.stamp_geometry(row)
+    stamp = geometry['stamp']
+    origin = QPoint(int(stamp.right()) - 2, int(stamp.bottom()) - 2)
+    target = QPoint(origin.x() + 3, origin.y() + 46)
+    assert dialog._hit(QPointF(origin)).get('kind') == 'resize'
+    start = dialog.options()
+    viewport = dialog.preview.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=origin)
+    QTest.mouseMove(viewport, target)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
+    moved = dialog.options()
+    dx, dy = page_delta(target.x() - origin.x(), target.y() - origin.y(),
+                        geometry['paper'].width(), geometry['paper'].height(), *geometry['page'])
+    aspect = start['height'] / start['width']
+    delta = resize_delta(dx, dy, aspect)
+    _, _, width, height = resize_travel(start['x'], start['y'], start['width'], start['height'], delta,
+                                        *geometry['page'], aspect, minimum=PT_PER_MM, maximum=1000 * PT_PER_MM)
+    dialog.reject()
+    dialog.deleteLater()
+    qapp.processEvents()
+    # The size box keeps one decimal millimetre; the downward drag still sets that size.
+    assert dy > dx * 5 and delta > dx * 2
+    assert moved['width'] == pytest.approx(round(width / PT_PER_MM, 1) * PT_PER_MM)
+    assert moved['height'] == pytest.approx(round(height / PT_PER_MM, 2) * PT_PER_MM)
+    assert moved['width'] > start['width'] + 8
+    assert not warnings
+
+
 def test_existing_groups_reopen_in_the_matching_stamp_mode(window, qapp):
     from PyQt6.QtGui import QImage
     host, _ = window

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore
 from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
-                           resize_travel, slice_rect)
+                           resize_delta, resize_travel, slice_rect)
 from app.workspace import Workspace
 
 
@@ -216,6 +216,22 @@ def test_drag_delta_matches_pdf_rect_at_every_widget_scale():
     assert height == pytest.approx(width * .5)
     assert (400 - width) * nx == pytest.approx((400 - 80) * .3)
     assert (600 - height) * ny == pytest.approx((600 - 40) * .4)
+
+
+def test_corner_resize_projects_drag_onto_the_stamp_diagonal():
+    aspect = .5
+    # A mostly downward drag used to contribute only its tiny horizontal part.
+    assert resize_delta(2, 40, aspect) == pytest.approx((2 + 40 * aspect) / (1 + aspect * aspect))
+    assert resize_delta(2, 40, aspect) > 10
+    # Movement along the corner diagonal changes the width by the horizontal component.
+    assert resize_delta(24, 24 * aspect, aspect) == pytest.approx(24)
+    assert resize_delta(-18, -18 * aspect, aspect) == pytest.approx(-18)
+    assert resize_delta(30, 30, 1) == pytest.approx(30)
+    delta = resize_delta(0, 36, 1)
+    nx, ny, width, height = resize_travel(.25, .4, 80, 80, delta, 400, 600, 1, minimum=10, maximum=1000)
+    assert width == pytest.approx(80 + delta) and height == pytest.approx(width)
+    assert (400 - width) * nx == pytest.approx((400 - 80) * .25)
+    assert (600 - height) * ny == pytest.approx((600 - 80) * .4)
 
 
 def test_free_stamp_persists_on_rotated_pages_of_different_sizes(tmp_path, qapp):
