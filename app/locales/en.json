@@ -1758,6 +1758,8 @@
   "框选导出图片": "Capture Region as Image",
   "框选导出图片…": "Capture Region as Image…",
   "框选并复制图片": "Select and Copy Image",
+  "框选图片": "Capture Region",
+  "预览／另存为 PNG": "Preview / Save as PNG",
   "框选并复制图片：在一页内拖动框选区域，松开后直接复制图片；Esc 取消。": "Select and copy image: drag a region within one page; release to copy the image directly. Esc to cancel.",
   "框选矩形内的原文字与底图会被替换，椭圆外围保留图片外观；相交批注和跨区图形可能整体移除。请在「整页检查」核对；应用后可 Ctrl+Z 撤销，Ctrl+S 保存。": "Original text and background inside the selected rectangle will be replaced. Outside an ellipse, the image appearance is preserved; intersecting annotations and graphics spanning the area may be removed in full. Check the Full Page Review tab; Ctrl+Z Undo after applying, Ctrl+S Save.",
   "框选翻译": "Region translate",

@@ -386,6 +386,12 @@ class RegionCapture(QObject):
         # 「框选并复制图片」: release copies straight to the clipboard, no preview.
         self.copy_only = False
 
+    def begin_after_menu(self, *, copy_only):
+        # Let Qt finish closing the popup and restoring focus before the region
+        # tool starts treating window deactivation as an exit.
+        workspace = self.host.ws
+        QTimer.singleShot(0, lambda: self.begin(copy_only) if self.host.ws is workspace else None)
+
     def begin(self, copy_only=None):
         if copy_only is not None:
             self.copy_only = copy_only

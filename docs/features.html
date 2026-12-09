@@ -319,6 +319,10 @@
     .review-toolstrip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .review-toolstrip .tool-group { gap: 1px; margin-right: 4px; padding-right: 4px; border-right: 1px solid var(--border); }
     .review-toolstrip .tool .native-icon { width: 16px; height: 16px; }
+    .review-split { display: inline-flex; align-items: center; border-radius: 6px; }
+    .review-split .tool:first-child { border-radius: 6px 0 0 6px; }
+    .review-split .tool.capture-options { min-width: 20px; width: 20px; padding: 0; border-radius: 0 6px 6px 0; border-left-color: var(--border); }
+    .review-split .tool.capture-options .native-icon { width: 10px; height: 10px; transform: rotate(90deg); }
     .split-rule { position: absolute; background: #b76b28; pointer-events: none; z-index: 1; }
     .split-rule.horizontal { width: 100%; height: 2px; left: 0; }
     .split-rule.vertical { height: 100%; width: 2px; top: 0; }
@@ -736,8 +740,10 @@
           '退回上一步可撤销的修改，例如恢复误删的页面或批注。', undoRevision, { reveal: 'undo-ready', key: 'Ctrl+Z' }),
         lesson('edit.redo', '重做',
           '重新应用刚撤销的修改，方便恢复原先的整理或批注结果。', redoRevision, { reveal: 'redo-ready', key: 'Ctrl+Y' }),
-        lesson('reader.capture', '框选导出图片',
-          '把框出的正文和相关批注导出成图片，便于发给别人一起核对。', () => beginRegion('capture'), { reveal: 'marked', key: 'Ctrl+Shift+C', keywords: '区域图片 批注分享' }),
+        lesson('reader.capture_copy', '框选并复制图片',
+          '点击审阅工具栏的框选主按钮，在一页内框选，松手即复制图片。', () => beginRegion('capture-copy'), { reveal: 'marked', keywords: '区域图片 截图 批注分享' }),
+        lesson('reader.capture', '预览／另存为 PNG',
+          '从框选按钮右侧的下拉进入，框出正文和批注，核对后复制或另存图片。', () => beginRegion('capture'), { reveal: 'marked', key: 'Ctrl+Shift+C', keywords: '框选导出图片 区域图片 批注分享' }),
         lesson('document.crop', '区域摘录',
           '从一页或多页框选需要的区域，拼到一张 A4 或分别另存。例如把证件正反面放在同一页。', startCrop, { sample: 'id-cards', key: 'Ctrl+Shift+R', keywords: '成品预览 拼A4 证件 正反面' })
       ]],
@@ -858,6 +864,7 @@
       '#页面适配与缩放 · Ctrl+0 适配当前视图', 'reader.fit_page', 'reader.fit_width', 'reader.zoom_manual', 'view.zoom_in', 'view.zoom_out',
       '|', 'reader.save_view'
     ];
+    const captureCommands = ['reader.capture_copy', 'reader.capture'];
     const menus = {
       '文件': ['file.open', 'file.recent', '|', 'file.save', 'file.save_as', 'file.close', '|', 'file.print', '|',
         { name: '应用设置', items: [
@@ -865,7 +872,8 @@
           '#效率与系统集成', 'app.translation_settings', 'app.shortcuts', 'app.shell_tools', 'app.default_pdf'
         ] }, '|', 'file.exit'],
       '编辑': ['edit.undo', 'edit.redo', '|', 'edit.copy_pages', 'edit.paste_pages', 'edit.select_all', 'search.open',
-        '#审阅与框选处理', 'review.open', 'reader.capture', 'reader.region_translate', 'document.crop'],
+        '#审阅与框选处理', 'review.open', { name: '框选图片', items: captureCommands }, 'reader.region_translate', 'document.crop'],
+      '框选图片': captureCommands,
       '页面': ['#合并与插入', 'pages.insert', 'pages.append', 'pages.merge_open', 'pages.interleave',
         '#拆分与提取', 'pages.extract', 'pages.split', 'pages.split_page',
         '#版面与旋转', 'pages.resize', 'document.numbers', 'pages.rotate_left', 'pages.rotate_right', '|', 'pages.delete'],
@@ -1433,8 +1441,10 @@
       }
       if (session.review && doc) {
         html += '<div class="review-toolstrip" aria-label="审阅工具">' + reviewGroups.map(group =>
-          '<div class="tool-group">' + group.map(id => tool(id === 'capture' ? 'reader.capture' : 'review.' + id,
-            reviewIcons[id], id === 'capture' ? {} : { pressed: session.reviewTool === id })).join('') + '</div>').join('') + '</div>';
+          '<div class="tool-group">' + group.map(id => id === 'capture'
+            ? '<span class="review-split">' + tool('reader.capture_copy', reviewIcons[id]) +
+              '<button type="button" class="tool capture-options' + guide('reader.capture') + '" data-act="capture-options" aria-haspopup="menu" aria-expanded="false" aria-label="框选图片选项">' + icon('chevron-right') + '</button></span>'
+            : tool('review.' + id, reviewIcons[id], { pressed: session.reviewTool === id })).join('') + '</div>').join('') + '</div>';
         if (session.reviewTool === 'mosaic') html += control('马赛克设置', 'data-act="mosaic-settings"');
         if (marked) {
           html += featureButton('annotation.choose_color', '批注颜色') + featureButton('annotation.style', '批注样式') +
@@ -2398,7 +2408,11 @@
       }
       const region = session.region;
       session.region = null;
-      if (region?.kind === 'capture') {
+      if (region?.kind === 'capture-copy') {
+        session.region = region;
+        renderApp();
+        setFeedback('已在演示中复制区域图片。', '可以继续框选，或按 Esc 退出。');
+      } else if (region?.kind === 'capture') {
         renderApp();
         const page = doc.pages[index];
         const notes = page.marks.filter(mark => mark.text).map(mark => mark.text);
@@ -3412,6 +3426,7 @@
       'attachment-sample': () => { ensureSample('attached'); renderApp(); },
       'leave-immersion': () => setImmersion(session.immersion),
       'sample-region': sampleRegion,
+      'capture-options': button => openMenu('框选图片', button),
       'mosaic-settings': showMosaicSettings,
       'cancel-region': () => { session.region = null; renderApp(); setFeedback('已取消示例选区。'); },
       'copy-capture': () => { dialog.close(); setFeedback('已在演示中复制整张图片。'); },

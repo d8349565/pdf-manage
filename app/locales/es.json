@@ -1758,6 +1758,8 @@
   "框选导出图片": "Exportar área como imagen",
   "框选导出图片…": "Exportar región como imagen…",
   "框选并复制图片": "Seleccionar y copiar imagen",
+  "框选图片": "Capturar área",
+  "预览／另存为 PNG": "Vista previa / Guardar como PNG",
   "框选并复制图片：在一页内拖动框选区域，松开后直接复制图片；Esc 取消。": "Seleccionar y copiar imagen: arrastre una región dentro de una página; al soltar, la imagen se copia directamente. Esc para cancelar.",
   "框选矩形内的原文字与底图会被替换，椭圆外围保留图片外观；相交批注和跨区图形可能整体移除。请在「整页检查」核对；应用后可 Ctrl+Z 撤销，Ctrl+S 保存。": "Se sustituirán el texto y la imagen de fondo dentro del rectángulo seleccionado; fuera de la elipse se conservará la apariencia de la imagen. Las anotaciones que se crucen y los gráficos que atraviesen la región podrían eliminarse por completo. Revise «Comprobar página completa»; tras aplicar, Ctrl+Z deshace y Ctrl+S guarda.",
   "框选翻译": "Traducir área",

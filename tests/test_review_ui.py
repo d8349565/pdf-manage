@@ -2642,6 +2642,23 @@ def test_review_overflow_keeps_hidden_tools_available_and_checked(reader, qapp):
     assert tools.tool_buttons[index].isVisible() and tools.tool_buttons[index].isChecked()
 
 
+def test_review_split_controls_keep_options_in_toolbar_overflow(reader, qapp):
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    bar = tools.tool_bar
+    bar.setFixedWidth(118)
+    settle(qapp)
+    more = bar.findChild(QToolButton, 'qt_toolbar_ext_button')
+    assert more is not None and more.isVisible()
+    overflow = more.menu()
+    for action in (tools.capture_split_action, tools.tool_actions[tools.tool.findData('mosaic')], tools.insert_image_action):
+        button = bar.widgetForAction(action)
+        assert button.property('reviewSplit') is True and button.isHidden()
+        assert action in overflow.actions() and action.menu() is not None
+    assert tools.capture_split_action.menu().actions() == [reader.capture_copy_action, reader.capture_action]
+    assert reader.capture_copy_action not in overflow.actions() and reader.capture_action not in overflow.actions()
+
+
 def test_note_drag_preserves_pointer_offset(reader, qapp):
     QApplication.setActiveWindow(reader)
     tools = reader.annotation_tools

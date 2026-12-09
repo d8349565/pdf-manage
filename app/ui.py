@@ -554,6 +554,30 @@ QFrame#annotationBar QToolButton:checked {
     color: #0F6557; background: #E4F2ED; border-color: #BDD8CA; font-weight: 600;
 }
 QFrame#annotationBar QToolButton:focus { border-color: #0D9488; }
+QFrame#annotationBar QToolButton[reviewSplit="true"] {
+    min-width: 24px;
+    padding: 0 20px 0 3px;
+}
+QFrame#annotationBar QToolButton[reviewSplit="true"]::menu-button {
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    width: 18px;
+    background: transparent;
+    border: none;
+    border-left: 1px solid #D7E3DF;
+    border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px;
+}
+QFrame#annotationBar QToolButton[reviewSplit="true"]::menu-button:disabled { border-color: transparent; }
+QFrame#annotationBar QToolButton[reviewSplit="true"]::menu-arrow,
+QFrame#annotationBar QPushButton#arrowGalleryTrigger::menu-indicator {
+    image: url("__CHEVRON_DOWN_URL__");
+    width: 10px;
+    height: 10px;
+}
+QFrame#annotationBar QToolButton[reviewSplit="true"]::menu-arrow:disabled {
+    image: url("__CHEVRON_DOWN_DISABLED_URL__");
+}
 QFrame#annotationBar QToolButton#qt_toolbar_ext_button { min-width: 24px; padding: 0; }
 QToolBar#reviewTools { background: transparent; border: 1px solid transparent; padding: 0; spacing: 2px; }
 QToolBar#reviewTools::separator { background: #DCE5DF; width: 1px; margin: 8px 6px; }
@@ -585,6 +609,7 @@ QFrame#annotationBar QPushButton:disabled {
     background: transparent;
     border: 1px solid #E2EEEC;
 }
+QFrame#annotationBar QPushButton#arrowGalleryTrigger { min-height: 0; padding: 0 8px; }
 QToolButton {
     min-width: 40px;
     min-height: 40px;
@@ -3297,14 +3322,14 @@ class MainWindow(QMainWindow):
         edit.addAction(self.find_action)
         edit.addSection(tr('审阅与框选处理'))
         edit.addAction(self._act(tr('审阅与文字修正…'), self.open_annotation_tools))
-        self.capture_action = self._act(tr('框选导出图片…'), lambda: self.region_capture.begin(copy_only=False))
-        self.capture_action.setIcon(toolbar_icon('annotation-select'))
+        self.capture_menu = CommandMenu.add_to(edit, tr('框选图片'))
+        self.capture_action = self._act(tr('预览／另存为 PNG'), lambda: self.region_capture.begin_after_menu(copy_only=False))
+        self.capture_action.setIcon(toolbar_icon('image'))
         self.capture_action.setToolTip(tr('框选原文，连同批注说明复制或保存为图片'))
-        edit.addAction(self.capture_action)
-        self.capture_copy_action = self._act(tr('框选并复制图片'), lambda: self.region_capture.begin(copy_only=True))
+        self.capture_copy_action = self._act(tr('框选并复制图片'), lambda: self.region_capture.begin_after_menu(copy_only=True))
         self.capture_copy_action.setIcon(toolbar_icon('copy'))
         self.capture_copy_action.setToolTip(tr('框选原文，连同批注说明直接复制为图片，不打开预览'))
-        edit.addAction(self.capture_copy_action)
+        self.capture_menu.addActions([self.capture_copy_action, self.capture_action])
         self.region_translate_action = self._act(tr('框选翻译…'), self.begin_region_translate)
         self.region_translate_action.setIcon(toolbar_icon('region-translate'))
         self.region_translate_action.setToolTip(tr('框选原文、图表或扫描区域，自动提取文字或本地 OCR 并翻译'))
@@ -3898,8 +3923,9 @@ class MainWindow(QMainWindow):
         self.ocr_action.setEnabled(bool(count) and not read_only and not copy_reason)
         self.watermark_action.setEnabled(bool(count) and not self.store.operation_reason(self.ws.pages, "annotate"))
         self.image_export_action.setEnabled(bool(count) and not copy_reason)
-        self.capture_action.setEnabled(bool(count) and not copy_reason)
-        self.capture_copy_action.setEnabled(bool(count) and not copy_reason)
+        can_capture = bool(count) and not copy_reason
+        for action in (self.capture_menu.menuAction(), self.capture_action, self.capture_copy_action):
+            action.setEnabled(can_capture)
         self.region_translate_action.setEnabled(bool(count) and not copy_reason)
         self.act_translation.setEnabled(bool(count) and not copy_reason)
         if not count or copy_reason:

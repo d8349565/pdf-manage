@@ -976,11 +976,20 @@ class AnnotationTools(QWidget):
         image_sources.addAction(tr('从文件插入'), self.insert_image_action.trigger)
         image_sources.addAction(tr('从剪贴板插入'), lambda: self.host.image_tools.paste_image())
         self.insert_image_action.setMenu(image_sources)
+        copy_capture = self.host.capture_copy_action
+        self.capture_split_action = QAction(toolbar_icon('annotation-select', '#526B63', 16), self.host.capture_menu.title(), self)
+        self.capture_split_action.setToolTip(copy_capture.toolTip())
+        self.capture_split_action.setEnabled(copy_capture.isEnabled())
+        copy_capture.changed.connect(lambda: self.capture_split_action.setEnabled(copy_capture.isEnabled()))
+        self.capture_split_action.triggered.connect(copy_capture.trigger)
+        capture_options = QMenu(self.tool_bar)
+        capture_options.addActions([copy_capture, self.host.capture_action])
+        self.capture_split_action.setMenu(capture_options)
+
         actions = {kind: action for (kind, _, _), action in zip(self.TOOL_DEFS, self.tool_actions)}
         actions['image'] = self.insert_image_action
-        actions['capture'] = self.host.capture_action
-        actions['capture_copy'] = self.host.capture_copy_action
-        groups = (('browse', 'select', 'capture', 'capture_copy'), ('highlight', 'underline', 'arrow', 'note'),
+        actions['capture'] = self.capture_split_action
+        groups = (('browse', 'select', 'capture'), ('highlight', 'underline', 'arrow', 'note'),
                   ('replace', 'mosaic', 'image', 'freetext'), ('ink', 'rect', 'ellipse'))
         for group_index, group in enumerate(groups):
             if group_index:
@@ -990,11 +999,9 @@ class AnnotationTools(QWidget):
         self.tool_buttons = [self.tool_bar.widgetForAction(action) for action in self.tool_actions]
         for button, (_, _, name) in zip(self.tool_buttons, self.TOOL_DEFS):
             button.setAccessibleName(tr(name))
+        self.capture_button = self.tool_bar.widgetForAction(self.capture_split_action)
+        self.capture_button.setAccessibleName(copy_capture.text())
         self.insert_image_button = self.tool_bar.widgetForAction(self.insert_image_action)
-        self.insert_image_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.insert_image_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        QShortcut('Alt+Down', self.insert_image_button, self.insert_image_button.showMenu,
-                  context=Qt.ShortcutContext.WidgetShortcut)
         self.insert_image_button.setAccessibleName(tr('插入图片'))
         # 马赛克按钮旁的样式下拉：框选前选定样式，松开鼠标即按此样式应用。
         from app.mosaic import STYLES
@@ -1031,10 +1038,11 @@ class AnnotationTools(QWidget):
         # The default action provides the split-button menu and keeps it
         # available in the toolbar overflow at narrow widths.
         actions['mosaic'].setMenu(self.mosaic_style_menu)
-        self.mosaic_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.mosaic_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        QShortcut('Alt+Down', self.mosaic_button, self.mosaic_button.showMenu,
-                  context=Qt.ShortcutContext.WidgetShortcut)
+        for button in (self.capture_button, self.mosaic_button, self.insert_image_button):
+            button.setProperty('reviewSplit', True)
+            button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            QShortcut('Alt+Down', button, button.showMenu, context=Qt.ShortcutContext.WidgetShortcut)
         self._sync_mosaic_style_menu()
         self.tool_actions[0].setChecked(True)
         bar_layout.addWidget(self.tool_bar)
@@ -1069,7 +1077,6 @@ class AnnotationTools(QWidget):
         self.arrow_color = QColor('#DC2626')
         self.arrow_options = _ArrowGalleryButton(tr('箭头样式'))
         self.arrow_options.setObjectName('arrowGalleryTrigger')
-        set_theme_style(self.arrow_options, 'QPushButton#arrowGalleryTrigger { min-height: 0; padding: 0 7px; }')
         self.arrow_options.setAccessibleName(tr('箭头样式'))
         self.arrow_options.setIconSize(QSize(30, 16))
         self.arrow_options.setFixedHeight(32)
@@ -1166,7 +1173,7 @@ class AnnotationTools(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        for button in (*self.tool_buttons, self.insert_image_button):
+        for button in (*self.tool_buttons, self.capture_button, self.insert_image_button):
             button.ensurePolished()
             # 先完整显示标签，再由原生工具栏把放不下的操作收进菜单。
             button.setMinimumWidth(button.sizeHint().width() + 2)
