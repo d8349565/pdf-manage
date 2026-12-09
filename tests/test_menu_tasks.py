@@ -158,8 +158,8 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         assert window.new_window_action in menus['文件'].actions()
         window._ensure_arrange()
         assert window.arrange_size_button.defaultAction() is window.page_size_action
-        assert window.arrange_stamp_button.defaultAction() is window.seam_stamp_action
-        assert window.arrange_stamp_button.text() == '盖章'
+        assert window.seam_stamp_action.text() == '盖章'
+        assert '盖章' not in [button.text() for button in window.findChildren(type(window.arrange_size_button))]
     finally:
         window.ws.reset();window.store.close_all();window.close();qapp.processEvents()
 
