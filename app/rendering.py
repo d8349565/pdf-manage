@@ -105,7 +105,7 @@ class _RenderJob(QRunnable):
                 render = getattr(self.store, 'render_preview', self.store.render_qimage)
                 result.value = render(request.ref, request.width)
             else:
-                result.value = self.store.render_region(request.ref, *request.region)
+                result.value = self.store.render_region(request.ref, *request.region, reader=True)
             if not result.cancelled:
                 result.annotations = self.store.cached_annotations(request.ref)
         except Exception:

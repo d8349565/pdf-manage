@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from PyQt6.QtCore import QByteArray, QRectF, Qt
-from PyQt6.QtGui import QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication
 
@@ -221,6 +221,13 @@ _PAGE_ROTATE = (
 )
 
 
+_NOTE_OUTLINE = (
+    'M5 2.75h14A2.25 2.25 0 0 1 21.25 5v10.25l-6 6H5A2.25 2.25 0 0 1 2.75 19V5'
+    'A2.25 2.25 0 0 1 5 2.75z'
+)
+_NOTE_DETAILS = '<path d="M15.25 21.25v-4a2 2 0 0 1 2-2h4M7 7.75h10M7 11.5h7"/>'
+
+
 # These glyphs include their stroke in the centered 20-unit bounds of the 24-unit slot.
 _REFRESHED_PATHS: dict[str, str] = {
     "document-open": (
@@ -291,10 +298,7 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<path d="M5.3 18.7 21.25 2.75m-7.5 0h7.5v7.5"/>'
         '<circle cx="4.25" cy="19.75" r="1.5"/>'
     ),
-    "note-comment": (
-        '<path d="M5 2.75h14A2.25 2.25 0 0 1 21.25 5v10.25l-6 6H5A2.25 2.25 0 0 1 2.75 19V5'
-        'A2.25 2.25 0 0 1 5 2.75zM15.25 21.25v-4a2 2 0 0 1 2-2h4M7 7.75h10M7 11.5h7"/>'
-    ),
+    "note-comment": f'<path d="{_NOTE_OUTLINE}"/>{_NOTE_DETAILS}',
     "text-edit": '<path d="M2.75 5.5h8.75m-8.75 6.5h8.75m-8.75 6.5h8.75M14 2.75h7.25m-3.625 0v18.5m-3.625 0h7.25"/>',
     "mosaic": (
         '<rect x="2.75" y="2.75" width="8" height="8" rx="1"/>'
@@ -335,6 +339,24 @@ _SVG = (
     'color="{color}" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
     "{body}</svg>"
 )
+
+
+def note_marker_svg(color: str) -> bytes:
+    hue, saturation, _, _ = QColor(color).getHslF()
+    ink = QColor.fromHslF(hue, saturation * .32, .25)
+    paper = QColor.fromHslF(hue, saturation * .64, .91)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="1.6 1.6 20.8 20.8" '
+        f'fill="none" stroke="{ink.name()}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        f'<path d="{_NOTE_OUTLINE}" fill="{paper.name()}"/>{_NOTE_DETAILS}'
+        '</svg>'
+    ).encode('utf-8')
+
+
+@lru_cache(maxsize=64)
+def note_marker(color: str) -> QSvgRenderer:
+    """Cache the parsed SVG for direct painting on GUI surfaces."""
+    return QSvgRenderer(QByteArray(note_marker_svg(color)))
 
 
 def _pixmap(name: str, color: str, logical: int, scale: float | None = None) -> QPixmap:

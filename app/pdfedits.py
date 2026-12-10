@@ -57,6 +57,20 @@ def identified_annotations(page):
         yield identifier, annot
 
 
+def note_marker_color(annot):
+    """Only restyle standard, visible note icons in the reader."""
+    import pymupdf as p
+    hidden = p.PDF_ANNOT_IS_HIDDEN | p.PDF_ANNOT_IS_INVISIBLE | p.PDF_ANNOT_IS_NO_VIEW
+    if annot.flags & hidden or annot.get_oc() or annot.info['name'] not in ('', 'Note'):
+        return None
+    color = annot.colors.get('stroke') or (1, .8, 0)
+    if len(color) == 1:
+        color *= 3
+    elif len(color) == 4:
+        color = tuple((1 - channel) * (1 - color[3]) for channel in color[:3])
+    return '#' + ''.join(f'{round(min(1, max(0, channel)) * 255):02x}' for channel in color)
+
+
 def annotation_summary(page):
     import pymupdf as p
     from app.arrows import read_style
@@ -75,6 +89,8 @@ def annotation_summary(page):
             image_settings=image_settings(page, annot))
         if item['kind'] == p.PDF_ANNOT_FILE_ATTACHMENT:
             item['attachment_visible'] = not annot.flags & (p.PDF_ANNOT_IS_HIDDEN | p.PDF_ANNOT_IS_NO_VIEW)
+        if item['kind'] == p.PDF_ANNOT_TEXT:
+            item['note_marker_color'] = note_marker_color(annot)
         annotations.append(item)
     return annotations
 

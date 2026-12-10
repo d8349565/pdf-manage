@@ -96,7 +96,7 @@ from PyQt6.QtWidgets import (
 
 from app import APP_NAME, APP_EXE_NAME
 from app.runtime import portable_root, preferences
-from app.icons import brand_icon, toolbar_icon
+from app.icons import brand_icon, note_marker, toolbar_icon
 from app.progress import TaskProgressDialog, run_operation
 from app.output import OperationCancelled
 from app.pdfio import (NeedPassword, PdfError, PdfStore, WriteNeedsConfirmation,
@@ -964,6 +964,17 @@ class PageThumbDelegate(QStyledItemDelegate):
             )
             painter.drawPixmap(target, pix, QRectF(pix.rect()))
             painter.setOpacity(1.0)
+            note_data = index.data(PageListModel.NoteMarkersRole)
+            if note_data:
+                (page_w, page_h), markers = note_data
+                sx, sy = dw / page_w, dh / page_h
+                painter.save()
+                painter.setClipRect(target, Qt.ClipOperation.IntersectClip)
+                for (x0, y0, x1, y1), color in markers:
+                    marker = QRectF(target.x() + x0 * sx, target.y() + y0 * sy,
+                                    (x1 - x0) * sx, (y1 - y0) * sy)
+                    note_marker(color).render(painter, marker)
+                painter.restore()
 
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         font = QFont(option.font)
@@ -1718,9 +1729,9 @@ class PreviewView(QGraphicsView):
         item.setPos(rect.topLeft())
         item.setVisible(self.is_page_shown(index))
 
-    def set_note_markers(self, index, summary) -> None:
-        self.note_markers[index] = tuple(QRectF(x0, y0, x1 - x0, y1 - y0)
-            for x0, y0, x1, y1 in (summary.get('note_rects', ()) if summary else ()))
+    def set_note_markers(self, index, markers) -> None:
+        self.note_markers[index] = tuple((QRectF(x0, y0, x1 - x0, y1 - y0), color)
+                                         for (x0, y0, x1, y1), color in markers)
         self.viewport().update()
 
     def set_search_results(self, results, current):
@@ -1739,6 +1750,7 @@ class PreviewView(QGraphicsView):
     def drawForeground(self, painter, rect) -> None:
         super().drawForeground(painter, rect)
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         scale = max(self.transform().m11(), .001)
         for page in self.visible_pages(rect):
             origin = self.page_rects[page].topLeft()
@@ -1750,19 +1762,14 @@ class PreviewView(QGraphicsView):
                 pen.setCosmetic(True)
                 painter.setPen(pen)
                 painter.drawPolygon(polygon)
-            for note in self.note_markers.get(page, ()):
-                if max(note.width(), note.height()) * scale >= 20:
-                    continue
-                center = origin + note.center()
-                size = 20 / scale
-                marker = QRectF(center.x() - size / 2, center.y() - size / 2, size, size)
-                painter.setPen(QPen(QColor('#92400E'), 1 / scale))
-                painter.setBrush(QColor('#FDE68A'))
-                painter.drawRoundedRect(marker, 3 / scale, 3 / scale)
-                for offset in (7, 11, 15):
-                    y = marker.top() + offset / scale
-                    painter.drawLine(QPointF(marker.left() + 4 / scale, y),
-                                     QPointF(marker.right() - 4 / scale, y))
+            for note, color in self.note_markers.get(page, ()):
+                marker = note.translated(origin)
+                if max(marker.width(), marker.height()) * scale < 20:
+                    center = marker.center()
+                    size = 20 / scale
+                    marker = QRectF(center.x() - size / 2, center.y() - size / 2, size, size)
+                if marker.intersects(rect):
+                    note_marker(color).render(painter, marker)
         painter.restore()
 
     def set_photo(self, pix: QPixmap, dpr: float, page_size=None) -> None:
@@ -1969,6 +1976,7 @@ class ConversionThread(QThread):
 
 
 class PageListModel(QAbstractListModel):
+    NoteMarkersRole = Qt.ItemDataRole.UserRole + 1
     reordered = pyqtSignal()
     busy = pyqtSignal()
 
@@ -1981,7 +1989,7 @@ class PageListModel(QAbstractListModel):
         self.live_keys = lambda: {page.render_key for page in self.ws.pages}
         self.drag_source_ws: Workspace | None = None
         # 按最近使用排序，超出预算就从最久没用过的那头丢，防止放大后一直占着内存。
-        self.thumbs: OrderedDict[tuple, tuple[QPixmap, int]] = OrderedDict()
+        self.thumbs: OrderedDict[tuple, tuple[QPixmap, int, tuple]] = OrderedDict()
         self._thumb_bytes = 0
         self._shown_bytes = 0
         self.shown: dict[tuple, QPixmap] = {}
@@ -2011,6 +2019,10 @@ class PageListModel(QAbstractListModel):
             return f"{index.row() + 1}"
         if role == Qt.ItemDataRole.DecorationRole:
             return self._thumb(page)
+        if role == self.NoteMarkersRole:
+            cached = self.thumbs.get(self._thumb_key(page))
+            if cached is not None and cached[2]:
+                return self.store.page_size(page), cached[2]
         if role == Qt.ItemDataRole.ToolTipRole:
             name = os.path.basename(page.source_path)
             try:
@@ -2253,11 +2265,13 @@ class PageListModel(QAbstractListModel):
             return
         if image is None or image.isNull():
             return
-        self._cache_put(key, (QPixmap.fromImage(image), image.width()))
+        # Reader bitmaps omit the original note artwork, so keep markers for the bitmap's lifetime.
+        markers = self.store.cached_note_markers(self.ws.pages[rows[0]])
+        self._cache_put(key, (QPixmap.fromImage(image), image.width(), markers))
         self._drop_shown(key)
         for row in rows:
             idx = self.index(row)
-            self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DecorationRole])
+            self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DecorationRole, self.NoteMarkersRole])
 
 
 class _HoverIconButton(QToolButton):
@@ -5533,7 +5547,7 @@ class MainWindow(QMainWindow):
                     else item.pixmap().width() >= image.width())):
                 continue
             view.set_neighbor(index, image)
-            view.set_note_markers(index, self.store.cached_annotations(page))
+            view.set_note_markers(index, self.store.cached_note_markers(page))
             self._neighbor_keys[index] = page.render_key
         for index in view.visible_pages(visible):
             if not self._reading_cache.regions.get(self.ws.pages[index].render_key):
@@ -5669,7 +5683,7 @@ class MainWindow(QMainWindow):
                     cached = thumb[0].toImage()
             if cached is not None and existing is None and i in candidates:
                 view.set_neighbor(i, cached)
-                view.set_note_markers(i, self.store.cached_annotations(page))
+                view.set_note_markers(i, self.store.cached_note_markers(page))
                 self._neighbor_keys[i] = page_key
             if cached is not None and (native_width_matches(cached.width(), width)
                                        if entry is not None or not self._scrolling else cached.width() >= width):
@@ -5677,7 +5691,7 @@ class MainWindow(QMainWindow):
                     self._page_images.move_to_end(page_key)
                 if i in candidates:
                     view.set_neighbor(i, cached)
-                    view.set_note_markers(i, self.store.cached_annotations(page))
+                    view.set_note_markers(i, self.store.cached_note_markers(page))
                     self._neighbor_keys[i] = page_key
                 self._neighbor_pending.discard(key)
                 continue
@@ -5718,7 +5732,7 @@ class MainWindow(QMainWindow):
                 self._neighbor_keys[key[1]] = page.render_key
                 best = self._page_images.get(page.render_key, image)
                 view.set_neighbor(key[1], best)
-                view.set_note_markers(key[1], self.store.cached_annotations(page))
+                view.set_note_markers(key[1], self.store.cached_note_markers(page))
                 self._preparation_timer.start()
                 if not self._scrolling:
                     self._detail_timer.start()
@@ -6032,7 +6046,7 @@ class MainWindow(QMainWindow):
             return
         self.preview_view.set_photo(pix, max(self.devicePixelRatioF(), 1.0), self.store.page_size(self.ws.pages[index]))
         page = self.ws.pages[index]
-        self.preview_view.set_note_markers(index, self.store.cached_annotations(page))
+        self.preview_view.set_note_markers(index, self.store.cached_note_markers(page))
         self._shown_page = (page.page_id, page.rotation)
         self._preparation_timer.start()
         mark("first_page_ready")
@@ -6081,7 +6095,7 @@ class MainWindow(QMainWindow):
             return
         if key[0] == 'metadata':
             for index in self.model._rows_by_key.get(key[1:], ()):
-                self.preview_view.set_note_markers(index, result.value)
+                self.preview_view.set_note_markers(index, result.value['note_rects'])
             self.preview_view.viewport().update()
             mark('document_metadata_ready', request_id=int(key[1].split(':', 1)[0]))
             return

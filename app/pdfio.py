@@ -144,6 +144,25 @@ def _to_qimage(pix: pymupdf.Pixmap) -> QImage:
         QImage.Format.Format_RGB32)
 
 
+def _display_without_note_icons(page, xrefs):
+    # Build a separate read-only display list so we can replace only note artwork.
+    import pymupdf as p
+    m = p.mupdf
+    display = p.DisplayList(m.fz_bound_page(page.this))
+    device = m.fz_new_list_device(display.this)
+    matrix = m.fz_make_matrix(1, 0, 0, 1, 0, 0)
+    cookie = m.FzCookie()
+    m.fz_run_page_contents(page.this, device, matrix, cookie)
+    annot = m.pdf_first_annot(m.pdf_page_from_fz_page(page.this))
+    while annot.m_internal:
+        if m.pdf_to_num(m.pdf_annot_obj(annot)) not in xrefs:
+            m.pdf_run_annot(annot, device, matrix, cookie)
+        annot = m.pdf_next_annot(annot)
+    m.fz_run_page_widgets(page.this, device, matrix, cookie)
+    m.fz_close_device(device)
+    return display
+
+
 class _Source:
     """一个已打开的源文档。MuPDF 非线程安全，故每个文档单独加锁。"""
 
@@ -260,6 +279,7 @@ class PdfStore:
         self._text_cache = None
         self._text_cache_bytes = 0
         self._annotation_cache = OrderedDict()
+        self._note_markers = OrderedDict()
         self._annotation_lock = threading.Lock()
         self._active_render_key = None
 
@@ -284,6 +304,7 @@ class PdfStore:
         self._clear_edit_caches()
         with self._annotation_lock:
             self._annotation_cache.clear()
+            self._note_markers.clear()
         sources = list(self._sources.values())
         self._sources.clear()
         self._written_stamps.clear()
@@ -306,9 +327,10 @@ class PdfStore:
             if workspace is not None:
                 workspace.cleanup()
         with self._annotation_lock:
-            for key in list(self._annotation_cache):
-                if key[0].split(":edit:", 1)[0] not in keep:
-                    self._annotation_cache.pop(key)
+            for cache in (self._annotation_cache, self._note_markers):
+                for key in list(cache):
+                    if key[0].split(":edit:", 1)[0] not in keep:
+                        cache.pop(key)
 
     def _register(self, path: str, doc: pymupdf.Document, data: bytes, password,
                   authentication, disk_stamp, progress_callback=None, *, defer_safety=False) -> str:
@@ -955,7 +977,7 @@ class PdfStore:
             elif target_w * target_h * 2.25 <= 16_000_000:
                 supersample_factor = 1.5
         render_w = max(target_w + 1, round(target_w * supersample_factor)) if supersample_factor > 1.0 else target_w
-        image = self.render_qimage(ref, render_w, prepare_annotations=False)
+        image = self.render_qimage(ref, render_w, prepare_annotations=False, reader=True)
         if supersample_factor > 1.0 and image.width() > target_w and image.height() > target_h:
             pil_image = _pil_image()
             rgb = image.convertToFormat(QImage.Format.Format_RGB888)
@@ -968,14 +990,15 @@ class PdfStore:
             )
         return image
 
-    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True) -> QImage:
+    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False) -> QImage:
         import pymupdf
         with self._render_page(ref) as page:
             rect = page.rect
             base = rect.height if ref.rotation % 180 else rect.width
             zoom = max(int(width), 1) / (base or 1)
             matrix = pymupdf.Matrix(zoom, zoom).prerotate(ref.rotation)
-            pix = self._display_for_page(ref, page).get_pixmap(matrix=matrix, alpha=False)
+            display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
+            pix = display.get_pixmap(matrix=matrix, alpha=False)
             try:
                 if prepare_annotations:
                     self._cache_annotations(ref, page)
@@ -995,11 +1018,57 @@ class PdfStore:
             self._display_list = page.get_displaylist(annots=True)
         return self._display_list
 
+    def _reader_display_for_page(self, ref, page):
+        from app.pdfedits import iter_annotations, note_marker_color
+        import pymupdf as p
+        active = self._active_render_key is None or ref.render_key == self._active_render_key
+        if active:
+            self._select_page_cache(ref)
+            if self._reader_display_list is not None:
+                return self._reader_display_list
+        notes = []
+        xrefs = set()
+        note_kind = p.PDF_ANNOT_TEXT
+        if any(kind == note_kind for _, kind, _ in page.annot_xrefs()):
+            extra = p.Matrix(1, 1).prerotate(ref.rotation)
+            bounds = page.rect * extra
+            matrix = page.rotation_matrix * extra * p.Matrix(1, 0, 0, 1, -bounds.x0, -bounds.y0)
+            for annot in iter_annotations(page):
+                if annot.type[0] != note_kind:
+                    continue
+                color = note_marker_color(annot)
+                if color:
+                    rect = annot.rect
+                    if not rect.is_empty:
+                        xrefs.add(annot.xref)
+                        notes.append((tuple(rect * matrix), color))
+        display = _display_without_note_icons(page, xrefs) if xrefs else self._display_for_page(ref, page)
+        if notes:
+            with self._annotation_lock:
+                self._cache_note_markers(ref.render_key, tuple(notes))
+        if active:
+            self._reader_display_list = display
+        return display
+
+    def _cache_note_markers(self, key, markers):
+        self._note_markers[key] = markers
+        self._note_markers.move_to_end(key)
+        if len(self._note_markers) > 128:
+            self._note_markers.popitem(last=False)
+
+    def cached_note_markers(self, ref):
+        with self._annotation_lock:
+            if ref.render_key in self._note_markers:
+                self._note_markers.move_to_end(ref.render_key)
+                return self._note_markers[ref.render_key]
+            return self._annotation_cache.get(ref.render_key, {}).get('note_rects', ())
+
     def _select_page_cache(self, ref):
         key = (ref.render_key, getattr(self._source(ref.source_id), 'preview_revision', 0))
         if getattr(self, '_display_key', None) != key:
             self._display_key = key
             self._display_list = None
+            self._reader_display_list = None
             self._textpages = OrderedDict()
 
     def _textpage_for_page(self, ref, page, flags):
@@ -1061,8 +1130,8 @@ class PdfStore:
                        file_attachments=tuple(dict(attachment_id=item['id'],
                            **{'from': tuple(pymupdf.Rect(item['rect']) * matrix)})
                            for item in annotations if item.get('attachment_visible')),
-                       note_rects=tuple(tuple(pymupdf.Rect(item['rect']) * matrix)
-                           for item in annotations if item['kind'] == 0 and not item['image_settings']))
+                       note_rects=tuple((tuple(pymupdf.Rect(item['rect']) * matrix), item['note_marker_color'])
+                           for item in annotations if item.get('note_marker_color')))
         with self._annotation_lock:
             self._annotation_cache[ref.render_key] = summary
             while len(self._annotation_cache) > 128:
@@ -1154,10 +1223,12 @@ class PdfStore:
         # A saved document has new page numbers and PDF coordinate systems.
         # Rebuild its metadata instead of carrying over stale link destinations.
         with self._annotation_lock:
-            for after in mapping.values():
+            for before, after in mapping.items():
                 self._annotation_cache.pop(after, None)
+                if before in self._note_markers:
+                    self._cache_note_markers(after, self._note_markers[before])
 
-    def render_region(self, ref: PageRef, region: tuple[float, float, float, float], scale: float):
+    def render_region(self, ref: PageRef, region: tuple[float, float, float, float], scale: float, *, reader=False):
         """按屏幕像素密度重绘可见区域，坐标为最终旋转后的 PDF 点坐标。"""
         import pymupdf
         if not math.isfinite(scale) or scale <= 0 or not all(math.isfinite(v) for v in region):
@@ -1173,12 +1244,14 @@ class PdfStore:
             scale = min(scale, math.sqrt(16_000_000 / (area.width * area.height)),
                         8190 / max(area.width, area.height))
             matrix = rotation * pymupdf.Matrix(scale, scale)
-            pix = self._display_for_page(ref, page).get_pixmap(matrix=matrix, clip=area * ~rotation, alpha=False)
+            display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
+            pix = display.get_pixmap(matrix=matrix, clip=area * ~rotation, alpha=False)
         return _to_qimage(pix), (pix.x / scale, pix.y / scale), scale
 
     def _clear_edit_caches(self):
         with self._native_lock, self._draft_lock:
             self._display_key = self._display_list = None
+            self._reader_display_list = None
             self._textpages = OrderedDict()
             if self._draft is not None:
                 self._draft.close()

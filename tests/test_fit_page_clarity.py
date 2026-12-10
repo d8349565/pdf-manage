@@ -196,9 +196,9 @@ def test_render_preview_supersampling_boundaries(tmp_path, monkeypatch):
     calls = []
     orig_render = store.render_qimage
 
-    def spy_render(ref, width, *, prepare_annotations=True):
+    def spy_render(ref, width, **kwargs):
         calls.append(width)
-        return orig_render(ref, width, prepare_annotations=prepare_annotations)
+        return orig_render(ref, width, **kwargs)
 
     monkeypatch.setattr(store, "render_qimage", spy_render)
     try:

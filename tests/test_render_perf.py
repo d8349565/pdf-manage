@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import QApplication
 
 from app.pdfio import PdfStore
 from app.ui import (ARRANGE_ZOOM_MAX, THUMB_CACHE_BYTES, READING_CACHE_BYTES,
-                    READING_PRELOAD_PAGES, READING_DRAFT_W, MainWindow, PreviewView)
+                    READING_PRELOAD_PAGES, READING_DRAFT_W, MainWindow, PageListModel, PreviewView)
+from app.workspace import Workspace
 
 
 @pytest.fixture(scope="session")
@@ -29,6 +30,32 @@ def _make_pdf(path, n=3, w=300, h=400):
         page.insert_text((40, 80), f"P-{i + 1}", fontsize=24)
     doc.save(str(path))
     doc.close()
+
+
+def test_cached_thumbnail_keeps_its_note_after_marker_cache_eviction(qapp, tmp_path):
+    source = tmp_path / 'many-notes.pdf'
+    with pymupdf.open() as doc:
+        for _ in range(129):
+            doc.new_page(width=200, height=260).add_text_annot((35, 40), 'A note')
+        doc.save(source)
+
+    store, ws = PdfStore(), Workspace()
+    ws.open_replace(store.load(str(source)), str(source))
+    model = PageListModel(ws, store)
+    first = ws.pages[0]
+    try:
+        image = store.render_preview(first, 64)
+        expected = store.cached_note_markers(first)
+        assert expected
+        model._on_thumb(first.render_key, image)
+        for page in ws.pages[1:]:
+            model._on_thumb(page.render_key, store.render_preview(page, 64))
+        assert not store.cached_note_markers(first)
+        assert first.render_key in model.thumbs
+        assert model.data(model.index(0), model.NoteMarkersRole) == (store.page_size(first), expected)
+    finally:
+        model.rendering.close()
+        store.close_all()
 
 
 def test_cached_text_lookup_never_waits_for_native_render_lock():
@@ -329,7 +356,7 @@ def test_thumbnail_cache_drops_pages_that_left_the_workspace(window, tmp_path, q
     for page in window.ws.pages:
         pixmap = QPixmap(16, 16)
         pixmap.fill(Qt.GlobalColor.white)
-        window.model._cache_put(page.render_key, (pixmap, 16))
+        window.model._cache_put(page.render_key, (pixmap, 16, ()))
     assert len(window.model.thumbs) == 6
 
     window.ws.select_every_page()
@@ -441,7 +468,7 @@ def test_thumb_cache_stays_within_budget(window):
     for i in range(20):
         pix = QPixmap(side, side)
         pix.fill(Qt.GlobalColor.white)
-        window.model._cache_put((f"k{i}", 0, 0), (pix, side))
+        window.model._cache_put((f"k{i}", 0, 0), (pix, side, ()))
 
     assert window.model._thumb_bytes <= THUMB_CACHE_BYTES
     assert len(window.model.thumbs) < 20

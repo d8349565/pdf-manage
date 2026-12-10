@@ -177,9 +177,9 @@ def test_final_sharp_region_is_restored_from_disk_after_returning(reader, qapp, 
     settle(reader, qapp)
     renders = []
     original = reader.store.render_region
-    def rendered(*args):
+    def rendered(*args, **kwargs):
         renders.append(args[0].source_page)
-        return original(*args)
+        return original(*args, **kwargs)
     monkeypatch.setattr(reader.store, 'render_region', rendered)
     reader.go_to_page(1)
     settle(reader, qapp)
