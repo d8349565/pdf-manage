@@ -274,6 +274,7 @@ class PdfStore:
         self._draft_lock = threading.RLock()
         self._draft = None
         self._draft_key = None
+        self._draft_edits = ()
         self._draft_link_targets = {}
         self._draft_transform = None
         self._text_cache = None
@@ -897,6 +898,7 @@ class PdfStore:
                     if progress_callback:
                         progress_callback(index + 1, len(pages), "正在保留文档结构并整理页面")
             else:
+                from app.balloons import copy_sequence
                 out = pymupdf.open()
                 keys = [(ref.source_id, ref.copy_group) if (ref.source_id, ref.copy_group) in copy_documents
                         else (ref.source_id, 0) for ref in pages]
@@ -917,6 +919,7 @@ class PdfStore:
                                        rotate=(sources[ref.source_id].page_rotation(ref.source_page) + ref.rotation) % 360,
                                        links=False, annots=True, widgets=True, join_duplicates=True,
                                        final=int(key in form_data or remaining[key] == 0))
+                        copy_sequence(insert_source[ref.source_page], out[index])
                     if progress_callback:
                         progress_callback(index + 1, len(pages), "正在组装 PDF 并保留页面对象")
                 attachment_names = copy_document_properties(out, documents, warnings,
@@ -1089,6 +1092,7 @@ class PdfStore:
         return text
 
     def _cache_annotations(self, ref, page):
+        from app.balloons import read_sequence
         from app.pdfattachments import embedded_pdf_links
         from app.pdfedits import annotation_summary
         from app.pdfstructure import _destination, page_pdf_matrix
@@ -1126,6 +1130,8 @@ class PdfStore:
         if draft:
             source_matrix = self._draft_transform * source_matrix
         summary = dict(annotations=annotations, text_boxes=boxes, matrix=tuple(matrix),
+                       balloon_sequence=read_sequence(page),
+                       page_bounds=tuple(page.rect * page.derotation_matrix),
                        links=tuple(links), source_pdf_matrix=tuple(source_matrix),
                        file_attachments=tuple(dict(attachment_id=item['id'],
                            **{'from': tuple(pymupdf.Rect(item['rect']) * matrix)})
@@ -1256,11 +1262,7 @@ class PdfStore:
             self._display_key = self._display_list = None
             self._reader_display_list = None
             self._textpages = OrderedDict()
-            if self._draft is not None:
-                self._draft.close()
-            self._draft = self._draft_key = None
-            self._draft_link_targets = {}
-            self._draft_transform = None
+            self._discard_draft()
             self._text_cache = None
             self._text_cache_bytes = 0
 
@@ -1278,23 +1280,23 @@ class PdfStore:
                 yield src.preview_page_locked(ref.source_page)
             return
         import pymupdf
+        from app.balloons import copy_sequence
         from app.pdfattachments import embedded_pdf_links
         from app.pdfedits import apply_edits
         from app.pdfstructure import _destination, page_pdf_matrix
-        key = (ref.source_id, ref.source_page, ref.page_id, ref.revision)
+        key = (ref.source_id, ref.source_page, ref.page_id, ref.rotation, ref.revision)
         with cancellable_lock(self._draft_lock, cancel):
             if key != self._draft_key:
-                if self._draft is not None:
-                    self._draft.close()
-                self._draft = self._draft_key = None
-                self._draft_link_targets = {}
-                self._draft_transform = None
+                self._extend_balloon_draft(ref, key)
+            if key != self._draft_key:
+                self._discard_draft()
                 draft = pymupdf.open()
                 try:
                     with cancellable_lock(src.lock, cancel):
                         original_page = src.preview_page_locked(ref.source_page)
                         original = original_page.parent
                         draft.insert_pdf(original, from_page=ref.source_page, to_page=ref.source_page)
+                        copy_sequence(original_page, draft[0])
                         internal = []
                         for link in original_page.get_links():
                             if link.get('kind') in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED):
@@ -1327,6 +1329,7 @@ class PdfStore:
                     for matrix in transforms:
                         transform *= matrix
                     self._draft, self._draft_key = draft, key
+                    self._draft_edits = ref.edits
                     self._draft_link_targets, self._draft_transform = targets, transform
                 except Exception as exc:
                     draft.close()
@@ -1334,6 +1337,34 @@ class PdfStore:
                         raise
                     raise PdfError(f"无法应用页面修改：{exc}") from exc
             yield self._draft[0]
+
+    def _discard_draft(self):
+        if self._draft is not None:
+            self._draft.close()
+        self._draft = self._draft_key = None
+        self._draft_edits = ()
+        self._draft_link_targets = {}
+        self._draft_transform = None
+
+    def _extend_balloon_draft(self, ref, key):
+        from app.balloons import EDIT_HANDLERS
+        from app.pdfedits import apply_edits
+
+        prefix = self._draft_edits
+        if (self._draft_key is None or self._draft_key[:-1] != key[:-1]
+                or len(ref.edits) <= len(prefix) or ref.edits[:len(prefix)] != prefix):
+            return
+        delta = ref.edits[len(prefix):]
+        if any(edit.kind not in EDIT_HANDLERS for edit in delta):
+            return
+        try:
+            apply_edits(self._draft[0], delta)
+        except Exception:
+            # A failed delta may have changed the draft before raising.
+            self._discard_draft()
+            return
+        self._draft_edits = ref.edits
+        self._draft_key = key
 
     def cached_text_snapshot(self, ref, *, include_tables=True, infer_aligned_tables=False):
         """GUI-safe lookup: never wait for native rendering or parse a page."""

@@ -74,6 +74,7 @@ def note_marker_color(annot):
 def annotation_summary(page):
     import pymupdf as p
     from app.arrows import read_style
+    from app.balloons import balloon_settings
     from app.pdfmarks import text_settings, is_watermark
     from app.pdfimages import image_settings
     annotations = []
@@ -86,7 +87,8 @@ def annotation_summary(page):
             filled=bool(annot.colors.get('fill')) if annot.type[0] in (4, 5) else False,
             text_settings=text_settings(page, annot) if annot.type[0] == 2 else None,
             watermark=is_watermark(page, annot) or page.parent.xref_get_key(annot.xref, 'ZhiXuSeam')[0] != 'null',
-            image_settings=image_settings(page, annot))
+            image_settings=image_settings(page, annot),
+            balloon=balloon_settings(page, annot))
         if item['kind'] == p.PDF_ANNOT_FILE_ATTACHMENT:
             item['attachment_visible'] = not annot.flags & (p.PDF_ANNOT_IS_HIDDEN | p.PDF_ANNOT_IS_NO_VIEW)
         if item['kind'] == p.PDF_ANNOT_TEXT:
@@ -729,11 +731,16 @@ def _apply_arrow_style_change(page, annot, edit, changes):
 def apply_edits(page, edits, *, transforms=None):
     import pymupdf as p
     from app.arrows import read_style, set_style, update_appearance
+    from app import balloons
     subset = False
     for identifier, annot in identified_annotations(page):
         if identifier != annot.info["id"]:
             page.parent.xref_set_key(annot.xref, "NM", p.get_pdf_str(identifier))
     for edit in edits:
+        balloon_edit = balloons.EDIT_HANDLERS.get(edit.kind)
+        if balloon_edit is not None:
+            balloon_edit(page, edit)
+            continue
         if edit.kind == 'color_cleanup':
             from app.colorcleanup import apply_cleanup
             apply_cleanup(page, edit)
@@ -795,8 +802,18 @@ def apply_edits(page, edits, *, transforms=None):
                 raise ValueError('插入的图片请使用图片工具调整或删除。')
             if is_watermark(page, annot):
                 raise ValueError(tr('水印请在「工具 → 水印」中选择后调整或删除。'))
+            balloon = balloons.balloon_settings(page, annot)
             if edit.kind == "delete":
+                if balloon is not None:
+                    balloons.remember_numbers(page, balloon)
                 page.delete_annot(annot)
+                continue
+            if balloon is not None:
+                if edit.kind != 'note_text':
+                    raise ValueError(tr('球标请使用球标工具调整或移动。'))
+                details = tuple(dict(balloon, note=edit.text).items())
+                balloons.update_balloon(page, PageEdit('balloon_update', annotation_id=edit.annotation_id,
+                                                       details=details))
                 continue
             if edit.kind == 'note_text':
                 page.parent.xref_set_key(annot.xref, 'Contents', p.get_pdf_str(edit.text))
