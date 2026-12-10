@@ -3358,6 +3358,7 @@ class MainWindow(QMainWindow):
         edit.addAction(self.find_action)
         edit.addSection(tr('审阅与框选处理'))
         edit.addAction(self._act(tr('审阅与文字修正…'), self.open_annotation_tools))
+        edit.addAction(self._act(tr('球标标注…'), self.open_balloon_tools))
         self.capture_menu = CommandMenu.add_to(edit, tr('框选图片'))
         self.capture_action = self._act(tr('预览／另存为 PNG'), lambda: self.region_capture.begin_after_menu(copy_only=False))
         self.capture_action.setIcon(toolbar_icon('image'))
@@ -6505,10 +6506,13 @@ class MainWindow(QMainWindow):
         tools = getattr(self, "annotation_tools", None)
         if tools is not None and not tools.finish_text_box():
             return False
+        if hasattr(self, 'balloon_tools') and self.balloon_tools.active:
+            self.balloon_tools.reset_document()
         self._save_current_tab_state()
         self.search_bar.cancel()
         self._reading_timer.stop()
         self._reading_settle_timer.stop()
+        self._scrolling = self.rendering.scrolling = False
         self._preview_timer.stop()
         self._view_zoom_timer.stop()
         self._zoom_animation.stop()
@@ -7611,6 +7615,28 @@ class MainWindow(QMainWindow):
             self.annotation_tools.hide()
         return self.annotation_tools
 
+    def _ensure_balloon_tools(self):
+        if not hasattr(self, 'balloon_tools'):
+            from app.balloonui import BalloonTools
+            self.balloon_tools = BalloonTools(self)
+            self.annotation_tools.attach_balloon_bar(self.balloon_tools.bar)
+        return self.balloon_tools
+
+    def open_balloon_tools(self):
+        if not self.ws.pages:
+            QMessageBox.information(self, tr('请先打开 PDF'), tr('打开 PDF 后即可添加球标。'))
+            return
+        self.open_annotation_tools()
+        tools = self.annotation_tools
+        tools.tool.setCurrentIndex(tools.tool.findData('balloon'))
+
+    def toggle_balloon_tools(self):
+        tools = getattr(self, 'balloon_tools', None)
+        if tools is not None and tools.active:
+            tools.deactivate()
+        else:
+            self.open_balloon_tools()
+
     def toggle_annotation_tools(self):
         if hasattr(self, "annotation_tools") and self.annotation_tools.isVisible():
             self.annotation_tools.deactivate()
@@ -8261,6 +8287,8 @@ class MainWindow(QMainWindow):
             self._closing = True
             if hasattr(self, 'attachments_panel'):
                 self.attachments_panel.stop_loading()
+            if hasattr(self, 'balloon_tools'):
+                self.balloon_tools.shutdown()
             self.reader_interaction.reset()
             QApplication.instance().removeEventFilter(self)
             self._preparation_timer.stop()

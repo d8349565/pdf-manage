@@ -1032,6 +1032,7 @@ class AnnotationTools(QWidget):
         ("arrow", "arrow-up-right", "箭头"),
         ("replace", "text-edit", "单行文字修正"),
         ("mosaic", "mosaic", "马赛克（像素块／模糊／纯色遮盖）"),
+        ("balloon", "review-balloon", mark_text("球标标注（点击开启，再次点击关闭）")),
     )
 
     def __init__(self, host):
@@ -1094,13 +1095,19 @@ class AnnotationTools(QWidget):
         self.tool_actions = []
         short_names = {"browse": "浏览", "select": "选批注", "highlight": "高亮", "underline": "下划线",
                        "ink": "画笔", "note": "便签", "freetext": "文本框", "rect": "矩形",
-                       "ellipse": "椭圆", "arrow": "箭头", "replace": "改原文", "mosaic": "马赛克"}
+                       "ellipse": "椭圆", "arrow": "箭头", "replace": "改原文",
+                       "mosaic": "马赛克", "balloon": tr('球标')}
         for idx, (kind, icon_name, name) in enumerate(self.TOOL_DEFS):
             action = QAction(toolbar_icon(icon_name, '#526B63', 16), short_names[kind], self)
             action.setToolTip(tr(name))
-            self.host.shortcut_manager.watch_hint('review.' + kind, action, tr(name))
             action.setCheckable(True)
-            action.triggered.connect(lambda checked=False, i=idx: self.tool.setCurrentIndex(i))
+            if kind == 'balloon':
+                self.balloon_action = action
+                self.host.shortcut_manager.watch_hint('review.balloons', action, tr(name))
+                action.triggered.connect(self.host.toggle_balloon_tools)
+            else:
+                self.host.shortcut_manager.watch_hint('review.' + kind, action, tr(name))
+                action.triggered.connect(lambda checked=False, i=idx: self.tool.setCurrentIndex(i))
             self.tool_group.addAction(action)
             self.tool_actions.append(action)
         self.insert_image_action = QAction(toolbar_icon('image', '#526B63', 16), tr('图片'), self)
@@ -1125,7 +1132,7 @@ class AnnotationTools(QWidget):
         actions['image'] = self.insert_image_action
         actions['capture'] = self.capture_split_action
         groups = (('browse', 'select', 'capture'), ('highlight', 'underline', 'arrow', 'note'),
-                  ('replace', 'mosaic', 'image', 'freetext'), ('ink', 'rect', 'ellipse'))
+                  ('replace', 'mosaic', 'image', 'freetext', 'balloon'), ('ink', 'rect', 'ellipse'))
         for group_index, group in enumerate(groups):
             if group_index:
                 self.tool_bar.addSeparator()
@@ -1334,6 +1341,11 @@ class AnnotationTools(QWidget):
         self.feedback.setText(text)
         return text
 
+    def attach_balloon_bar(self, bar):
+        layout = self.bar.layout()
+        layout.insertWidget(layout.indexOf(self.options_separator) + 1, bar)
+        bar.hide()
+
     def _update_options(self):
         kind = self.tool.currentData()
         color_visible = kind in ("highlight", "underline", "ink", "note", "rect", "ellipse", "arrow")
@@ -1492,6 +1504,9 @@ class AnnotationTools(QWidget):
                 self.hover_bar.hide()
             self._close_inline_replace()
             kind = self.tool.currentData()
+            balloon = getattr(self.host, 'balloon_tools', None)
+            if balloon is not None and balloon.active and kind != 'balloon':
+                balloon.set_active(False)
             self._update_options()
             self.clear_overlay()
             self.view.setDragMode(QGraphicsView.DragMode.NoDrag)
@@ -1502,6 +1517,11 @@ class AnnotationTools(QWidget):
                 self.tool.setCurrentIndex(0)
                 return
             self._ensure_filter()
+            if kind == 'balloon':
+                self.clear_selection()
+                self.host._ensure_balloon_tools().set_active(True)
+                self._set_feedback(tr('点一下添加球标。开启引线后，先点目标，再点球标位置。Esc 退出。'))
+                return
             self.color = QColor("#EAB308" if kind in ("highlight", "underline", "note") else "#DC2626")
             if kind == "arrow":
                 self.color = QColor(self.arrow_color)
@@ -1655,7 +1675,8 @@ class AnnotationTools(QWidget):
         self.annotations.blockSignals(True)
         self.annotations.clear()
         annots = [item for item in snapshot.get("annotations", ())
-                  if not item.get('image_settings') and not item.get("watermark")]
+                  if not item.get('image_settings') and not item.get("watermark")
+                  and not item.get('balloon')]
         if annots:
             self.annotations.addItem(tr('选择当前页批注…'), None)
             self.annotations.setEnabled(True)
@@ -1688,7 +1709,7 @@ class AnnotationTools(QWidget):
         for item in reversed(self.snapshot["annotations"]):
             if only_kind is not None and item['kind'] != only_kind:
                 continue
-            if item.get('image_settings') or item.get("watermark"):
+            if item.get('image_settings') or item.get("watermark") or item.get('balloon'):
                 continue
             rect = p.Rect(item["rect"])
             padding = max(6, 12 / max(self.view.transform().m11(), .001)) if item['kind'] == 0 else 6
@@ -1851,7 +1872,7 @@ class AnnotationTools(QWidget):
             self._set_view_cursor(self._replace_cursor_at(position, (pending['ref'], result.value)))
 
     def can_drag_annotation(self, annot):
-        return (annot and annot['kind'] in (0, 2, 3, 4)
+        return (annot and annot['kind'] in (0, 2, 3, 4) and not annot.get('balloon')
                 and not self.host.store.operation_reason([self.host.ws.pages[self.snapshot_index]], 'annotate'))
 
     def clear_selection(self):
@@ -2309,6 +2330,9 @@ class AnnotationTools(QWidget):
                 and event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                                      QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseMove)):
             return True
+        if self.tool.currentData() == 'balloon' and watched in (self.view, self.view.viewport()):
+            balloon = getattr(self.host, 'balloon_tools', None)
+            return balloon is not None and balloon.eventFilter(watched, event)
         if watched in (self.view, self.view.viewport()) and event.type() == QEvent.Type.ShortcutOverride:
             if event.key() == Qt.Key.Key_Escape and (self._annotation_press or self._move_state or self._move_committing or self.stroke):
                 event.accept()

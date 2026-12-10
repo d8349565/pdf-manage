@@ -325,6 +325,10 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<path d="M2.75 21.25c.75-4.2 2.4-5.25 4.1-5.25 1.9 0 1.6 2.2 3.45 2.2 1.1 0 2.25-1.2 1.35-3.4'
         'm0 0 1.1-4.75 7.3-7.3 1.2 1.2v3.1l-5.15 5.15zM17.1 5.7l2.75 2.75"/>'
     ),
+    "review-balloon": (
+        '<circle cx="12" cy="12" r="9.25"/>'
+        '<path d="M12.8 7.25v9.5M9.75 10l3.05-2.75"/>'
+    ),
     "review-rectangle": (
         '<rect x="3.875" y="3.875" width="16.25" height="16.25" rx="0.4"/>'
         '<rect x="2" y="2" width="3.75" height="3.75" rx="0.45" fill="currentColor" stroke="none"/>'

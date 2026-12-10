@@ -68,6 +68,11 @@ def _scale_metadata(doc, xref, matrix, scale):
         settings['width'] *= scale
         settings['height'] *= scale
         doc.xref_set_key(xref, 'ZhiXuSeam', p.get_pdf_str(json.dumps(settings)))
+    from app.balloons import BALLOON_DATA, decode_balloon_settings, scale_settings
+    balloon = decode_balloon_settings(*doc.xref_get_key(xref, BALLOON_DATA))
+    if balloon is not None:
+        value = json.dumps(scale_settings(balloon, matrix, scale), ensure_ascii=False)
+        doc.xref_set_key(xref, BALLOON_DATA, p.get_pdf_str(value))
 
 
 def apply_geometry(page, edit):
