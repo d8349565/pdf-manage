@@ -6,10 +6,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, Qt, QTimer
-from app.runtime import portable_data
+from app import APP_SLUG
+from app.runtime import (
+    PORTABLE_DATA_ERROR, directory_accepts_files, portable_data, process_is_running,
+)
+
+INSTANCE_LOCK_ERROR = '无法在当前用户可写的位置建立单实例锁。请检查本地数据目录的写入权限。'
 
 WINDOW_OPEN_MODE_KEY = 'window/open_mode'
 WINDOW_OPEN_MODES = ('tab', 'window')
@@ -41,7 +47,35 @@ def launch_new_window(paths=None) -> None:
 
 
 
-def instance_scope():
+def app_local_data_folder():
+    location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+    return Path(location) if location else None
+
+
+def instance_directories():
+    """普通权限可用的单实例目录，按优先级排列。
+
+    标准路径为空时不能回落到当前目录：快捷方式的工作目录经常就是安装目录。
+    """
+    portable = portable_data()
+    if portable is not None:
+        yield portable
+        return
+    primary = app_local_data_folder()
+    if primary is not None:
+        yield primary
+    local = os.environ.get('LOCALAPPDATA')
+    if local:
+        yield Path(local) / APP_SLUG / 'instance'
+    yield Path.home() / f'.{APP_SLUG}' / 'instance'
+    yield Path(tempfile.gettempdir()) / f'{APP_SLUG}-instance'
+
+
+def _folder_key(folder) -> str:
+    return os.path.normcase(os.path.abspath(str(folder)))
+
+
+def _scope_for(folder: Path, suffix: str = ''):
     installation = (Path(sys.executable) if getattr(sys, 'frozen', False)
                     else Path(__file__).resolve().parent.parent)
     session = 0
@@ -50,16 +84,32 @@ def instance_scope():
         value = ctypes.c_ulong()
         if ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(value)):
             session = value.value
-    folder = portable_data() or Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
     identity = f'{folder}:{session}:{os.path.normcase(str(installation))}'
+    if suffix:
+        identity = f'{identity}:{suffix}'
     name = 'ZhiXuPDF-' + hashlib.sha256(identity.encode()).hexdigest()[:24]
     folder.mkdir(parents=True, exist_ok=True)
     return name, folder / (name + '.lock')
 
 
+def instance_scope():
+    seen = set()
+    for folder in instance_directories():
+        key = _folder_key(folder)
+        if key in seen:
+            continue
+        seen.add(key)
+        if directory_accepts_files(folder):
+            return _scope_for(folder)
+    if portable_data() is not None:
+        raise OSError(PORTABLE_DATA_ERROR)
+    raise OSError(INSTANCE_LOCK_ERROR)
+
+
 class InstanceRouter(QObject):
     def __init__(self, application):
         super().__init__(application)
+        self._tried_locks = set()
         self.name, path = instance_scope()
         self.lock = QLockFile(str(path))
         self.lock.setStaleLockTime(0)
@@ -74,6 +124,71 @@ class InstanceRouter(QObject):
         application.aboutToQuit.connect(self.close)
 
     def start_or_forward(self, paths):
+        # 没有写权限时不能当成“另一个实例无响应”，否则界面线程会空等后直接退出。
+        if self._acquire_lock():
+            return True
+        return self._forward(paths)
+
+    def _peer_is_running(self) -> bool:
+        if self.lock.error() != QLockFile.LockError.LockFailedError:
+            return False
+        try:
+            locked, pid, _hostname, _application = self.lock.getLockInfo()
+        except (TypeError, ValueError):
+            return False
+        return bool(locked) and process_is_running(pid)
+
+    def _acquire_lock(self) -> bool:
+        if self.lock.tryLock(0):
+            return True
+        if self._peer_is_running():
+            return False
+        return self._claim_another_lock()
+
+    def _bind_lock(self, folder: Path, suffix: str):
+        name, path = _scope_for(folder, suffix)
+        key = os.path.normcase(str(path))
+        if key in self._tried_locks:
+            return None
+        self._tried_locks.add(key)
+        self.name = name
+        self.lock = QLockFile(str(path))
+        self.lock.setStaleLockTime(0)
+        if self.lock.tryLock(0):
+            return True
+        if self._peer_is_running():
+            return False
+        return None
+
+    def _claim_another_lock(self) -> bool:
+        self._tried_locks.add(os.path.normcase(self.lock.fileName()))
+        current = Path(self.lock.fileName()).parent
+        # 同一目录里换一个锁文件，避免一次提权留下的锁把以后每次启动都赶走。
+        if directory_accepts_files(current):
+            result = self._bind_lock(current, 'user')
+            if result is not None:
+                if result:
+                    from app.startup import mark
+                    mark('instance_lock_fallback')
+                return result
+        seen = {_folder_key(current)}
+        for folder in instance_directories():
+            key = _folder_key(folder)
+            if key in seen:
+                continue
+            seen.add(key)
+            if not directory_accepts_files(folder):
+                continue
+            result = self._bind_lock(folder, '')
+            if result is None:
+                continue
+            if result:
+                from app.startup import mark
+                mark('instance_lock_fallback')
+            return result
+        raise OSError(PORTABLE_DATA_ERROR if portable_data() is not None else INSTANCE_LOCK_ERROR)
+
+    def _forward(self, paths):
         deadline = time.monotonic() + 5
         payload = None
         while True:
@@ -112,7 +227,15 @@ class InstanceRouter(QObject):
                     socket.waitForReadyRead(max(1, int((deadline - time.monotonic()) * 1000)))
                 socket.abort()
                 raise RuntimeError('正在运行的纸序 PDF 未确认接收文件，请稍后重新打开。')
+            denied = socket.error() == QLocalSocket.LocalSocketError.SocketAccessError
             socket.abort()
+            if denied:
+                # 对方管道拒绝当前权限（通常是管理员身份的窗口）。改为自己打开。
+                if self._claim_another_lock():
+                    return True
+                if not self._peer_is_running():
+                    raise OSError(PORTABLE_DATA_ERROR if portable_data() is not None else INSTANCE_LOCK_ERROR)
+                continue
             if time.monotonic() >= deadline:
                 raise RuntimeError('正在运行的纸序 PDF 暂无响应，请关闭该窗口后重新打开。')
             time.sleep(.02)
