@@ -2662,5 +2662,9 @@
   "＋ 新增水印": "＋ Ajouter un filigrane",
   "＋ 新增盖章": "＋ Ajouter un tampon",
   "，点击立即切换并自动保存。": ", cliquer pour changer immédiatement et enregistrer automatiquement.",
-  "📌 便签备注内容": "📌 Texte de la note autocollante"
+  "📌 便签备注内容": "📌 Texte de la note autocollante",
+  "自由画笔（按住 Shift 画直线）": "Dessin à main levée (maintenir Shift pour une ligne droite)",
+  "矩形框（按住 Shift 画正方形）": "Rectangle (maintenir Shift pour un carré)",
+  "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Faites glisser pour dessiner à main levée ; maintenez Shift pour une ligne droite ; Esc quitte l’outil.",
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Faites glisser pour tracer un rectangle ; maintenez Shift pour un carré ; Esc quitte l’outil."
 }

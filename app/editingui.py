@@ -892,10 +892,10 @@ class AnnotationTools(QWidget):
         ("select", "review-annotation-select", "选择页面批注"),
         ("highlight", "highlighter", "文字高亮"),
         ("underline", "underline", "下划线"),
-        ("ink", "ink-pen", "自由画笔"),
+        ("ink", "ink-pen", mark_text("自由画笔（按住 Shift 画直线）")),
         ("note", "note-comment", "便签备注"),
         ("freetext", "review-text-box", "页面文本框"),
-        ("rect", "review-rectangle", "矩形框"),
+        ("rect", "review-rectangle", mark_text("矩形框（按住 Shift 画正方形）")),
         ("ellipse", "review-ellipse", mark_text("椭圆（按住 Shift 画正圆）")),
         ("arrow", "arrow-up-right", "箭头"),
         ("replace", "text-edit", "单行文字修正"),
@@ -1377,6 +1377,8 @@ class AnnotationTools(QWidget):
                                tr("在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。") if kind == "mosaic" else
                                tr("点一下添加便签；Esc 取消工具。") if kind == "note" else
                                tr("拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。") if kind == "ellipse" else
+                               tr("拖动使用画笔；按住 Shift 画直线；Esc 取消工具。") if kind == "ink" else
+                               tr("拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。") if kind == "rect" else
                                tr("在当前页拖选或绘制；Esc 取消工具。"))
             if kind == "mosaic":
                 self._sync_mosaic_style_menu()
@@ -2130,6 +2132,11 @@ class AnnotationTools(QWidget):
                 self.view.setFocus()
                 return True
             return False
+        if (self.stroke and self.overlay is not None and watched in (self.view, self.view.viewport())
+                and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
+                and event.key() == Qt.Key.Key_Shift and self.tool.currentData() in ("ink", "rect", "ellipse")):
+            # 拖动中按下／松开 Shift：鼠标不动也立即切换直线／正方形／正圆预览。
+            self._refresh_stroke_for_shift(event.type() == QEvent.Type.KeyPress)
         if watched is self.view and event.type() == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Escape and self._move_committing:
                 return True
@@ -2317,6 +2324,7 @@ class AnnotationTools(QWidget):
                     self._set_feedback("本页批注已准备好，请重新点击或拖动以添加批注。")
                     return True
                 self.stroke = [point]
+                self._stroke_cursor = point
                 self.stroke_page = owner
                 if kind == "mosaic":
                     self.view.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -2357,47 +2365,19 @@ class AnnotationTools(QWidget):
                 return True
             bounds = self.view.page_rects[owner]
             point = QPointF(max(bounds.left(), min(bounds.right(), point.x())), max(bounds.top(), min(bounds.bottom(), point.y())))
-            if kind == 'ellipse' and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                start = self.stroke[0]
-                dx, dy = point.x() - start.x(), point.y() - start.y()
-                side = min(max(abs(dx), abs(dy)),
-                           bounds.right() - start.x() if dx >= 0 else start.x() - bounds.left(),
-                           bounds.bottom() - start.y() if dy >= 0 else start.y() - bounds.top())
-                point = start + QPointF(math.copysign(side, dx), math.copysign(side, dy))
+            self._stroke_cursor = point
+            shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             if event.type() == QEvent.Type.MouseMove:
                 if kind == "ink":
                     last = self.stroke[-1]
                     distance = math.hypot(point.x() - last.x(), point.y() - last.y()) * self.view.transform().m11() * self.view.devicePixelRatioF()
                     if distance >= 1:
                         self.stroke.append(point)
-                path = QPainterPath(self.stroke[0])
-                if kind == "ink":
-                    for pos in self.stroke[1:]:
-                        path.lineTo(pos)
-                elif kind == "arrow":
-                    from app.arrows import geometry
-                    if point == self.stroke[0]:
-                        return True
-                    shaft, tips = geometry((self.stroke[0].x(), self.stroke[0].y()), (point.x(), point.y()),
-                                           self.width.value(), self.arrow_style['head'])
-                    shaft_path = QPainterPath(QPointF(*shaft[0]))
-                    shaft_path.lineTo(QPointF(*shaft[1]))
-                    self.overlay.childItems()[0].setPath(shaft_path)
-                    for left, tip, right, filled in tips:
-                        path.moveTo(QPointF(*left))
-                        path.lineTo(QPointF(*tip))
-                        path.lineTo(QPointF(*right))
-                        if filled:
-                            path.closeSubpath()
-                else:
-                    from PyQt6.QtCore import QRectF
-                    rectangle = QRectF(self.stroke[0], point).normalized()
-                    path.addEllipse(rectangle) if kind == "ellipse" else path.addRect(rectangle)
-                self.overlay.setPath(path)
+                self._draw_stroke_preview(kind, point, bounds, shift)
                 return True
             if event.button() != Qt.MouseButton.LeftButton:
                 return False
-            points = [*self.stroke, point]
+            points = self._stroke_commit_points(kind, point, bounds, shift)
             state = self.stroke_page
             self.clear_overlay()
             try:
@@ -2411,6 +2391,65 @@ class AnnotationTools(QWidget):
             self.clear_overlay()
             self._set_feedback(f"操作异常：{exc}")
             return False
+
+    def _constrained_end(self, kind, point, bounds, shift):
+        # Shift：椭圆→正圆、矩形→正方形，按拖动方向取等边外框并限制在落笔页内。
+        if shift and kind in ("ellipse", "rect"):
+            start = self.stroke[0]
+            dx, dy = point.x() - start.x(), point.y() - start.y()
+            side = min(max(abs(dx), abs(dy)),
+                       bounds.right() - start.x() if dx >= 0 else start.x() - bounds.left(),
+                       bounds.bottom() - start.y() if dy >= 0 else start.y() - bounds.top())
+            return start + QPointF(math.copysign(side, dx), math.copysign(side, dy))
+        return point
+
+    def _stroke_commit_points(self, kind, point, bounds, shift):
+        end = self._constrained_end(kind, point, bounds, shift)
+        if kind == "ink" and shift:
+            # Shift：画笔从落笔点到当前点画直线。
+            return [self.stroke[0], end]
+        return [*self.stroke, end]
+
+    def _refresh_stroke_for_shift(self, shift):
+        cursor = getattr(self, "_stroke_cursor", None)
+        if cursor is None or not self.stroke_page:
+            return
+        owner = self.stroke_page[0]
+        if not self._stroke_is_current(self.stroke_page) or not 0 <= owner < len(self.view.page_rects):
+            return
+        self._draw_stroke_preview(self.tool.currentData(), cursor, self.view.page_rects[owner], shift)
+
+    def _draw_stroke_preview(self, kind, point, bounds, shift):
+        if self.overlay is None:
+            return
+        point = self._constrained_end(kind, point, bounds, shift)
+        path = QPainterPath(self.stroke[0])
+        if kind == "ink":
+            if shift:
+                path.lineTo(point)
+            else:
+                for pos in self.stroke[1:]:
+                    path.lineTo(pos)
+        elif kind == "arrow":
+            from app.arrows import geometry
+            if point == self.stroke[0]:
+                return
+            shaft, tips = geometry((self.stroke[0].x(), self.stroke[0].y()), (point.x(), point.y()),
+                                   self.width.value(), self.arrow_style['head'])
+            shaft_path = QPainterPath(QPointF(*shaft[0]))
+            shaft_path.lineTo(QPointF(*shaft[1]))
+            self.overlay.childItems()[0].setPath(shaft_path)
+            for left, tip, right, filled in tips:
+                path.moveTo(QPointF(*left))
+                path.lineTo(QPointF(*tip))
+                path.lineTo(QPointF(*right))
+                if filled:
+                    path.closeSubpath()
+        else:
+            from PyQt6.QtCore import QRectF
+            rectangle = QRectF(self.stroke[0], point).normalized()
+            path.addEllipse(rectangle) if kind == "ellipse" else path.addRect(rectangle)
+        self.overlay.setPath(path)
 
     def canonical(self, point, index=None, matrix=None):
         import pymupdf as p
