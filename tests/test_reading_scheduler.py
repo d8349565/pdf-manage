@@ -5,7 +5,7 @@ import pytest
 from PyQt6.QtGui import QImage
 from PyQt6.QtWidgets import QApplication
 
-from app.rendering import ReadingDiagnostics, RenderScheduler, RenderSignals
+from app.rendering import ReadingDiagnostics, RenderResult, RenderScheduler, RenderSignals
 
 
 @pytest.fixture
@@ -159,6 +159,24 @@ def test_foreground_overtakes_pending_preloads_after_one_running_render(queue, q
     assert not scheduler._background_timer.isActive()
     scheduler._background_timer.timeout.emit()
     assert not jobs
+
+
+@pytest.mark.parametrize('render_ms, should_yield', [(60, False), (500, True)])
+def test_render_queue_yields_to_input_after_slow_frames(queue, render_ms, should_yield):
+    scheduler, jobs, _ = queue
+    ref = SimpleNamespace(render_key=('source', 0, 0))
+    signals = RenderSignals()
+    scheduler.request(ref, 640, ('current',), signals, lambda: False, 20)
+    scheduler.request(ref, 1280, ('next',), signals, lambda: False, 20)
+    completed = jobs.pop(0).request
+    scheduler._completed(completed.identity, (completed, RenderResult(completed.generation), 0, render_ms))
+    scheduler._dispatch()
+    assert scheduler._input_timer.isActive() is should_yield
+    if should_yield:
+        assert not jobs
+        scheduler._input_timer.stop()
+        scheduler._input_timer.timeout.emit()
+    assert jobs[0].request.width == 1280
 
 
 def test_diagnostics_are_disabled_by_default_and_log_only_numeric_timings(qapp, monkeypatch, tmp_path):

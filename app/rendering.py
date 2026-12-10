@@ -9,6 +9,10 @@ from threading import Event
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
 
 
+_SLOW_RENDER_MS = 100
+_INPUT_YIELD_MS = 32
+
+
 class RenderSignals(QObject):
     done = pyqtSignal(tuple, object)
 
@@ -128,6 +132,10 @@ class RenderScheduler(QObject):
         self._background_timer = QTimer(self)
         self._background_timer.setSingleShot(True)
         self._background_timer.timeout.connect(self._dispatch)
+        self._input_timer = QTimer(self)
+        self._input_timer.setSingleShot(True)
+        self._input_timer.setInterval(_INPUT_YIELD_MS)
+        self._input_timer.timeout.connect(self._dispatch)
         self.diagnostics = ReadingDiagnostics(self)
         self.signals = RenderSignals()
         self.signals.done.connect(self._completed, Qt.ConnectionType.QueuedConnection)
@@ -194,7 +202,7 @@ class RenderScheduler(QObject):
         self._background_timer.start(milliseconds)
 
     def _dispatch(self):
-        if self.closed or self.active is not None or self.delivering:
+        if self.closed or self.active is not None or self.delivering or self._input_timer.isActive():
             return
         self.prune()
         if not self.pending:
@@ -219,6 +227,9 @@ class RenderScheduler(QObject):
     def _completed(self, identity, completion):
         request, result, queue_ms, render_ms = completion
         self.active = None
+        if not self.closed and render_ms >= _SLOW_RENDER_MS:
+            # A long native render can hold the GIL. Let queued input run before the next job.
+            self._input_timer.start()
         self.diagnostics.record("render", queue_ms=queue_ms, render_ms=render_ms,
                                 failed=bool(result.error), cancelled=result.cancelled,
                                 pending=len(self.pending))
@@ -238,6 +249,7 @@ class RenderScheduler(QObject):
     def close(self):
         self.closed = True
         self._background_timer.stop()
+        self._input_timer.stop()
         self.pending.clear()
         if self.active is not None:
             self.active.cancelled.set()
