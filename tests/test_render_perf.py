@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication
 from app.pdfio import PdfStore
 from app.ui import (ARRANGE_ZOOM_MAX, THUMB_CACHE_BYTES, READING_CACHE_BYTES,
                     READING_PRELOAD_PAGES, READING_DRAFT_W, MainWindow, PageListModel, PreviewView)
-from app.workspace import Workspace
+from app.workspace import PageEdit, Workspace
 
 
 @pytest.fixture(scope="session")
@@ -55,6 +55,22 @@ def test_cached_thumbnail_keeps_its_note_after_marker_cache_eviction(qapp, tmp_p
         assert model.data(model.index(0), model.NoteMarkersRole) == (store.page_size(first), expected)
     finally:
         model.rendering.close()
+        store.close_all()
+
+
+def test_save_carries_note_markers_from_metadata_even_when_the_page_image_was_reused(tmp_path):
+    source = tmp_path / 'note.pdf'
+    _make_pdf(source, n=1)
+    store = PdfStore()
+    try:
+        before = store.load(str(source))[0].edited(PageEdit('note', ((50., 100.),), text='New note'))
+        after = replace(before, source_id='saved', edits=())
+        summary = store.prepare_annotations(before)
+        assert summary['note_rects'] and before.render_key not in store._note_markers
+        store.remap_annotations({before.render_key: after.render_key})
+        assert store.cached_note_markers(after) == summary['note_rects']
+        assert store.cached_annotations(after) is None
+    finally:
         store.close_all()
 
 

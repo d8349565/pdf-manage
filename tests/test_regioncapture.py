@@ -3,7 +3,7 @@ import hashlib
 
 import pymupdf as p
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, QThreadPool, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QThreadPool, Qt
 from PyQt6.QtGui import QFont, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel
@@ -349,8 +349,23 @@ def test_select_and_copy_copies_on_release_without_preview_and_stays_active(capt
     QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=main.center())
     capture_app.processEvents()
     assert capture.active and capture.copy_only
-    _drag(window, (20, 20), (200, 120))
-    capture_app.processEvents()
+    unparented_windows = []
+
+    class WindowObserver(QObject):
+        def eventFilter(self, watched, event):
+            if (event.type() == QEvent.Type.Show and watched.isWidgetType() and watched.isWindow()
+                    and watched.parentWidget() is None):
+                unparented_windows.append(watched.metaObject().className())
+            return False
+
+    observer = WindowObserver()
+    capture_app.installEventFilter(observer)
+    try:
+        _drag(window, (20, 20), (200, 120))
+        capture_app.processEvents()
+    finally:
+        capture_app.removeEventFilter(observer)
+    assert not unparented_windows
     copied = QApplication.clipboard().image()
     assert previews == []
     assert copied != sentinel and not copied.isNull()

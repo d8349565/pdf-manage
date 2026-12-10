@@ -2877,6 +2877,7 @@ class MainWindow(QMainWindow):
         self._neighbor_keys = {}
         self._layout_pages = None
         self._page_images = OrderedDict()
+        self._reader_image_keys = set()
         self._page_image_bytes = 0
         self._neighbor_signals = RenderSignals()
         self._neighbor_signals.done.connect(self._on_neighbor)
@@ -5373,6 +5374,19 @@ class MainWindow(QMainWindow):
                 self.arrange_preview.hide()
             self._layout_pages = self.ws.pages
             self.rendering.set_pages(self.ws.pages)
+            # Changing the render generation drops outstanding results without completing them.
+            self._preview_busy = False
+            if self._detail_busy:
+                self._detail_key = None
+                self._detail_busy = False
+            for index in self._other_detail_keys.keys() | view._other_details.keys():
+                detail = self._other_detail_keys.get(index)
+                if detail is None or index >= len(self.ws.pages) or detail[:3] != self.ws.pages[index].render_key:
+                    view.clear_detail(index)
+                    self._other_detail_keys.pop(index, None)
+                elif index in self._other_detail_pending:
+                    self._other_detail_keys.pop(index)
+            self._other_detail_pending.clear()
         if layout_changed or mode_changed:
             signature = tuple((p.source_id, p.source_page, p.rotation) for p in self.ws.pages)
             geometry_changed = view.set_pages(signature, [self.store.page_size(p) for p in self.ws.pages], columns=columns)
@@ -5396,6 +5410,7 @@ class MainWindow(QMainWindow):
             for key in list(self._page_images):
                 if key not in live:
                     self._page_image_bytes -= self._page_images.pop(key).sizeInBytes()
+                    self._reader_image_keys.discard(key)
             self._sync_page_navigation()
         caption = self._selection_caption()
         arrange_sel = getattr(self, "arrange_sel", None)
@@ -5738,8 +5753,9 @@ class MainWindow(QMainWindow):
                     self._detail_timer.start()
         self._update_render_progress()
 
-    def _cache_page_image(self, key, image, *, preferred_width=None) -> None:
-        self._reading_cache.put_page(key, image)
+    def _cache_page_image(self, key, image, *, preferred_width=None, reader=True, persist=True) -> None:
+        if reader and persist:
+            self._reading_cache.put_page(key, image)
         old = self._page_images.get(key)
         if old is not None and old.width() >= image.width() and (
                 preferred_width is None or native_width_matches(old.width(), preferred_width)
@@ -5749,12 +5765,37 @@ class MainWindow(QMainWindow):
         if old is not None:
             self._page_image_bytes -= self._page_images.pop(key).sizeInBytes()
         self._page_images[key] = image
+        if reader:
+            self._reader_image_keys.add(key)
+        else:
+            self._reader_image_keys.discard(key)
         self._page_image_bytes += image.sizeInBytes()
         while self._page_image_bytes > READING_CACHE_BYTES:
-            _, dropped = self._page_images.popitem(last=False)
+            dropped_key, dropped = self._page_images.popitem(last=False)
+            self._reader_image_keys.discard(dropped_key)
             self._page_image_bytes -= dropped.sizeInBytes()
         self.rendering.diagnostics.record("memory", reading_cache_bytes=self._page_image_bytes,
             displayed_pages=len(self.preview_view.neighbors) + 1)
+
+    def _reuse_note_page_image(self, index, before, after):
+        # Reader images leave standard note icons to the foreground layer.
+        if before not in self._reader_image_keys:
+            return
+        image = self._page_images[before]
+        self._cache_page_image(after, image, persist=False)
+        if index == self.preview_view.active_page:
+            if (self._preview_key is not None and self._preview_key[:3] == before
+                    and self._preview_image is not None and self._preview_image.cacheKey() == image.cacheKey()):
+                self._preview_key = (*after, self._preview_image.width())
+                self._preview_busy = False
+            if self._detail_key and self._detail_key[:3] == before and not self._detail_busy:
+                self._detail_key = (*after, *self._detail_key[3:])
+        elif self._neighbor_keys.get(index) == before:
+            self.preview_view.set_neighbor(index, image)
+            self._neighbor_keys[index] = after
+            detail = self._other_detail_keys.get(index)
+            if detail and detail[:3] == before and index not in self._other_detail_pending:
+                self._other_detail_keys[index] = (*after, *detail[3:])
 
     def _request_preview(self, page) -> None:
         self.store._active_render_key = page.render_key

@@ -79,7 +79,7 @@ class EncryptionDialog(QDialog):
         self.mode.addItem(tr('免密阅读 · 限制打印与复制'), "permissions")
         self.mode.addItem(tr('双重保护 · 打开密码与独立管理密码'), "both")
         layout.addWidget(self.mode)
-        self.plain = QCheckBox(tr('明确选择不加密'))
+        self.plain = QCheckBox(tr('明确选择不加密'), self)
         self.plain.setVisible(allow_plain)
         layout.addWidget(self.plain)
         form = QFormLayout()

@@ -21,6 +21,7 @@ from app.icons import toolbar_icon
 from app.output import OperationCancelled, check_cancel
 from app.pdfio import PdfError
 from app.progress import run_operation
+from app.rendering import RenderSignals
 from app.workspace import OutlineEntry, PageEdit, PageRef
 
 
@@ -101,7 +102,7 @@ class InlineNoteEditor(QFrame):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(5)
         title = tr('便签备注')
-        layout.addWidget(QLabel(title))
+        layout.addWidget(QLabel(title, self))
         self.editor = QTextEdit(self)
         self.editor.setPlainText(edit.text)
         self.editor.setAcceptRichText(False)
@@ -114,18 +115,18 @@ class InlineNoteEditor(QFrame):
         row = QHBoxLayout()
         row.setSpacing(5)
         row.addStretch()
-        self.cancel_btn = QPushButton(tr('关闭') if read_only else tr('取消'))
+        self.cancel_btn = QPushButton(tr('关闭') if read_only else tr('取消'), self)
         self.cancel_btn.clicked.connect(self.dismiss)
         row.addWidget(self.cancel_btn)
         self.hint = '' if read_only else tr('Enter 换行 · Ctrl+Enter 保存 · Esc 取消')
-        self.help_label = QLabel(self.hint)
+        self.help_label = QLabel(self.hint, self)
         self.help_label.setObjectName('hint')
         self.help_label.setWordWrap(True)
-        self.help_label.setVisible(bool(self.hint))
         layout.addWidget(self.help_label)
+        self.help_label.setVisible(bool(self.hint))
         self.editor.setAccessibleDescription(self.hint)
         if not read_only:
-            self.save_btn = QPushButton(tr('保存'))
+            self.save_btn = QPushButton(tr('保存'), self)
             self.save_btn.setProperty('primary', True)
             self.save_btn.clicked.connect(self.apply)
             self.editor.textChanged.connect(self.sync_save)
@@ -168,7 +169,27 @@ class InlineNoteEditor(QFrame):
         pages = self.workspace.pages
         if self.index < len(pages) and pages[self.index] is self.ref:
             return self.index
-        return next((index for index, ref in enumerate(pages) if ref is self.ref), None)
+        before = self.ref
+        for index, ref in enumerate(pages):
+            if ref.page_id != before.page_id:
+                continue
+            if (ref.source_id, ref.source_page, ref.rotation) != (before.source_id, before.source_page, before.rotation):
+                return None
+            common = min(len(ref.edits), len(before.edits))
+            moves = (*ref.edits[common:], *before.edits[common:])
+            if ref.edits[:common] != before.edits[:common] or any(edit.kind != 'move' for edit in moves):
+                return None
+            # Moving an annotation leaves the page and other note anchors intact.
+            if any(edit.annotation_id == self.edit.annotation_id for edit in moves):
+                summary = self.tools.host.store.cached_annotations(ref)
+                annot = next((item for item in (summary or {}).get('annotations', ())
+                              if item['id'] == self.edit.annotation_id), None)
+                if annot is None:
+                    return None
+                self.area = annot['rect']
+            self.index, self.ref = index, ref
+            return index
+        return None
 
     def anchor(self, index):
         import pymupdf as p
@@ -1028,6 +1049,9 @@ class AnnotationTools(QWidget):
         self.selection = self.selection_border = None
         self._annotation_press = None
         self._drag_preparation = None
+        self._replace_hover = None
+        self._replace_hover_signals = RenderSignals(self)
+        self._replace_hover_signals.done.connect(self._replace_hover_ready, Qt.ConnectionType.QueuedConnection)
         self._move_preview = None
         self._move_committing = False
         self.color = QColor("#EAB308")
@@ -1457,6 +1481,7 @@ class AnnotationTools(QWidget):
 
     def choose_tool(self):
         try:
+            self._replace_hover = None
             if hasattr(self.host, 'image_tools'):
                 self.host.image_tools.clear()
             if not self.finish_text_box():
@@ -1594,7 +1619,8 @@ class AnnotationTools(QWidget):
         try:
             snapshot = run_operation(self.host, "准备当前页批注",
                 lambda progress: self.host.store.prepare_annotations(ref) if geometry_only
-                    else self.host.store.text_snapshot(ref, include_tables=False))
+                    else self.host.store.text_snapshot(ref, include_tables=False),
+                show_dialog=kind != 'note')
         except Exception as exc:
             self._set_feedback(str(exc))
             return False
@@ -1654,12 +1680,14 @@ class AnnotationTools(QWidget):
             button.setEnabled(selected)
             button.setToolTip("" if selected else tr('先在页面中选中批注'))
 
-    def find_annotation_at(self, point):
+    def find_annotation_at(self, point, *, only_kind=None):
         import pymupdf as p
         if not self.snapshot or not self.snapshot.get("annotations"):
             return None
         local = self.canonical(point)
         for item in reversed(self.snapshot["annotations"]):
+            if only_kind is not None and item['kind'] != only_kind:
+                continue
             if item.get('image_settings') or item.get("watermark"):
                 continue
             rect = p.Rect(item["rect"])
@@ -1758,14 +1786,69 @@ class AnnotationTools(QWidget):
         if note is not None and note.workspace is workspace:
             note.dismiss(restore_focus=False)
 
-    def annotation_at_position(self, position):
+    def annotation_at_position(self, position, *, only_kind=None):
         """Use cached annotation metadata, including in hand mode."""
         point = self.view.mapToScene(position)
         index = self.view.page_at_point(point)
         if (0 <= index < len(self.view.page_rects) and self.view.page_rects[index].contains(point)
                 and self.ensure_annotation_summary(index)):
-            return self.find_annotation_at(point)
+            return self.find_annotation_at(point, only_kind=only_kind)
         return None
+
+    def _replace_cursor_at(self, position, prepared=None):
+        """Hit-test cached text while hovering, leaving source validation to the click."""
+        from app.pdfedits import line_at_point
+
+        previous, self._replace_hover = self._replace_hover, None
+        arrow = Qt.CursorShape.ArrowCursor
+        point = self.view.mapToScene(position)
+        index = self.view.page_at_point(point)
+        if not 0 <= index < min(len(self.host.ws.pages), len(self.view.page_rects)):
+            return arrow
+        bounds = self.view.page_rects[index]
+        ref = self.host.ws.pages[index]
+        store = self.host.store
+        if not bounds.contains(point) or store.operation_reason([ref], 'content_edit'):
+            return arrow
+        snapshot = self.snapshot if self.snapshot_key == ref.render_key else None
+        if prepared is not None and prepared[0] is ref:
+            snapshot = prepared[1]
+        if not snapshot or 'raw' not in snapshot:
+            snapshot = store.cached_text_snapshot(ref, include_tables=False)
+        if snapshot is not None:
+            local = self.canonical(point, index, snapshot['matrix'])
+            return Qt.CursorShape.IBeamCursor if line_at_point(snapshot['raw'], local, visible_only=True) else arrow
+
+        # The reader's word boxes also include hidden OCR text. Use them to
+        # request a text snapshot, and show the I-beam only after checking it.
+        summary = store.cached_annotations(ref)
+        local = point - bounds.topLeft()
+        if summary is None or any(x0 <= local.x() <= x1 and y0 <= local.y() <= y1
+                                  for x0, y0, x1, y1 in summary.get('text_boxes', ())):
+            generation = self.host.rendering.generation
+            if previous and previous['ref'] is ref and previous['generation'] == generation:
+                self._replace_hover = previous
+                previous['position'] = position
+            else:
+                pending = self._replace_hover = dict(ref=ref, index=index, position=position, generation=generation)
+                pending['key'] = ('replace_hover', id(pending))
+                self.host.rendering.request(ref, None, pending['key'], self._replace_hover_signals,
+                    lambda: self._replace_hover is not pending, 25, kind='text')
+        return arrow
+
+    def _replace_hover_ready(self, key, result):
+        pending = self._replace_hover
+        if pending is None or key != pending['key']:
+            return
+        self._replace_hover = None
+        if (result.cancelled or result.error or not result.value
+                or result.generation != self.host.rendering.generation
+                or not self.isVisible() or not self.view.isVisible() or self.tool.currentData() != 'replace'):
+            return
+        position = pending['position']
+        index = self.view.page_at_point(self.view.mapToScene(position))
+        if index == pending['index'] and index < len(self.host.ws.pages) and self.host.ws.pages[index] is pending['ref']:
+            self._set_view_cursor(self._replace_cursor_at(position, (pending['ref'], result.value)))
 
     def can_drag_annotation(self, annot):
         return (annot and annot['kind'] in (0, 2, 3, 4)
@@ -1885,7 +1968,7 @@ class AnnotationTools(QWidget):
                     for aid in matched_ids:
                         candidate = candidate.edited(PageEdit("delete", annotation_id=aid))
                     if index == current_index:
-                        current_image = self.host.store.render_qimage(candidate, preview_width)
+                        current_image = self.host.store.render_qimage(candidate, preview_width, reader=True)
                     else:
                         with self.host.store._render_page(candidate, cancel=cancelled):
                             pass
@@ -2086,7 +2169,7 @@ class AnnotationTools(QWidget):
                 candidate = target_ref.edited(edit)
                 try:
                     if target_index == box_index:
-                        current_image = self.host.store.render_qimage(candidate, preview_width)
+                        current_image = self.host.store.render_qimage(candidate, preview_width, reader=True)
                     else:
                         # Applying the edits checks the fit. Other pages prepare their
                         # word boxes and annotation summaries when they are displayed.
@@ -2196,13 +2279,20 @@ class AnnotationTools(QWidget):
     def eventFilter(self, watched, event):
         if getattr(self, "view", None) is None:
             return False
-        if self._drag_preparation is not None and watched in (self.view, self.view.viewport()):
-            if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+        preparing = self._drag_preparation
+        if preparing is not None and watched in (self.view, self.view.viewport()):
+            released = event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+            if released or (event.type() == QEvent.Type.MouseMove and event.buttons() & Qt.MouseButton.LeftButton):
                 pos = self.view.viewport().mapFromGlobal(event.globalPosition().toPoint())
-                self._drag_preparation['drop'] = self.view.mapToScene(pos)
+                preparing['position'] = pos
+                if released:
+                    preparing['drop'] = self.view.mapToScene(pos)
                 return True
             if event.type() == QEvent.Type.Hide:
-                self._drag_preparation['cancelled'] = True
+                preparing['cancelled'] = True
+            if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                preparing['cancelled'] = True
+                return True
         if (watched in (self.view, self.view.viewport()) and self.selection and
                 event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and
                 QApplication.focusWidget() in (self.view, self.view.viewport()) and
@@ -2266,6 +2356,8 @@ class AnnotationTools(QWidget):
             return False
         if watched is not self.view.viewport():
             return False
+        if event.type() in (QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.MouseButtonPress):
+            self._replace_hover = None
         box = getattr(self, "_inline_text_box", None)
         if box and not box.closed and event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove,
                                                        QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
@@ -2326,38 +2418,18 @@ class AnnotationTools(QWidget):
                 pos = event.position().toPoint()
                 if w.geometry().contains(pos) or inline_rep['actions'].geometry().contains(pos):
                     return False
-                if event.type() != QEvent.Type.MouseButtonPress:
+                if event.type() not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove):
                     return False
                 # A viewport press starts a selection or finishes this edit on
                 # blank space. Always let the matching move/release through.
 
         hover_bar = getattr(self, "hover_bar", None)
         if self._annotation_press:
-            pos, index, ref, generation, identifier, anchor = self._annotation_press
+            pos = self._annotation_press[0]
             if event.type() == QEvent.Type.MouseMove and event.buttons() & Qt.MouseButton.LeftButton:
-                if (event.position().toPoint() - pos).manhattanLength() < QApplication.startDragDistance():
-                    return True
-                self._annotation_press = None
-                if (index < len(self.host.ws.pages) and self.host.ws.pages[index] is ref
-                        and self.view.layout_generation == generation):
-                    # Preparing the artwork runs a nested event loop. A fast release still owns its drop point.
-                    pending = self._drag_preparation = {}
-                    try:
-                        started = self.start_move_annot(identifier, page_index=index, anchor=anchor)
-                    finally:
-                        self._drag_preparation = None
-                    if not started:
-                        return True
-                    self._move_state['direct'] = True
-                    self.hover_bar.hide()
-                    if pending.get('cancelled') or self.view.layout_generation != generation:
-                        self.cancel_move_annot()
-                    elif 'drop' in pending:
-                        self.finish_move_annot(pending['drop'])
-                    elif QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
-                        self.update_move_preview(self.view.mapToScene(event.position().toPoint()))
-                    else:
-                        self.cancel_move_annot()
+                position = event.position().toPoint()
+                if (position - pos).manhattanLength() >= QApplication.startDragDistance():
+                    self._begin_direct_move({'position': position})
                 return True
             if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
                 self._annotation_press = None
@@ -2370,13 +2442,32 @@ class AnnotationTools(QWidget):
                 hover_bar._hide_timer.stop()
                 return False
 
-        hover = event.type() == QEvent.Type.MouseMove and not event.buttons() and not self.host._scrolling
+        hover = (event.type() == QEvent.Type.MouseMove and not event.buttons()
+                 and (kind in ('replace', 'note') or not self.host._scrolling))
         click = (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
                  and event.button() == Qt.MouseButton.LeftButton)
-        if (hover or click) and not self.stroke and kind in ('browse', 'select', 'freetext', 'arrow'):
+        if hover and not self.stroke and kind == 'replace':
+            self._set_view_cursor(self._replace_cursor_at(event.position().toPoint()))
+            return True
+        note_preparation = None
+        if (hover or click) and not self.stroke and kind in ('browse', 'select', 'freetext', 'arrow', 'note'):
             pos = event.position().toPoint()
             point = self.view.mapToScene(pos)
-            annot = self.annotation_at_position(pos)
+            if click and kind == 'note':
+                # Prepare a cold visible page before deciding whether this is a note or blank paper.
+                index = self.view.page_at_point(point)
+                if not 0 <= index < len(self.view.page_rects) or not self.view.page_rects[index].contains(point):
+                    return True
+                note_preparation = self._drag_preparation = {}
+                try:
+                    ready = self.ensure_snapshot(index, geometry_only=True)
+                finally:
+                    self._drag_preparation = None
+                if not ready or note_preparation.get('cancelled'):
+                    return True
+                annot = self.find_annotation_at(point, only_kind=0)
+            else:
+                annot = self.annotation_at_position(pos, only_kind=0 if kind == 'note' else None)
             if annot and (kind == 'arrow' and annot['kind'] != 3 or kind == 'freetext' and annot['kind'] != 2):
                 annot = None
             movable = not event.modifiers() and self.can_drag_annotation(annot)
@@ -2403,7 +2494,13 @@ class AnnotationTools(QWidget):
                     self.hover_bar.show_for_annot(annot, index)
                     if movable:
                         self._annotation_press = (pos, index, self.host.ws.pages[index], self.view.layout_generation,
-                                            annot['id'], point)
+                                                  annot['id'], point)
+                        if note_preparation and 'position' in note_preparation:
+                            moved = (note_preparation['position'] - pos).manhattanLength()
+                            if moved >= QApplication.startDragDistance():
+                                self._begin_direct_move(note_preparation)
+                            elif 'drop' in note_preparation:
+                                self._annotation_press = None
                     elif kind == 'browse' and annot['kind'] in (8, 9):
                         # The reader still owns a text-selection drag over marked words.
                         return False
@@ -2420,7 +2517,8 @@ class AnnotationTools(QWidget):
             if event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() != Qt.MouseButton.LeftButton or not self.host.ws.pages:
                     return False
-                point = self.view.mapToScene(event.position().toPoint())
+                if note_preparation is None:
+                    point = self.view.mapToScene(event.position().toPoint())
                 index = self.view.page_at_point(point)
                 if not 0 <= index < len(self.view.page_rects) or not self.view.page_rects[index].contains(point):
                     if kind == 'replace' and inline_rep:
@@ -2494,7 +2592,13 @@ class AnnotationTools(QWidget):
                 return False
             points = self._stroke_commit_points(kind, point, bounds, shift)
             state = self.stroke_page
-            self.clear_overlay()
+            if kind == "ink":
+                # Keep the final stroke visible while the edited PDF page renders.
+                self._draw_stroke_preview(kind, point, bounds, shift)
+                self.stroke = []
+                self.stroke_page = None
+            else:
+                self.clear_overlay()
             try:
                 self.finish(kind, points, state)
             except (ValueError, PdfError) as exc:
@@ -2502,6 +2606,9 @@ class AnnotationTools(QWidget):
                 QMessageBox.information(self, title, str(exc))
             except Exception as exc:
                 self._set_feedback(f"操作未完成：{exc}")
+            finally:
+                if kind == "ink" and self.overlay is not None:
+                    self.clear_overlay()
             return True
         except Exception as exc:
             self.clear_overlay()
@@ -2541,11 +2648,10 @@ class AnnotationTools(QWidget):
         point = self._constrained_end(kind, point, bounds, shift)
         path = QPainterPath(self.stroke[0])
         if kind == "ink":
-            if shift:
-                path.lineTo(point)
-            else:
+            if not shift:
                 for pos in self.stroke[1:]:
                     path.lineTo(pos)
+            path.lineTo(point)
         elif kind == "arrow":
             from app.arrows import geometry
             if point == self.stroke[0]:
@@ -2656,11 +2762,34 @@ class AnnotationTools(QWidget):
             state['show_source'] = show_source
             widget.setStyleSheet('QFrame#inlineReplace { background: ' + ('transparent' if show_source else '#FFFFFF') +
                                  '; border: 1px solid #0F766E; border-radius: 3px; }')
+            widget.ensurePolished()
             edit_input.viewport().setAutoFillBackground(False)
         left = max(4, min(rect.left() - 5, viewport.width() - 36))
         width = max(24, min(width, min(page_right + 5, viewport.width() - 4) - left))
         height = min(height, viewport.height() - 8)
         top = max(4, min(round(rect.center().y() - height / 2), viewport.height() - height - 4))
+        padding_left, padding_top = 5, 1
+        if state['chars'] and matrix.b == matrix.c == 0 and matrix.d > 0:
+            # Qt's line height and the PDF glyph box use different font metrics.
+            # Anchor the draft to the same origin used when writing the PDF.
+            source_origin = p.Point(state['chars'][0][0]['origin']) * matrix
+            origin = self.view.mapFromScene(page_top + QPointF(*source_origin))
+            border = widget.frameWidth()
+            # Keep the editor usable when the beginning of the line is offscreen.
+            if left + border <= origin.x() <= left + width - 12:
+                padding_left = origin.x() - left - border
+            document = edit_input.document()
+            document.documentLayout().documentSize()
+            line = document.begin().layout().lineAt(0)
+            if line.isValid():
+                line_top = origin.y() - round(line.y() + line.ascent())
+                line_bottom = line_top + math.ceil(line.height()) + 1 + border
+                if 5 + border <= line_top and line_bottom <= viewport.height() - 4:
+                    bottom = max(top + height, line_bottom)
+                    top = min(top, line_top - 1 - border)
+                    height = bottom - top
+                    padding_top = line_top - top - border
+        widget.layout().setContentsMargins(padding_left, padding_top, 5, 1)
         widget.setGeometry(left, top, width, height)
         available = viewport.rect().adjusted(8, 8, -8, -8)
         top_row, bottom_row, bottom_layout, font_choice, format_group, command_group = state['toolbar_layout']
@@ -3114,11 +3243,26 @@ class AnnotationTools(QWidget):
                 on_error(message)
             return False
         candidate = ref.edited(edit) if prepared_preview is None else prepared_preview[0]
+        store = self.host.store
+        snapshot = self.snapshot if self.snapshot_key == ref.render_key else store.cached_annotations(ref)
+        old_note = None
+        if edit.kind in ('move', 'note_text'):
+            old_note = next((item for item in (snapshot or {}).get('annotations', ())
+                             if item['kind'] == 0 and item['id'] == edit.annotation_id), None)
+        note_only = prepared_preview is None and not confirm and (edit.kind == 'note' or old_note is not None)
         started = perf_counter()
         try:
-            if prepared_preview is None:
-                width = self.host._preview_render_width()
-                image = run_operation(self.host, "预览本次修改", lambda progress: self.host.store.render_qimage(candidate, width))
+            if note_only:
+                self._set_feedback(tr('正在处理本次操作，请稍候。'))
+                # Validate the PDF edit and get the new icon positions without painting the whole page.
+                summary = run_operation(self.host, tr('便签备注'),
+                    lambda progress: store.prepare_annotations(candidate), show_dialog=False)
+                if summary is None:
+                    raise PdfError(tr('页面暂时无法加载，请重新选择该页重试。'))
+            elif prepared_preview is None:
+                width = self.host._preview_render_width(index)
+                image = run_operation(self.host, "预览本次修改",
+                    lambda progress: store.render_qimage(candidate, width, reader=not confirm))
             else:
                 image = prepared_preview[1]
             self.host.rendering.diagnostics.record("annotation_preview",
@@ -3157,20 +3301,39 @@ class AnnotationTools(QWidget):
                     return False
             if index >= len(self.host.ws.pages) or self.host.ws.pages[index] is not ref:
                 raise ValueError("工作区已改变，请重新应用修改。")
-            cached = perf_counter()
-            self.host._cache_page_image(candidate.render_key, image)
-            self.host.rendering.diagnostics.record("annotation_cache",
-                duration_ms=round((perf_counter() - cached) * 1000, 2))
+            if not note_only:
+                cached = perf_counter()
+                reader_image = prepared_preview is None and not confirm
+                if not reader_image:
+                    metadata = store.cached_annotations(candidate)
+                    reader_image = metadata is not None and not metadata['note_rects']
+                self.host._cache_page_image(candidate.render_key, image, reader=reader_image)
+                self.host.rendering.diagnostics.record("annotation_cache",
+                    duration_ms=round((perf_counter() - cached) * 1000, 2))
             applied = perf_counter()
             self.host.ws.edit_page(index, edit, "马赛克" if edit.kind == "mosaic" else "文字修正" if edit.kind == "replace" else "修改批注", prepared=candidate)
             self.host.rendering.diagnostics.record("annotation_apply",
                 duration_ms=round((perf_counter() - applied) * 1000, 2))
-            self.snapshot_key = None
             refreshed = perf_counter()
-            self.host.refresh()
+            if note_only:
+                # The undo stack already queues a reader refresh. Update the icon and hit tests now.
+                if (old_note is None or old_note.get('note_marker_color')) and any(
+                    item['id'] == edit.annotation_id and item.get('note_marker_color')
+                    for item in summary['annotations']
+                ):
+                    self.host._reuse_note_page_image(index, ref.render_key, candidate.render_key)
+                self.view.set_note_markers(index, summary['note_rects'])
+                self._use_snapshot(candidate, index, summary)
+            else:
+                self.snapshot_key = None
+                self.host.refresh()
+                if edit.kind == "ink":
+                    if index != self.host.ws.preview_index():
+                        self.host._show_cached_visible_pages()
+                    self.clear_overlay()
+                self.ensure_snapshot(geometry_only=True)
             self.host.rendering.diagnostics.record("annotation_refresh",
                 duration_ms=round((perf_counter() - refreshed) * 1000, 2))
-            self.ensure_snapshot(geometry_only=True)
             where = f"第 {index + 1} 页" if index != self.host.ws.preview_index() else ""
             self._set_feedback(f"{where}修改已应用；Ctrl+Z 撤销，Ctrl+S 保存。")
             return True
@@ -3207,6 +3370,31 @@ class AnnotationTools(QWidget):
             return self.commit(PageEdit("move", points=(tuple(canonical_pt),), annotation_id=identifier),
                                page_index=self.snapshot_index if page_index is None else page_index,
                                expected_ref=expected_ref, on_error=on_error)
+
+    def _begin_direct_move(self, pending):
+        _, index, ref, generation, identifier, anchor = self._annotation_press
+        self._annotation_press = None
+        if (index >= len(self.host.ws.pages) or self.host.ws.pages[index] is not ref
+                or self.view.layout_generation != generation):
+            return
+        # Artwork preparation can itself run an event loop. Keep any newer release.
+        self._drag_preparation = pending
+        try:
+            started = self.start_move_annot(identifier, page_index=index, anchor=anchor)
+        finally:
+            self._drag_preparation = None
+        if not started:
+            return
+        self._move_state['direct'] = True
+        self.hover_bar.hide()
+        if pending.get('cancelled') or self.view.layout_generation != generation:
+            self.cancel_move_annot()
+        elif 'drop' in pending:
+            self.finish_move_annot(pending['drop'])
+        elif QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self.update_move_preview(self.view.mapToScene(pending['position']))
+        else:
+            self.cancel_move_annot()
 
     def start_move_annot(self, identifier: str, *, page_index=None, anchor=None):
         import pymupdf as p

@@ -101,12 +101,14 @@ def snapshot_page(page):
     return dict(raw=raw, annotations=annotation_summary(page))
 
 
-def line_at_point(raw, point):
+def line_at_point(raw, point, *, visible_only=False):
     """Find a line whose glyph box contains the click, without expanding into blank space."""
     import pymupdf as p
     point = p.Point(point)
     best = None
     for block in raw.get("blocks", ()):
+        if block.get("bbox") is not None and not p.Rect(block["bbox"]).contains(point):
+            continue
         for line in block.get("lines", ()):
             bounds = p.Rect(line["bbox"])
             if not bounds.contains(point):
@@ -117,6 +119,8 @@ def line_at_point(raw, point):
             # Tight line boxes can overlap. Prefer the closer centre across
             # the line, also for text whose writing direction is not horizontal.
             dx, dy = line.get("dir", (1, 0))
+            if visible_only and ((dx, dy) != (1, 0) or any(_hidden_source_span(span) for _, span in chars)):
+                continue
             offset = point - (bounds.tl + bounds.br) / 2
             distance = abs(dx * offset.y - dy * offset.x)
             if best is None or distance < best[0]:

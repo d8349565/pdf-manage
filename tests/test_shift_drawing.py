@@ -2,10 +2,11 @@
 import pymupdf as p
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QImage, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from app import editingui
 from tests.test_review_ui import qapp, reader, settle  # noqa: F401
 
 SHIFT = Qt.KeyboardModifier.ShiftModifier
@@ -75,6 +76,56 @@ def test_pen_shift_pressed_and_released_mid_drag_updates_preview(reader):
     _shift_key(view, True)
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, SHIFT, pos=last)
     assert len(reader.ws.pages[0].edits[-1].points) == 2
+
+
+@pytest.mark.parametrize("mods", [NONE, SHIFT])
+def test_pen_shows_the_released_stroke_before_page_rendering(reader, monkeypatch, mods):
+    tools, view, top = _setup(reader, "ink")
+    tools.width.setValue(6)
+    viewport = view.viewport()
+    start, middle, sample, end = [view.mapFromScene(top + QPointF(x, 200)) for x in (100, 140, 200, 260)]
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, mods, pos=start)
+    _move(view, middle, mods)
+    assert viewport.grab().toImage().pixelColor(sample) != tools.color
+
+    painted = []
+    run_operation = editingui.run_operation
+
+    def inspect_preview(parent, title, work, **kwargs):
+        if title == "预览本次修改":
+            painted.append(viewport.grab().toImage().pixelColor(sample))
+        return run_operation(parent, title, work, **kwargs)
+
+    monkeypatch.setattr(editingui, "run_operation", inspect_preview)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, mods, pos=end)
+
+    assert painted == [tools.color]
+    assert tools.overlay is None and not tools.stroke
+    assert reader.ws.pages[0].edits[-1].kind == "ink"
+
+
+def test_neighbor_pen_drops_the_old_detail_image_when_its_new_page_appears(reader, qapp):
+    tools, view, _ = _setup(reader, "ink")
+    reader._set_reading_layout('spread')
+    reader._set_zoom(.7)
+    settle(qapp)
+    assert view.active_page == 0 and view.spread
+    neighbor = reader.ws.pages[1]
+    region = (90., 170., 230., 270.)
+    old_detail = QImage(280, 200, QImage.Format.Format_RGB32)
+    old_detail.fill(Qt.GlobalColor.white)
+    view.set_detail(old_detail, region[:2], 2., 1)
+    reader._other_detail_keys[1] = (*neighbor.render_key, region, 2.)
+
+    top = view.page_rects[1].topLeft()
+    start, end = [view.mapFromScene(top + QPointF(x, 200)) for x in (100., 200.)]
+    assert view.viewport().rect().contains(start) and view.viewport().rect().contains(end)
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    _move(view, end, NONE)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    assert reader.ws.pages[1].edits[-1].kind == 'ink'
+    assert tools.overlay is None
+    assert view.detail_item(1) is None
 
 
 @pytest.mark.parametrize("kind", ["rect", "ellipse"])

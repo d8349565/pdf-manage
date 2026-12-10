@@ -123,7 +123,7 @@ class OverwriteDialog(QDialog):
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.path_label.setWordWrap(True)
         layout.addWidget(self.path_label)
-        self.skip = QCheckBox(tr('下次不再提示'))
+        self.skip = QCheckBox(tr('下次不再提示'), self)
         self.skip.setToolTip(tr('同一文档保存成功后，本次打开期间不再重复确认。勾选后，其他文档及重启后的首次覆盖也不再提示。'))
         self.skip.setVisible(show_reminder)
         layout.addWidget(self.skip)

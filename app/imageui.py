@@ -437,7 +437,7 @@ class ImageTools(QObject):
         self.committing = True
         try:
             image = run_operation(self.host, '应用图片修改', lambda progress:
-                self.host.store.render_qimage(candidate, self.host._preview_render_width()))
+                self.host.store.render_qimage(candidate, self.host._preview_render_width(), reader=True))
             if index >= len(self.host.ws.pages) or self.host.ws.pages[index] is not ref:
                 raise ValueError('页面已改变，图片修改未应用。')
             self.host._cache_page_image(candidate.render_key, image)

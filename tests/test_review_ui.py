@@ -2296,15 +2296,19 @@ def test_original_font_placeholder_has_readable_contrast(reader, qapp, theme):
 
 
 def assert_anchored(win, state):
-    area = p.Rect(state["area"]) * p.Matrix(state["matrix"])
-    top = win.preview_view.page_rects[state["index"]].topLeft()
-    center = win.preview_view.mapFromScene(top + QPointF(*area.tl))
-    viewport = win.preview_view.viewport()
-    assert abs(state['widget'].x() - max(4, min(center.x() - 5, viewport.width() - 36))) <= 1
-    end = win.preview_view.mapFromScene(top + QPointF(*area.br))
-    target_y = max(4 + state['widget'].height() / 2,
-                   min((center.y() + end.y()) / 2, viewport.height() - 4 - state['widget'].height() / 2))
-    assert abs(state['widget'].geometry().center().y() - target_y) <= 2
+    view = win.preview_view
+    source = p.Point(state['chars'][0][0]['origin']) * p.Matrix(state['matrix'])
+    expected = view.mapFromScene(view.page_rects[state['index']].topLeft() + QPointF(*source))
+    editor = state['input']
+    editor.document().documentLayout().documentSize()
+    text_line = editor.document().begin().layout().lineAt(0)
+    viewport = view.viewport()
+    assert viewport.rect().contains(state['widget'].geometry())
+    preview_top = editor.viewport().mapTo(viewport, QPoint())
+    if viewport.rect().adjusted(8, 0, -12, 0).contains(expected):
+        assert preview_top.x() - editor.horizontalScrollBar().value() == pytest.approx(expected.x(), abs=1)
+    baseline = preview_top.y() - editor.verticalScrollBar().value() + text_line.y() + text_line.ascent()
+    assert baseline == pytest.approx(expected.y(), abs=1)
 
 
 @pytest.mark.parametrize("y", [90, 160])
@@ -2374,6 +2378,153 @@ def _move_pointer(widget, position, *, buttons=Qt.MouseButton.NoButton):
     QApplication.sendEvent(widget, QMouseEvent(QEvent.Type.MouseMove, QPointF(position),
                           QPointF(widget.mapToGlobal(position)), Qt.MouseButton.NoButton,
                           buttons, Qt.KeyboardModifier.NoModifier))
+
+
+def test_original_text_tool_uses_text_cursor_over_glyphs(reader, qapp):
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    tools.tool.setCurrentIndex(tools.tool.findData('replace'))
+    settle(qapp)
+    top = view.page_rects[0].topLeft()
+    text, blank = [view.mapFromScene(top + QPointF(*point)) for point in ((60, 84), (350, 250))]
+    _move_pointer(view.viewport(), text)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.IBeamCursor
+    _move_pointer(view.viewport(), blank)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_note_tool_can_edit_and_drag_the_note_it_just_created(reader, qapp, monkeypatch):
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    tools.tool.setCurrentIndex(tools.tool.findData('note'))
+    settle(qapp)
+    page_image_key = reader._preview_image.cacheKey()
+    top = view.page_rects[0].topLeft()
+    viewport = view.viewport()
+    shown_windows = []
+
+    class WindowObserver(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Show and watched.isWidgetType() and watched.isWindow():
+                shown_windows.append(watched.metaObject().className())
+            return False
+
+    observer = WindowObserver()
+    qapp.installEventFilter(observer)
+    try:
+        QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=view.mapFromScene(top + QPointF(150, 220)))
+        qapp.processEvents()
+    finally:
+        qapp.removeEventFilter(observer)
+    synchronous_renders = []
+    render = reader.store.render_qimage
+
+    def track_render(ref, width, **kwargs):
+        if ref.edits and all(ref is not page for page in reader.ws.pages):
+            synchronous_renders.append(ref.edits[-1].kind)
+        return render(ref, width, **kwargs)
+
+    monkeypatch.setattr(reader.store, 'render_qimage', track_render)
+    tools._inline_note.editor.setPlainText('New note')
+    tools._inline_note.save_btn.click()
+    ref = reader.ws.pages[0]
+    identifier = ref.edits[-1].annotation_id
+    settle(qapp)
+    assert tools.tool.currentData() == 'note'
+    assert tools.ensure_annotation_summary(0)
+    annot = next(a for a in tools.snapshot['annotations'] if a['id'] == identifier)
+    box = p.Rect(annot['rect']) * p.Matrix(tools.snapshot['matrix'])
+    start = view.mapFromScene(top + QPointF(*((box.tl + box.br) / 2)))
+    _move_pointer(viewport, start)
+    assert viewport.cursor().shape() == Qt.CursorShape.SizeAllCursor
+    assert tools.hover_bar.annot_id == identifier
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=start)
+    assert tools._inline_note is None and tools.selection.annot['id'] == identifier
+    QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=start)
+    assert tools._inline_note.editor.toPlainText() == 'New note'
+    tools._inline_note.editor.setPlainText('Edited note')
+    tools._inline_note.save_btn.click()
+
+    end = start + QPoint(40, 20)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(viewport, end)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    assert [edit.kind for edit in reader.ws.pages[0].edits] == ['note', 'note_text', 'move']
+    assert reader.ws.pages[0].edits[-1].annotation_id == identifier
+    _move_pointer(viewport, view.mapFromScene(top + QPointF(150, 310)))
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+    settle(qapp)
+    assert reader._preview_image.cacheKey() == page_image_key
+    assert (shown_windows, synchronous_renders) == ([], [])
+
+
+@pytest.mark.parametrize('cache', ['warm', 'cold', 'release-during-load'])
+def test_dragging_another_note_keeps_the_new_note_draft_in_place(reader, qapp, monkeypatch, cache):
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    tools.tool.setCurrentIndex(tools.tool.findData('note'))
+    settle(qapp)
+    top = view.page_rects[0].topLeft()
+    viewport = view.viewport()
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=view.mapFromScene(top + QPointF(130, 310)))
+    draft = tools._inline_note
+    draft.editor.setPlainText('Keep this draft')
+    geometry = draft.geometry()
+
+    if cache != 'warm':
+        tools.snapshot = tools.snapshot_key = None
+        with reader.store._annotation_lock:
+            reader.store._annotation_cache.pop(reader.ws.pages[0].render_key)
+    start = view.mapFromScene(top + QPointF(348, 158))
+    end = start + QPoint(40, 20)
+
+    def drag_and_release():
+        QTest.mouseMove(viewport, end)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+
+    if cache == 'release-during-load':
+        from PyQt6.QtCore import QTimer
+        from app import editingui
+        run = editingui.run_operation
+
+        def release_while_loading(parent, title, work, **kwargs):
+            if title == '准备当前页批注':
+                QTimer.singleShot(0, drag_and_release)
+            return run(parent, title, work, **kwargs)
+
+        monkeypatch.setattr(editingui, 'run_operation', release_while_loading)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if cache != 'release-during-load':
+        drag_and_release()
+    qapp.processEvents()
+
+    assert [edit.kind for edit in reader.ws.pages[0].edits] == ['move']
+    assert tools._inline_note is draft and draft.isVisible()
+    assert draft.geometry() == geometry and draft.editor.toPlainText() == 'Keep this draft'
+    draft.save_btn.click()
+    assert tools._inline_note is None
+    assert [edit.kind for edit in reader.ws.pages[0].edits] == ['move', 'note']
+
+
+def test_note_commit_releases_cancelled_neighbor_render_request(reader, qapp):
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    tools.tool.setCurrentIndex(tools.tool.findData('note'))
+    settle(qapp)
+    index = reader.ws.preview_index()
+    assert index == 0 and reader._preview_key[:3] in reader._reader_image_keys
+    neighbor = reader.ws.pages[1]
+    reader._other_detail_keys[1] = (*neighbor.render_key, (0., 0., 40., 40.), 2.)
+    reader._other_detail_pending.add(1)
+
+    point = view.mapFromScene(view.page_rects[0].topLeft() + QPointF(130, 310))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    tools._inline_note.editor.setPlainText('A new note')
+    tools._inline_note.save_btn.click()
+    reader.refresh()
+    assert reader.ws.pages[0].edits[-1].kind == 'note'
+    assert 1 not in reader._other_detail_pending and 1 not in reader._other_detail_keys
 
 
 def test_notes_hover_in_reader_and_double_click_opens_inline_editor(reader, qapp):
@@ -3144,15 +3295,26 @@ def test_scanned_ocr_text_explains_unavailable_edit_before_opening_editor(reader
     settle(qapp)
     reader._apply_view_zoom()
     top = view.page_rects[0].topLeft()
+    scan_hit = view.mapFromScene(top + QPointF(59, 82))
+    tools.snapshot = tools.snapshot_key = None
+    with reader.store._native_lock:
+        reader.store._text_cache = None
+    _move_pointer(view.viewport(), scan_hit)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
+    settle(qapp)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
     if mixed:
+        visible_hit = view.mapFromScene(top + QPointF(59, 212))
+        _move_pointer(view.viewport(), visible_hit)
+        settle(qapp)
+        assert view.viewport().cursor().shape() == Qt.CursorShape.IBeamCursor
         start = view.mapFromScene(top + QPointF(48, 62))
         end = view.mapFromScene(top + QPointF(235, 99))
         QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
         QTest.mouseMove(view.viewport(), end)
         QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
     else:
-        position = view.mapFromScene(top + QPointF(59, 82))
-        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=scan_hit)
     assert getattr(tools, '_inline_replace', None) is None
     assert len(messages) == 1 and 'OCR' in messages[0] and 'PDF 转 Word' in messages[0]
     ref = reader.ws.pages[0]
@@ -3165,7 +3327,7 @@ def test_scanned_ocr_text_explains_unavailable_edit_before_opening_editor(reader
         assert '没有可直接修改的文字' in initial_hint
 
 
-@pytest.mark.parametrize('zoom', [.75, 1.50])
+@pytest.mark.parametrize('zoom', [.50, .75, 1.58])
 def test_selecting_original_text_keeps_the_rendered_glyph_pixels(reader, qapp, tmp_path, zoom):
     source = tmp_path / 'tinted-text.pdf'
     with p.open() as doc:
@@ -3202,9 +3364,14 @@ def test_selecting_original_text_keeps_the_rendered_glyph_pixels(reader, qapp, t
     state = tools._inline_replace
     assert state is not None and state['input'].text().startswith('留在原位置')
     assert state['widget'].isVisible() and not state['actions'].geometry().intersects(rect)
+    qapp.processEvents()
     after = viewport.grab(rect).toImage()
     mismatches = sum(before.pixel(x, y) != after.pixel(x, y) for y in range(before.height()) for x in range(before.width()))
     assert mismatches == 0, f'Selecting changed {mismatches} pixels in the existing line'
+    editor = state['input']
+    editor.setText(editor.text().replace('Technical', 'Engineering'))
+    qapp.processEvents()
+    assert_anchored(reader, state)
     QTest.keyClick(state['input'], Qt.Key.Key_Escape)
     assert tools._inline_replace is None and not reader.ws.pages[0].edits
 

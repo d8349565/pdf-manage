@@ -80,7 +80,7 @@ class TaskProgressDialog(QDialog):
         footer = QHBoxLayout()
         self.hint = QLabel(tr('本地处理 · 文件不会上传'))
         footer.addWidget(self.hint, 1)
-        self.cancel_button = QPushButton(tr('取消任务'))
+        self.cancel_button = QPushButton(tr('取消任务'), self)
         self.cancel_button.setVisible(cancellable)
         self.cancel_button.setAutoDefault(False)
         self.cancel_button.clicked.connect(self.request_cancel)
@@ -158,8 +158,8 @@ class OperationThread(QThread):
 SHOW_DELAY_MS = 200
 
 
-def run_operation(parent, title, work, *, cancellable=False, show_delay_ms=SHOW_DELAY_MS):
-    """Keep existing synchronous call contracts while Qt runs a responsive modal event loop."""
+def run_operation(parent, title, work, *, cancellable=False, show_delay_ms=SHOW_DELAY_MS, show_dialog=True):
+    """Keep synchronous call contracts while Qt runs a responsive event loop."""
     dialog = TaskProgressDialog(title, parent, cancellable=cancellable)
     thread = OperationThread(work, dialog, cancellable=cancellable)
     dialog.canceled.connect(thread.cancel_event.set)
@@ -180,11 +180,11 @@ def run_operation(parent, title, work, *, cancellable=False, show_delay_ms=SHOW_
     thread.finished.connect(finish, Qt.ConnectionType.QueuedConnection)
     parent._task_dialog = dialog
     try:
-        if show_delay_ms <= 0:
+        if show_dialog and show_delay_ms <= 0:
             # 打印等原生调用可能长时间占用解释器，先绘制反馈再启动工作线程。
             dialog.show()
             dialog.repaint()
-        else:
+        elif show_dialog:
             opener.start(show_delay_ms)
         # 延迟到事件循环内再启动，避免线程先结束、循环后启动导致 quit 落空。
         QTimer.singleShot(0, thread.start)

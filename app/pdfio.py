@@ -1224,9 +1224,12 @@ class PdfStore:
         # Rebuild its metadata instead of carrying over stale link destinations.
         with self._annotation_lock:
             for before, after in mapping.items():
+                markers = self._note_markers.get(before)
+                if markers is None:
+                    markers = self._annotation_cache.get(before, {}).get('note_rects')
                 self._annotation_cache.pop(after, None)
-                if before in self._note_markers:
-                    self._cache_note_markers(after, self._note_markers[before])
+                if markers is not None:
+                    self._cache_note_markers(after, markers)
 
     def render_region(self, ref: PageRef, region: tuple[float, float, float, float], scale: float, *, reader=False):
         """按屏幕像素密度重绘可见区域，坐标为最终旋转后的 PDF 点坐标。"""
