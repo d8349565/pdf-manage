@@ -366,8 +366,10 @@ class ImmersiveReading(QObject):
             return
         focus = QApplication.focusWidget()
         point = QCursor.pos()
+        outline = getattr(self.host, 'outline_panel', None)
         interacting = (QApplication.activePopupWidget() or QApplication.activeModalWidget()
                        or QApplication.mouseButtons()
+                       or (outline is not None and outline.has_name_edit_focus())
                        or (self._keyboard_reveal and (focus is self.panel
                            or (focus and self.panel.isAncestorOf(focus))))
                        or self.panel.rect().contains(self.panel.mapFromGlobal(point))

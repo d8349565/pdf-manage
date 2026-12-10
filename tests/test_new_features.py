@@ -483,7 +483,7 @@ def test_text_correction_cjk_fallback_and_saved_undo(qapp, tmp_path):
 def test_outline_and_annotation_mouse_flow(qapp, tmp_path, monkeypatch):
     from PyQt6.QtCore import QPointF, QThreadPool, Qt
     from PyQt6.QtTest import QTest
-    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+    from PyQt6.QtWidgets import QMessageBox
     from app.ui import MainWindow
     source = tmp_path / "source.pdf"
     make_pdf(source, count=1)
@@ -497,8 +497,11 @@ def test_outline_and_annotation_mouse_flow(qapp, tmp_path, monkeypatch):
         QThreadPool.globalInstance().waitForDone(30000)
         qapp.processEvents()
         win.sidebar_mode.setCurrentIndex(1)
-        monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("Chapter", True))
         win.outline_panel.add()
+        tree = win.outline_panel.tree
+        editor = tree.itemWidget(tree.currentItem(), 0)
+        editor.setText("Chapter")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
         assert win.outline_panel.tree.topLevelItem(0).text(0) == "Chapter"
         win.ws.undo_stack.undo()
         win.refresh()

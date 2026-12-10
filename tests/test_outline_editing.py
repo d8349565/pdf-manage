@@ -2,10 +2,10 @@
 import pymupdf as p
 import pytest
 from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QInputMethodEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu
+from PyQt6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMenu
 
-from app.pdfio import WriteOptions
 from app.ui import MainWindow
 
 
@@ -43,12 +43,22 @@ def select(reader, title):
     panel.tree.setCurrentItem(next(item for item in panel._items if item.text(0) == title))
 
 
-def test_add_inserts_sibling_after_selected_subtree_and_is_undoable(reader, monkeypatch):
+def name_editor(reader):
+    tree = reader.outline_panel.tree
+    editor = tree.itemWidget(tree.currentItem(), 0)
+    assert isinstance(editor, QLineEdit)
+    return editor
+
+
+def test_add_inserts_sibling_after_selected_subtree_and_is_undoable(reader):
     before = tuple(reader.outline_panel.entries)
     reader.ws.select_index(1)
     select(reader, 'A.1')
-    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('Inserted', True))
     reader._shortcut_actions['outline.add'].trigger()
+    editor = name_editor(reader)
+    assert editor.text() == '' and not reader.ws.dirty
+    editor.setText('Inserted')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader) == [(1, 'A'), (2, 'A.1'), (3, 'A.1.a'), (2, 'Inserted'),
                             (2, 'A.2'), (1, 'B'), (2, 'B.1')]
     assert reader.ws.outline[3].target_id == reader.ws.pages[1].page_id
@@ -63,16 +73,20 @@ def test_add_inserts_sibling_after_selected_subtree_and_is_undoable(reader, monk
 
 
 def test_add_child_uses_selected_parent_and_saves_hierarchy(reader, monkeypatch, tmp_path):
+    original = (tmp_path / 'bookmarks.pdf').read_bytes()
     select(reader, 'A')
-    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('New child', True))
     reader._shortcut_actions['outline.add_child'].trigger()
-    assert rows(reader) == [(1, 'A'), (2, 'A.1'), (3, 'A.1.a'), (2, 'A.2'),
-                            (2, 'New child'), (1, 'B'), (2, 'B.1')]
+    editor = name_editor(reader)
+    editor.setText('新书签')
     output = tmp_path / 'edited.pdf'
-    reader.store.write(reader.ws.pages, str(output), options=WriteOptions(outline=reader.ws.outline))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(output), 'PDF'))
+    assert reader.save(save_as=True)
+    assert rows(reader) == [(1, 'A'), (2, 'A.1'), (3, 'A.1.a'), (2, 'A.2'),
+                            (2, '新书签'), (1, 'B'), (2, 'B.1')]
     with p.open(output) as doc:
         assert doc.get_toc() == [[1, 'A', 1], [2, 'A.1', 1], [3, 'A.1.a', 2],
-                                 [2, 'A.2', 3], [2, 'New child', 1], [1, 'B', 4], [2, 'B.1', 4]]
+                                 [2, 'A.2', 3], [2, '新书签', 1], [1, 'B', 4], [2, 'B.1', 4]]
+    assert (tmp_path / 'bookmarks.pdf').read_bytes() == original
 
 
 def test_move_swaps_whole_sibling_subtrees_and_preserves_destinations(reader):
@@ -140,7 +154,7 @@ def test_actions_respect_sibling_boundaries(reader, title, up, down, child, prom
 
 
 @pytest.mark.parametrize('empty', [False, True])
-def test_add_without_selection_appends_root_and_child_is_unavailable(reader, monkeypatch, empty):
+def test_add_without_selection_appends_root_and_child_is_unavailable(reader, empty):
     panel = reader.outline_panel
     if empty:
         reader.ws.set_outline(())
@@ -149,37 +163,118 @@ def test_add_without_selection_appends_root_and_child_is_unavailable(reader, mon
     before = rows(reader)
     assert not panel.add_child_button.isEnabled()
     assert not reader._shortcut_actions['outline.add_child'].isEnabled()
-    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('Root', True))
     panel.add_button.click()
+    editor = name_editor(reader)
+    assert panel.tree.currentItem().parent() is None
+    editor.setText('Root')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader) == before + [(1, 'Root')]
 
 
-@pytest.mark.parametrize('answer', [('Cancelled', False), ('   ', True)])
-def test_cancel_or_empty_name_leaves_bookmarks_unchanged(reader, monkeypatch, answer):
+@pytest.mark.parametrize('action, text, key', [
+    ('add_child', 'Cancelled', Qt.Key.Key_Escape), ('add_child', '   ', Qt.Key.Key_Return),
+    ('rename', 'Cancelled', Qt.Key.Key_Escape), ('rename', '   ', Qt.Key.Key_Return),
+    ('rename', 'A', Qt.Key.Key_Return),
+])
+def test_cancel_empty_or_unchanged_name_leaves_bookmarks_unchanged(reader, action, text, key):
     before = tuple(reader.outline_panel.entries)
     select(reader, 'A')
-    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: answer)
-    reader.outline_panel.add_child_button.click()
-    assert reader.outline_panel.entries == before
+    tree = reader.outline_panel.tree
+    original_row = tree.currentItem()
+    child_count = original_row.childCount()
+    reader._shortcut_actions['outline.' + action].trigger()
+    editor = name_editor(reader)
+    editor.setText(text)
+    QTest.keyClick(editor, key)
+    assert tree.currentItem() is original_row and original_row.childCount() == child_count
+    assert tree.itemWidget(original_row, 0) is None and reader.outline_panel.entries == before
     assert not reader.ws.dirty
 
 
-def test_insertion_uses_selection_at_dialog_open_even_if_reading_follow_runs(reader, monkeypatch):
+def test_insertion_keeps_its_parent_and_target_page_while_editing(reader):
     panel = reader.outline_panel
     reader.show()
     QApplication.processEvents()
     reader.ws.select_index(3)
     select(reader, 'A.1')
 
-    def answer(*args, **kwargs):
-        panel.sync_position(force=True)
-        assert panel.tree.currentItem().text(0) in ('B', 'B.1')
-        return 'Child', True
-
-    monkeypatch.setattr(QInputDialog, 'getText', answer)
     panel.add_child_button.click()
+    editor = name_editor(reader)
+    temporary = panel.tree.currentItem()
+    assert temporary.parent().text(0) == 'A.1'
+    reader.ws.select_index(1)
+    panel.sync_position(force=True)
+    assert panel.tree.currentItem() is temporary
+    editor.setText('Child')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader)[3] == (3, 'Child')
+    assert reader.ws.outline[3].target_id == reader.ws.pages[3].page_id
     assert panel.tree.currentItem().text(0) == 'Child'
+
+
+def test_rename_selects_old_name_and_enter_during_ime_does_not_submit(reader):
+    select(reader, 'A')
+    before = tuple(reader.outline_panel.entries)
+    reader._shortcut_actions['outline.rename'].trigger()
+    editor = name_editor(reader)
+    assert editor.selectedText() == 'A'
+    QApplication.sendEvent(editor, QInputMethodEvent('zhong', []))
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    assert name_editor(reader) is editor and not reader.ws.dirty
+    committed = QInputMethodEvent()
+    committed.setCommitString('中文书签')
+    QApplication.sendEvent(editor, committed)
+    assert not reader.ws.dirty
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    after = tuple(reader.outline_panel.entries)
+    assert after[0].title == '中文书签' and after[1:] == before[1:]
+    assert (after[0].target_id, after[0].level, after[0].destination) == (
+        before[0].target_id, before[0].level, before[0].destination)
+    assert reader.ws.undo_stack.count() == 1
+
+
+@pytest.mark.parametrize('name', ['Sibling', '   '])
+def test_click_another_bookmark_finishes_edit_and_still_jumps(reader, name):
+    reader.resize(1100, 760)
+    reader.show()
+    reader.activateWindow()
+    reader.immersive.auto_action.setChecked(False)
+    reader.open_outline()
+    QApplication.processEvents()
+    panel = reader.outline_panel
+    tree = panel.tree
+    select(reader, 'A')
+    panel.add_child_button.click()
+    editor = name_editor(reader)
+    assert editor.hasFocus()
+    editor.setText(name)
+    target = next(item for item in panel._items if item.text(0) == 'B')
+    point = tree.viewport().mapTo(reader, tree.visualItemRect(target).center())
+    QTest.mousePress(reader.windowHandle(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.qWait(35)
+    QTest.mouseRelease(reader.windowHandle(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.qWait(30)
+    assert reader.ws.preview_index() == 3 and tree.currentItem().text(0) == 'B'
+    assert len(panel.entries) == (7 if name.strip() else 6)
+    assert reader.ws.undo_stack.count() == bool(name.strip())
+
+
+def test_click_in_reader_commits_rename_without_reclaiming_focus(reader):
+    reader.resize(1100, 760)
+    reader.show()
+    reader.activateWindow()
+    reader.open_outline()
+    QTest.qWait(250)
+    select(reader, 'B')
+    reader._shortcut_actions['outline.rename'].trigger()
+    editor = name_editor(reader)
+    editor.setText('New title')
+    viewport = reader.preview_view.viewport()
+    point = viewport.mapTo(reader, viewport.rect().center())
+    QTest.mouseClick(reader.windowHandle(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.qWait(35)
+    assert rows(reader)[4] == (1, 'New title')
+    assert QApplication.focusWidget() in (reader.preview_view, viewport)
 
 
 def test_move_can_use_configured_keyboard_shortcut(reader):
