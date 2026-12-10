@@ -339,7 +339,7 @@ _REFRESHED_PATHS: dict[str, str] = {
     "balloon-format-letter-lower": (
         '<path d="M8 10c1.5-1.4 3.3-1.7 5-1.7 3 0 4 1.8 4 4.2V19m0-6h-5a3 3 0 0 0 0 6c2 0 3.8-.9 5-2"/>'
     ),
-    "balloon-subnumber": '<path d="M4 7l3-3v15m-3 0h6m6-6 3-2v8m-2 0h4"/><circle cx="13" cy="18.5" r=".55" fill="currentColor"/>',
+    "balloon-subnumber": '<path d="M3 8l2.5-2.5v13M3 18.5h5M10 12h4M16 8l2.5-2.5v13M16 18.5h5"/>',
     "balloon-renumber": (
         '<path d="M20 10A8 8 0 0 0 6 6L4 8m0-4v4h4M4 14a8 8 0 0 0 14 4l2-2m-4 0h4v4M10 11l2-2v6"/>'
     ),
