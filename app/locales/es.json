@@ -2662,5 +2662,9 @@
   "＋ 新增水印": "＋ Añadir marca de agua",
   "＋ 新增盖章": "＋ Añadir sello",
   "，点击立即切换并自动保存。": "; pulse para cambiar inmediatamente y guardar automáticamente.",
-  "📌 便签备注内容": "📌 Contenido de la nota adhesiva"
+  "📌 便签备注内容": "📌 Contenido de la nota adhesiva",
+  "自由画笔（按住 Shift 画直线）": "Pincel libre (mantenga Shift para una línea recta)",
+  "矩形框（按住 Shift 画正方形）": "Rectángulo (mantenga Shift para un cuadrado)",
+  "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Arrastre para dibujar con el pincel; mantenga Shift para una línea recta; Esc desactiva la herramienta.",
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Arrastre para dibujar un rectángulo; mantenga Shift para un cuadrado; Esc desactiva la herramienta."
 }

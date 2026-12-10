@@ -2662,5 +2662,9 @@
   "＋ 新增水印": "＋ Add watermark",
   "＋ 新增盖章": "＋ Add stamp",
   "，点击立即切换并自动保存。": ", click to switch immediately and save automatically.",
-  "📌 便签备注内容": "📌 Sticky note text"
+  "📌 便签备注内容": "📌 Sticky note text",
+  "自由画笔（按住 Shift 画直线）": "Freehand Drawing (hold Shift for a straight line)",
+  "矩形框（按住 Shift 画正方形）": "Rectangle (hold Shift for a square)",
+  "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Drag to draw with the pen; hold Shift for a straight line; Esc cancels the tool.",
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Drag to draw a rectangle; hold Shift for a square; Esc cancels the tool."
 }
