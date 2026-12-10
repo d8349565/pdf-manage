@@ -1078,18 +1078,10 @@ class AnnotationTools(QWidget):
         self.tool.currentIndexChanged.connect(self._on_tool_combo_changed)
 
         # Native toolbar keeps one row and provides its own overflow menu.
-        self.tool_bar = QToolBar(self.bar)
-        self.tool_bar.setObjectName('reviewTools')
+        self.tool_bar = self.make_review_toolbar(tr('审阅工具'))
         self._toolbar_style = _ReviewToolbarStyle(QApplication.style().objectName())
         self._toolbar_style.setParent(self.tool_bar)
         self.tool_bar.setStyle(self._toolbar_style)
-        self.tool_bar.setAccessibleName(tr('审阅工具'))
-        self.tool_bar.setMovable(False)
-        self.tool_bar.setFloatable(False)
-        self.tool_bar.setIconSize(QSize(16, 16))
-        self.tool_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self.tool_bar.setMinimumWidth(0)
-        self.tool_bar.setFixedHeight(36)
         self.tool_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.tool_group = QActionGroup(self)
         self.tool_actions = []
@@ -1181,10 +1173,7 @@ class AnnotationTools(QWidget):
         # available in the toolbar overflow at narrow widths.
         actions['mosaic'].setMenu(self.mosaic_style_menu)
         for button in (self.capture_button, self.mosaic_button, self.insert_image_button):
-            button.setProperty('reviewSplit', True)
-            button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            QShortcut('Alt+Down', button, button.showMenu, context=Qt.ShortcutContext.WidgetShortcut)
+            self.configure_review_dropdown(button)
         self._sync_mosaic_style_menu()
         self.tool_actions[0].setChecked(True)
         bar_layout.addWidget(self.tool_bar)
@@ -1341,6 +1330,25 @@ class AnnotationTools(QWidget):
         self.feedback.setText(text)
         return text
 
+    def make_review_toolbar(self, name):
+        toolbar = QToolBar(self.bar)
+        toolbar.setObjectName('reviewTools')
+        toolbar.setAccessibleName(name)
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.setIconSize(QSize(16, 16))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        toolbar.setMinimumWidth(0)
+        toolbar.setFixedHeight(36)
+        return toolbar
+
+    @staticmethod
+    def configure_review_dropdown(button):
+        button.setProperty('reviewSplit', True)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        QShortcut('Alt+Down', button, button.showMenu, context=Qt.ShortcutContext.WidgetShortcut)
+
     def attach_balloon_bar(self, bar):
         layout = self.bar.layout()
         layout.insertWidget(layout.indexOf(self.options_separator) + 1, bar)
@@ -1349,7 +1357,7 @@ class AnnotationTools(QWidget):
     def _update_options(self):
         kind = self.tool.currentData()
         color_visible = kind in ("highlight", "underline", "ink", "note", "rect", "ellipse", "arrow")
-        self.options_separator.setVisible(color_visible)
+        self.options_separator.setVisible(color_visible or kind == 'balloon')
         self.color_button.setVisible(color_visible)
         self.color_button.setText(tr('颜色') if kind == 'arrow' else '')
         self.color_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if kind == 'arrow'

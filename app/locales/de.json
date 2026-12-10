@@ -2719,7 +2719,6 @@
   "球标请使用球标工具调整或移动。": "Zum Bearbeiten oder Verschieben dieser Marke das Positionsmarken-Werkzeug verwenden.",
   "球标颜色": "Farbe der Positionsmarke",
   "球标颜色（悬停选择）": "Farbe der Positionsmarke (zum Auswählen darüberfahren)",
-  "球标高级设置": "Erweiterte Markierungsoptionen",
   "直线": "Gerade Linie",
   "空心": "Hohl",
   "第 {p0} 页将更改 {p1} 个球标。": "Auf Seite {p0} werden {p1} Markierungen geändert.",
@@ -2735,5 +2734,6 @@
   "重新编号会超出上限，请调整起始编号。": "Die Neunummerierung würde das Limit überschreiten. Passen Sie die Startnummer an.",
   "页面已改变，请重新选择球标。": "Die Seite wurde geändert. Wählen Sie die Markierung erneut aus.",
   "高级": "Erweitert",
-  "（悬停切换）": "(zum Wechseln darüberfahren)"
+  "（悬停切换）": "(zum Wechseln darüberfahren)",
+  "球标设置": "Markierungseinstellungen"
 }

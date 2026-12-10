@@ -329,6 +329,45 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<circle cx="12" cy="12" r="9.25"/>'
         '<path d="M12.8 7.25v9.5M9.75 10l3.05-2.75"/>'
     ),
+    "balloon-start": '<path d="M8 4 6 20M17 4l-2 16M4 9h16M3 15h16"/>',
+    "balloon-format-arabic-dot": (
+        '<path d="M3.5 5.5 6 3v7m-2.5 0H8M3.5 15a2.2 2.2 0 1 1 4.4 0c0 1.5-2.6 3-4.4 4.5H8M12 7h9M12 17h9"/>'
+    ),
+    "balloon-format-roman-upper": '<path d="M3 5h6M6 5v14m-3 0h6m4-14 4 14 4-14"/>',
+    "balloon-format-roman-lower": '<path d="M4 11h2v8m-2 0h4m4-8 4 8 4-8"/><circle cx="6" cy="7" r=".6" fill="currentColor"/>',
+    "balloon-format-letter-upper": '<path d="M4 19 12 5l8 14M7 14h10"/>',
+    "balloon-format-letter-lower": (
+        '<path d="M8 10c1.5-1.4 3.3-1.7 5-1.7 3 0 4 1.8 4 4.2V19m0-6h-5a3 3 0 0 0 0 6c2 0 3.8-.9 5-2"/>'
+    ),
+    "balloon-subnumber": '<path d="M4 7l3-3v15m-3 0h6m6-6 3-2v8m-2 0h4"/><circle cx="13" cy="18.5" r=".55" fill="currentColor"/>',
+    "balloon-renumber": (
+        '<path d="M20 10A8 8 0 0 0 6 6L4 8m0-4v4h4M4 14a8 8 0 0 0 14 4l2-2m-4 0h4v4M10 11l2-2v6"/>'
+    ),
+    "balloon-circle-filled": '<circle cx="12" cy="12" r="7.5" fill="currentColor"/>',
+    "balloon-circle-ring": (
+        '<circle cx="12" cy="12" r="9"/>'
+        '<circle cx="12" cy="12" r="5" fill="currentColor"/>'
+    ),
+    "balloon-circle-hollow": '<circle cx="12" cy="12" r="8"/>',
+    "balloon-text": '<path d="M5 6h14M12 6v12m-3 0h6"/>',
+    "balloon-square": '<rect x="4.5" y="4.5" width="15" height="15" rx="1"/>',
+    "balloon-pin": '<path d="M12 21c-2.5-3.5-7-8.1-7-12a7 7 0 0 1 14 0c0 3.9-4.5 8.5-7 12Z"/><circle cx="12" cy="9" r="2"/>',
+    "balloon-size": (
+        '<circle cx="12" cy="12" r="4"/>'
+        '<path d="M3.5 8v-4.5H8M20.5 16v4.5H16M7 7 3.5 3.5M17 17l3.5 3.5"/>'
+    ),
+    "balloon-leader-straight": '<circle cx="17" cy="7" r="3"/><path d="M4 19 14.9 9.1"/>',
+    "balloon-leader-dot": (
+        '<circle cx="17" cy="7" r="3"/><path d="M5 18 14.9 9.1"/>'
+        '<circle cx="4.5" cy="18.5" r="1.5" fill="currentColor"/>'
+    ),
+    "balloon-leader-arrow": (
+        '<circle cx="17" cy="7" r="3"/><path d="M14.9 9.1 4 19m0-5v5h5"/>'
+    ),
+    "balloon-leader-elbow": '<circle cx="17" cy="7" r="3"/><path d="M4 19 9.5 7H14"/>',
+    "balloon-leader-elbow-arrow": (
+        '<circle cx="17" cy="7" r="3"/><path d="M14 7H9.5L4 19m-1.5-5L4 19l5-1.5"/>'
+    ),
     "review-rectangle": (
         '<rect x="3.875" y="3.875" width="16.25" height="16.25" rx="0.4"/>'
         '<rect x="2" y="2" width="3.75" height="3.75" rx="0.45" fill="currentColor" stroke="none"/>'

@@ -2719,7 +2719,6 @@
   "球标请使用球标工具调整或移动。": "Use the balloon tool to edit or move this balloon.",
   "球标颜色": "Balloon color",
   "球标颜色（悬停选择）": "Balloon color (hover to choose)",
-  "球标高级设置": "Advanced callout options",
   "直线": "Straight line",
   "空心": "Hollow",
   "第 {p0} 页将更改 {p1} 个球标。": "{p1} callouts on page {p0} will change.",
@@ -2735,5 +2734,6 @@
   "重新编号会超出上限，请调整起始编号。": "Renumbering would exceed the limit. Adjust the starting number.",
   "页面已改变，请重新选择球标。": "The page has changed. Select the callout again.",
   "高级": "Advanced",
-  "（悬停切换）": "(hover to switch)"
+  "（悬停切换）": "(hover to switch)",
+  "球标设置": "Callout settings"
 }

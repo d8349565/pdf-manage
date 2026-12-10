@@ -471,7 +471,7 @@ def test_leader_mode_uses_two_clicks_and_offsets_the_bubble(reader, qapp):
     tools = reader.balloon_tools
     QTest.qWait(60)
     tools.leader_toggle.setChecked(True)
-    tools.leader_combo.setCurrentIndex(tools.leader_combo.findData('arrow'))
+    tools.leader_choices['arrow'].trigger()
     view = reader.preview_view
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                      scene_point(reader, 0, 80, 200))
@@ -508,13 +508,15 @@ def test_escape_exits_balloon_mode(reader, qapp):
     assert not tools.active
     assert not tools.bar.isVisible()
     assert tools.leader_start is None
-    assert not tools.color_popup.isVisible() and not tools.advanced.isVisible()
+    assert all(not menu.isVisible() for menu in tools.menus)
     assert balloons_on_page(reader, 0) == []
 
 
 def test_escape_from_toolbar_field_also_exits(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
+    tools.size_menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
+    assert tools.size_menu.isVisible()
     tools.size_spin.setFocus()
     assert tools.active
     QTest.keyPress(tools.size_spin, Qt.Key.Key_Escape)
@@ -568,7 +570,7 @@ def test_renumber_reorders_the_current_page(reader, qapp, monkeypatch):
     QTest.qWait(60)
     assert sorted(item['number'] for item in balloons_on_page(reader, 0)) == [10, 11]
     tools.start_number.setValue(1)
-    tools.renumber_current_page()
+    tools.renumber_action.trigger()
     QTest.qWait(60)
     assert sorted(item['number'] for item in balloons_on_page(reader, 0)) == [1, 2]
 
@@ -584,106 +586,91 @@ def test_clear_removes_balloons_on_the_current_page(reader, qapp, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
     monkeypatch.setattr(QMessageBox, 'question',
                         lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
-    tools.clear_current_page()
+    tools.clear_action.trigger()
     QTest.qWait(60)
     assert balloons_on_page(reader, 0) == []
 
 
-def test_toolbar_has_no_collapse_button_and_narrow_fields(reader, qapp):
+def test_toolbar_icons_and_dropdowns_match_the_review_tools(reader, qapp):
+    from PyQt6.QtWidgets import QToolButton
+
     reader.open_balloon_tools()
     tools = reader.balloon_tools
+    left = reader.annotation_tools.mosaic_button
     bar = tools.bar
-    assert bar.findChild(__import__('PyQt6.QtWidgets', fromlist=['QPushButton']).QPushButton,
-                         'closeBtn') is None
-    assert tools.start_number.width() <= 52
-    assert tools.size_spin.width() <= 50
-    # Integer-only size field with no decimals.
-    assert not hasattr(tools.size_spin, 'setDecimals')
+    assert bar.objectName() == reader.annotation_tools.tool_bar.objectName()
+    assert bar.iconSize() == reader.annotation_tools.tool_bar.iconSize()
+    assert bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+    assert bar.sizeHint().width() <= 470
+    assert bar.height() == reader.annotation_tools.tool_bar.height()
+    for action in bar.actions():
+        if not action.isSeparator():
+            button = bar.widgetForAction(action)
+            assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+            assert button.accessibleName()
+            assert action.toolTip()
+            assert not action.icon().isNull()
+    for action in (tools.start_action, tools.format_action, tools.style_action, tools.size_action,
+                   tools.color_action, tools.leader_toggle):
+        button = bar.widgetForAction(action)
+        assert action.menu() in tools.menus
+        assert button.popupMode() == left.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+        assert button.property('reviewSplit') == left.property('reviewSplit') is True
+    for action in (tools.special_toggle, tools.renumber_action, tools.clear_action):
+        assert action in bar.actions()
+        assert action.menu() is None
 
 
-def test_bar_follows_theme_and_stays_compact(reader, qapp):
+def test_toolbar_icons_follow_the_theme(reader, qapp):
     from app.themes import current_theme, theme_manager
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    bar = tools.bar
-    colors = current_theme().colors
-    # The pill, the hover palette and the options panel all share the live
-    # theme surface: no hard-coded black pill and no default white panel.
-    for surface in (bar, tools.color_popup, tools.advanced):
-        assert colors['surface'] in surface.styleSheet()
-        assert '#1F1F1F' not in surface.styleSheet()
-        assert 'background: white' not in surface.styleSheet().lower()
-    assert colors['border'] in bar.styleSheet()
-    assert bar.sizeHint().height() <= 48
-    assert bar.sizeHint().width() <= 620
-    assert tools.advanced_button.isVisible()
-    assert tools.advanced.parent() is tools.advanced_button
-    assert tools.leader_toggle.isVisible() and tools.special_toggle.isVisible()
-    # Neutral theme badge with the current start number, stepper arrows beside it.
-    assert tools.start_control.badge is tools.style_button
-    assert tools.style_button.number == tools.start_number.value()
-    assert tools.start_control.up.isVisible() and tools.start_control.down.isVisible()
-    # Format pill defaults to the hierarchical arabic sample shown by PixPin.
-    assert tools.format_combo.currentData() == 'arabic-dot'
 
-
-def test_theme_switch_recolours_every_balloon_surface(reader, qapp):
-    from app.themes import current_theme, theme_manager
     reader.open_balloon_tools()
     tools = reader.balloon_tools
     manager = theme_manager()
     original = current_theme().key
-    before = tools.bar.styleSheet()
     try:
-        manager.apply('night')
-        night = tools.bar.styleSheet()
-        assert '#262D36' in night  # night surface
-        assert night != before
-        for surface in (tools.color_popup, tools.advanced, tools.style_button.menu,
-                        tools.start_control.menu):
-            assert '#262D36' in surface.styleSheet()
         manager.apply('graphite')
-        assert '#FCFCFD' in tools.bar.styleSheet()
-        assert tools.bar.styleSheet() != night
+        light = tools.style_action.icon().pixmap(16).toImage()
+        manager.apply('night')
+        dark = tools.style_action.icon().pixmap(16).toImage()
+        assert dark != light
+        assert not tools.color_action.icon().isNull()
+        assert not tools.format_action.icon().isNull()
     finally:
         manager.apply(original)
 
 
-def test_start_number_stepper_and_popup_editor(reader, qapp):
+def test_numeric_dropdown_values_update_their_tools(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    control = tools.start_control
-    assert control.badge.icon().isNull() is False
-    control.up.click()
-    assert tools.start_number.value() == 2
-    control.down.click()
-    assert tools.start_number.value() == 1
-    tools.start_number.setValue(9)
-    assert tools.next_number == 9
-    assert len(control.menu.actions()) == 1
+    assert tools.start_menu.actions()[0].defaultWidget() is tools.start_number
+    assert tools.size_menu.actions()[0].defaultWidget() is tools.size_spin
+    tools.start_number.setValue(25)
+    tools.size_spin.setValue(15)
+    assert not tools.start_action.icon().isNull()
+    assert '25' in tools.start_action.toolTip()
+    assert '15' in tools.size_action.toolTip()
+    settings = tools._default_settings(0, (100, 120), (100, 120))
+    assert settings['number'] == 25 and settings['size'] == 15
 
 
-def test_format_dropdown_has_only_named_styles(reader, qapp):
-    from app.balloonui import FORMAT_LABELS, BalloonDialog
+def test_format_dropdown_keeps_the_available_formats_and_updates_the_icon(reader, qapp):
+    from app.balloonui import BalloonDialog
+
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    visible = [tools.format_combo.itemData(i) for i in range(tools.format_combo.count())]
-    # The unnamed first ("1") and last ("—·—·—") samples are gone.
-    assert visible == ['arabic-dot', 'roman-upper', 'roman-lower',
-                       'letter-upper', 'letter-lower']
-    assert 'arabic' not in visible and 'dash' not in visible
-    assert all(label not in ('1', '—·—·—') for _, label in FORMAT_LABELS)
-    assert tools.format_combo.count() == 5
+    assert list(tools.format_choices) == ['arabic-dot', 'roman-upper', 'roman-lower',
+                                         'letter-upper', 'letter-lower']
+    assert tools.format_choices['arabic-dot'].isChecked()
+    before = tools.format_action.icon().pixmap(16).toImage()
+    tools.format_choices['letter-upper'].trigger()
+    assert tools.number_format == 'letter-upper'
+    assert tools.format_choices['letter-upper'].isChecked()
+    assert tools.format_action.icon().pixmap(16).toImage() != before
     dialog = BalloonDialog(None, make_settings())
-    assert [dialog.style_combo.itemData(i)
-            for i in range(dialog.style_combo.count())] == [
+    assert [dialog.style_combo.itemData(i) for i in range(dialog.style_combo.count())] == [
         'circle-filled', 'circle-ring', 'circle-hollow', 'circle-plain', 'square', 'pin']
-    # A legacy format stored in an older PDF stays selected and readable.
-    assert dialog.number_format.currentData() == 'arabic'
-    assert dialog.number_format.itemText(dialog.number_format.currentIndex())
-    dialog._save()
-    assert dialog.result_settings['number_format'] == 'arabic'
-    dialog.deleteLater()
+    dialog.close()
 
 
 def test_legacy_format_round_trips_in_dialog(reader, qapp):
@@ -697,19 +684,26 @@ def test_legacy_format_round_trips_in_dialog(reader, qapp):
     dialog.deleteLater()
 
 
-def test_page_actions_live_in_the_advanced_menu(reader, qapp):
+def test_leader_tool_toggles_separately_from_its_dropdown(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    assert tools.active
-    assert tools.advanced_button.menu() is tools.advanced
-    assert not tools.advanced.isVisible()
-    assert tools.advanced.actions() == [tools.renumber_action, tools.clear_action]
-    assert tools.leader_toggle.isVisible() and tools.leader_combo.isVisible()
-    assert not tools.leader_combo.isEnabled()
-    tools.leader_toggle.setChecked(True)
-    assert tools.leader_combo.isEnabled()
-    tools.leader_toggle.setChecked(False)
-    assert not tools.leader_combo.isEnabled()
+    assert not tools.leader_toggle.isChecked()
+    assert not any(action.isEnabled() for action in tools.leader_choices.values())
+    tools.leader_toggle.trigger()
+    assert tools.leader_enabled
+    assert all(action.isEnabled() for action in tools.leader_choices.values())
+    before = tools.leader_toggle.icon().pixmap(16).toImage()
+    tools.leader_choices['elbow-arrow'].trigger()
+    assert tools.leader_toggle.isChecked()
+    assert tools.leader_style == 'elbow-arrow'
+    assert tools.leader_toggle.icon().pixmap(16).toImage() != before
+    tools.shape_choices['pin'].trigger()
+    assert tools.leader_toggle.isChecked()
+    assert not any(action.isEnabled() for action in tools.leader_choices.values())
+    tools.shape_choices['square'].trigger()
+    assert tools.leader_choices['elbow-arrow'].isChecked()
+    tools.leader_toggle.trigger()
+    assert not tools.leader_enabled
 
 
 def test_balloon_settings_dock_inside_review_toolbar(reader, qapp):
@@ -865,294 +859,79 @@ def test_all_balloon_entry_points_keep_the_toggle_in_sync(reader, qapp):
     assert not action.isChecked()
 
 
-def test_esc_once_exits_even_with_the_style_strip_open(reader, qapp):
+def test_esc_exits_even_with_a_dropdown_open(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    tools._show_style_menu()
-    assert tools.style_button.menu.isVisible()
-    QTest.keyPress(reader.preview_view, Qt.Key.Key_Escape)
+    tools.style_menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
+    assert tools.style_menu.isVisible()
+    QTest.keyClick(tools.style_menu, Qt.Key.Key_Escape)
+    assert not tools.style_menu.isVisible()
     assert not tools.active
-    assert not tools.style_button.menu.isVisible()
-    assert not tools.bar.isVisible()
-    assert not reader.annotation_tools.balloon_action.isChecked()
 
 
-def test_start_number_editor_opens_above_the_badge(reader, qapp, monkeypatch):
-    from PyQt6.QtWidgets import QMenu
+def test_toolbar_hover_leaves_the_dropdown_closed_and_click_opens_it(reader, qapp):
+    from PyQt6.QtCore import QTimer
+
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    tools._show_style_menu()
-    assert tools.style_button.menu.isVisible()
-    positions = []
-    monkeypatch.setattr(QMenu, 'exec',
-                        lambda self, pos, *args, **kwargs: positions.append((self, pos)))
-    QTest.mouseClick(tools.style_button, Qt.MouseButton.LeftButton)
-    assert positions and positions[0][0] is tools.start_control.menu
-    badge_top = tools.style_button.mapToGlobal(QPoint(0, 0)).y()
-    assert positions[0][1].y() < badge_top
-    assert not tools.style_button.menu.isVisible()
+    button = tools.bar.widgetForAction(tools.style_action)
+    QTest.mouseMove(button, button.rect().center())
+    qapp.processEvents()
+    assert not tools.style_menu.isVisible()
+    assert button.toolTip()
+
+    observed = []
+
+    def inspect_menu():
+        observed.append(tools.style_menu.isVisible())
+        tools.style_menu.hide()
+
+    QTimer.singleShot(40, inspect_menu)
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=QPoint(8, button.height() // 2))
+    assert observed == [True]
 
 
-def test_hover_surfaces_are_mutually_exclusive_and_anchored(reader, qapp):
+def test_clicking_a_style_in_its_dropdown_applies_it(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    tools._show_style_menu()
-    assert tools.style_button.menu.isVisible()
-    tools._show_color_popup()
-    assert tools.color_popup.isVisible()
-    assert not tools.style_button.menu.isVisible()
-    # The round trigger lives in the docked review toolbar ABOVE the canvas,
-    # so the palette is a parentless tool window anchored in global
-    # coordinates. A viewport child used to be pinned ~160px down inside the
-    # PDF canvas, nowhere near the button.
-    assert tools.color_popup.parent() is None
-    popup = tools.color_popup.mapToGlobal(QPoint(0, 0))
-    below = tools.color_button.mapToGlobal(QPoint(0, tools.color_button.height()))
-    # The palette hangs directly below the round trigger. The old viewport
-    # child landed ~160px lower, inside the PDF canvas.
-    assert abs(popup.y() - below.y()) <= 12
-    # Clamped to the SCREEN, not to the canvas viewport. The offscreen virtual
-    # screen can be narrower than the 1400px test window, which pushes the
-    # trigger off-screen; assert the clamped x in that case.
-    width = tools.color_popup.width()
-    screen = QApplication.screenAt(below) or QApplication.primaryScreen()
-    if screen is not None:
-        geo = screen.availableGeometry()
-        expected_x = min(below.x(), max(geo.left() + 8, geo.right() - width - 8))
-        assert popup.x() == expected_x
-        assert geo.left() <= popup.x()
-        assert popup.x() + width <= geo.right()
-        assert popup.y() + tools.color_popup.height() <= geo.bottom()
-    else:
-        assert abs(popup.x() - below.x()) <= 8
-    viewport_top = reader.preview_view.viewport().mapToGlobal(QPoint(0, 0)).y()
-    assert popup.y() < viewport_top + 60
+    menu = tools.style_menu
+    choice = tools.shape_choices['circle-hollow']
+    menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(choice).center())
+    assert not menu.isVisible()
+    assert choice.isChecked()
+    assert tools.default_shape == 'circle-hollow'
+    assert tools._default_settings(0, (100, 120), (100, 120))['filled'] is False
 
 
-def test_color_palette_poll_closes_it_after_pointer_leaves(reader, qapp):
-    """A top-level tool window has no reliable Leave event, so poll instead."""
+def test_color_swatch_changes_the_selected_ink(reader, qapp):
+    from app.balloonui import PRESET_SWATCHES
+
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    tools._show_color_popup()
-    assert tools.color_popup.isVisible()
-    assert tools.color_hover_timer.isActive()
-    # Skip the pointer-travel grace period; the offscreen cursor sits at 0,0,
-    # well outside both the trigger and the palette.
-    tools._color_popup_opened_at = 0.0
-    tools._maybe_hide_color_popup()
-    assert not tools.color_popup.isVisible()
-    assert not tools.color_hover_timer.isActive()
+    blue = PRESET_SWATCHES[4]
+    menu = tools.color_menu
+    assert list(tools.swatches) == list(PRESET_SWATCHES)
+    assert tools.swatches[PRESET_SWATCHES[0]].isChecked()
+    menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
+    choice = tools.swatches[blue]
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(choice).center())
+    assert not menu.isVisible()
+    assert tools.default_color.name().upper() == blue
+    assert [color for color, action in tools.swatches.items() if action.isChecked()] == [blue]
+    assert blue in tools.color_action.toolTip()
 
 
-def test_number_editor_dismisses_the_colour_palette(reader, qapp, monkeypatch):
-    """The editor opens above the badge, never on top of the hover palette."""
-    from PyQt6.QtWidgets import QMenu
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    tools._show_color_popup()
-    assert tools.color_popup.isVisible()
-    monkeypatch.setattr(QMenu, 'exec', lambda self, pos, *args, **kwargs: None)
-    QTest.mouseClick(tools.style_button, Qt.MouseButton.LeftButton)
-    assert not tools.color_popup.isVisible()
-    assert not tools.color_hover_timer.isActive()
-
-
-def test_clicking_a_swatch_in_the_floating_palette_applies_it(reader, qapp):
-    """The parentless tool window still receives real clicks on its chips."""
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    tools._show_color_popup()
-    assert tools.color_popup.isVisible()
-    blue = tools.swatches[4]
-    QTest.mouseClick(blue, Qt.MouseButton.LeftButton)
-    assert tools.default_color.name().lower() == blue.toolTip().lower()
-    assert not tools.color_popup.isVisible()
-
-
-def test_style_picker_is_icon_only_and_horizontal(reader, qapp):
-    from PyQt6.QtWidgets import QBoxLayout, QToolButton, QWidgetAction
-    from app.balloonui import STYLE_CHOICE_SIZE
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    button = tools.style_button
-
-    # One horizontal strip instead of five vertical, Chinese-labelled items.
-    assert button.choice_layout.direction() == QBoxLayout.Direction.LeftToRight
-    actions = button.menu.actions()
-    assert len(actions) == 1 and isinstance(actions[0], QWidgetAction)
-    assert len(button.choices) == 6
-    for kind, choice in button.choices:
-        assert isinstance(choice, QToolButton)
-        assert choice.text() == ''          # no Chinese description in the row
-        assert choice.toolTip()             # name is still available on hover
-        assert not choice.icon().isNull()
-        assert choice.iconSize().width() == STYLE_CHOICE_SIZE
-        assert choice.width() == STYLE_CHOICE_SIZE
-    assert STYLE_CHOICE_SIZE >= 36         # larger than the old ~20px icons
-    # The active style is highlighted, and choosing one moves the highlight.
-    assert [kind for kind, item in button.choices if item.isChecked()] == [button.style]
-    button.choose('circle-hollow')
-    assert [kind for kind, item in button.choices if item.isChecked()] == ['circle-hollow']
-
-
-def test_toolbar_is_a_single_row(reader, qapp):
-    from PyQt6.QtCore import QPoint
+def test_toolbar_controls_stay_on_one_row_in_a_narrow_window(reader, qapp):
+    reader.resize(790, 560)
     reader.open_balloon_tools()
     tools = reader.balloon_tools
     qapp.processEvents()
     bar = tools.bar
-    assert bar.height() <= 48
-    # Visible controls share one horizontal strip.
-    centres = {widget.mapTo(bar, QPoint(0, 0)).y() + widget.height() // 2
-               for widget in (tools.start_control, tools.format_combo, tools.size_spin,
-                              tools.color_button, tools.leader_toggle, tools.leader_combo,
-                              tools.special_toggle, tools.advanced_button)}
-    assert max(centres) - min(centres) <= 6
-
-
-def test_style_icons_follow_the_selected_colour(reader, qapp):
-    from PyQt6.QtGui import QColor
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-
-    def ink_pixels(kind, expected):
-        button = dict(tools.style_button.choices)[kind]
-        image = button.icon().pixmap(40, 40).toImage()
-        count = 0
-        for y in range(image.height()):
-            for x in range(image.width()):
-                colour = QColor(image.pixelColor(x, y))
-                if colour.alpha() > 150 and close(colour, expected):
-                    count += 1
-        return count
-
-    def close(actual, expected):
-        return all(abs(a - b) <= 16 for a, b in
-                   zip(actual.getRgb()[:3], expected.getRgb()[:3]))
-
-    blue = QColor('#3498DB')
-    yellow = QColor('#F1C40F')
-    tools._choose_color(blue)
-    assert tools.style_button.ink.name() == blue.name()
-    assert ink_pixels('square', blue) > 100
-    assert ink_pixels('circle-filled', blue) > 100
-    assert ink_pixels('square', yellow) == 0
-
-    tools._choose_color(yellow)
-    assert tools.style_button.ink.name() == yellow.name()
-    assert ink_pixels('square', yellow) > 100
-    assert ink_pixels('square', blue) == 0
-    assert tools.style_button.icon().isNull() is False
-
-
-def test_style_icons_follow_the_number_format(reader, qapp, monkeypatch):
-    from app import balloons as data
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    button = tools.style_button
-    choice = dict(button.choices)['square']
-    # Offscreen CI exposes no font families, so single glyphs ("1" vs "A")
-    # rasterise to the same placeholder. Spy on display_text and compare QIcon
-    # cache keys instead of raw pixels.
-    original = data.display_text
-    seen = []
-
-    def spy(number, sub_number=None, number_format='arabic'):
-        value = original(number, sub_number, number_format)
-        seen.append((number_format, value))
-        return value
-
-    monkeypatch.setattr(data, 'display_text', spy)
-    assert button.number_format == 'arabic-dot'
-    assert data.display_text(1, None, 'arabic-dot') == '1'
-    arabic_key = button.icon().cacheKey()
-    arabic_choice_key = choice.icon().cacheKey()
-
-    tools.format_combo.setCurrentIndex(tools.format_combo.findData('letter-upper'))
-    assert button.number_format == 'letter-upper'
-    assert ('letter-upper', 'A') in seen          # the preview renders 'A'
-    assert button.icon().cacheKey() != arabic_key
-    assert choice.icon().cacheKey() != arabic_choice_key
-
-    seen.clear()
-    tools.format_combo.setCurrentIndex(tools.format_combo.findData('letter-lower'))
-    assert ('letter-lower', 'a') in seen
-    seen.clear()
-    tools.format_combo.setCurrentIndex(tools.format_combo.findData('roman-upper'))
-    assert ('roman-upper', 'I') in seen
-
-    tools.format_combo.setCurrentIndex(tools.format_combo.findData('arabic-dot'))
-    tools.special_toggle.setChecked(True)
-    assert button.sub_number is not None
-    assert '-' in data.display_text(button.number, button.sub_number,
-                                    button.number_format)
-
-
-def test_style_menu_opens_on_hover_and_closes_on_leave(reader, qapp):
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    button = tools.style_button
-    menu = button.menu
-    view = reader.preview_view
-    assert not menu.isVisible()
-
-    # Entering the badge opens the strip (no blocking modal exec).
-    QTest.mouseMove(view.viewport(), QPoint(5, 5))
-    QTest.qWait(30)
-    QTest.mouseMove(button, button.rect().center())
-    QTest.qWait(30)
-    assert menu.isVisible()
-
-    # Travelling onto the strip itself must keep it open.
-    QTest.mouseMove(menu, menu.rect().center())
-    QTest.qWait(250)
-    assert menu.isVisible()
-
-    # Leaving both surfaces closes it after the grace period + poll tick.
-    QTest.mouseMove(view.viewport(), QPoint(60, 300))
-    QTest.qWait(500)
-    assert not menu.isVisible()
-
-
-def test_style_menu_closes_when_moving_to_another_toolbar_control(reader, qapp):
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    menu = tools.style_button.menu
-    tools._show_style_menu()
-    assert menu.isVisible()
-    # The colour trigger sits on the same row but well to the right; the
-    # picker must not stay open just because the pointer is still on the bar.
-    QTest.mouseMove(tools.color_button, tools.color_button.rect().center())
-    QTest.qWait(650)
-    assert not menu.isVisible()
-
-
-def test_clicking_style_badge_still_opens_the_start_editor(reader, qapp, monkeypatch):
-    from PyQt6.QtWidgets import QMenu
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    button = tools.style_button
-    opened = []
-    # The editor uses a blocking QMenu.exec(); stub it so the click is observable.
-    monkeypatch.setattr(QMenu, 'exec', lambda self, *args, **kwargs: opened.append(self))
-    tools._show_style_menu()
-    assert button.menu.isVisible()
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    assert not button.menu.isVisible()
-    assert opened and opened[0] is tools.start_control.menu
-
-
-def test_clicking_a_style_choice_still_applies_it(reader, qapp):
-    reader.open_balloon_tools()
-    tools = reader.balloon_tools
-    tools._show_style_menu()
-    assert tools.style_button.menu.isVisible()
-    choice = dict(tools.style_button.choices)['circle-hollow']
-    QTest.mouseClick(choice, Qt.MouseButton.LeftButton)
-    assert tools.default_shape == 'circle-hollow'
-    assert tools._default_settings(0, (100, 120), (100, 120))['filled'] is False
-    assert tools.style_button.style == 'circle-hollow'
-    assert not tools.style_button.menu.isVisible()
+    buttons = [bar.widgetForAction(action) for action in bar.actions() if not action.isSeparator()]
+    assert all(button.isVisible() and bar.rect().contains(button.geometry()) for button in buttons)
+    centres = {button.geometry().center().y() for button in buttons}
+    assert max(centres) - min(centres) <= 3
 
 
 def test_pending_preview_is_hidden_in_move_mode(reader, qapp):
@@ -1204,13 +983,13 @@ def test_balloon_tool_opens_on_a_red_filled_circle(reader, qapp):
     tools = reader.balloon_tools
     # Badge, the checked icon in the hover strip and the stored default agree.
     assert tools.default_shape == 'circle-filled'
-    assert tools.style_button.style == 'circle-filled'
-    assert [kind for kind, button in tools.style_button.choices
+    assert tools.default_shape == 'circle-filled'
+    assert [kind for kind, button in tools.shape_choices.items()
             if button.isChecked()] == ['circle-filled']
     # The default ink is the first (red) preset and is the selected swatch.
     assert tools.default_color.name().lower() == \
         balloonui.PRESET_SWATCHES[0].lower()
-    assert tools.swatches[0].isChecked()
+    assert next(iter(tools.swatches.values())).isChecked()
     assert tools.default_color.red() > tools.default_color.green()
     # Placing a marker without touching any control yields a red solid circle.
     QTest.qWait(60)
@@ -1228,32 +1007,32 @@ def test_shape_choices_update_the_next_balloon(reader, qapp):
     reader.open_balloon_tools()
     tools = reader.balloon_tools
     QTest.qWait(60)
-    assert [kind for kind, _ in tools.style_button.choices] == [
+    assert list(tools.shape_choices) == [
         'circle-filled', 'circle-ring', 'circle-hollow', 'circle-plain', 'square', 'pin']
     from app import balloonui
-    assert [swatch.toolTip() for swatch in tools.swatches] == \
+    assert list(tools.swatches) == \
         [color.upper() for color in balloonui.PRESET_SWATCHES]
-    assert tools.swatches[0].isChecked()
+    assert next(iter(tools.swatches.values())).isChecked()
 
-    tools.style_button.choose('circle-filled')
+    tools.shape_choices['circle-filled'].trigger()
     tools._add(0, (100.0, 100.0), (100.0, 100.0))
     QTest.qWait(60)
     first = balloons_on_page(reader, 0)[0]
     assert first['shape'] == 'circle' and first['filled'] is True and first['ring'] is False
 
-    tools.style_button.choose('circle-ring')
+    tools.shape_choices['circle-ring'].trigger()
     tools._add(0, (180.0, 180.0), (180.0, 180.0))
     QTest.qWait(60)
     second = balloons_on_page(reader, 0)[1]
     assert second['shape'] == 'circle' and second['filled'] is True and second['ring'] is True
 
-    tools.style_button.choose('circle-plain')
+    tools.shape_choices['circle-plain'].trigger()
     tools._add(0, (240.0, 100.0), (240.0, 100.0))
     QTest.qWait(60)
     third = balloons_on_page(reader, 0)[2]
     assert third['plain_number'] is True
 
-    tools.style_button.choose('square')
+    tools.shape_choices['square'].trigger()
     tools._add(0, (240.0, 180.0), (240.0, 180.0))
     QTest.qWait(60)
     fourth = balloons_on_page(reader, 0)[3]
@@ -1317,7 +1096,7 @@ def test_dragging_a_balloon_moves_it_and_keeps_the_target(reader, qapp):
     tools = reader.balloon_tools
     QTest.qWait(60)
     tools.leader_toggle.setChecked(True)
-    tools.leader_combo.setCurrentIndex(tools.leader_combo.findData('arrow'))
+    tools.leader_choices['arrow'].trigger()
     tools._add(0, (200.0, 200.0), (120.0, 240.0))
     QTest.qWait(60)
     stored = balloons_on_page(reader, 0)[0]
@@ -1470,7 +1249,7 @@ def test_renumber_keeps_each_number_format_independent(reader, qapp, monkeypatch
     QTest.qWait(60)
     tools._add(0, (80.0, 140.0), (80.0, 140.0))
     tools._add(0, (120.0, 140.0), (120.0, 140.0))
-    tools.format_combo.setCurrentIndex(tools.format_combo.findData('letter-upper'))
+    tools.format_choices['letter-upper'].trigger()
     QTest.qWait(30)
     tools._add(0, (180.0, 140.0), (180.0, 140.0))
     tools._add(0, (220.0, 140.0), (220.0, 140.0))
@@ -1485,25 +1264,21 @@ def test_renumber_keeps_each_number_format_independent(reader, qapp, monkeypatch
     assert sorted(grouped['letter-upper']) == [1, 2]
 
 
-def test_first_palette_chip_opens_the_system_picker(reader, qapp, monkeypatch):
+def test_custom_color_still_uses_the_system_picker(reader, qapp, monkeypatch):
     from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import QColorDialog
-    from app import balloonui
 
     reader.open_balloon_tools()
     tools = reader.balloon_tools
-    tools._show_color_popup()
-    assert tools.color_popup.isVisible()
-    first = tools.color_popup.layout().itemAt(0).widget()
-    assert first is tools.custom_color_button
-    # Presets are untouched: still seven chips, default red still selected.
-    assert len(tools.swatches) == len(balloonui.PRESET_SWATCHES)
-    assert tools.swatches[0].isChecked()
-    monkeypatch.setattr(QColorDialog, 'getColor',
-                        lambda *args, **kwargs: QColor('#123456'))
-    QTest.mouseClick(first, Qt.MouseButton.LeftButton)
-    assert tools.default_color.name().lower() == '#123456'
-    assert not tools.color_popup.isVisible()
+    custom = QColor('#278CB3')
+    monkeypatch.setattr(QColorDialog, 'getColor', lambda *args, **kwargs: custom)
+    menu = tools.color_menu
+    menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
+                     pos=menu.actionGeometry(tools.custom_color_action).center())
+    assert not menu.isVisible()
+    assert tools.default_color == custom
+    assert not any(action.isChecked() for action in tools.swatches.values())
 
 
 def test_light_overlay_refresh_does_not_rebuild_every_page(reader, qapp, monkeypatch):

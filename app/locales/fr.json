@@ -2719,7 +2719,6 @@
   "球标请使用球标工具调整或移动。": "Utiliser l’outil de repères pour modifier ou déplacer ce repère.",
   "球标颜色": "Couleur du repère",
   "球标颜色（悬停选择）": "Couleur du repère (survolez pour choisir)",
-  "球标高级设置": "Options avancées des repères",
   "直线": "Ligne droite",
   "空心": "Creux",
   "第 {p0} 页将更改 {p1} 个球标。": "{p1} repères de la page {p0} seront modifiés.",
@@ -2735,5 +2734,6 @@
   "重新编号会超出上限，请调整起始编号。": "La renumérotation dépasserait la limite. Modifiez le numéro de départ.",
   "页面已改变，请重新选择球标。": "La page a changé. Sélectionnez de nouveau le repère.",
   "高级": "Avancé",
-  "（悬停切换）": "(survolez pour changer)"
+  "（悬停切换）": "(survolez pour changer)",
+  "球标设置": "Options des repères"
 }
