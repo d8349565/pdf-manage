@@ -11,16 +11,17 @@ from app.i18n import tr, mark_text
 from app.themes import current_theme, set_theme_style, theme_manager, ui_color
 
 import math
+from time import monotonic
 import uuid
 
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
-from PyQt6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QFontMetricsF, QIcon,
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QTimer, Qt
+from PyQt6.QtGui import (QAction, QActionGroup, QBrush, QColor, QCursor, QFont, QFontMetricsF, QIcon,
                          QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
                              QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                              QGraphicsObject, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
-                             QPushButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
-                             QVBoxLayout, QWidgetAction)
+                             QPushButton, QSizePolicy, QSpinBox, QStyle, QStyleOptionToolButton,
+                             QTableWidget, QTableWidgetItem, QVBoxLayout, QWidgetAction)
 
 from app import balloons
 from app.icons import refresh_theme_icon, toolbar_icon
@@ -279,6 +280,8 @@ class BalloonDialog(QDialog):
 class BalloonTools(QObject):
     """Toolbar, preview overlay and mouse handling for balloon placement."""
 
+    _DROPDOWN_HOVER_DELAY = 0.15
+
     def __init__(self, host):
         super().__init__(host)
         self.host, self.view = host, host.preview_view
@@ -303,6 +306,13 @@ class BalloonTools(QObject):
         self.hover_hit = None
         self.overlay = None
         self.menus = []
+        self._dropdowns = {}
+        self._hover_button = None
+        self._hover_candidate = None
+        self._hover_pressed = False
+        self._hover_since = 0.0
+        self._hover_timer = QTimer(self, interval=40)
+        self._hover_timer.timeout.connect(self._poll_dropdown_hover)
         # One annotation-cache lookup per mouse event and a small repaint
         # region keep the placement preview responsive while moving.
         self._frame_generation = 0
@@ -331,7 +341,7 @@ class BalloonTools(QObject):
         theme_manager().changed.connect(self._apply_theme)
 
     def _popup_filters(self):
-        return (self.bar, *self.menus, self.start_number, self.start_number.lineEdit(),
+        return (self.bar, *self._dropdowns, *self.menus, self.start_number, self.start_number.lineEdit(),
                 self.size_spin, self.size_spin.lineEdit())
 
     def _apply_theme(self, _key=None):
@@ -356,6 +366,8 @@ class BalloonTools(QObject):
         button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         if menu is not None:
             self.host.annotation_tools.configure_review_dropdown(button)
+            self._dropdowns[button] = menu
+            menu.aboutToHide.connect(lambda current=menu: self._on_dropdown_hidden(current))
         if toggle is not None:
             action.setCheckable(True)
             action.toggled.connect(toggle)
@@ -610,8 +622,84 @@ class BalloonTools(QObject):
         self._sync_overlay()
 
     def _close_menus(self):
+        self._stop_dropdown_hover()
         for menu in self.menus:
             menu.hide()
+
+    def _stop_dropdown_hover(self):
+        self._hover_timer.stop()
+        if self._hover_pressed:
+            self._hover_button.setDown(False)
+        self._hover_pressed = False
+        self._hover_button = self._hover_candidate = None
+
+    def _on_dropdown_hidden(self, menu):
+        if self._dropdowns.get(self._hover_button) is menu:
+            self._stop_dropdown_hover()
+
+    def _poll_dropdown_hover(self):
+        opened = self._dropdowns.get(self._hover_button)
+        popup = QApplication.activePopupWidget()
+        if (not self.active or not self.bar.isVisible() or QApplication.activeModalWidget()
+                or (popup is not None and popup is not opened)):
+            # A menu opened with the mouse or keyboard keeps its normal Qt behavior.
+            self._stop_dropdown_hover()
+            return
+
+        # Native menus grab the mouse, so siblings may stop receiving Enter.
+        pos = QCursor.pos()
+        button = next((item for item in self._dropdowns if item.isVisible() and item.isEnabled()
+                       and item.rect().contains(item.mapFromGlobal(pos))), None)
+        if opened is not None and opened.rect().contains(opened.mapFromGlobal(pos)):
+            button = self._hover_button
+        now = monotonic()
+        if button is not self._hover_candidate:
+            self._hover_candidate = button
+            self._hover_since = now
+        if (now - self._hover_since < self._DROPDOWN_HOVER_DELAY
+                or self._hover_pressed or QApplication.mouseButtons()):
+            return
+        if opened is not None and button is self._hover_button:
+            return
+        if opened is not None:
+            self._hover_button = None
+            opened.hide()
+        if button is None:
+            self._stop_dropdown_hover()
+        else:
+            self._hover_button = button
+            self._dropdowns[button].popup(button.mapToGlobal(QPoint(0, button.height())))
+
+    def _handle_hovered_split_click(self, watched, event):
+        button = self._hover_button
+        if (button is None or watched is not self._dropdowns[button]
+                or event.button() != Qt.MouseButton.LeftButton):
+            return False
+        action = button.defaultAction()
+        if not action.isCheckable():
+            return False
+
+        # The hover menu receives the click meant for the split button.
+        # Keep the primary toggle usable while its menu is already open.
+        option = QStyleOptionToolButton()
+        option.initFrom(button)
+        option.features = (QStyleOptionToolButton.ToolButtonFeature.MenuButtonPopup
+                           | QStyleOptionToolButton.ToolButtonFeature.HasMenu)
+        arrow = button.style().subControlRect(QStyle.ComplexControl.CC_ToolButton, option,
+                                              QStyle.SubControl.SC_ToolButtonMenu, button)
+        pos = button.mapFromGlobal(event.globalPosition().toPoint())
+        on_primary = button.rect().contains(pos) and not arrow.contains(pos)
+        if event.type() == QEvent.Type.MouseButtonPress and on_primary:
+            self._hover_pressed = True
+            button.setDown(True)
+            return True
+        if event.type() == QEvent.Type.MouseButtonRelease and self._hover_pressed:
+            self._hover_pressed = False
+            button.setDown(False)
+            if on_primary:
+                action.trigger()
+            return True
+        return False
 
     def _on_escape_shortcut(self):
         if self.active and not QApplication.activeModalWidget():
@@ -855,6 +943,15 @@ class BalloonTools(QObject):
         if not self.active or self.view is None:
             return False
         kind = event.type()
+        if (kind in (QEvent.Type.Enter, QEvent.Type.MouseMove) and watched in self._dropdowns
+                and not self._hover_timer.isActive()
+                and QApplication.activePopupWidget() is None and not QApplication.mouseButtons()):
+            self._hover_candidate = watched
+            self._hover_since = monotonic()
+            self._hover_timer.start()
+        if (kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease)
+                and self._handle_hovered_split_click(watched, event)):
+            return True
         if kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress,
                     QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
             self._frame_generation += 1

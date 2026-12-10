@@ -859,17 +859,29 @@ def test_all_balloon_entry_points_keep_the_toggle_in_sync(reader, qapp):
     assert not action.isChecked()
 
 
-def test_esc_exits_even_with_a_dropdown_open(reader, qapp):
+def wait_for_hover_menu(menu, visible=True):
+    for _ in range(40):
+        if menu.isVisible() == visible:
+            return
+        QTest.qWait(25)
+    assert menu.isVisible() == visible, menu.menuAction().text()
+
+
+def test_esc_exits_even_with_a_hovered_dropdown_open(reader, qapp):
+    reader.resize(790, 560)
     reader.open_balloon_tools()
+    qapp.processEvents()
     tools = reader.balloon_tools
-    tools.style_menu.popup(tools.bar.mapToGlobal(QPoint(0, tools.bar.height())))
-    assert tools.style_menu.isVisible()
+    button = tools.bar.widgetForAction(tools.style_action)
+    QTest.mouseMove(button, button.rect().center())
+    wait_for_hover_menu(tools.style_menu)
     QTest.keyClick(tools.style_menu, Qt.Key.Key_Escape)
     assert not tools.style_menu.isVisible()
     assert not tools.active
+    assert not tools._hover_timer.isActive()
 
 
-def test_toolbar_hover_leaves_the_dropdown_closed_and_click_opens_it(reader, qapp):
+def test_click_opens_the_dropdown_before_the_hover_delay(reader, qapp):
     from PyQt6.QtCore import QTimer
 
     reader.open_balloon_tools()
@@ -889,6 +901,74 @@ def test_toolbar_hover_leaves_the_dropdown_closed_and_click_opens_it(reader, qap
     QTimer.singleShot(40, inspect_menu)
     QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=QPoint(8, button.height() // 2))
     assert observed == [True]
+
+
+def test_balloon_dropdowns_open_and_switch_on_hover(reader, qapp):
+    reader.resize(790, 560)
+    reader.open_balloon_tools()
+    qapp.processEvents()
+    tools = reader.balloon_tools
+    previous = None
+    for action in (tools.start_action, tools.format_action, tools.style_action, tools.size_action,
+                   tools.color_action, tools.leader_toggle):
+        button = tools.bar.widgetForAction(action)
+        QTest.mouseMove(button, button.rect().center())
+        wait_for_hover_menu(action.menu())
+        if previous is not None:
+            assert not previous.isVisible()
+        previous = action.menu()
+
+    viewport = reader.preview_view.viewport()
+    QTest.mouseMove(viewport, viewport.rect().center())
+    wait_for_hover_menu(previous, visible=False)
+    assert all(not menu.isVisible() for menu in tools.menus)
+
+
+def test_hovered_dropdown_stays_open_while_picking_an_option(reader, qapp):
+    reader.resize(790, 560)
+    reader.open_balloon_tools()
+    qapp.processEvents()
+    tools = reader.balloon_tools
+    button = tools.bar.widgetForAction(tools.style_action)
+    QTest.mouseMove(button, button.rect().center())
+    wait_for_hover_menu(tools.style_menu)
+
+    action = tools.shape_choices['circle-hollow']
+    point = tools.style_menu.actionGeometry(action).center()
+    QTest.mouseMove(tools.style_menu, point)
+    QTest.qWait(235)
+    assert tools.style_menu.isVisible()
+    QTest.mouseClick(tools.style_menu, Qt.MouseButton.LeftButton, pos=point)
+    assert not tools.style_menu.isVisible()
+    assert tools.default_shape == 'circle-hollow'
+
+
+def test_hover_keeps_the_leader_button_clickable(reader, qapp):
+    from PyQt6.QtWidgets import QStyle, QStyleOptionToolButton
+
+    reader.resize(790, 560)
+    reader.open_balloon_tools()
+    qapp.processEvents()
+    tools = reader.balloon_tools
+    button = tools.bar.widgetForAction(tools.leader_toggle)
+    primary = QPoint(8, button.height() // 2)
+    QTest.mouseMove(button, primary)
+    wait_for_hover_menu(tools.leader_menu)
+    click = tools.leader_menu.mapFromGlobal(button.mapToGlobal(primary))
+    QTest.mouseClick(tools.leader_menu, Qt.MouseButton.LeftButton, pos=click)
+    assert tools.leader_enabled
+    assert tools.leader_menu.isVisible()
+
+    option = QStyleOptionToolButton()
+    option.initFrom(button)
+    option.features = (QStyleOptionToolButton.ToolButtonFeature.MenuButtonPopup
+                       | QStyleOptionToolButton.ToolButtonFeature.HasMenu)
+    arrow = button.style().subControlRect(QStyle.ComplexControl.CC_ToolButton, option,
+                                          QStyle.SubControl.SC_ToolButtonMenu, button)
+    assert not arrow.isEmpty()
+    click = tools.leader_menu.mapFromGlobal(button.mapToGlobal(arrow.center()))
+    QTest.mouseClick(tools.leader_menu, Qt.MouseButton.LeftButton, pos=click)
+    assert tools.leader_enabled
 
 
 def test_clicking_a_style_in_its_dropdown_applies_it(reader, qapp):
@@ -1139,7 +1219,7 @@ def test_generic_review_tools_leave_balloons_alone(reader, qapp):
 def test_ghost_uses_the_page_matrix_not_the_view_zoom(reader, qapp, monkeypatch):
     """At any zoom the ghost circle must match the committed PDF balloon."""
     import math
-    from PyQt6.QtGui import QColor, QPainter, QPixmap
+    from PyQt6.QtGui import QColor, QPainter, QPixmap, QTransform
     from app import balloonui
 
     reader.open_balloon_tools()
@@ -1154,9 +1234,8 @@ def test_ghost_uses_the_page_matrix_not_the_view_zoom(reader, qapp, monkeypatch)
         math.hypot(unit.x() - origin.x(), unit.y() - origin.y()), abs=1e-6)
     # Pull the two scales apart: an implementation still using
     # view.transform().m11() would draw the ghost 1.75x too large here.
-    reader.preview_view.scale(1.75, 1.75)
-    qapp.processEvents()
-    assert reader.preview_view.transform().m11() != pytest.approx(scale, abs=0.01)
+    reader.preview_view.setTransform(QTransform.fromScale(scale * 1.75, scale * 1.75))
+    assert reader.preview_view.transform().m11() == pytest.approx(scale * 1.75)
 
     settings = make_settings(number=7, size=24.0, color=(1.0, 0.0, 0.0),
                              bubble=(150.0, 150.0), target=(150.0, 150.0),

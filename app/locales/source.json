@@ -89,7 +89,7 @@
     "app/printing.py:1343"
   ],
   "1-2-3": [
-    "app/balloonui.py:50"
+    "app/balloonui.py:51"
   ],
   "16 页": [
     "app/printing.py:1345"
@@ -110,7 +110,7 @@
     "app/printing.py:1345"
   ],
   "A.B.C": [
-    "app/balloonui.py:53"
+    "app/balloonui.py:54"
   ],
   "A4 横向（宽表格）": [
     "app/outputui.py:71"
@@ -200,7 +200,7 @@
     "app/updates.py:167"
   ],
   "I.II.III": [
-    "app/balloonui.py:51"
+    "app/balloonui.py:52"
   ],
   "JPG 使用有损压缩，透明区域会填成白色。": [
     "app/imagequick.py:221"
@@ -456,10 +456,10 @@
     "app/imaging.py:249"
   ],
   "a.b.c": [
-    "app/balloonui.py:54"
+    "app/balloonui.py:55"
   ],
   "i.ii.iii": [
-    "app/balloonui.py:52"
+    "app/balloonui.py:53"
   ],
   "{action}（{scope}）": [
     "app/editingui.py:2224"
@@ -1233,7 +1233,7 @@
     "app/editingui.py:1810"
   ],
   "保存": [
-    "app/balloonui.py:244",
+    "app/balloonui.py:245",
     "app/editingui.py:129",
     "app/settingsui.py:689",
     "app/shortcutui.py:268",
@@ -1839,10 +1839,10 @@
     "app/watermarkui.py:818"
   ],
   "删除球标": [
-    "app/balloonui.py:242"
+    "app/balloonui.py:243"
   ],
   "删除第 {p0} 页的 {p1} 个球标，并从 {p2} 重新起号？": [
-    "app/balloonui.py:1120"
+    "app/balloonui.py:1217"
   ],
   "删除这组": [
     "app/seamstampui.py:167"
@@ -2196,7 +2196,7 @@
     "app/compression.py:385"
   ],
   "原编号": [
-    "app/balloonui.py:1092"
+    "app/balloonui.py:1189"
   ],
   "原色比较 · 原文件保留": [
     "app/pdfcompareui.py:279"
@@ -2894,16 +2894,16 @@
     "app/exportdialogs.py:255"
   ],
   "图钉": [
-    "app/balloonui.py:42"
+    "app/balloonui.py:43"
   ],
   "图钉以尖端指向目标。": [
-    "app/balloonui.py:503"
+    "app/balloonui.py:515"
   ],
   "圆形方式": [
     "app/shortcutcommands.py:cleanup.ellipse"
   ],
   "圆点": [
-    "app/balloonui.py:31"
+    "app/balloonui.py:32"
   ],
   "在 Windows 系统设置中将纸序 PDF 设为 .pdf 文件的默认打开程序。": [
     "app/settingsui.py:797"
@@ -3102,7 +3102,7 @@
     "app/shortcutcommands.py:theme.night"
   ],
   "大小": [
-    "app/balloonui.py:211",
+    "app/balloonui.py:212",
     "app/colorcleanupui.py:429",
     "app/watermarkui.py:207"
   ],
@@ -3154,12 +3154,12 @@
     "app/aboutui.py:213"
   ],
   "子编号": [
-    "app/balloonui.py:179",
-    "app/balloonui.py:191",
-    "app/balloonui.py:448"
+    "app/balloonui.py:180",
+    "app/balloonui.py:192",
+    "app/balloonui.py:460"
   ],
   "子编号已达上限，请选择其他主编号。": [
-    "app/balloonui.py:821"
+    "app/balloonui.py:909"
   ],
   "字号": [
     "app/outputui.py:307"
@@ -3355,10 +3355,10 @@
     "app/shortcutcommands.py:reader.page_number"
   ],
   "实心": [
-    "app/balloonui.py:37"
+    "app/balloonui.py:38"
   ],
   "实心+圆环": [
-    "app/balloonui.py:38"
+    "app/balloonui.py:39"
   ],
   "实时效果预览": [
     "app/arrowstyleui.py:47",
@@ -3938,7 +3938,7 @@
     "app/shortcutui.py:546"
   ],
   "已将 {p0} 个球标重新编号。": [
-    "app/balloonui.py:1083"
+    "app/balloonui.py:1180"
   ],
   "已恢复文档原色。": [
     "app/ui.py:3708"
@@ -4095,7 +4095,7 @@
     "app/translation/ui.py:708"
   ],
   "应用修改": [
-    "app/balloonui.py:1101",
+    "app/balloonui.py:1198",
     "app/editingui.py:3326"
   ],
   "应用修改 (Enter)": [
@@ -4185,14 +4185,14 @@
     "app/shortcutcommands.py:markdown.convert"
   ],
   "引线": [
-    "app/balloonui.py:238",
-    "app/balloonui.py:446"
+    "app/balloonui.py:239",
+    "app/balloonui.py:458"
   ],
   "引线样式": [
-    "app/balloonui.py:237"
+    "app/balloonui.py:238"
   ],
   "引线起点与球标须在同一页。": [
-    "app/balloonui.py:915"
+    "app/balloonui.py:1012"
   ],
   "当前 v{p0}": [
     "app/updateui.py:284",
@@ -4980,7 +4980,7 @@
     "app/shortcutcommands.py:outline.collapse"
   ],
   "折弯线": [
-    "app/balloonui.py:33"
+    "app/balloonui.py:34"
   ],
   "抽取": [
     "app/ui.py:7887"
@@ -5659,10 +5659,10 @@
     "app/pdfcompareui.py:194"
   ],
   "新编号": [
-    "app/balloonui.py:1092"
+    "app/balloonui.py:1189"
   ],
   "方块形": [
-    "app/balloonui.py:41"
+    "app/balloonui.py:42"
   ],
   "旋转": [
     "app/watermarkui.py:241"
@@ -5677,7 +5677,7 @@
     "app/pdfcompareui.py:455"
   ],
   "无引线": [
-    "app/balloonui.py:232"
+    "app/balloonui.py:233"
   ],
   "无损、高质量、均衡或自定义压缩；查看大小与页面预览后另存。": [
     "app/ui.py:4541"
@@ -6266,8 +6266,8 @@
     "app/colorcleanupui.py:479"
   ],
   "本页没有球标。": [
-    "app/balloonui.py:1024",
-    "app/balloonui.py:1116"
+    "app/balloonui.py:1121",
+    "app/balloonui.py:1213"
   ],
   "本页译文已按段落重排。": [
     "app/translation/ui.py:2238"
@@ -6377,7 +6377,7 @@
     "app/updateui.py:574"
   ],
   "样式": [
-    "app/balloonui.py:229",
+    "app/balloonui.py:230",
     "app/editingui.py:1145"
   ],
   "样式设置作用于当前框选的已有文字；可直接应用，无需重新输入": [
@@ -6540,7 +6540,7 @@
     "app/watermarkui.py:802"
   ],
   "正在准备页面，请稍候再放置球标。": [
-    "app/balloonui.py:894"
+    "app/balloonui.py:991"
   ],
   "正在准备预览…": [
     "app/compressionpreview.py:95",
@@ -7125,8 +7125,8 @@
     "app/translation/ui.py:746"
   ],
   "清除本页球标": [
-    "app/balloonui.py:455",
-    "app/balloonui.py:1119"
+    "app/balloonui.py:467",
+    "app/balloonui.py:1216"
   ],
   "清除边缘残影（白纸打印）": [
     "app/colorcleanupui.py:455"
@@ -7230,11 +7230,11 @@
     "app/editingui.py:1091"
   ],
   "球标大小": [
-    "app/balloonui.py:423",
-    "app/balloonui.py:210"
+    "app/balloonui.py:435",
+    "app/balloonui.py:211"
   ],
   "球标子编号": [
-    "app/balloonui.py:185"
+    "app/balloonui.py:186"
   ],
   "球标标注": [
     "app/shortcutcommands.py:review.balloons",
@@ -7247,26 +7247,26 @@
     "app/editingui.py:1035"
   ],
   "球标样式": [
-    "app/balloonui.py:228",
-    "app/balloonui.py:421"
+    "app/balloonui.py:229",
+    "app/balloonui.py:433"
   ],
   "球标编号": [
-    "app/balloonui.py:176"
+    "app/balloonui.py:177"
   ],
   "球标编号显示为 X-1、X-2…；关闭后主编号自动递增": [
-    "app/balloonui.py:449"
+    "app/balloonui.py:461"
   ],
   "球标设置": [
-    "app/balloonui.py:403"
+    "app/balloonui.py:415"
   ],
   "球标请使用球标工具调整或移动。": [
     "app/pdfedits.py:813"
   ],
   "球标颜色": [
-    "app/balloonui.py:216",
-    "app/balloonui.py:252",
-    "app/balloonui.py:440",
-    "app/balloonui.py:478"
+    "app/balloonui.py:217",
+    "app/balloonui.py:253",
+    "app/balloonui.py:452",
+    "app/balloonui.py:490"
   ],
   "生成影像副本": [
     "app/rasterui.py:77"
@@ -7403,7 +7403,7 @@
     "app/ui.py:8094"
   ],
   "直线": [
-    "app/balloonui.py:30"
+    "app/balloonui.py:31"
   ],
   "相同内容": [
     "app/pdfcontentcompareui.py:294"
@@ -7559,7 +7559,7 @@
     "app/updateui.py:367"
   ],
   "空心": [
-    "app/balloonui.py:39"
+    "app/balloonui.py:40"
   ],
   "窄边距 5 毫米": [
     "app/printing.py:79"
@@ -7627,7 +7627,7 @@
     "app/ui.py:1121"
   ],
   "第 {p0} 页将更改 {p1} 个球标。": [
-    "app/balloonui.py:1090"
+    "app/balloonui.py:1187"
   ],
   "第 {p0} 页按阅读顺序共 {p1} 段": [
     "app/translation/ui.py:2588"
@@ -7707,11 +7707,11 @@
     "app/editingui.py:320"
   ],
   "箭头": [
-    "app/balloonui.py:32",
+    "app/balloonui.py:33",
     "app/shortcutcommands.py:review.arrow"
   ],
   "箭头折弯": [
-    "app/balloonui.py:34"
+    "app/balloonui.py:35"
   ],
   "箭头样式": [
     "app/arrowstyleui.py:128",
@@ -7764,7 +7764,7 @@
     "app/arrowstyleui.py:101"
   ],
   "纯文本": [
-    "app/balloonui.py:40"
+    "app/balloonui.py:41"
   ],
   "纯色遮盖": [
     "app/mosaic.py:12"
@@ -7839,18 +7839,18 @@
     "app/updateui.py:361"
   ],
   "编号": [
-    "app/balloonui.py:177"
+    "app/balloonui.py:178"
   ],
   "编号已是连续的。": [
-    "app/balloonui.py:1068"
+    "app/balloonui.py:1165"
   ],
   "编号已达上限，请调整起始编号。": [
-    "app/balloonui.py:822"
+    "app/balloonui.py:910"
   ],
   "编号格式": [
-    "app/balloonui.py:202",
     "app/balloonui.py:203",
-    "app/balloonui.py:416"
+    "app/balloonui.py:204",
+    "app/balloonui.py:428"
   ],
   "编辑": [
     "app/quickstartui.py:70",
@@ -7896,7 +7896,7 @@
     "app/editingui.py:2046"
   ],
   "编辑球标": [
-    "app/balloonui.py:164"
+    "app/balloonui.py:165"
   ],
   "缩小": [
     "app/pdfcontentcompareui.py:133",
@@ -8086,7 +8086,7 @@
   "自定义颜色": [
     "app/arrowstyleui.py:218",
     "app/arrowstyleui.py:360",
-    "app/balloonui.py:432",
+    "app/balloonui.py:444",
     "app/readingcolors.py:207",
     "app/readingcolors.py:310"
   ],
@@ -8637,7 +8637,7 @@
     "app/themes.py:terracotta"
   ],
   "起始编号": [
-    "app/balloonui.py:406",
+    "app/balloonui.py:418",
     "app/outputui.py:292"
   ],
   "越强去除的浅色越多，请核对铅笔等浅色笔迹。": [
@@ -9217,11 +9217,11 @@
     "app/pdfcompareui.py:184"
   ],
   "重新编号": [
-    "app/balloonui.py:453",
-    "app/balloonui.py:1087"
+    "app/balloonui.py:465",
+    "app/balloonui.py:1184"
   ],
   "重新编号会超出上限，请调整起始编号。": [
-    "app/balloonui.py:1064"
+    "app/balloonui.py:1161"
   ],
   "重新翻译": [
     "app/translation/ui.py:2578"
@@ -9491,7 +9491,7 @@
     "app/imageui.py:327"
   ],
   "页面已改变，请重新选择球标。": [
-    "app/balloonui.py:810"
+    "app/balloonui.py:898"
   ],
   "页面布局": [
     "app/ui.py:4311"
@@ -9608,7 +9608,7 @@
   ],
   "颜色": [
     "app/arrowstyleui.py:214",
-    "app/balloonui.py:219",
+    "app/balloonui.py:220",
     "app/editingui.py:1362",
     "app/textboxui.py:119",
     "app/watermarkui.py:217"
