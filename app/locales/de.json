@@ -2662,5 +2662,9 @@
   "＋ 新增水印": "＋ Wasserzeichen hinzufügen",
   "＋ 新增盖章": "＋ Stempel hinzufügen",
   "，点击立即切换并自动保存。": ", zum sofortigen Wechseln und automatischen Speichern klicken.",
-  "📌 便签备注内容": "📌 Haftnotiztext"
+  "📌 便签备注内容": "📌 Haftnotiztext",
+  "自由画笔（按住 Shift 画直线）": "Freihandzeichnung (Shift für eine gerade Linie)",
+  "矩形框（按住 Shift 画正方形）": "Rechteck (Shift für ein Quadrat)",
+  "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Ziehen, um frei zu zeichnen; für eine gerade Linie Shift gedrückt halten; Esc beendet das Werkzeug.",
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Ziehen, um ein Rechteck zu zeichnen; für ein Quadrat Shift gedrückt halten; Esc beendet das Werkzeug."
 }
