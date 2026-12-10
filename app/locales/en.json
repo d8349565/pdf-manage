@@ -1156,7 +1156,6 @@
   "当前页文字暂时无法读取，请重试。": "Text on the current page cannot be read right now. Please retry.",
   "当前页暂无批注": "No annotations on this page",
   "当前页未检测到可翻译的文字段落。": "No translatable text paragraphs were found on this page.",
-  "当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。": "This page has no editable text layer. Use text boxes, the pen, or notes to annotate scans or engineering drawings with text converted to outlines.",
   "当前页没有可选择的文字层。": "The current page has no selectable text layer.",
   "当前页跳过编号": "Skip numbering on the current page",
   "当前页阅读器标签：": "Current page's reader label:",
@@ -1983,7 +1982,6 @@
   "点击右上角「开始压缩」，即可在此左右同步对照画质与细节": "Click \"Start compression\" above to compare image quality and details side by side",
   "点击后按下快捷键": "Click, then press a shortcut",
   "点击在侧栏查看完整译文": "Click to read the full translation in the sidebar",
-  "点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。": "Click or select text to edit it in place; Enter applies, Esc cancels.",
   "点击检查最新正式版。": "Click to check for the latest stable release.",
   "点击计算后，查看压缩前后大小和页面效果。": "Click Calculate to see the file sizes and page appearance before and after compression.",
   "点击链接跳转；拖动选择文字；": "Click a link to follow it; drag to select text; ",
@@ -2666,5 +2664,12 @@
   "自由画笔（按住 Shift 画直线）": "Freehand Drawing (hold Shift for a straight line)",
   "矩形框（按住 Shift 画正方形）": "Rectangle (hold Shift for a square)",
   "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Drag to draw with the pen; hold Shift for a straight line; Esc cancels the tool.",
-  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Drag to draw a rectangle; hold Shift for a square; Esc cancels the tool."
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Drag to draw a rectangle; hold Shift for a square; Esc cancels the tool.",
+  "这里没有可直接修改的文字。扫描件可用「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "There is no directly editable text here. For scans, use Convert → PDF to Word to edit the text, or add a note with the Page text box tool.",
+  "点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。": "Click or select one visible line of text to edit it. To edit text in a scanned image, convert the PDF to Word.",
+  "无法直接修改此处文字": "This text cannot be edited in place",
+  "仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。": "Select a single line of visible horizontal text. For complex content, convert the PDF to Word.",
+  "扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。": "Text in a scanned image cannot be edited in place. OCR makes it searchable and copyable. To edit the document text, use Convert → PDF to Word. To add a note, use the Page text box tool.",
+  "所选文字与图片重叠，无法安全原地修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "The selected text overlaps an image and cannot be safely edited in place. Use Convert → PDF to Word to edit it, or use the Page text box tool to add a note.",
+  "选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "The selection contains hidden text and cannot be edited in place. Use Convert → PDF to Word to edit it, or use the Page text box tool to add a note."
 }

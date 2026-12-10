@@ -1156,7 +1156,6 @@
   "当前页文字暂时无法读取，请重试。": "No se puede leer el texto de esta página. Reintente.",
   "当前页暂无批注": "No hay anotaciones en esta página",
   "当前页未检测到可翻译的文字段落。": "No se detectaron párrafos de texto traducibles en esta página.",
-  "当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。": "Esta página no tiene una capa de texto editable. Use cuadros de texto, el lápiz o notas para anotar imágenes escaneadas o planos cuyo texto se haya convertido en trazados.",
   "当前页没有可选择的文字层。": "Esta página no tiene una capa de texto seleccionable.",
   "当前页跳过编号": "Omitir numeración en la página actual",
   "当前页阅读器标签：": "Etiqueta del lector de la página actual:",
@@ -1983,7 +1982,6 @@
   "点击右上角「开始压缩」，即可在此左右同步对照画质与细节": "Pulse «Iniciar compresión» arriba a la derecha para comparar aquí la calidad y los detalles lado a lado",
   "点击后按下快捷键": "Pulse aquí y después el atajo",
   "点击在侧栏查看完整译文": "Haz clic para leer la traducción completa en el panel lateral",
-  "点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。": "Haga clic en el texto o selecciónelo para editarlo en su posición; Enter aplica y Esc cancela.",
   "点击检查最新正式版。": "Haz clic para buscar la última versión estable.",
   "点击计算后，查看压缩前后大小和页面效果。": "Pulse Calcular para ver los tamaños y el aspecto de las páginas antes y después.",
   "点击链接跳转；拖动选择文字；": "Pulse enlaces para ir a ellos; arrastre para seleccionar texto; ",
@@ -2666,5 +2664,12 @@
   "自由画笔（按住 Shift 画直线）": "Pincel libre (mantenga Shift para una línea recta)",
   "矩形框（按住 Shift 画正方形）": "Rectángulo (mantenga Shift para un cuadrado)",
   "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": "Arrastre para dibujar con el pincel; mantenga Shift para una línea recta; Esc desactiva la herramienta.",
-  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Arrastre para dibujar un rectángulo; mantenga Shift para un cuadrado; Esc desactiva la herramienta."
+  "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": "Arrastre para dibujar un rectángulo; mantenga Shift para un cuadrado; Esc desactiva la herramienta.",
+  "这里没有可直接修改的文字。扫描件可用「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "Aquí no hay texto que se pueda editar directamente. Para editar un escaneo, usa «Convertir → PDF a Word». Para añadir una aclaración, usa «Cuadro de texto de página».",
+  "点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。": "Haz clic en una línea de texto visible o selecciónala para editarla. Para editar texto en una imagen escaneada, convierte el PDF a Word.",
+  "无法直接修改此处文字": "Este texto no se puede editar directamente",
+  "仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。": "Selecciona una sola línea de texto visible y horizontal. Para editar contenido complejo, convierte el PDF a Word.",
+  "扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。": "El texto de una imagen escaneada no se puede editar directamente. El OCR permite buscarlo y copiarlo. Para editar el texto del documento, usa «Convertir → PDF a Word». Para añadir una aclaración, usa «Cuadro de texto de página».",
+  "所选文字与图片重叠，无法安全原地修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "El texto seleccionado se superpone a una imagen y no se puede editar directamente con seguridad. Usa «Convertir → PDF a Word» para editarlo o «Cuadro de texto de página» para añadir una aclaración.",
+  "选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": "La selección contiene texto oculto y no se puede editar directamente. Usa «Convertir → PDF a Word» para editarlo o «Cuadro de texto de página» para añadir una aclaración."
 }

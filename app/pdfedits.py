@@ -489,6 +489,55 @@ def _styled_replacement_span(span, style):
     return result
 
 
+def _hidden_source_span(span):
+    return (span.get('alpha', 255) == 0 or span.get('type') == 3 or span.get('opacity', 1) == 0
+            or span.get('font', '').split('+')[-1] == 'GlyphLessFont')
+
+
+def has_visible_replacement_text(raw):
+    return any(span.get('chars') and not _hidden_source_span(span)
+               for block in raw.get('blocks', ()) for line in block.get('lines', ())
+               for span in line.get('spans', ()))
+
+
+def replacement_source(page, rectangle, raw):
+    """Check the source before opening the editor and again before replacing text."""
+    import pymupdf as p
+    single_line_hint = tr('仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。')
+    lines = selected_lines(raw, rectangle)
+    if not lines:
+        raise ValueError(single_line_hint)
+    chars = [item for _, line_chars in lines for item in line_chars]
+    area = p.Rect()
+    for char, _ in chars:
+        area |= p.Rect(char["bbox"])
+    hidden = any(_hidden_source_span(span) for _, span in chars)
+    if any(area.intersects(p.Rect(info['bbox'])) for info in page.get_image_info()):
+        if hidden:
+            raise ValueError(tr('扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。'))
+        raise ValueError(tr('所选文字与图片重叠，无法安全原地修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。'))
+    if hidden or any(_hidden_source_span(span) and any(area.intersects(p.Rect(char[3])) for char in span['chars'])
+                     for span in page.get_texttrace()):
+        raise ValueError(tr('选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。'))
+    if len(lines) != 1 or tuple(lines[0][0]['dir']) != (1.0, 0.0):
+        raise ValueError(single_line_hint)
+    selected = {(tuple(char["origin"]), char["c"]) for char, _ in chars}
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            for span in line.get("spans", ()):
+                for char in span.get("chars", ()):
+                    overlap = p.Rect(char["bbox"]) & area
+                    if overlap.get_area() > .01 and (tuple(char["origin"]), char["c"]) not in selected:
+                        raise ValueError("选区与其他文字重叠，不能安全修改。")
+    if any(a.type[0] == p.PDF_ANNOT_REDACT for a in iter_annotations(page)):
+        raise ValueError("该页存在待应用的涂黑批注，不能自动执行文字修正。")
+    if any(area.intersects(widget.rect) for widget in (page.widgets() or ())):
+        raise ValueError("选区与表单重叠，不能安全修改。")
+    if any(area.intersects(p.Rect(link["from"]) * page.derotation_matrix) or area.intersects(p.Rect(link["from"])) for link in page.get_links()):
+        raise ValueError("选区与链接重叠，不能安全修改。")
+    return area, chars, selected
+
+
 def prepare_replacement(page, rectangle, text, raw=None, *, style=None):
     import pymupdf as p
     if not text.strip() or "\n" in text or "\r" in text:
@@ -503,38 +552,12 @@ def prepare_replacement(page, rectangle, text, raw=None, *, style=None):
         raise ValueError('文字样式无效：请选择字体，字号须为 6～144 pt。')
     if 'color' in style:
         style['color'] = tuple(style['color'])
-    raw = raw or snapshot_page(page)["raw"]
-    lines = selected_lines(raw, rectangle)
-    if len(lines) != 1 or tuple(lines[0][0]["dir"]) != (1.0, 0.0):
-        raise ValueError("仅支持一行横排可见文字，请缩小选择范围；复杂内容可转 Word 编辑。")
-    chars = lines[0][1]
+    raw = raw or snapshot_page(page)['raw']
+    area, chars, selected = replacement_source(page, rectangle, raw)
     first = chars[0][1]
     mixed = any((span['font'], span['size'], span['color'], span.get('flags', 0), char['origin'][1]) !=
                 (first['font'], first['size'], first['color'], first.get('flags', 0), chars[0][0]['origin'][1])
                 for char, span in chars)
-    area = p.Rect(chars[0][0]["bbox"])
-    for char, _ in chars[1:]:
-        area |= p.Rect(char["bbox"])
-    selected = {(tuple(char["origin"]), char["c"]) for char, _ in chars}
-    for block in raw.get("blocks", ()):
-        for line in block.get("lines", ()):
-            for span in line.get("spans", ()):
-                for char in span.get("chars", ()):
-                    overlap = p.Rect(char["bbox"]) & area
-                    if overlap.get_area() > .01 and (tuple(char["origin"]), char["c"]) not in selected:
-                        raise ValueError("选区与其他文字重叠，不能安全修改。")
-    if any(a.type[0] == p.PDF_ANNOT_REDACT for a in iter_annotations(page)):
-        raise ValueError("该页存在待应用的涂黑批注，不能自动执行文字修正。")
-    if any(area.intersects(p.Rect(info["bbox"])) for info in page.get_image_info()):
-        raise ValueError("选区与图片重叠，扫描图片或复杂图文区域请转 Word 编辑。")
-    if any(area.intersects(widget.rect) for widget in (page.widgets() or ())):
-        raise ValueError("选区与表单重叠，不能安全修改。")
-    if any(area.intersects(p.Rect(link["from"]) * page.derotation_matrix) or area.intersects(p.Rect(link["from"])) for link in page.get_links()):
-        raise ValueError("选区与链接重叠，不能安全修改。")
-    for span in page.get_texttrace():
-        if span.get("type") == 3 or span.get("opacity", 1) == 0:
-            if any(area.intersects(p.Rect(char[3])) for char in span.get("chars", ())):
-                raise ValueError("选区含隐藏文字层，不能作为原文修正。")
     from app.systemfonts import font_face
     max_right = available_right_boundary(page, raw, area, selected)
     available_width = max(area.width, max_right - area.x0)

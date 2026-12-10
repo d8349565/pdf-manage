@@ -24,6 +24,9 @@ from app.progress import run_operation
 from app.workspace import OutlineEntry, PageEdit, PageRef
 
 
+_NO_EDITABLE_TEXT = mark_text('这里没有可直接修改的文字。扫描件可用「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。')
+
+
 @dataclass(frozen=True)
 class _AnnotationSelection:
     index: int
@@ -1481,8 +1484,12 @@ class AnnotationTools(QWidget):
             self._update_color_button_style()
             if not self.ensure_snapshot(geometry_only=kind not in ("highlight", "underline", "replace")):
                 return
-            self._set_feedback(tr("点击或框选文字即可在原处直接修改；Enter 确认，Esc 取消。") if kind == "replace" else
-                               tr("在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。") if kind == "mosaic" else
+            if kind == 'replace':
+                from app.pdfedits import has_visible_replacement_text
+                self._set_feedback(tr('点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。')
+                                   if has_visible_replacement_text(self.snapshot['raw']) else tr(_NO_EDITABLE_TEXT))
+                return
+            self._set_feedback(tr("在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。") if kind == "mosaic" else
                                tr("点一下添加便签；Esc 取消工具。") if kind == "note" else
                                tr("拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。") if kind == "ellipse" else
                                tr("拖动使用画笔；按住 Shift 画直线；Esc 取消工具。") if kind == "ink" else
@@ -2491,7 +2498,8 @@ class AnnotationTools(QWidget):
             try:
                 self.finish(kind, points, state)
             except (ValueError, PdfError) as exc:
-                QMessageBox.information(self, tr('本次操作未应用'), str(exc))
+                title = tr('无法直接修改此处文字') if kind == 'replace' else tr('本次操作未应用')
+                QMessageBox.information(self, title, str(exc))
             except Exception as exc:
                 self._set_feedback(f"操作未完成：{exc}")
             return True
@@ -3044,7 +3052,7 @@ class AnnotationTools(QWidget):
                                     PageEdit('note', (location,), color=color, annotation_id=identifier))
             return
         if kind == "replace":
-            from app.pdfedits import line_at_point, selected_lines
+            from app.pdfedits import has_visible_replacement_text, line_at_point, selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
             click = max(area.width, area.height) < 3
             if click:
@@ -3059,20 +3067,23 @@ class AnnotationTools(QWidget):
                 if click and active:
                     active['apply'](quiet=True)
                     return
-                if not any(block.get('lines') for block in raw_data.get('blocks', ())):
-                    raise ValueError(tr("当前页没有可修改的文字层。扫描图片或已转为线条的工程图纸可用文本框、画笔或便签标注。"))
+                if not has_visible_replacement_text(raw_data):
+                    raise ValueError(tr(_NO_EDITABLE_TEXT))
                 if active:
                     active['input'].setFocus()
+                else:
+                    self._set_feedback(tr(_NO_EDITABLE_TEXT))
                 return
-            if len(selected) != 1:
-                raise ValueError("一次只能修改一行文字，请缩小选择范围。")
-            chars = selected[0][1]
-            original = "".join(char["c"] for char, _ in chars)
-            if not original:
-                raise ValueError("选区没有可修改的文字。")
-            line_area = p.Rect(chars[0][0]["bbox"])
-            for char_item, _ in chars[1:]:
+            chars = [item for _, line_chars in selected for item in line_chars]
+            line_area = p.Rect()
+            for char_item, _ in chars:
                 line_area |= p.Rect(char_item["bbox"])
+            run_operation(self.host, tr('单行文字修正'),
+                          lambda progress: self.host.store.check_replacement_source(ref, line_area, raw_data))
+            if (self.tool.currentData() != kind or index >= len(self.host.ws.pages)
+                    or self.host.ws.pages[index] is not ref or state is not None and not self._stroke_is_current(state)):
+                return
+            original = "".join(char["c"] for char, _ in chars)
             self._start_inline_replace(ref, line_area, original, chars[0][1], index=index, matrix=matrix, raw=raw_data)
             return
         elif kind in ("highlight", "underline"):

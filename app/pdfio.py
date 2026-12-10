@@ -1356,6 +1356,12 @@ class PdfStore:
                 matches.append(tuple((point.x, point.y) for point in points))
             return matches, bool(text.extractText().strip())
 
+    def check_replacement_source(self, ref, rectangle, raw):
+        from app.pdfedits import replacement_source
+        self.require_operation([ref], 'content_edit')
+        with self._render_page(ref) as page:
+            replacement_source(page, rectangle, raw)
+
     def prepare_replacement(self, ref, rectangle, text, *, style=None):
         from app.pdfedits import prepare_replacement
         self.require_operation([ref], "content_edit")

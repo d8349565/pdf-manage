@@ -1908,7 +1908,8 @@ def test_no_text_drawing_explains_limits_and_keeps_annotation_tools(reader, qapp
     last = view.mapFromScene(top + QPointF(180, 300))
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=last)
-    assert len(messages) == 1 and '工程图纸' in messages[0] and '文本框' in messages[0]
+    assert len(messages) == 1 and '没有可直接修改的文字' in messages[0]
+    assert 'PDF 转 Word' in messages[0] and '文本框' in messages[0]
     assert not reader.ws.dirty
     tools.tool.setCurrentIndex(tools.tool.findData('rect'))
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
@@ -3117,6 +3118,51 @@ def test_inline_replace_blank_left_click_keeps_invalid_input_without_dialog(read
     assert any('修改未应用' in reason for reason in feedback), feedback
     QTest.keyClick(state['input'], Qt.Key.Key_Escape)
     assert tools._inline_replace is None
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_scanned_ocr_text_explains_unavailable_edit_before_opening_editor(reader, qapp, tmp_path, monkeypatch, mixed):
+    source = tmp_path / 'searchable-scan.pdf'
+    with p.open() as artwork, p.open() as pdf:
+        scan = artwork.new_page(width=480, height=170)
+        scan.insert_text((50, 90), 'Scanned heading', fontsize=24, color=(0, .2, .7))
+        page = pdf.new_page(width=480, height=400)
+        page.insert_image((0, 0, 480, 170), pixmap=scan.get_pixmap())
+        page.insert_text((50, 90), 'Scanned heading', fontsize=24, render_mode=3)
+        if mixed:
+            page.insert_text((50, 220), 'Editable heading', fontsize=24)
+        pdf.save(source)
+    reader.ws.reset()
+    assert reader._load_one(str(source))
+    reader.refresh()
+    reader.open_annotation_tools()
+    tools, view = reader.annotation_tools, reader.preview_view
+    messages = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: messages.append(args[2]))
+    tools.tool.setCurrentIndex(tools.tool.findData('replace'))
+    initial_hint = tools.feedback.text()
+    settle(qapp)
+    reader._apply_view_zoom()
+    top = view.page_rects[0].topLeft()
+    if mixed:
+        start = view.mapFromScene(top + QPointF(48, 62))
+        end = view.mapFromScene(top + QPointF(235, 99))
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(view.viewport(), end)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    else:
+        position = view.mapFromScene(top + QPointF(59, 82))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert getattr(tools, '_inline_replace', None) is None
+    assert len(messages) == 1 and 'OCR' in messages[0] and 'PDF 转 Word' in messages[0]
+    ref = reader.ws.pages[0]
+    assert not ref.edits and reader.store.search_page(ref, 'Scanned heading')[0]
+    if mixed:
+        position = view.mapFromScene(top + QPointF(59, 212))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        assert tools._inline_replace['original'] == 'Editable heading'
+    else:
+        assert '没有可直接修改的文字' in initial_hint
 
 
 @pytest.mark.parametrize('zoom', [.75, 1.50])
