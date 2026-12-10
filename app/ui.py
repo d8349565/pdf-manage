@@ -8248,8 +8248,9 @@ class MainWindow(QMainWindow):
             if hasattr(self, "annotation_tools"):
                 self.annotation_tools.deactivate()
                 self.annotation_tools.remove_view_filters()
-            QThreadPool.globalInstance().waitForDone(1000)
-            run_operation(self, tr('关闭文档'), lambda progress: self.store.close_all())
+            # The store synchronizes its own document locks. Do not wait for other
+            # windows' jobs or start a nested event loop during Qt window close.
+            self.store.close_all()
             self._opened_attachments.clear()
             self._window_settings.setValue("mainWindow/geometry", self.immersive._geometry
                 if self.immersive.fullscreen else self.saveGeometry())

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import os
+from threading import Event
 import pymupdf
 import pytest
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QRunnable, QThreadPool, Qt, QUrl
 from PyQt6.QtGui import QCursor, QDrag, QDragEnterEvent, QDragLeaveEvent, QDropEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog, QFrame, QMessageBox
@@ -108,6 +109,58 @@ def test_single_tab_close_button_protects_unsaved_changes(window, tmp_path, monk
     QTest.mouseClick(close, Qt.MouseButton.LeftButton)
     assert not window.ws.pages and not window.tab_bar.isVisible()
     assert source.read_bytes() == original_bytes
+
+
+@pytest.mark.parametrize('busy', [False, True])
+def test_review_window_closes_without_waiting_for_unrelated_workers(qapp, tmp_path, monkeypatch, busy):
+    from app import ui
+
+    path = tmp_path / 'review.pdf'
+    _make_pdf(path, 1, 'Review')
+    quit_on_close = qapp.quitOnLastWindowClosed()
+    qapp.setQuitOnLastWindowClosed(False)
+    win = MainWindow()
+    win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    pool = QThreadPool.globalInstance()
+    started, release, finished = Event(), Event(), Event()
+
+    class UnrelatedWork(QRunnable):
+        def run(self):
+            started.set()
+            release.wait(5)
+            finished.set()
+
+    try:
+        win.show()
+        assert win.open_files_in_tabs([str(path)])
+        win.open_annotation_tools()
+        assert not win.ws.dirty
+        assert pool.waitForDone(5000)
+
+        operations = []
+        run_operation = ui.run_operation
+
+        def record_operation(parent, title, work, **options):
+            operations.append(title)
+            return run_operation(parent, title, work, **options)
+
+        monkeypatch.setattr(ui, 'run_operation', record_operation)
+        if busy:
+            pool.start(UnrelatedWork())
+            assert started.wait(2)
+        assert win.close()
+        assert not win.isVisible() and not win.store._sources and not operations
+        assert not finished.is_set()
+    finally:
+        release.set()
+        drained = pool.waitForDone(5000)
+        if not win._closing:
+            win.close()
+        win.deleteLater()
+        QCoreApplication.sendPostedEvents(win, QEvent.Type.DeferredDelete)
+        qapp.processEvents()
+        qapp.setQuitOnLastWindowClosed(quit_on_close)
+        assert drained
 
 
 @pytest.mark.parametrize("modified", [False, True])
