@@ -642,14 +642,19 @@ def apply_edits(page, edits, *, transforms=None):
             from app.pdfimages import apply_image
             apply_image(page, edit)
             continue
-        if edit.kind in ('balloon', 'balloon_update', 'balloon_move'):
+        if edit.kind in ('balloon', 'balloon_update', 'balloon_move',
+                         'balloon_clear', 'balloon_renumber'):
             from app import balloons
             if edit.kind == 'balloon':
                 balloons.add_balloon(page, edit)
             elif edit.kind == 'balloon_update':
                 balloons.update_balloon(page, edit)
-            else:
+            elif edit.kind == 'balloon_move':
                 balloons.move_balloon(page, edit)
+            elif edit.kind == 'balloon_renumber':
+                balloons.renumber_balloons(page, edit)
+            else:
+                balloons.clear_balloons(page)
             continue
         if not all(math.isfinite(float(v)) for v in (*edit.color, edit.width)) or len(edit.color) != 3 or not all(0 <= c <= 1 for c in edit.color) or not .1 <= edit.width <= 30:
             raise ValueError("批注颜色或线宽无效。")

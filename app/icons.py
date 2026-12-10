@@ -317,6 +317,11 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<rect x="2.75" y="2.75" width="18.5" height="18.5" rx="2"/>'
         '<path d="M7.25 7.5h9.5M12 7.5v9"/>'
     ),
+    # Circled "1", used for the balloon callout tool.
+    "review-balloon": (
+        '<circle cx="12" cy="12" r="9.25"/>'
+        '<path d="M12.8 7.25v9.5M9.75 10l3.05-2.75"/>'
+    ),
     "ink-pen": (
         '<path d="M2.75 21.25c.75-4.2 2.4-5.25 4.1-5.25 1.9 0 1.6 2.2 3.45 2.2 1.1 0 2.25-1.2 1.35-3.4'
         'm0 0 1.1-4.75 7.3-7.3 1.2 1.2v3.1l-5.15 5.15zM17.1 5.7l2.75 2.75"/>'

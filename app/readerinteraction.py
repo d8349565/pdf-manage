@@ -64,7 +64,9 @@ class ReaderInteraction(QObject):
         images = getattr(self.host, 'image_tools', None)
         capture = getattr(self.host, 'region_capture', None)
         translation = getattr(self.host, '_translation', None)
+        balloons = getattr(self.host, 'balloon_tools', None)
         return (not self.panning and not getattr(self.host, '_task_dialog', None)
+                and not (balloons and balloons.active)
                 and not (tools and (tools.stroke or tools._move_state or tools._move_committing
                                     or (tools.isVisible() and tools.tool.currentData() != 'browse')))
                 and not (images and images.engaged) and not (capture and capture.active)
@@ -247,7 +249,9 @@ class ReaderInteraction(QObject):
     def text_cursor(self, position):
         tools = getattr(self.host, 'annotation_tools', None)
         images = getattr(self.host, 'image_tools', None)
-        if ((tools and tools.isVisible() and tools.tool.currentData() != 'browse')
+        balloons = getattr(self.host, 'balloon_tools', None)
+        if ((balloons and balloons.active)
+                or (tools and tools.isVisible() and tools.tool.currentData() != 'browse')
                 or (images and images.engaged)):
             return
         point = self.view.mapToScene(position)

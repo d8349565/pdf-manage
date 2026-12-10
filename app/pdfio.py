@@ -253,6 +253,7 @@ class PdfStore:
         self._draft_lock = threading.RLock()
         self._draft = None
         self._draft_key = None
+        self._draft_edits = None
         self._draft_link_targets = {}
         self._draft_transform = None
         self._text_cache = None
@@ -1181,6 +1182,7 @@ class PdfStore:
             if self._draft is not None:
                 self._draft.close()
             self._draft = self._draft_key = None
+            self._draft_edits = None
             self._draft_link_targets = {}
             self._draft_transform = None
             self._text_cache = None
@@ -1205,10 +1207,19 @@ class PdfStore:
         from app.pdfstructure import _destination, page_pdf_matrix
         key = (ref.source_id, ref.source_page, ref.page_id, ref.revision)
         with cancellable_lock(self._draft_lock, cancel):
+            # Appending one annotation edit (a new balloon, a moved note, …) to
+            # an otherwise unchanged page can reuse the draft we already built:
+            # only the newly appended edits need replaying. Without this,
+            # placing the Nth balloon re-applies all N-1 earlier balloons every
+            # click, so the work grows quadratically and the UI stalls after
+            # roughly twenty markers.
+            if key != self._draft_key:
+                self._extend_draft(ref, key)
             if key != self._draft_key:
                 if self._draft is not None:
                     self._draft.close()
                 self._draft = self._draft_key = None
+                self._draft_edits = None
                 self._draft_link_targets = {}
                 self._draft_transform = None
                 draft = pymupdf.open()
@@ -1249,6 +1260,7 @@ class PdfStore:
                     for matrix in transforms:
                         transform *= matrix
                     self._draft, self._draft_key = draft, key
+                    self._draft_edits = tuple(ref.edits)
                     self._draft_link_targets, self._draft_transform = targets, transform
                 except Exception as exc:
                     draft.close()
@@ -1256,6 +1268,59 @@ class PdfStore:
                         raise
                     raise PdfError(f"无法应用页面修改：{exc}") from exc
             yield self._draft[0]
+
+    # Edits that only add / restyle self-contained annotations on the current
+    # draft page. They can be replayed on top of an existing draft without
+    # rebuilding the page from the source, so appending one is O(1) instead of
+    # re-applying the whole edit history.
+    _EXTENDABLE_EDIT_KINDS = frozenset((
+        'balloon', 'balloon_update', 'balloon_move',
+        'balloon_clear', 'balloon_renumber'))
+
+    def _extend_draft(self, ref, key):
+        """Extend the cached draft in place when only annotation edits were added.
+
+        Returns silently; ``self._draft_key`` is advanced to ``key`` only when
+        the draft now represents ``ref``. Callers must hold ``_draft_lock`` and
+        fall back to a full rebuild whenever the key is still stale.
+        """
+        if (self._draft is None or self._draft_key is None
+                or self._draft_edits is None
+                or self._draft_key[:3] != key[:3]
+                or len(ref.edits) <= len(self._draft_edits)):
+            return
+        applied = self._draft_edits
+        if tuple(ref.edits[:len(applied)]) != applied:
+            return
+        delta = ref.edits[len(applied):]
+        if any(edit.kind not in self._EXTENDABLE_EDIT_KINDS for edit in delta):
+            return
+        import pymupdf
+        from app.pdfedits import apply_edits
+        try:
+            transforms = []
+            apply_edits(self._draft[0], delta, transforms=transforms)
+        except (ValueError, PdfError):
+            self._discard_draft()
+            return
+        except Exception as exc:
+            self._discard_draft()
+            raise PdfError(f"无法应用页面修改：{exc}") from exc
+        if transforms:
+            transform = pymupdf.Matrix(1, 1)
+            for matrix in transforms:
+                transform *= matrix
+            self._draft_transform = (self._draft_transform or pymupdf.Matrix(1, 1)) * transform
+        self._draft_edits = tuple(ref.edits)
+        self._draft_key = key
+
+    def _discard_draft(self):
+        if self._draft is not None:
+            self._draft.close()
+        self._draft = self._draft_key = None
+        self._draft_edits = None
+        self._draft_link_targets = {}
+        self._draft_transform = None
 
     def cached_text_snapshot(self, ref, *, include_tables=True, infer_aligned_tables=False):
         """GUI-safe lookup: never wait for native rendering or parse a page."""

@@ -823,12 +823,15 @@ class AnnotationTools(QWidget):
         self.mosaic_settings = dict(DEFAULTS)
 
         root_layout = QVBoxLayout(self)
+        self.root_layout = root_layout
+        self.balloon_bar = None
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
         self.bar = QFrame(self)
         self.bar.setObjectName("annotationBar")
         bar_layout = QHBoxLayout(self.bar)
+        self.bar_layout = bar_layout
         bar_layout.setContentsMargins(10, 4, 10, 4)
         bar_layout.setSpacing(6)
 
@@ -867,6 +870,13 @@ class AnnotationTools(QWidget):
             action.triggered.connect(lambda checked=False, i=idx: self.tool.setCurrentIndex(i))
             self.tool_group.addAction(action)
             self.tool_actions.append(action)
+        self.balloon_action = QAction(toolbar_icon('review-balloon', '#526B63', 16), tr('球标'), self)
+        # Like every other review tool the balloon is a toggle: it keeps a
+        # checked state while armed, and clicking it a second time turns the
+        # whole mode off (instead of merely re-opening the settings).
+        self.balloon_action.setCheckable(True)
+        self.balloon_action.setToolTip(tr('球标标注（点击开启，再次点击关闭）'))
+        self.balloon_action.triggered.connect(lambda: self.host.toggle_balloon_tools())
         self.insert_image_action = QAction(toolbar_icon('image', '#526B63', 16), tr('图片'), self)
         self.host.shortcut_manager.watch_hint('review.image', self.insert_image_action,
                                               tr('插入图片（点击选择文件，下拉从剪贴板插入）'))
@@ -877,9 +887,10 @@ class AnnotationTools(QWidget):
         self.insert_image_action.setMenu(image_sources)
         actions = {kind: action for (kind, _, _), action in zip(self.TOOL_DEFS, self.tool_actions)}
         actions['image'] = self.insert_image_action
+        actions['balloon'] = self.balloon_action
         actions['capture'] = self.host.capture_action
         groups = (('browse', 'select', 'capture'), ('highlight', 'underline', 'arrow', 'note'),
-                  ('replace', 'mosaic', 'image', 'freetext'), ('ink', 'rect', 'ellipse'))
+                  ('replace', 'mosaic', 'image', 'freetext', 'balloon'), ('ink', 'rect', 'ellipse'))
         for group_index, group in enumerate(groups):
             if group_index:
                 self.tool_bar.addSeparator()
@@ -1008,6 +1019,50 @@ class AnnotationTools(QWidget):
             self.view.view_changed.connect(self._move_view_changed)
             self.view.view_changed.connect(self.position_selection)
 
+    def attach_balloon_bar(self, bar):
+        """Dock the balloon settings into the main tool row's options slot.
+
+        The settings sit on the same single row as the review tools, right
+        after the separator following the ellipse/arrow group - exactly where
+        the arrow and leader options appear. There is no second row and no
+        floating pill centred over the PDF canvas.
+        """
+        bar.setParent(self.bar)
+        index = self.bar_layout.indexOf(self.options_separator) + 1
+        self.bar_layout.insertWidget(max(1, index), bar)
+        self.balloon_bar = bar
+        bar.hide()
+
+    def suspend_other_tools_for_balloon(self):
+        """Give the canvas to the balloon tool exclusively.
+
+        ``AnnotationTools.eventFilter`` dispatches by ``tool.currentData()``,
+        so leaving the combo on e.g. freetext would still create text boxes
+        while the balloon is armed. Reset it silently: emitting the signal
+        would call ``choose_tool()``, which immediately deactivates the very
+        balloon we are turning on. Clearing the exclusive group's checked
+        state leaves only the ① toggle highlighted.
+        """
+        self.tool.blockSignals(True)
+        self.tool.setCurrentIndex(0)
+        self.tool.blockSignals(False)
+        self.tool_group.setExclusive(False)
+        for action in self.tool_actions:
+            action.setChecked(False)
+        self.tool_group.setExclusive(True)
+        self.finish_text_box()
+        self.cancel_move_annot()
+        self.clear_overlay()
+        if hasattr(self, 'hover_bar'):
+            self.hover_bar.hide()
+
+    def restore_default_tool_after_balloon(self):
+        """Keep exactly one review tool selected after balloon mode ends."""
+        if any(action.isChecked() for action in self.tool_actions):
+            # The user clicked another tool: that one is already selected.
+            return
+        self.tool_actions[0].setChecked(True)
+
     def showEvent(self, event):
         super().showEvent(event)
         for button in (*self.tool_buttons, self.insert_image_button):
@@ -1037,6 +1092,18 @@ class AnnotationTools(QWidget):
         return text
 
     def _update_options(self):
+        # While the balloon tool is active its own settings take over the
+        # option slot on the main row; the other tools' widgets step aside.
+        balloon = getattr(self.host, 'balloon_tools', None)
+        balloon_active = balloon is not None and balloon.active
+        if getattr(self, 'balloon_bar', None) is not None:
+            self.balloon_bar.setVisible(balloon_active)
+        if balloon_active:
+            self.options_separator.setVisible(False)
+            self.color_button.setVisible(False)
+            self.width.setVisible(False)
+            self.arrow_options.setVisible(False)
+            return
         kind = self.tool.currentData()
         color_visible = kind in ("highlight", "underline", "ink", "note", "rect", "ellipse", "arrow")
         self.options_separator.setVisible(color_visible)
@@ -1131,6 +1198,11 @@ class AnnotationTools(QWidget):
     def deactivate(self):
         if not self.finish_text_box():
             return False
+        # Collapsing the review toolbar also leaves balloon mode, otherwise
+        # the tool would stay armed with its settings row hidden.
+        balloon = getattr(self.host, 'balloon_tools', None)
+        if balloon is not None and balloon.active:
+            balloon.deactivate()
         self.cancel_move_annot()
         self._set_view_cursor(Qt.CursorShape.ArrowCursor)
         if hasattr(self, "hover_bar"):
@@ -1155,6 +1227,11 @@ class AnnotationTools(QWidget):
 
     def choose_tool(self):
         try:
+            # Picking any other review tool ends balloon mode: only one tool
+            # should own the canvas cursor and the option area at a time.
+            balloon = getattr(self.host, 'balloon_tools', None)
+            if balloon is not None and balloon.active:
+                balloon.deactivate()
             if hasattr(self.host, 'image_tools'):
                 self.host.image_tools.clear()
             if not self.finish_text_box():
@@ -1828,6 +1905,14 @@ class AnnotationTools(QWidget):
                 return True
             return False
         if watched is not self.view.viewport():
+            return False
+        balloon = getattr(self.host, 'balloon_tools', None)
+        if balloon is not None and balloon.active and event.type() in (
+                QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick,
+                QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
+            # Only one tool owns the canvas. The balloon has its own filter;
+            # dispatching here by a stale tool kind would create text boxes
+            # (or other annotations) on top of the armed balloon tool.
             return False
         box = getattr(self, "_inline_text_box", None)
         if box and not box.closed and event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove,

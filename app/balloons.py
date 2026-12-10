@@ -11,8 +11,15 @@ import json
 import math
 
 BALLOON_DATA = "ZhiXuBalloon"
+# CAD elbows belong to text callouts, not balloons; kept here only so old
+# stored state can still be read back without losing the annotation.
 LEADER_STYLES = ("straight", "dot", "arrow", "elbow", "elbow-arrow", "elbow-cad")
-NUMBER_FORMATS = ("arabic", "letter-upper", "letter-lower")
+BALLOON_LEADER_STYLES = ("straight", "dot", "arrow", "elbow", "elbow-arrow")
+SHAPES = ("circle", "square", "pin")
+NUMBER_FORMATS = ("arabic", "arabic-dot", "roman-upper", "roman-lower",
+                  "letter-upper", "letter-lower", "dash")
+RING_WIDTH = 2.0
+HOLLOW_WIDTH = 1.2  # thin ring for unfilled markers; keeps the drawing readable
 PRESET_COLORS = ("#E74C3C", "#E67E22", "#F1C40F", "#2ECC71", "#1ABC9C",
                  "#3498DB", "#9B59B6", "#34495E", "#000000")
 FONT_NAME = "hebo"  # Helvetica-Bold; numbers and Latin letters need no embedding
@@ -45,17 +52,41 @@ def to_letter(number, upper=True):
     return result if upper else result.lower()
 
 
+def to_roman(number, upper=True):
+    """Arabic number to Roman numerals (M repeated above 3999)."""
+    value, result = int(number), []
+    for amount, symbol in ((1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'),
+                           (100, 'C'), (90, 'XC'), (50, 'L'), (40, 'XL'),
+                           (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')):
+        while value >= amount:
+            value -= amount
+            result.append(symbol)
+    text = ''.join(result)
+    return text if upper else text.lower()
+
+
 def format_number(number, number_format="arabic"):
     if number_format == "letter-upper":
         return to_letter(number, True)
     if number_format == "letter-lower":
         return to_letter(number, False)
+    if number_format == "roman-upper":
+        return to_roman(number, True)
+    if number_format == "roman-lower":
+        return to_roman(number, False)
+    if number_format == "dash":
+        return "—"
     return str(int(number))
 
 
 def display_text(number, sub_number=None, number_format="arabic"):
     main = format_number(number, number_format)
-    return f"{main}-{int(sub_number)}" if sub_number is not None else main
+    if sub_number is None or number_format == "dash":
+        return main
+    if number_format in ("roman-upper", "roman-lower"):
+        return f"{main}.{format_number(sub_number, number_format)}"
+    # Arabic hierarchies read "1-1", keeping the sub number flush after a dash.
+    return f"{main}-{int(sub_number)}"
 
 
 def font_size_ratio(text):
@@ -126,13 +157,17 @@ def normalize_settings(raw):
     leader_style = raw.get("leader_style")
     if leader_style is not None and leader_style not in LEADER_STYLES:
         raise ValueError("球标引线样式无效。")
+    shape = raw.get("shape", "circle")
+    if shape not in SHAPES:
+        raise ValueError("球标形状无效。")
     note = raw.get("note", "")
     if not isinstance(note, str) or len(note) > MAX_NOTE:
         raise ValueError(f"球标备注不能超过 {MAX_NOTE} 个字符。")
     return dict(number=int(number), sub_number=None if sub_number is None else int(sub_number),
-                number_format=number_format, size=float(size),
+                number_format=number_format, size=float(size), shape=shape,
                 color=tuple(float(channel) for channel in color),
-                filled=bool(raw.get("filled", True)), plain_number=bool(raw.get("plain_number", False)),
+                filled=bool(raw.get("filled", True)), ring=bool(raw.get("ring", False)),
+                plain_number=bool(raw.get("plain_number", False)),
                 leader_style=leader_style, note=note,
                 bubble=(float(raw["bubble"][0]), float(raw["bubble"][1])),
                 target=(float(raw["target"][0]), float(raw["target"][1])))
@@ -200,13 +235,58 @@ def _arrow_barbs(tip, towards):
                    tip[1] - ARROW_SIZE * math.sin(angle + spread)))]
 
 
+def _signed_area(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+
+
+def point_in_triangle(point, triangle):
+    """Barycentric test that works regardless of the triangle's winding."""
+    a, b, c = triangle
+    first = _signed_area(a, b, point)
+    second = _signed_area(b, c, point)
+    third = _signed_area(c, a, point)
+    negative = first < 0 or second < 0 or third < 0
+    positive = first > 0 or second > 0 or third > 0
+    return not (negative and positive)
+
+
+def pin_triangle(settings):
+    """Triangle tail of a pin balloon, in visible-page coordinates.
+
+    The marker's circle sits at ``bubble`` and the point aims at ``target``.
+    Returns (base-left, tip, base-right); a short fixed tail is used when the
+    two positions coincide (plain placement without a leader).
+    """
+    (bx, by), (tx, ty) = settings["bubble"], settings["target"]
+    radius = radius_of(settings)
+    dx, dy = tx - bx, ty - by
+    length = math.hypot(dx, dy)
+    if length < 0.5:
+        tip = (bx, by + radius * 2.2)
+        dx, dy = 0.0, 1.0
+    else:
+        tip = (tx, ty)
+        dx, dy = dx / length, dy / length
+    # Base spans the circle where the tail leaves it, perpendicular to aim.
+    base_x, base_y = bx + dx * radius * 0.55, by + dy * radius * 0.55
+    px, py = -dy, dx
+    spread = radius * 0.62
+    return ((base_x + px * spread, base_y + py * spread), tip,
+            (base_x - px * spread, base_y - py * spread))
+
+
 def bounds(settings, padding=3.0):
     """Visible-page rectangle covering the bubble, its label and the leader."""
     import pymupdf as p
     (bx, by), (tx, ty) = settings["bubble"], settings["target"]
     half = max(radius_of(settings), settings["size"] / 2)
+    if settings.get("ring") and not settings["plain_number"]:
+        half += RING_WIDTH + 2
     xs = [bx - half, bx + half, tx]
     ys = [by - half, by + half, ty]
+    if settings["shape"] == "pin":
+        xs.extend(point[0] for point in pin_triangle(settings))
+        ys.extend(point[1] for point in pin_triangle(settings))
     return p.Rect(min(xs) - padding, min(ys) - padding, max(xs) + padding, max(ys) + padding)
 
 
@@ -223,13 +303,36 @@ def _appearance_document(settings, area):
     try:
         page = document.new_page(width=area.width, height=area.height)
         shape = page.new_shape()
+        pin = settings["shape"] == "pin"
         if not settings["plain_number"]:
-            shape.draw_circle(local(settings["bubble"]), radius_of(settings))
-            if settings["filled"]:
+            bx, by = settings["bubble"]
+            radius = radius_of(settings)
+            if settings["shape"] == "square":
+                box = p.Rect(local((bx - radius, by - radius)),
+                             local((bx + radius, by + radius)))
+                shape.draw_rect(box, radius=0.10)
+            else:
+                shape.draw_circle(local(settings["bubble"]), radius)
+            if settings["filled"] or pin:
                 shape.finish(color=color, fill=color, width=LEADER_WIDTH)
             else:
-                shape.finish(color=color, width=2.0)
-        for segment in leader_geometry(settings):
+                shape.finish(color=color, width=HOLLOW_WIDTH)
+            if settings.get("ring"):
+                # Fixed black outer ring, independent of the balloon colour.
+                outer = radius + RING_WIDTH
+                if settings["shape"] == "square":
+                    box = p.Rect(local((bx - outer, by - outer)),
+                                 local((bx + outer, by + outer)))
+                    shape.draw_rect(box, radius=0.10)
+                else:
+                    shape.draw_circle(local(settings["bubble"]), outer)
+                shape.finish(color=(0.0, 0.0, 0.0), width=1.5)
+            if pin:
+                shape.draw_polyline([local(point) for point in pin_triangle(settings)])
+                shape.finish(color=color, fill=color, closePath=True, width=LEADER_WIDTH)
+        # The pin tail already points at the target; a separate leader would
+        # draw over the same spot and is therefore suppressed.
+        for segment in (() if pin else leader_geometry(settings)):
             if segment[0] == "dot":
                 shape.draw_circle(local(segment[1]), DOT_RADIUS)
                 shape.finish(color=color, fill=color, width=0)
@@ -242,7 +345,7 @@ def _appearance_document(settings, area):
         text_width = p.get_text_length(text, fontname=FONT_NAME, fontsize=font_size)
         if settings["plain_number"]:
             ink = color
-        elif settings["filled"]:
+        elif settings["filled"] or pin:
             ink = contrast_color(color)
         else:
             ink = color
@@ -362,6 +465,51 @@ def move_balloon(page, edit):
         settings[key] = (float(point[0]), float(point[1]))
     _paint(page, annot, _fit_page(page, settings))
     return edit.annotation_id
+
+
+def clear_balloons(page):
+    """Delete every balloon on a page in one pass, leaving other annotations."""
+    from app.pdfedits import iter_annotations
+    count = 0
+    for annot in list(iter_annotations(page)):
+        if balloon_settings(page, annot) is not None:
+            page.delete_annot(annot)
+            count += 1
+    return count
+
+
+def renumber_balloons(page, edit):
+    """Apply a whole page's new numbering in one edit (one preview render).
+
+    ``details['numbers']`` is a tuple of ``(annotation id, number, sub_number)``
+    triples. Keeping all changes in a single PageEdit means a renumber of ten
+    balloons costs one render/undo step instead of ten.
+    """
+    from app.pdfedits import iter_annotations
+    mapping = {}
+    for entry in dict(edit.details).get('numbers', ()):
+        if len(entry) != 3:
+            raise ValueError("重新编号数据无效。")
+        identifier, number, sub_number = entry
+        mapping[str(identifier)] = (int(number),
+                                    None if sub_number is None else int(sub_number))
+    if not mapping:
+        return 0
+    count = 0
+    for annot in list(iter_annotations(page)):
+        identifier = annot.info.get('id')
+        if identifier not in mapping:
+            continue
+        settings = balloon_settings(page, annot)
+        if settings is None:
+            continue
+        number, sub_number = mapping[identifier]
+        updated = dict(settings)
+        updated['number'] = number
+        updated['sub_number'] = sub_number
+        _paint(page, annot, normalize_settings(updated))
+        count += 1
+    return count
 
 
 def scale_settings(settings, matrix, scale):
