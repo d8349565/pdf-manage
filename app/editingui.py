@@ -245,6 +245,16 @@ class InlineNoteEditor(QFrame):
             self.tools.view.setFocus()
 
 
+@dataclass
+class _OutlineNameEdit:
+    editor: QLineEdit
+    item: QTreeWidgetItem
+    index: int
+    previous: QTreeWidgetItem | None
+    new_entry: OutlineEntry | None
+    preedit: bool = False
+
+
 class OutlinePanel(QWidget):
     def __init__(self, host):
         super().__init__()
@@ -256,6 +266,10 @@ class OutlinePanel(QWidget):
         self._chapters = {}
         self._following_item = None
         self._expansion_mode = None
+        self._name_edit = None
+        self._name_blur_timer = QTimer(self)
+        self._name_blur_timer.setSingleShot(True)
+        self._name_blur_timer.timeout.connect(self._finish_name_on_blur)
         self.expand_all_action = QAction(tr('展开全部'), self)
         self.expand_all_action.triggered.connect(lambda: self.set_all_expanded(True))
         self.collapse_all_action = QAction(tr('折叠全部'), self)
@@ -286,6 +300,7 @@ class OutlinePanel(QWidget):
         layout.addLayout(row)
 
         self.tree = QTreeWidget()
+        self.tree.setObjectName('outlineTree')
         self.tree.setFrameShape(QTreeWidget.Shape.NoFrame)
         self.tree.setHeaderLabels([tr('目录'), tr('页')])
         self.tree.header().setStretchLastSection(False)
@@ -318,6 +333,7 @@ class OutlinePanel(QWidget):
             self.sync_position()
             self.sync_actions()
             return
+        self.finish_name_edit(accept=False)
         entries = self.host.ws.outline
         if entries is None:
             try:
@@ -359,13 +375,27 @@ class OutlinePanel(QWidget):
         self.sync_actions()
 
     def eventFilter(self, watched, event):
+        edit = self._name_edit
+        if edit is not None and watched is edit.editor:
+            kind = event.type()
+            if kind == QEvent.Type.InputMethod:
+                edit.preedit = bool(event.preeditString())
+            elif kind == QEvent.Type.FocusOut and event.reason() != Qt.FocusReason.PopupFocusReason:
+                self._name_blur_timer.start(0)
+            elif (kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                    and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape)):
+                if kind == QEvent.Type.KeyPress and not edit.preedit:
+                    self.finish_name_edit(accept=event.key() != Qt.Key.Key_Escape, focus_tree=True)
+                event.accept()
+                return True
         if event.type() in (QEvent.Type.Wheel, QEvent.Type.MouseButtonPress,
                             QEvent.Type.MouseButtonRelease, QEvent.Type.KeyPress):
             self._follow_timer.start()
         return super().eventFilter(watched, event)
 
     def sync_position(self, *, force=False):
-        if not self.isVisible() or self._key != (id(self.host.ws.pages), id(self.host.ws.outline)):
+        if (self._name_edit is not None or not self.isVisible()
+                or self._key != (id(self.host.ws.pages), id(self.host.ws.outline))):
             return
         if not force and (self._follow_timer.isActive() or QApplication.mouseButtons()
                           or QApplication.activePopupWidget() or QApplication.activeModalWidget()):
@@ -421,6 +451,7 @@ class OutlinePanel(QWidget):
         self.tree.scrollToItem(item)
 
     def set_all_expanded(self, expanded):
+        self.finish_name_edit()
         current = self.tree.currentItem()
         following = current is self._following_item
         self._expansion_mode = expanded
@@ -447,7 +478,11 @@ class OutlinePanel(QWidget):
         return item.data(0, Qt.ItemDataRole.UserRole) if item else None
 
     def jump(self, item, column):
-        entry = self.entries[item.data(0, Qt.ItemDataRole.UserRole)]
+        index = item.data(0, Qt.ItemDataRole.UserRole)
+        entry = self.entries[index] if index is not None else None
+        self.finish_name_edit()
+        if entry is None:
+            return
         for index, page in enumerate(self.host.ws.pages):
             if page.page_id == entry.target_id:
                 self.host.go_to_page(index + 1)
@@ -470,6 +505,7 @@ class OutlinePanel(QWidget):
             QMessageBox.information(self, tr('大纲未修改'), str(exc))
 
     def add(self, *, child=False):
+        self.finish_name_edit()
         index = self.host.ws.preview_index()
         if index is None or not self.host._allow_operation("outline"):
             return
@@ -480,9 +516,16 @@ class OutlinePanel(QWidget):
         at = self.subtree_end(selected) if selected is not None else len(self.entries)
         level = self.entries[selected].level + int(child) if selected is not None else 1
         target = self.host.ws.pages[index].page_id
-        title, accepted = QInputDialog.getText(self, tr('添加子书签') if child else tr('添加书签'), tr('书签名称'), text=tr('第 {p0} 页', p0=f'{index + 1}'))
-        if accepted and title.strip():
-            self.commit((*self.entries[:at], OutlineEntry(level, title.strip(), target), *self.entries[at:]), selected=at)
+        previous = self.tree.currentItem()
+        item = QTreeWidgetItem(['', str(index + 1)])
+        if child:
+            previous.addChild(item)
+        elif previous is not None:
+            parent = previous.parent() or self.tree.invisibleRootItem()
+            parent.insertChild(parent.indexOfChild(previous) + 1, item)
+        else:
+            self.tree.addTopLevelItem(item)
+        self._start_name_edit(item, at, new_entry=OutlineEntry(level, '', target), previous=previous)
 
     def add_child(self):
         self.add(child=True)
@@ -494,16 +537,78 @@ class OutlinePanel(QWidget):
         return end
 
     def rename(self):
+        self.finish_name_edit()
         index = self.selected()
-        if index is None:
+        if index is None or not self.host._allow_operation('outline'):
             return
-        title, accepted = QInputDialog.getText(self, tr('重命名书签'), tr('书签名称'), text=self.entries[index].title)
-        if accepted and title.strip():
-            entries = list(self.entries)
-            entries[index] = replace(entries[index], title=title.strip())
-            self.commit(entries, selected=index)
+        self._start_name_edit(self.tree.currentItem(), index)
+
+    def _start_name_edit(self, item, index, *, new_entry=None, previous=None):
+        editor = QLineEdit(item.text(0))
+        editor.setObjectName('outlineNameEditor')
+        label = tr('书签名称')
+        editor.setAccessibleName(label)
+        editor.setPlaceholderText(label)
+        editor.installEventFilter(self)
+        self._name_edit = _OutlineNameEdit(editor, item, index, previous, new_entry)
+        ancestor = item.parent()
+        while ancestor is not None:
+            ancestor.setExpanded(True)
+            ancestor = ancestor.parent()
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+        self.tree.setItemWidget(item, 0, editor)
+        editor.setFocus(Qt.FocusReason.OtherFocusReason)
+        editor.selectAll()
+
+    def _finish_name_on_blur(self):
+        edit = self._name_edit
+        if edit is None or edit.editor.hasFocus():
+            return
+        # Keep the rows in place until the mouse target has handled its click.
+        if QApplication.mouseButtons():
+            self._name_blur_timer.start(16)
+        else:
+            self.finish_name_edit()
+
+    def has_name_edit_focus(self):
+        return self._name_edit is not None and self._name_edit.editor.hasFocus()
+
+    def finish_name_edit(self, *, accept=True, focus_tree=False):
+        edit = self._name_edit
+        if edit is None:
+            return
+        self._name_edit = None
+        self._name_blur_timer.stop()
+        if accept and edit.preedit and edit.editor.hasFocus():
+            QApplication.inputMethod().commit()
+        raw = edit.editor.text()
+        title = raw.strip()
+        selected = self.selected()
+        self.tree.removeItemWidget(edit.item, 0)
+        if edit.new_entry is not None:
+            if self.tree.currentItem() is edit.item:
+                self.tree.setCurrentItem(edit.previous)
+            parent = edit.item.parent() or self.tree.invisibleRootItem()
+            parent.removeChild(edit.item)
+        if focus_tree:
+            self.tree.setFocus()
+        if not accept or not title or self._key != (id(self.host.ws.pages), id(self.host.ws.outline)):
+            return
+        entries = list(self.entries)
+        if edit.new_entry is not None:
+            entries.insert(edit.index, replace(edit.new_entry, title=title))
+            if selected is not None and selected >= edit.index:
+                selected += 1
+        else:
+            entry = entries[edit.index]
+            if entry.title in (raw, title):
+                return
+            entries[edit.index] = replace(entry, title=title)
+        self.commit(entries, selected=edit.index if selected is None else selected)
 
     def delete(self):
+        self.finish_name_edit()
         index = self.selected()
         if index is not None:
             entries = (*self.entries[:index], *self.entries[self.subtree_end(index):])
@@ -517,6 +622,7 @@ class OutlinePanel(QWidget):
         return other if 0 <= other < len(self.entries) and self.entries[other].level == level else None
 
     def move(self, delta):
+        self.finish_name_edit()
         index = self.selected()
         if index is None:
             return
@@ -530,6 +636,7 @@ class OutlinePanel(QWidget):
         self.commit(entries, selected=start if delta < 0 else start + end - middle)
 
     def shift(self, delta):
+        self.finish_name_edit()
         index = self.selected()
         if index is None:
             return
@@ -578,6 +685,7 @@ class OutlinePanel(QWidget):
         self.menu(self.tree.viewport().mapToGlobal(position))
 
     def menu(self, position):
+        self.finish_name_edit()
         self.sync_actions()
         menu = QMenu(self)
         menu.addAction(self.expand_all_action)

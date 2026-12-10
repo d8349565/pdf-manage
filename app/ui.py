@@ -452,6 +452,18 @@ QTreeWidget::item:selected {
     color: #0F766E;
     font-weight: 600;
 }
+QTreeWidget#outlineTree::item {
+    border-radius: 0;
+}
+QTreeWidget#outlineTree::item:hover {
+    background: #F8FBFA;
+    color: #134E4A;
+}
+QTreeWidget#outlineTree::item:selected {
+    background: #F0FDFA;
+    color: #134E4A;
+    font-weight: normal;
+}
 QHeaderView::section {
     background: #F8FBFA;
     color: #4D6B67;
@@ -689,6 +701,15 @@ QLineEdit:disabled {
     background: #F7FAF9;
     border-color: #E5EEEC;
 }
+QLineEdit#outlineNameEditor {
+    min-height: 0;
+    padding: 0 5px;
+    border: 1px solid #C5D8D5;
+    border-radius: 3px;
+}
+QLineEdit#outlineNameEditor:focus {
+    border: 1px solid #0F766E;
+}
 QRadioButton {
     spacing: 8px;
     color: #1E293B;
@@ -827,15 +848,15 @@ QFrame#documentTabBar {
 }
 QFrame#docTabPill {
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 7px;
+    border: none;
+    border-bottom: 1px solid transparent;
 }
 QFrame#docTabPill:hover {
-    background: #E2EEEB;
+    background: #F3F4F6;
 }
 QFrame#docTabPill[active="true"] {
     background: #FFFFFF;
-    border: 1px solid #C5D8D5;
+    border-bottom-color: #0F766E;
 }
 QFrame#docTabPill[dropTarget="true"] {
     background: #F0FDFA;
@@ -2430,7 +2451,7 @@ class _TabPill(QFrame):
         self.tab_id = tab_id
         self._bar = bar
         self.setObjectName("docTabPill")
-        self.setFixedHeight(24)
+        self.setFixedHeight(31)
         self.setMinimumWidth(96)
         self.setMaximumWidth(220)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2603,11 +2624,11 @@ class DocumentTabBar(QFrame):
         self.setVisible(False)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(12, 3, 12, 3)
+        row.setContentsMargins(12, 0, 12, 0)
         row.setSpacing(6)
         self._pills_layout = QHBoxLayout()
         self._pills_layout.setContentsMargins(0, 0, 0, 0)
-        self._pills_layout.setSpacing(6)
+        self._pills_layout.setSpacing(4)
         row.addLayout(self._pills_layout)
 
         self.new_tab_button = QToolButton(self)
@@ -6326,6 +6347,8 @@ class MainWindow(QMainWindow):
             return False
         self._confirming_leave = True
         try:
+            if hasattr(self, 'outline_panel'):
+                self.outline_panel.finish_name_edit()
             tools = getattr(self, "annotation_tools", None)
             if tools is not None and not tools.finish_text_box():
                 return False
@@ -6422,6 +6445,8 @@ class MainWindow(QMainWindow):
         if tab_id == self._active_tab_id and self.ws is target.ws:
             self._sync_tab_bar()
             return True
+        if hasattr(self, 'outline_panel'):
+            self.outline_panel.finish_name_edit()
         tools = getattr(self, "annotation_tools", None)
         if tools is not None and not tools.finish_text_box():
             return False
@@ -7622,6 +7647,8 @@ class MainWindow(QMainWindow):
         # 保存与错误提示都会运行事件循环，期间的重复保存或关闭请求不能再次进入。
         if self._saving or getattr(self, "_task_dialog", None) is not None:
             return False
+        if hasattr(self, 'outline_panel'):
+            self.outline_panel.finish_name_edit()
         self._saving = True
         try:
             return self._save_document(save_as)
