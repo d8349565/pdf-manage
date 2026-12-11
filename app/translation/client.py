@@ -198,14 +198,21 @@ class OpenAICompatibleClient(QObject):
     def __init__(self, parent=None, *, network_manager=None, settings=None):
         super().__init__(parent)
         self._manager = network_manager
+        self._direct_manager = network_manager
         self._settings = settings
         self._active: set[TranslationRequestHandle] = set()
 
-    def _ensure_manager(self):
-        if self._manager is None:
-            from PyQt6.QtNetwork import QNetworkAccessManager
-            self._manager = QNetworkAccessManager(self)
-        return self._manager
+    def _ensure_manager(self, *, direct: bool = False):
+        manager = self._direct_manager if direct else self._manager
+        if manager is None:
+            from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkProxy
+            manager = QNetworkAccessManager(self)
+            if direct:
+                manager.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
+                self._direct_manager = manager
+            else:
+                self._manager = manager
+        return manager
 
     def cancel_all(self) -> None:
         for handle in list(self._active):
@@ -246,8 +253,9 @@ class OpenAICompatibleClient(QObject):
 
         from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 
-        manager = self._ensure_manager()
         request = QNetworkRequest(QUrl(url))
+        # Keep plaintext loopback credentials off any configured proxy.
+        manager = self._ensure_manager(direct=bool(key and is_local and request.url().scheme() == 'http'))
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, 'application/json; charset=utf-8')
         request.setRawHeader(b'Accept', b'application/json')
         request.setRawHeader(b'User-Agent', f'{APP_SLUG}/{__version__}'.encode('ascii'))

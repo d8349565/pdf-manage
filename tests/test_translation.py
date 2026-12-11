@@ -454,7 +454,7 @@ def test_key_appears_only_in_the_approved_https_header_and_is_hidden_in_provider
         replace(config, endpoint='https://gateway.example.invalid/v1'),
         replace(config, provider='custom', endpoint=f'https://gateway.example.invalid/path/{secret}'),
         replace(config, provider='custom', endpoint='https://gateway.example.invalid/v1?api_key=some-value'),
-        replace(config, provider='custom', endpoint='http://127.0.0.1:9000/v1'),
+        replace(config, provider='custom', endpoint='http://192.168.50.42:9000/v1'),
         replace(config, model=secret),
     ):
         client.test_connection(risky, on_success=lambda *_: pytest.fail('unexpected request'), on_error=errors.append)
@@ -468,6 +468,31 @@ def test_key_appears_only_in_the_approved_https_header_and_is_hidden_in_provider
     assert request.attribute(QNetworkRequest.Attribute.RedirectPolicyAttribute) == QNetworkRequest.RedirectPolicy.ManualRedirectPolicy
     assert secret not in request.url().toString() and secret not in json.dumps(body)
     assert '[API Key]' in errors[-1] and secret not in errors[-1]
+
+
+@pytest.mark.parametrize('host', ['127.0.0.1', 'localhost', '[::1]'])
+def test_loopback_http_api_key_is_used_for_connection_test_and_translation(qapp, host):
+    key = 'local-service-test-token'
+    config = TranslationSettings(provider='custom', endpoint=f'http://{host}:1234/v1',
+                                 model='local-model', api_key=key)
+    assert config.is_ready
+    manager = _FakeNetworkManager(_translation_reply)
+    client = OpenAICompatibleClient(network_manager=manager)
+    translated, errors = [], []
+
+    def on_success(text, _elapsed):
+        translated.append(text)
+
+    client.test_connection(config, on_success=on_success, on_error=errors.append)
+    client.translate_text(config, 'Hello', on_success=on_success, on_error=errors.append)
+    _wait_until(lambda: len(translated) + len(errors) == 2)
+    assert translated == ['单段译文', '单段译文']
+    assert not errors and len(manager.requests) == 2
+    for request, body in manager.requests:
+        assert request.url().toString() == f'http://{host}:1234/v1/chat/completions'
+        assert bytes(request.rawHeader(b'Authorization')) == f'Bearer {key}'.encode('ascii')
+        assert request.attribute(QNetworkRequest.Attribute.RedirectPolicyAttribute) == QNetworkRequest.RedirectPolicy.ManualRedirectPolicy
+        assert key not in request.url().toString() and key not in json.dumps(body)
 
 
 def test_long_selection_is_sent_in_full_and_incomplete_responses_are_errors(qapp):

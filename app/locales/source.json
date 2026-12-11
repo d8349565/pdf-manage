@@ -129,7 +129,7 @@
     "app/translation/ui.py:687"
   ],
   "API Key 包含空格或无效字符。": [
-    "app/translation/config.py:176"
+    "app/translation/config.py:179"
   ],
   "API Key 无效或已过期，请在“翻译设置”中核对密钥。": [
     "app/translation/client.py:151"
@@ -1147,8 +1147,8 @@
   "位置调整": [
     "app/pdfcontentcompareui.py:29"
   ],
-  "使用 API Key 时，接口必须使用 HTTPS。": [
-    "app/translation/config.py:172"
+  "使用 API Key 时，请填写本机 HTTP 地址或 HTTPS 接口地址。": [
+    "app/translation/config.py:175"
   ],
   "使用前须知": [
     "app/updateui.py:321"
@@ -2986,7 +2986,7 @@
   "填入服务商提供的模型名称": [
     "app/translation/ui.py:639"
   ],
-  "填写兼容 OpenAI Chat Completions 的接口地址。本机和局域网 IP 可用 HTTP（API Key 留空）。": [
+  "填写兼容 OpenAI Chat Completions 的接口地址。本机 HTTP（如 localhost）可填写 API Key，其他地址带密钥须用 HTTPS。": [
     "app/translation/config.py:72"
   ],
   "增强图片另存为": [
@@ -4376,7 +4376,7 @@
     "app/printing.py:1573"
   ],
   "待发送的文字包含当前 API Key，已停止发送。": [
-    "app/translation/client.py:244"
+    "app/translation/client.py:251"
   ],
   "待合并文件，勾选并拖动排序": [
     "app/mergeopenui.py:140"
@@ -5703,7 +5703,7 @@
   "无法保存设置，请检查当前用户的写入权限。": [
     "app/savesettings.py:90",
     "app/settingsui.py:403",
-    "app/translation/config.py:371"
+    "app/translation/config.py:374"
   ],
   "无法修改已保存的印章，请检查文件是否仍可访问。": [
     "app/stampimagesui.py:111",
@@ -5780,7 +5780,7 @@
     "app/pdfcontentcompareui.py:242"
   ],
   "无法清除 Windows 中已保存的 API Key。请重试。": [
-    "app/translation/config.py:357"
+    "app/translation/config.py:360"
   ],
   "无法直接修改此处文字": [
     "app/editingui.py:2628"
@@ -5819,7 +5819,7 @@
     "app/translation/ui.py:3413"
   ],
   "无法读取翻译授权，请稍后重试。": [
-    "app/translation/config.py:258"
+    "app/translation/config.py:261"
   ],
   "无法读取附件。": [
     "app/attachmentui.py:190",
@@ -6515,7 +6515,7 @@
     "app/translation/ui.py:632"
   ],
   "模型未按分段格式返回译文，请重试或更换兼容模型。": [
-    "app/translation/client.py:414",
+    "app/translation/client.py:422",
     "app/translation/ui.py:3530",
     "app/translation/ui.py:3576"
   ],
@@ -6954,7 +6954,7 @@
     "app/printing.py:2476"
   ],
   "没有可翻译的文字内容。": [
-    "app/translation/client.py:372"
+    "app/translation/client.py:380"
   ],
   "没有缩小": [
     "app/compression.py:544"
@@ -7914,7 +7914,7 @@
   ],
   "翻译接口返回内容过大，已安全中止。": [
     "app/translation/client.py:107",
-    "app/translation/client.py:322"
+    "app/translation/client.py:330"
   ],
   "翻译接口返回格式不受支持。": [
     "app/translation/client.py:113"
@@ -7976,7 +7976,7 @@
     "app/translation/ui.py:2827"
   ],
   "翻译设置已在其他窗口更改，请重新打开“翻译设置”后再试。": [
-    "app/translation/config.py:260"
+    "app/translation/config.py:263"
   ],
   "翻译请求失败（HTTP {p0}），请检查接口配置。": [
     "app/translation/client.py:177"
@@ -7986,7 +7986,7 @@
   ],
   "翻译请求超时，请检查网络或稍后重试。": [
     "app/translation/client.py:173",
-    "app/translation/client.py:314"
+    "app/translation/client.py:322"
   ],
   "翻译面板": [
     "app/ui.py:3074",
@@ -8358,14 +8358,14 @@
     "app/ui.py:3641"
   ],
   "请先在“翻译设置”中填写 API Key。": [
-    "app/translation/client.py:237"
+    "app/translation/client.py:244"
   ],
   "请先在“翻译设置”中配置翻译服务。": [
     "app/translation/ui.py:3228",
     "app/translation/ui.py:3427"
   ],
   "请先在“翻译设置”中阅读并勾选在线翻译数据外发确认。": [
-    "app/translation/client.py:240"
+    "app/translation/client.py:247"
   ],
   "请先在打印队列中核对以下文件。是否重新提交？\n{p0}": [
     "app/printing.py:2508"
@@ -8446,7 +8446,7 @@
     "app/translation/config.py:149"
   ],
   "请填写模型名称。": [
-    "app/translation/client.py:234",
+    "app/translation/client.py:241",
     "app/translation/ui.py:917"
   ],
   "请处理或移除不可打印的文件。": [
@@ -8460,7 +8460,7 @@
   ],
   "请把密钥填在 API Key 输入框。": [
     "app/translation/config.py:155",
-    "app/translation/config.py:174"
+    "app/translation/config.py:177"
   ],
   "请拖入或选择 .md、.markdown 文件。": [
     "app/outputui.py:140"
