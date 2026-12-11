@@ -22,7 +22,10 @@ from app.savesettings import (
 )
 from app.settingwidgets import SettingSwitch
 from app.shortcuts import bind_window, conflicts as shortcut_conflicts
-from app.themes import THEME_SETTING, THEMES, current_theme, set_theme_style, theme_manager, theme_swatch
+from app.themes import (
+    FONT_SCALES, FONT_SCALE_SETTING, THEMES, THEME_SETTING,
+    current_theme, saved_font_scale, scaled_font_pixels, set_theme_style, theme_manager, theme_swatch,
+)
 from app.updates import (
     AUTOMATIC_UPDATES_KEY, UPDATE_APIS, UPDATE_REMINDERS_KEY, UPDATE_SOURCE_KEY, update_check_disclosure,
 )
@@ -30,7 +33,7 @@ from app.updates import (
 RESUME_LAST_KEY = 'reading/resumeLast'
 
 SETTINGS_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ('general', mark_text('常规'), mark_text('窗口打开方式、启动恢复、界面语言与外观主题'), 'sliders'),
+    ('general', mark_text('常规'), mark_text('界面字号、窗口打开方式、启动恢复、语言与主题'), 'sliders'),
     ('saving', mark_text('保存与备份'), mark_text('默认保存策略与覆盖原文件前的安全提醒'), 'save'),
     ('storage', mark_text('存储管理'), mark_text('管理 OCR 组件、任务缓存、默认输出位置与磁盘空间'), 'hard-drive'),
     ('translation', mark_text('翻译设置'), mark_text('配置翻译服务商、接口模型、密钥与阅读翻译偏好'), 'translate'),
@@ -134,6 +137,37 @@ QPushButton[themeChip="true"]:checked {
     color: #134E4A;
     font-weight: 600;
 }
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton {
+    min-height: 28px;
+    padding: 2px 8px 3px 8px;
+    border: 1px solid transparent;
+}
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton:hover {
+    background: transparent;
+    color: #134E4A;
+}
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton:pressed { background: #E6F1EB; }
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton:checked {
+    background: #FFFFFF;
+    border-color: #D5E2DE;
+    border-bottom: 2px solid #0F766E;
+    padding-bottom: 2px;
+    font-weight: 400;
+}
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton:focus { border-color: #4D6B67; }
+QFrame#segmentedTrack[fontScalePicker="true"] QPushButton:checked:focus {
+    border-bottom-color: #0F766E;
+}
+QLabel#fontScalePreviewCaption {
+    color: #4D6B67;
+    font-size: 12px;
+    background: transparent;
+}
+QLabel#fontScalePreview {
+    color: #134E4A;
+    background: transparent;
+    min-height: 24px;
+}
 QLabel#shortcutBadge {
     background: #EEF3F0;
     color: #134E4A;
@@ -179,8 +213,8 @@ class SettingsCenterDialog(QDialog):
         super().__init__(parent or host)
         self.host = host
         self.settings = getattr(host, '_window_settings', None) or preferences(QSettings)
-        self._saved: dict[str, str | bool] = {}
-        self._pending: dict[str, str | bool] = {}
+        self._saved: dict[str, str | bool | int] = {}
+        self._pending: dict[str, str | bool | int] = {}
         self._page_widgets: dict[str, QWidget] = {}
         self._page_builders = {
             'general': self._build_general_page,
@@ -205,9 +239,9 @@ class SettingsCenterDialog(QDialog):
         self.setWindowTitle(tr('应用设置'))
         self.setWindowIcon(brand_icon())
         available = self.screen().availableGeometry()
-        width = min(920, max(760, available.width() - 64))
-        height = min(680, max(520, available.height() - 80))
-        self.setMinimumSize(min(740, available.width() - 32), min(480, available.height() - 48))
+        width = min(920, max(760, available.width() - 64), available.width() - 32)
+        height = min(680, max(520, available.height() - 80), available.height() - 48)
+        self.setMinimumSize(min(740, width), min(480, height))
         self.resize(width, height)
         set_theme_style(self, SETTINGS_CENTER_QSS)
 
@@ -316,7 +350,7 @@ class SettingsCenterDialog(QDialog):
     def _set_status(self, message: str) -> None:
         self.status_label.setText(message)
 
-    def _stage_preference(self, key: str, value: str | bool) -> None:
+    def _stage_preference(self, key: str, value: str | bool | int) -> None:
         if value == self._saved[key]:
             self._pending.pop(key, None)
         else:
@@ -371,8 +405,11 @@ class SettingsCenterDialog(QDialog):
                 return False
             self._saved.update(changes)
             self._pending.clear()
-            if THEME_SETTING in changes:
-                theme_manager().apply(changes[THEME_SETTING])
+            if THEME_SETTING in changes or FONT_SCALE_SETTING in changes:
+                theme_manager().apply(
+                    changes.get(THEME_SETTING, current_theme().key),
+                    font_scale=changes.get(FONT_SCALE_SETTING),
+                )
             if WINDOW_OPEN_MODE_KEY in changes and hasattr(self.host, 'sync_window_open_mode'):
                 self.host.sync_window_open_mode()
             if RESUME_LAST_KEY in changes:
@@ -460,11 +497,65 @@ class SettingsCenterDialog(QDialog):
 
     # --- Section 1: General ---
 
+    def _add_font_scale_options(self, card: QFrame, layout: QVBoxLayout) -> None:
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(6)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        track = QFrame(card)
+        track.setObjectName('segmentedTrack')
+        track.setProperty('fontScalePicker', True)
+        row = QHBoxLayout(track)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(3)
+        self.font_scale_group = QButtonGroup(track)
+        saved = saved_font_scale(self.settings)
+        self._saved[FONT_SCALE_SETTING] = saved
+        names = (tr('最小'), tr('小'), tr('标准'), tr('大'), tr('最大'))
+        for percent, name in zip(FONT_SCALES, names, strict=True):
+            button = QPushButton(name, track)
+            button.setCheckable(True)
+            button.setAutoDefault(False)
+            button.setAccessibleName(tr('界面字号：{p0}', p0=name))
+            button.setStyleSheet(f'font-size: {scaled_font_pixels(13, percent)}px;')
+            self.font_scale_group.addButton(button, percent)
+            row.addWidget(button, 1)
+        self.font_scale_group.button(saved).setChecked(True)
+        title = QLabel(tr('界面字号'), card)
+        title.setObjectName('settingsCardTitle')
+        form.addRow(title, track)
+
+        caption = QLabel(tr('字号预览'), card)
+        caption.setObjectName('fontScalePreviewCaption')
+        self.font_scale_preview = QLabel(tr('打开文件'), card)
+        self.font_scale_preview.setObjectName('fontScalePreview')
+        form.addRow(caption, self.font_scale_preview)
+        layout.addLayout(form)
+        self._update_font_scale_preview(saved)
+        self.font_scale_group.idToggled.connect(self._on_font_scale_changed)
+
+    def _update_font_scale_preview(self, percent: int) -> None:
+        self.font_scale_preview.setStyleSheet(f'font-size: {scaled_font_pixels(13, percent)}px;')
+
+    def _on_font_scale_changed(self, percent: int, checked: bool) -> None:
+        if checked:
+            self._update_font_scale_preview(percent)
+            self._stage_preference(FONT_SCALE_SETTING, percent)
+
     def _build_general_page(self) -> QWidget:
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 4, 6, 8)
         layout.setSpacing(12)
+
+        display_card, display_layout = _card(content)
+        self._add_font_scale_options(display_card, display_layout)
+        layout.addWidget(display_card)
 
         # Window opening mode
         win_card, win_layout = _card(content, tr('窗口与打开方式'))
@@ -521,6 +612,7 @@ class SettingsCenterDialog(QDialog):
         )
         lang_form = QFormLayout()
         lang_form.setContentsMargins(0, 0, 0, 0)
+        lang_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         lang_form.addRow(tr('界面语言'), self.language_combo)
         lang_layout.addLayout(lang_form)
         hint(lang_layout, tr('下次启动时生效。跟随系统会自动选择支持的语言，其他语言使用英语。'))
@@ -529,12 +621,13 @@ class SettingsCenterDialog(QDialog):
 
         # Theme
         theme_card, theme_layout = _card(content, tr('界面主题'))
-        chips = QHBoxLayout()
+        chips = QGridLayout()
         chips.setSpacing(8)
+        chips.setColumnStretch(3, 1)
         theme_group = QButtonGroup(theme_card)
         active_key = current_theme().key
         self._saved[THEME_SETTING] = active_key
-        for theme in THEMES:
+        for index, theme in enumerate(THEMES):
             btn = QPushButton(tr(theme.name), theme_card)
             btn.setProperty('themeChip', True)
             btn.setCheckable(True)
@@ -546,8 +639,8 @@ class SettingsCenterDialog(QDialog):
             btn.setChecked(theme.key == active_key)
             btn.toggled.connect(lambda checked, k=theme.key: checked and self._stage_preference(THEME_SETTING, k))
             self._theme_buttons[theme.key] = btn
-            chips.addWidget(btn)
-        chips.addStretch(1)
+            row, column = divmod(index, 3)
+            chips.addWidget(btn, row, column)
         theme_layout.addLayout(chips)
         layout.addWidget(theme_card)
 

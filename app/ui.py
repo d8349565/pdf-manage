@@ -1,7 +1,7 @@
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import (
-    CommandMenu, THEMES, current_theme, ensure_chevron_icons, initialize_theme, set_theme_style,
+    CommandMenu, THEMES, current_theme, ensure_chevron_icons, initialize_theme, scaled_font_pixels, set_theme_style,
     theme_manager, theme_swatch, ui_color,
 )
 
@@ -978,7 +978,7 @@ class PageThumbDelegate(QStyledItemDelegate):
 
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         font = QFont(option.font)
-        font.setPixelSize(12)
+        font.setPixelSize(scaled_font_pixels(12))
         font.setBold(selected)
         painter.setFont(font)
         painter.setPen(QColor(ui_color("#0F766E")) if selected else QColor(ui_color("#4D6B67")))
@@ -3271,10 +3271,7 @@ class MainWindow(QMainWindow):
         # Match the status message height so rendering does not resize the reader.
         set_theme_style(self.render_label, "font-size: 13px;")
         self.render_label.ensurePolished()
-        messages = (tr('正在打开 PDF'), tr('正在渲染页面'), tr('正在生成缩略图'))
-        self.render_label.setFixedSize(
-            max(self.render_label.fontMetrics().horizontalAdvance(text) for text in messages) + 2,
-            self.render_label.sizeHint().height())
+        self._size_render_label()
         for widget in (self.render_label, self.render_progress):
             policy = widget.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
@@ -3682,6 +3679,15 @@ class MainWindow(QMainWindow):
         self.theme_button.setAccessibleName(tr('界面主题，当前为{p0}', p0=tr(theme.name)))
         self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
         self.preview_view.set_reading_colors(self._reading_colors)
+        self._size_render_label()
+
+    def _size_render_label(self) -> None:
+        messages = (tr('正在打开 PDF'), tr('正在渲染页面'), tr('正在生成缩略图'))
+        metrics = self.render_label.fontMetrics()
+        self.render_label.setFixedSize(
+            max(metrics.horizontalAdvance(text) for text in messages) + 2,
+            self.render_label.sizeHint().height(),
+        )
 
     def configure_reading_colors(self):
         from app.readingcolors import ReadingColorsDialog

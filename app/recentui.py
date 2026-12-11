@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
 )
 from app.icons import toolbar_icon
 from app.settingwidgets import SettingSwitch
-from app.themes import set_theme_style, ui_color
+from app.themes import scaled_font_pixels, set_theme_style, ui_color
 from app import APP_NAME
 
 
@@ -105,10 +105,10 @@ class RecentFileDelegate(QStyledItemDelegate):
         painter.drawRoundedRect(QRectF(icon_box), 8, 8)
         toolbar_icon('folder-open', '#526B63', 20).paint(painter, icon_box.adjusted(8, 8, -8, -8))
         title_font = QFont(option.font)
-        title_font.setPixelSize(14)
+        title_font.setPixelSize(scaled_font_pixels(14))
         title_font.setWeight(QFont.Weight.Medium)
         small_font = QFont(option.font)
-        small_font.setPixelSize(12)
+        small_font.setPixelSize(scaled_font_pixels(12))
         small_font.setWeight(QFont.Weight.Normal)
         small_metrics = QFontMetrics(small_font)
         page = index.data(Qt.ItemDataRole.UserRole + 1) or 0

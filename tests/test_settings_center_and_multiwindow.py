@@ -5,14 +5,14 @@ from uuid import uuid4
 
 import pymupdf as fitz
 import pytest
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QPoint, QSettings, Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from app import instance
 from app.i18n import LANGUAGE_KEY
 from app.savesettings import MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, skips_overwrite_confirmation
 from app.settingsui import SECTION_KEYS, SettingsCenterDialog
-from app.themes import current_theme
+from app.themes import FONT_SCALES, FONT_SCALE_SETTING, current_font_scale, current_theme, theme_manager
 from app.ui import MainWindow
 from app.updates import GITEE_SOURCE, GITHUB_SOURCE
 
@@ -215,6 +215,53 @@ def test_settings_center_applies_drafts_across_sections(tmp_path, qapp, monkeypa
         window.close()
         window.deleteLater()
         qapp.processEvents()
+
+
+def test_font_scale_previews_and_applies_from_settings(tmp_path, qapp, monkeypatch):
+    settings = QSettings(str(tmp_path / 'appearance.ini'), QSettings.Format.IniFormat)
+    settings.setValue(FONT_SCALE_SETTING, 'invalid')
+    settings.setValue('appearance/uiScale', 90)
+    monkeypatch.setattr('app.ui.QSettings', lambda *_args: settings)
+    previous_theme, previous_font_scale = current_theme().key, current_font_scale()
+    window = MainWindow()
+    window.show()
+    dialog = SettingsCenterDialog(window)
+    try:
+        dialog.setMinimumWidth(640)
+        dialog.resize(640, 480)
+        dialog.show()
+        qapp.processEvents()
+        viewport = dialog._page_widgets['general'].viewport()
+        largest = dialog.font_scale_group.button(FONT_SCALES[-1])
+        assert largest.mapTo(viewport, QPoint(largest.width(), 0)).x() <= viewport.width()
+        assert dialog.font_scale_group.checkedId() == 100
+        buttons = [dialog.font_scale_group.button(percent) for percent in FONT_SCALES]
+        assert [button.font().pixelSize() for button in buttons] == [10, 12, 13, 14, 16]
+        original_size = window.render_label.font().pixelSize()
+        assert dialog.font_scale_preview.font().pixelSize() == original_size
+
+        dialog.font_scale_group.button(80).click()
+        assert dialog.font_scale_group.checkedId() == 80
+        assert dialog.font_scale_preview.font().pixelSize() == 10
+        assert window.render_label.font().pixelSize() == original_size
+        dialog.apply_button.click()
+        assert window.render_label.font().pixelSize() == dialog.font_scale_preview.font().pixelSize() == 10
+        assert [button.font().pixelSize() for button in buttons] == [10, 12, 13, 14, 16]
+        stored = QSettings(settings.fileName(), settings.format())
+        assert stored.value(FONT_SCALE_SETTING, type=int) == 80
+
+        dialog.font_scale_group.button(100).click()
+        assert dialog.font_scale_group.checkedId() == 100
+        assert dialog.font_scale_preview.font().pixelSize() == original_size
+        dialog.apply_button.click()
+        assert window.render_label.font().pixelSize() == original_size
+        assert stored.value(FONT_SCALE_SETTING, type=int) == 100
+        assert stored.value('appearance/uiScale', type=int) == 90
+    finally:
+        dialog.deleteLater()
+        window.close()
+        qapp.processEvents()
+        theme_manager().apply(previous_theme, font_scale=previous_font_scale)
 
 
 def test_settings_center_keeps_failed_draft_and_confirms_discard(qapp, monkeypatch):

@@ -72,6 +72,9 @@ THEMES = (
 )
 DEFAULT_THEME = "graphite"
 THEME_SETTING = "appearance/theme"
+DEFAULT_FONT_SCALE = 100
+FONT_SCALE_SETTING = "appearance/fontScale"
+FONT_SCALES = (80, 90, 100, 110, 120)
 # The paper surface remains white even when the surrounding interface is dark.
 PAPER_HINT_COLOR = "#53635B"
 _THEMES_BY_KEY = {theme.key: theme for theme in THEMES}
@@ -105,6 +108,25 @@ _SOURCE_COLORS = {
 _COLOR_ROLES = {"#" + color: role for role, colors in _SOURCE_COLORS.items() for color in colors.split()}
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}\b|\bwhite\b|\bblack\b", re.I)
 _DECLARATION = re.compile(r"([\w-]+)(\s*:\s*)([^;{}]+)")
+_PIXEL_FONT_SIZE = re.compile(r"(?<![\w-])(font-size\s*:\s*)(\d+(?:\.\d+)?)px\b")
+
+
+def saved_font_scale(settings) -> int:
+    try:
+        percent = settings.value(FONT_SCALE_SETTING, DEFAULT_FONT_SCALE, type=int)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_FONT_SCALE
+    return percent if percent in FONT_SCALES else DEFAULT_FONT_SCALE
+
+
+def current_font_scale() -> int:
+    app = QApplication.instance()
+    return (app.property("uiFontScale") if app else None) or DEFAULT_FONT_SCALE
+
+
+def scaled_font_pixels(pixels: float, percent: int | None = None) -> int:
+    scale = current_font_scale() if percent is None else percent
+    return max(1, round(pixels * scale / DEFAULT_FONT_SCALE))
 
 
 def current_theme() -> Theme:
@@ -172,6 +194,11 @@ def ensure_chevron_icons() -> tuple[str, str]:
 
 def themed_stylesheet(source: str, theme: Theme | None = None) -> str:
     theme = theme or current_theme()
+    font_scale = current_font_scale()
+    if font_scale != DEFAULT_FONT_SCALE:
+        source = _PIXEL_FONT_SIZE.sub(
+            lambda match: f"{match[1]}{scaled_font_pixels(float(match[2]), font_scale)}px", source,
+        )
     if theme.key == "forest":
         return source
 
@@ -264,7 +291,7 @@ class _ComboItemDelegate(QStyledItemDelegate):
         item_font = index.data(Qt.ItemDataRole.FontRole)
         font = QFont(item_font) if isinstance(item_font, QFont) else QFont(option.font)
         if font.pixelSize() <= 0 and font.pointSize() <= 0:
-            font.setPixelSize(13)
+            font.setPixelSize(scaled_font_pixels(13))
         if is_current:
             font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
@@ -437,11 +464,11 @@ class _MenuPainter(QObject):
         wide_swatch = watched.objectName() == "themeMenu"
 
         base_font = QFont(watched.font())
-        base_font.setPixelSize(13)
+        base_font.setPixelSize(scaled_font_pixels(13))
         shortcut_font = QFont(base_font)
-        shortcut_font.setPixelSize(12)
+        shortcut_font.setPixelSize(scaled_font_pixels(12))
         section_font = QFont(base_font)
-        section_font.setPixelSize(11)
+        section_font.setPixelSize(scaled_font_pixels(11))
         section_font.setWeight(QFont.Weight.DemiBold)
 
         for action in actions:
@@ -682,7 +709,7 @@ class _CheckboxStyle(QProxyStyle):
 class ThemeManager(QObject):
     changed = pyqtSignal(str)
 
-    def apply(self, key: str, settings=None) -> bool:
+    def apply(self, key: str, settings=None, *, font_scale: int | None = None) -> bool:
         if key not in _THEMES_BY_KEY:
             return False
         app = QApplication.instance()
@@ -698,6 +725,17 @@ class ThemeManager(QObject):
             app.installEventFilter(menu_painter)
             app._menu_painter = menu_painter
         app.setProperty("uiTheme", key)
+        if font_scale in FONT_SCALES and font_scale != current_font_scale():
+            if not hasattr(self, "_default_font"):
+                self._default_font = app.font()
+            font = QFont(self._default_font)
+            factor = font_scale / DEFAULT_FONT_SCALE
+            if font.pixelSize() > 0:
+                font.setPixelSize(max(1, round(font.pixelSize() * factor)))
+            elif font.pointSizeF() > 0:
+                font.setPointSizeF(font.pointSizeF() * factor)
+            app.setProperty("uiFontScale", font_scale)
+            app.setFont(font)
         colors = _THEMES_BY_KEY[key].colors
         palette = QPalette()
         roles = {
@@ -754,4 +792,7 @@ def theme_manager() -> ThemeManager:
 
 def initialize_theme(settings) -> None:
     key = settings.value(THEME_SETTING, DEFAULT_THEME)
-    theme_manager().apply(key if isinstance(key, str) and key in _THEMES_BY_KEY else DEFAULT_THEME)
+    theme_manager().apply(
+        key if isinstance(key, str) and key in _THEMES_BY_KEY else DEFAULT_THEME,
+        font_scale=saved_font_scale(settings),
+    )
