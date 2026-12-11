@@ -1,6 +1,6 @@
 # 离线 OCR 增强功能
 
-纸序 PDF 0.4 系列支持通过独立增强包在 Windows x64 CPU 上识别扫描件。
+纸序 PDF 支持通过独立增强包在 Windows x64 CPU 上识别扫描件。
 基础程序不包含 OCR 模型和推理库，未安装增强包时其余功能正常使用。
 
 ## 安装与使用
@@ -13,7 +13,7 @@
 默认安装目录为 `%LOCALAPPDATA%/ZhiXuPDF/ocr/`，安装窗口显示完整路径并允许选择其他磁盘。
 安装目录、中文用户名和增强包文件名可以包含中文及空格。目录层级过深时，展开后的组件文件可能超出 Windows 路径长度限制；安装或迁移会在写入组件前提示选择较短的位置，例如在“选择位置”中选择 `D:\软件`，无需修改中文名称或系统设置。
 下载不完整的 ZIP 会提示重新下载；系统写入失败时会显示安装位置和具体原因，便于核对权限、磁盘空间或文件占用。
-不需要用户安装 Python、配置环境变量或联网下载。
+使用离线 ZIP 安装时，识别可全程断网，也无需安装 Python 或配置环境变量。
 清单校验 OCR 协议、平台、运行库版本、路径及全部文件；重装保留上一份组件备份。
 增强包独立维护，不随主程序版本号升级。已有包的接口、模型和依赖仍兼容时，保持原包和原版本，无需重新下载安装；确需更新组件时会在发布说明中明确告知。`app_series` 仅保留历史构建信息，不限制主程序系列。
 已有 PDF 中的错误识别文字不会随着软件升级自行改变，应从原扫描 PDF 重新识别。
@@ -48,7 +48,7 @@ OCR 与缓存使用独立目录，输出不得保存在缓存目录内。
 ## 文档导出
 
 - PDF 转 Word 默认选“自动排版”。正文和表格可连续编辑并自动分页，标题、分栏、插图和印章参照原稿排版。无法分离的局部图文保留为图片，结果会提示原 PDF 页码。缺少文字的扫描页会先在临时副本中识别。
-- 在“更多选项”选择“保留原版式”后，可勾选“增强扫描版式”。遇到电子文字和扫描图片混在同一页时，已存在的文字继续保留，图片内缺少文字的区域用现有 0.9 离线组件补识别。能确认行列和文字位置的有线表及规则弱线表会成为可填写的 Word 表格。无法确认的区域保留为原图，并提示核对原 PDF 页码。
+- 在“更多选项”选择“保留原版式”后，可勾选“增强扫描版式”。遇到电子文字和扫描图片混在同一页时，已存在的文字继续保留，图片内缺少文字的区域用已安装的离线组件补识别。能确认行列和文字位置的有线表及规则弱线表会成为可填写的 Word 表格。无法确认的区域保留为原图，并提示核对原 PDF 页码。
 - 普通电子 PDF 重排、Word 转 PDF：使用本机 Microsoft Word；PDF 原生导入要求 Word 2013 或更高版本。
 - PDF 转 TXT：保留阅读顺序、自然段和表格制表符，不包含字体或边框。
 - PDF 转 Excel 默认选“全部内容（按页导出）”。每页一张工作表，保留文字、表格和图片。未设置自定义导出目录时，保存窗口打开当前用户的“下载”文件夹。同一张表的表头统一加粗，数据行统一字体、字号和行高。编号保留前导零，金额、日期和百分比保留相应类型。单张明细表有明确列名时可直接筛选。也可选择“文字和表格”或“仅表格”。扫描正文需先完成 OCR 才能编辑。
@@ -58,7 +58,6 @@ Word 定位版式适合保留扫描表单外观，新增较长内容时可能需
 Word 和 Excel 在临时文档中统一页面、文字和表格的方向，并保留原裁剪区域。Excel 的“全部内容”以真实行列组织已识别的表格，同时保留页面上可确认的图片。
 确认的扫描背景颜色可用于文字和单元格底纹。“保留原版式”还会保留残余边框、印章与插图。复杂手写内容仍需核对。
 严重倾斜、透视、手写、不规则表格及任意复杂版面的精确外观恢复尚未验收。
-具体算法与边界见 [文档导出优化方案](DOCUMENT_LAYOUT_PLAN.md)。
 
 ## 文件保护
 
@@ -83,7 +82,7 @@ Word 排版与 Excel 组织参考 [Adobe 的文字流与页面版式说明](http
 ```powershell
 python -m pip install -r packaging/requirements-build.txt
 python -m pip install --target build/ocr-deps -r packaging/requirements-ocr.txt
-python packaging/build_ocr.py --deps build/ocr-deps --download-models --output dist-ocr/v0.4.0
+python packaging/build_ocr.py --deps build/ocr-deps --download-models --output dist-ocr/local-build
 ```
 
 首次构建模型显式联网下载；已有经过校验的 `build/ocr-models` 时去掉 `--download-models`。
@@ -96,42 +95,11 @@ python packaging/build_ocr.py --deps build/ocr-deps --download-models --output d
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
 python -m pytest -q --basetemp build/tests-release --junitxml=build/regressions.xml
-python packaging/ocr_poc.py --runtime dist-ocr/v0.4.0/package --output build/poc-release
-python packaging/verify_exe.py --run-runtime --ocr-runtime dist-ocr/v0.4.0/package
-python packaging/measure_ocr.py --base dist/ZhiXuPDF --ocr dist-ocr/v0.4.0 --report build/ocr-size-report.json
+python packaging/ocr_poc.py --runtime dist-ocr/local-build/package --output build/poc-release
+python packaging/verify_exe.py --run-runtime --ocr-runtime dist-ocr/local-build/package
+python packaging/measure_ocr.py --base dist/ZhiXuPDF --ocr dist-ocr/local-build --report build/ocr-size-report.json
 ```
 
-## 当前验收范围
+## 验证范围
 
-已核验合成文档的中文提取、搜索、复制、150/200/300 DPI、页面旋转与裁剪、取消、签名/权限/加密、独立安装、原件保护。
-九页实际模型 PoC 为八页识别、一页跳过、零失败，原搜索 UI 命中八处，页面渲染一致。
-获授权单份办公样本的两张表格、TXT/Word/Excel 和关键金额交叉核验通过，实际 Word 16.0 渲染为一页，原件哈希不变；用户确认最新版正常。
-另有独立双栏、三页页眉页脚和扫描插图通过实际 Word 互操作。
-
-上述结果不能作为 30 页真实办公测试集的 CER 结论。固定目标硬件、Windows 10、真实打印与安装/卸载仍需补齐。
-首次合成性能记录为十页 46.250 秒、一百页 375.391 秒，观测工作集约 0.9～1.0 GiB；不作为所有机器的性能承诺。
-模型压缩大小不代表完整增强包大小，发行体积以同时生成的测量报告为准。
-
-## 增强包体积优化
-
-在模型、字典、OCR 参数和核心计算 DLL 不变的前提下，精简了未调用的视频插件、
-可选图像编解码/字体显示组件、网络 TLS 组件及其他推理后端，并对相同 DLL 去重。
-保留 NumPy、Shapely 自身的库目录及全部许可说明；ZIP 仍采用通用 Deflate 格式，压缩级别提高到 9。
-
-| 体积 | 原包 | 精简包 | 减少 |
-| --- | --- | --- | --- |
-| ZIP | 120.10 MiB | 91.48 MiB | 23.83% |
-| 解压目录 | 275.20 MiB | 202.16 MiB | 26.54% |
-
-九页合成文档及一页获授权原稿的新旧包对照中，文字、包围盒、多边形和置信度逐项完全一致。
-模型与核心计算二进制校验值相同；精简 ZIP 实际安装、九页模型 PoC 和现有 0.4.0 基础程序的十项联合运行检查通过。
-这证明当前验证范围内的输出一致，不作为任意输入的准确率承诺。
-已有 0.4 系列主程序可直接安装精简包。组件更新仍保留旧安装备份，历史备份不计入当前组件目录的体积。
-本机对照记录位于 `build/ocr-slim-validation/`，不加入 Git。
-
-DLL 目录收集依据 [PyInstaller hooks 说明](https://pyinstaller.org/en/latest/hooks.html)；
-视频插件用途见 [OpenCV 官方仓库说明](https://github.com/opencv/opencv-python/issues/353)。
-
-资料：[RapidOCR 使用说明](https://rapidai.github.io/RapidOCRDocs/main/install_usage/rapidocr/usage/)、
-[固定模型清单](https://github.com/RapidAI/RapidOCR/blob/v3.9.2/python/rapidocr/default_models.yaml)、
-[PyMuPDF 文字接口](https://pymupdf.readthedocs.io/en/latest/page.html)。
+发布候选包需要检查安装、原件保护、搜索复制和实际模型识别。Word 或 Excel 导出涉及版式和字段时，应检查实际编辑器中的页数、行列、金额与可编辑性。压缩后的正式体积见对应构建的测量报告。

@@ -96,7 +96,7 @@ def test_linter_enforces_changelog_rules():
 
 
 def test_linter_rejects_lf_batch_file(tmp_path):
-    (tmp_path / "run.bat").write_bytes(b"@echo off\npython -m app\n")
+    (tmp_path / "build.bat").write_bytes(b"@echo off\npython -m app\n")
     errors = repo_lint.check_batch_files(tmp_path)
     assert len(errors) == 1 and "CRLF" in errors[0]
 

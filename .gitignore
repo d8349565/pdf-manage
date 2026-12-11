@@ -11,9 +11,7 @@
 !/pdf-manage.spec
 !/run.py
 !/run.pyw
-!/run.bat
 !/build.bat
-!/build_setup.bat
 !/app/
 !/tests/
 !/packaging/
@@ -56,24 +54,13 @@
 !/docs/USAGE.md
 !/docs/DEVELOPMENT.md
 !/docs/LOCALIZATION.md
-!/docs/MICROSOFT_STORE_PUBLISHING.md
 !/docs/REPOSITORY.md
-!/docs/ACCEPTANCE.md
 !/docs/COMPRESSION.md
 !/docs/PDFCOMPARE.md
-!/docs/pdfcompare-results.html
 !/docs/OCR.md
-!/docs/DOCUMENT_LAYOUT_PLAN.md
-!/docs/RELEASE_REVIEW_0_4.md
-!/docs/issues.md
 !/docs/images/
 !/docs/images/feature-map.svg
 !/docs/images/feature-map-en.svg
-!/docs/images/reading.png
-!/docs/images/arrange.png
-!/docs/images/OCR导出效果图01.png
-!/docs/images/OCR导出效果图02.png
-!/docs/images/OCR导出效果图03.png
 
 # 依赖、缓存、本机配置和产物，任何目录均不入库。
 __pycache__/

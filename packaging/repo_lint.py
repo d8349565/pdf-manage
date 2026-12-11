@@ -239,18 +239,13 @@ def check_changelog(root: Path = ROOT) -> list[str]:
 
 
 def check_batch_files(root: Path = ROOT) -> list[str]:
-    """Enforce CRLF line endings on *.bat and valid GBK encoding on build_setup.bat."""
+    """Enforce CRLF line endings on root batch scripts."""
     errors: list[str] = []
     for bat in sorted(root.glob("*.bat")):
         raw = bat.read_bytes()
         bare_lf = raw.replace(b"\r\n", b"").count(b"\n")
         if bare_lf > 0:
             errors.append(f"{bat.name}: contains {bare_lf} bare LF line endings; .bat files must use CRLF")
-        if bat.name == "build_setup.bat":
-            try:
-                raw.decode("gbk")
-            except UnicodeDecodeError as exc:
-                errors.append(f"build_setup.bat: must be valid GBK encoding ({exc})")
     return errors
 
 
@@ -267,12 +262,11 @@ def check_installer_contract(root: Path = ROOT) -> list[str]:
                 errors.append(f"packaging/pdf-manage.iss: define {key}={expected} once in [Setup]")
         if re.search(r"(?im)^[ \t]*SourceDir[ \t]*=", setup):
             errors.append("packaging/pdf-manage.iss: use the script directory as the base for OutputDir")
-    for rel in ("build.bat", "build_setup.bat", ".github/workflows/ocr.yml"):
+    for rel in ("build.bat", ".github/workflows/ocr.yml"):
         p = root / rel
         if not p.is_file():
             continue
-        raw = p.read_bytes()
-        txt = raw.decode("gbk", errors="replace") if rel == "build_setup.bat" else raw.decode("utf-8", errors="replace")
+        txt = p.read_text(encoding="utf-8-sig")
         for lineno, line in enumerate(txt.splitlines(), 1):
             stripped = line.strip()
             invocation = ISCC_CALL_RE.match(stripped)
