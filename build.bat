@@ -144,7 +144,7 @@ if not exist "%ZHIXUPDF_SETUP_OUTPUT%" mkdir "%ZHIXUPDF_SETUP_OUTPUT%"
 if errorlevel 1 goto failed
 set "ZHIXUPDF_SETUP_LOG=%CD%\build\setup-compiler.log"
 
-"%ZHIXUPDF_SETUP_COMPILER%" "/O%ZHIXUPDF_SETUP_OUTPUT%" "packaging\pdf-manage.iss" >"%ZHIXUPDF_SETUP_LOG%" 2>&1
+"%ZHIXUPDF_SETUP_COMPILER%" "packaging\pdf-manage.iss" >"%ZHIXUPDF_SETUP_LOG%" 2>&1
 set "ZHIXUPDF_SETUP_EXIT=%ERRORLEVEL%"
 type "%ZHIXUPDF_SETUP_LOG%"
 if not "%ZHIXUPDF_SETUP_EXIT%"=="0" goto setup_failed

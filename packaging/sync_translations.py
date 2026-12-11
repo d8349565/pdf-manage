@@ -122,6 +122,12 @@ def validate(source, catalogue):
     return errors
 
 
+def missing_catalogues(paths):
+    from app.i18n import LANGUAGES
+
+    return sorted(set(LANGUAGES) - {'auto', 'zh-CN'} - {path.stem for path in paths})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='check the source index and catalogue placeholders')
@@ -149,7 +155,12 @@ def main():
             failed = True
     else:
         index.write_text(json.dumps(source, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    for path in sorted(CATALOGUES.glob('*.json')):
+    catalogue_paths = sorted(CATALOGUES.glob('*.json'))
+    missing_languages = missing_catalogues(catalogue_paths)
+    if missing_languages:
+        print(f"Missing language catalogues: {', '.join(missing_languages)}")
+        failed |= args.require_complete
+    for path in catalogue_paths:
         if path.name == 'source.json':
             continue
         catalogue = json.loads(path.read_text(encoding='utf-8'))

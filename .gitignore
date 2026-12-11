@@ -23,6 +23,7 @@
 !/.github/workflows/
 !/.github/workflows/ocr.yml
 !/.github/workflows/gitee-release.yml
+!/.github/workflows/repo-lint.yml
 
 # 应用源码与经过检查的图标。私人赞赏码暂留本机。
 /app/**

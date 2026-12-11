@@ -1,0 +1,21 @@
+name: Repository documentation and hygiene
+on:
+  pull_request:
+    paths:
+      - '*.md'
+      - docs/**
+      - app/README.md
+      - .gitignore
+      - .gitattributes
+      - .github/workflows/repo-lint.yml
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python packaging/repo_lint.py

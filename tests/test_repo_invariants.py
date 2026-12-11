@@ -5,11 +5,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "packaging") not in sys.path:
     sys.path.insert(0, str(ROOT / "packaging"))
 
 import repo_lint  # noqa: E402
+import sync_translations  # noqa: E402
 
 
 def test_live_repo_invariants_pass():
@@ -98,7 +101,57 @@ def test_linter_rejects_lf_batch_file(tmp_path):
     assert len(errors) == 1 and "CRLF" in errors[0]
 
 
-def test_linter_rejects_iscc_rename_flag(tmp_path):
-    (tmp_path / "build.bat").write_bytes(b'ISCC.exe /FCustomName packaging\\pdf-manage.iss\r\n')
+@pytest.mark.parametrize(("flag", "option"), [
+    ("/FCustomName", "/F"), ("/OTemp", "/O"),
+    ("-oTemp", "-o"), ("--output-filename=CustomName", "--output-filename"),
+])
+def test_linter_rejects_iscc_overrides(tmp_path, flag, option):
+    (tmp_path / "build.bat").write_bytes(f'ISCC.exe "{flag}" packaging\\pdf-manage.iss\r\n'.encode())
     errors = repo_lint.check_installer_contract(tmp_path)
-    assert any("/F" in e for e in errors)
+    assert len(errors) == 1 and option in errors[0]
+
+
+def test_iscc_checks_invocation_without_flagging_compiler_discovery(tmp_path):
+    workflow = tmp_path / ".github" / "workflows" / "ocr.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        '  $setupCompiler = (Get-Command ISCC.exe | Select-Object -First 1)\n'
+        '  & $setupCompiler "--output-dir=elsewhere" packaging/pdf-manage.iss\n',
+        encoding="utf-8",
+    )
+    errors = repo_lint.check_installer_contract(tmp_path)
+    assert len(errors) == 1 and "ocr.yml:2" in errors[0] and "--output-dir" in errors[0]
+
+
+def test_linter_checks_effective_iss_settings(tmp_path):
+    packaging = tmp_path / "packaging"
+    packaging.mkdir()
+    iss = packaging / "pdf-manage.iss"
+    iss.write_text(
+        "[Setup]\n; OutputDir=..\\dist-installer\nOutputDir=elsewhere\n"
+        "OutputBaseFilename=ZhiXuPDF-Setup\nSourceDir=elsewhere\n[Setup]\nOutputBaseFilename=elsewhere\n",
+        encoding="utf-8",
+    )
+    errors = repo_lint.check_installer_contract(tmp_path)
+    assert len(errors) == 3
+    assert "OutputDir" in errors[0] and "OutputBaseFilename" in errors[1] and "base" in errors[2]
+
+
+def test_missing_language_catalogue_is_reported(tmp_path):
+    from app.i18n import LANGUAGES
+
+    paths = [tmp_path / f"{language}.json" for language in LANGUAGES if language != "fr"]
+    assert sync_translations.missing_catalogues(paths) == ["fr"]
+
+
+def test_linter_rejects_tracked_local_files_even_when_force_added(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    paths = ["Data/状态.json", ".env.local", ".codex/配置.json", "资料.PDF"]
+    for relative in paths:
+        file = tmp_path / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    subprocess.run(["git", "add", "-f", "--", *paths], cwd=tmp_path, check=True)
+    errors = repo_lint.check_repo_hygiene(tmp_path)
+    assert len(errors) == len(paths)
+    assert all(any(path in error for error in errors) for path in paths)

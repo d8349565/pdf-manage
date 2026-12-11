@@ -12,11 +12,15 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 ROOT = Path(SPECPATH).resolve()
-QT_TRANSLATIONS = {f'qtbase_{code}.qm' for code in ('zh_CN', 'zh_TW', 'ja', 'ko', 'de', 'fr', 'es')}
 sys.path.insert(0, str(ROOT))
 from app import APP_IS_PRERELEASE, APP_NAME, APP_SLUG, APP_VERSION_PARTS, __version__
+from app.i18n import LANGUAGES
 sys.path.insert(0, str(ROOT / "packaging"))
 from license_bundle import collect_license_data
+
+QT_TRANSLATIONS = {
+    f"qtbase_{language.replace('-', '_')}.qm" for language in LANGUAGES if language not in ('auto', 'en')
+}
 
 VERSION_PARTS = APP_VERSION_PARTS
 if len(VERSION_PARTS) != 3 or any(v < 0 or v > 65535 for v in VERSION_PARTS):

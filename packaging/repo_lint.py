@@ -73,6 +73,13 @@ CHANGELOG_INTERNAL_RE = re.compile(
 )
 PERSONAL_PATH_RE = re.compile(r"(?:[CcDd]:\\Users\\|[Dd]:\\code\\pdf-manage)", re.IGNORECASE)
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+ISCC_CALL_RE = re.compile(
+    r'(?i)^(?:@|call\s+|&\s+)*(?:"[^"]*[\\/]iscc(?:\.exe)?"'
+    r'|"?iscc(?:\.exe)?"?|"?%[A-Z0-9_]*setup_compiler%"?|\$setup_?compiler)(?=\s)(?!\s*=)'
+)
+ISCC_OUTPUT_OPTION_RE = re.compile(
+    r'(?i)\s"?(--output-(?:dir|filename)(?=[=\s"]|$)|[/\-][of])'
+)
 
 
 def check_product_metadata(root: Path = ROOT) -> list[str]:
@@ -253,10 +260,13 @@ def check_installer_contract(root: Path = ROOT) -> list[str]:
     iss = root / "packaging" / "pdf-manage.iss"
     if iss.is_file():
         txt = iss.read_text(encoding="utf-8-sig")
-        if "OutputDir=..\\dist-installer" not in txt:
-            errors.append("packaging/pdf-manage.iss: OutputDir must be ..\\dist-installer")
-        if "OutputBaseFilename=ZhiXuPDF-Setup" not in txt:
-            errors.append("packaging/pdf-manage.iss: OutputBaseFilename must be ZhiXuPDF-Setup")
+        setup = "\n".join(re.findall(r"(?ims)^[ \t]*\[Setup\][ \t]*$.*?(?=^[ \t]*\[|\Z)", txt))
+        for key, expected in (("OutputDir", r"..\dist-installer"), ("OutputBaseFilename", "ZhiXuPDF-Setup")):
+            values = re.findall(rf"(?im)^[ \t]*{key}[ \t]*=[ \t]*(.*)$", setup)
+            if [value.strip() for value in values] != [expected]:
+                errors.append(f"packaging/pdf-manage.iss: define {key}={expected} once in [Setup]")
+        if re.search(r"(?im)^[ \t]*SourceDir[ \t]*=", setup):
+            errors.append("packaging/pdf-manage.iss: use the script directory as the base for OutputDir")
     for rel in ("build.bat", "build_setup.bat", ".github/workflows/ocr.yml"):
         p = root / rel
         if not p.is_file():
@@ -265,10 +275,12 @@ def check_installer_contract(root: Path = ROOT) -> list[str]:
         txt = raw.decode("gbk", errors="replace") if rel == "build_setup.bat" else raw.decode("utf-8", errors="replace")
         for lineno, line in enumerate(txt.splitlines(), 1):
             stripped = line.strip()
-            if stripped.lower().startswith("for "):
+            invocation = ISCC_CALL_RE.match(stripped)
+            if not invocation:
                 continue
-            if re.search(r'(?i)(?:iscc(?:\.exe)?|setup_compiler|setupcompiler).*?(?:\s|")/F\S', line):
-                errors.append(f"{rel}:{lineno}: ISCC /F rename flag is forbidden (installer name is fixed)")
+            override = ISCC_OUTPUT_OPTION_RE.search(stripped, invocation.end())
+            if override:
+                errors.append(f"{rel}:{lineno}: ISCC {override[1]} is forbidden; use the [Setup] output settings")
     return errors
 
 
@@ -283,14 +295,15 @@ def check_repo_hygiene(root: Path = ROOT) -> list[str]:
         if "!/app/assets/donation.png" in gi_lines:
             errors.append(".gitignore: private app/assets/donation.png must never be allowlisted")
     if (root / ".git").exists():
-        tracked = subprocess.check_output(
-            ["git", "ls-files"], cwd=root, text=True, encoding="utf-8"
-        ).splitlines()
-        for rel in tracked:
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True, encoding="utf-8")
+        for rel in filter(None, tracked.split("\0")):
             lower = rel.lower()
-            if lower == "app/assets/donation.png" or lower.endswith("/.env") or lower == ".env":
+            path = Path(lower)
+            if (lower == "app/assets/donation.png" or lower.startswith("data/")
+                    or path.name == ".env" or path.name.startswith(".env.")
+                    or {".agents", ".aws", ".codex"}.intersection(path.parts[:-1])):
                 errors.append(f"Tracked private file forbidden: {rel}")
-            ext = Path(rel).suffix.lower()
+            ext = path.suffix
             if ext in BANNED_TRACKED_EXTENSIONS:
                 errors.append(f"Tracked binary/business/secret file forbidden: {rel}")
             if ext in {".py", ".iss", ".spec", ".bat", ".yml", ".yaml"}:
