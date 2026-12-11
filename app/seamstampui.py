@@ -18,8 +18,14 @@ from app.pagetoolsui import ClearComboBox, ClearSpinBox, PageScope, spin_mm
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pdfio import PdfError
 from app.progress import run_operation
+from app.runtime import preferences
 from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
                            resize_delta, resize_travel, slice_rect)
+from app.stampimages import save_stamp_image, saved_stamp_names, saved_stamp_path
+from app.stampimagesui import StampLibraryDialog
+
+
+_LAST_STAMP_KEY = 'stamps/lastImage'
 
 
 class SeamStampDialog(QDialog):
@@ -28,6 +34,8 @@ class SeamStampDialog(QDialog):
         self.host, self.pages, self.groups = host, tuple(host.ws.pages), groups
         self.image, self.asset, self.preview_options = '', QImage(), None
         self._source_aspect = None
+        self._stamp_settings = preferences()
+        self._current_saved_stamp = ''
         self.remove_requested, self.loading = False, True
         self.free_x = self.free_y = 0.5
         self._drag = None
@@ -73,16 +81,33 @@ class SeamStampDialog(QDialog):
         self.group.setVisible(bool(groups))
         self.group.setAccessibleName(tr('已有盖章'))
         controls.addWidget(self.group)
-        title = QLabel(tr('选择印章图片'))
-        set_theme_style(title, 'font-size: 15px; font-weight: 600;')
-        controls.addWidget(title)
+        stamp_row = QHBoxLayout()
+        self.stamp_title = QLabel(tr('选择印章图片'))
+        set_theme_style(self.stamp_title, 'font-size: 15px; font-weight: 600;')
+        stamp_row.addWidget(self.stamp_title, 1)
+        self.saved_stamps = ClearComboBox()
+        self.saved_stamps.setSizeAdjustPolicy(ClearComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.saved_stamps.setPlaceholderText(tr('选择已保存的印章'))
+        self.saved_stamps.setAccessibleName(self.saved_stamps.placeholderText())
+        try:
+            self.saved_stamps.addItems(saved_stamp_names())
+        except OSError:
+            pass  # The file picker still works if the local library is unavailable.
+        self.saved_stamps.currentIndexChanged.connect(self.select_saved_stamp)
+        stamp_row.addWidget(self.saved_stamps, 1)
+        self.manage_stamps = QPushButton(tr('管理…'))
+        self.manage_stamps.setAccessibleName(tr('管理印章'))
+        self.manage_stamps.setAutoDefault(False)
+        self.manage_stamps.clicked.connect(self.open_stamp_library)
+        stamp_row.addWidget(self.manage_stamps)
+        controls.addLayout(stamp_row)
         self.seal_preview = QLabel(tr('支持透明 PNG 或 JPEG'))
         self.seal_preview.setMinimumHeight(122)
         self.seal_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         set_theme_style(self.seal_preview, 'background: white; border: 1px dashed #C3D4C9; border-radius: 7px; color: #60756A;')
         self.seal_preview.setAccessibleName(tr('完整印章及分片线预览'))
         controls.addWidget(self.seal_preview)
-        self.choose = QPushButton(tr('选择图片…'))
+        self.choose = QPushButton(tr('导入并保存…'))
         self.choose.clicked.connect(self.choose_image)
         controls.addWidget(self.choose)
         self.stamp_mode = ClearComboBox()
@@ -170,7 +195,6 @@ class SeamStampDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
-        self.group.currentIndexChanged.connect(self.select_group)
         self.stamp_mode.currentIndexChanged.connect(self.on_mode)
         self.edge.currentIndexChanged.connect(self.sync)
         self.scope.mode.currentIndexChanged.connect(self.sync)
@@ -181,6 +205,7 @@ class SeamStampDialog(QDialog):
         current = selected[0] if selected else host.ws.preview_index()
         initial = next((i for i, value in enumerate(groups.values(), 1) if current in value['members']), 0)
         self.group.setCurrentIndex(initial)
+        self.group.currentIndexChanged.connect(self.select_group)
         self.select_group()
 
     def show_advanced(self, checked):
@@ -202,6 +227,7 @@ class SeamStampDialog(QDialog):
 
     def select_group(self, *_):
         self.loading = True
+        self.set_saved_stamp_selection('')
         value = self.groups.get(self.group.currentData())
         self.remove.setVisible(value is not None)
         if value:
@@ -213,9 +239,7 @@ class SeamStampDialog(QDialog):
             else:
                 mode = 'per_page'
             self.stamp_mode.setCurrentIndex(self.stamp_mode.findData(mode))
-            self.image = value['image']
-            self.asset = QImage.fromData(base64.b64decode(self.image))
-            self._source_aspect = None  # The stored image is already full-size.
+            self.set_group_image(value)
             self.scope.mode.setCurrentIndex(self.scope.mode.findData('range'))
             self.scope.range.setText(','.join(str(row + 1) for row in value['members']))
             self.edge.setCurrentIndex(self.edge.findData(value.get('edge', 'right')))
@@ -228,24 +252,110 @@ class SeamStampDialog(QDialog):
             if mode == 'single' and value['members']:
                 self.single_page.setValue(value['members'][0] + 1)
         else:
+            self.set_group_image(None)
             self.stamp_mode.setCurrentIndex(self.stamp_mode.findData('single'))
             self.single_page.setValue(self._single_row + 1)
             self.free_x = self.free_y = 0.5
         self._last_mode = self.stamp_mode.currentData()
         self.loading = False
-        self.sync()
+        last = self._stamp_settings.value(_LAST_STAMP_KEY, '', type=str)
+        saved = self.saved_stamps.findText(last)
+        if not value and saved >= 0:
+            self.select_saved_stamp(saved, remember=False)
+        else:
+            self.sync()
+
+    def set_group_image(self, group):
+        self.image = group['image'] if group else ''
+        self.asset = QImage.fromData(base64.b64decode(self.image)) if group else QImage()
+        self._source_aspect = None
+
+    def set_saved_stamp_selection(self, name):
+        self._current_saved_stamp = name
+        with QSignalBlocker(self.saved_stamps):
+            self.saved_stamps.setCurrentIndex(self.saved_stamps.findText(name))
+        has_images = self.saved_stamps.count() > 0
+        self.saved_stamps.setVisible(has_images)
+        self.manage_stamps.setVisible(has_images)
+        self.stamp_title.setVisible(not has_images)
+
+    def open_stamp_library(self):
+        try:
+            names = saved_stamp_names()
+        except OSError:
+            QMessageBox.warning(self, tr('管理印章'), tr('无法读取印章列表。'))
+            return
+        library = StampLibraryDialog(self, names, self._current_saved_stamp)
+        library.image_changed.connect(self.saved_stamp_changed)
+        library.exec()
+        library.deleteLater()
+
+    def saved_stamp_changed(self, old, renamed):
+        if self._stamp_settings.value(_LAST_STAMP_KEY, '', type=str) == old:
+            if renamed:
+                self._stamp_settings.setValue(_LAST_STAMP_KEY, renamed)
+            else:
+                self._stamp_settings.remove(_LAST_STAMP_KEY)
+        index = self.saved_stamps.findText(old)
+        if index >= 0:
+            with QSignalBlocker(self.saved_stamps):
+                if renamed:
+                    self.saved_stamps.setItemText(index, renamed)
+                else:
+                    self.saved_stamps.removeItem(index)
+        changed_current = self._current_saved_stamp == old
+        self.set_saved_stamp_selection(renamed if changed_current else self._current_saved_stamp)
+        if changed_current and not renamed:
+            self.set_group_image(self.groups.get(self.group.currentData()))
+            self.resize_asset(True)
+
+    def select_saved_stamp(self, index, *, remember=True):
+        if index < 0:
+            return
+        name = self.saved_stamps.itemText(index)
+        try:
+            asset = load_image_asset(saved_stamp_path(name))
+        except (OSError, ValueError):
+            self.set_saved_stamp_selection(self._current_saved_stamp)
+            message = tr('无法读取已保存的印章，请重新导入。')
+            if remember:
+                QMessageBox.warning(self, tr('无法使用图片'), message)
+            else:
+                self.sync()
+                self.status.setText(message)
+            return
+        self.set_stamp_image(asset)
+        self.set_saved_stamp_selection(name)
+        if remember:
+            self._stamp_settings.setValue(_LAST_STAMP_KEY, name)
 
     def choose_image(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择印章图片'), '', tr('图片 (*.png *.jpg *.jpeg)'))
         if not path:
             return
         try:
-            data, width, height, image = load_image_asset(path)
-            self.image, self.asset = base64.b64encode(data).decode('ascii'), image
-            self._source_aspect = height / width
-            self.resize_asset(True)
+            asset = load_image_asset(path)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, tr('无法使用图片'), str(exc))
+            return
+        self.set_stamp_image(asset)
+        try:
+            name = save_stamp_image(path, asset[0])
+        except OSError:
+            self.set_saved_stamp_selection('')
+            QMessageBox.warning(self, tr('印章未能保存到本机'), tr('这张图片可用于本次盖章。下次使用时请重新导入。'))
+            return
+        if self.saved_stamps.findText(name) < 0:
+            with QSignalBlocker(self.saved_stamps):
+                self.saved_stamps.addItem(name)
+        self.set_saved_stamp_selection(name)
+        self._stamp_settings.setValue(_LAST_STAMP_KEY, name)
+
+    def set_stamp_image(self, asset):
+        data, width, height, image = asset
+        self.image, self.asset = base64.b64encode(data).decode('ascii'), image
+        self._source_aspect = height / width
+        self.resize_asset(True)
 
     def _aspect_ratio(self):
         return self._source_aspect or self.asset.height() / self.asset.width()
@@ -352,8 +462,10 @@ class SeamStampDialog(QDialog):
         if not self.asset.isNull():
             height = round(self._stamp_size[1] / PT_PER_MM, 2)
             self.dimensions.setText(tr('{p0} × {p1} mm · 保持原图比例', p0=f'{self.width_input.value():g}', p1=f'{height:g}'))
-            self.choose.setText(tr('更换图片…'))
             self.update_seal_preview(len(self.preview.rows) if self.preview_options else 1)
+        else:
+            self.dimensions.setText(tr('宽高自动保持比例'))
+            self.seal_preview.setText(tr('支持透明 PNG 或 JPEG'))
         if self.preview.current_source_row is not None:
             self.update_preview_caption(self.preview.current_source_row)
         self.preview.refresh_pages()

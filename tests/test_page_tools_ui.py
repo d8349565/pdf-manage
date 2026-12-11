@@ -77,6 +77,140 @@ def populated_seam_dialog(host):
     return dialog
 
 
+def test_saved_stamps_reopen_without_source_images(window, tmp_path, monkeypatch):
+    host, warnings = window
+    source_folder = tmp_path / 'source'
+    source_folder.mkdir()
+    sources = [source_folder / 'seal.png', tmp_path / 'seal.png']
+    images = [asset((80, 80)), asset((96, 64))]
+    dialog = SeamStampDialog(host, {})
+    try:
+        for source, image in zip(sources, images):
+            source.write_bytes(image)
+            monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(source), ''))
+            dialog.choose.click()
+            assert base64.b64decode(dialog.options()['image']) == image
+            source.rename(source.with_suffix('.moved'))
+        assert dialog.saved_stamps.count() == 2
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+    reopened = SeamStampDialog(host, {})
+    try:
+        assert reopened.saved_stamps.currentText() == 'seal (2).png'
+        assert base64.b64decode(reopened.options()['image']) == images[1]
+        reopened.saved_stamps.setCurrentIndex(reopened.saved_stamps.findText('seal.png'))
+        assert base64.b64decode(reopened.options()['image']) == images[0]
+        assert not warnings
+    finally:
+        reopened.reject()
+        reopened.deleteLater()
+
+    reopened = SeamStampDialog(host, {})
+    try:
+        assert reopened.saved_stamps.currentText() == 'seal.png'
+        assert reopened.apply_button.isEnabled()
+    finally:
+        reopened.reject()
+        reopened.deleteLater()
+
+
+def test_stamp_library_renames_and_removes_without_changing_document(window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog
+
+    from app.seamstamp import prepare_group
+    from app.stampimages import save_stamp_image, saved_stamp_names
+    from app.stampimagesui import StampLibraryDialog
+
+    host, warnings = window
+    source = tmp_path / 'office.png'
+    data = asset()
+    source.write_bytes(data)
+    save_stamp_image(source, data)
+    save_stamp_image(tmp_path / 'review.png', asset((60, 40)))
+    encoded = base64.b64encode(data).decode('ascii')
+    options = dict(image=encoded, width=90, height=90, edge='right', position=.5, mode='per_page')
+    changes = prepare_group(host.store, host.ws.pages, [0], options, 'zhixu-seam-library-test')
+    host.ws.edit_pages(changes, '盖章')
+    before = tuple(host.ws.pages)
+    dialog = SeamStampDialog(host, list_groups(host.store, before), [0])
+    dialog.group.setCurrentIndex(0)
+    dialog.saved_stamps.setCurrentIndex(dialog.saved_stamps.findText('office.png'))
+
+    def manage(library):
+        assert not library.preview.pixmap().isNull()
+        monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('review', True))
+        library.rename_button.click()
+        assert len(warnings) == 1 and saved_stamp_names() == ['office.png', 'review.png']
+        monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('company', True))
+        library.rename_button.click()
+        assert dialog.saved_stamps.currentText() == 'company.png'
+        assert dialog.options()['image'] == encoded
+
+        monkeypatch.setattr(QMessageBox, 'question', lambda *args, **kwargs: QMessageBox.StandardButton.No)
+        library.remove_button.click()
+        assert saved_stamp_names() == ['company.png', 'review.png']
+
+        def confirm(*args, **kwargs):
+            assert kwargs['defaultButton'] == QMessageBox.StandardButton.No
+            return QMessageBox.StandardButton.Yes
+
+        monkeypatch.setattr(QMessageBox, 'question', confirm)
+        library.remove_button.click()
+        assert library.selected_stamp() is None and not library.remove_button.isEnabled()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(StampLibraryDialog, 'exec', manage)
+    try:
+        dialog.manage_stamps.click()
+        assert saved_stamp_names() == ['review.png']
+        assert not dialog.apply_button.isEnabled()
+        assert tuple(host.ws.pages) == before and source.read_bytes() == data
+        dialog.group.setCurrentIndex(1)
+        assert dialog.options()['image'] == encoded
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
+def test_stamp_library_selection_states(window, qapp, tmp_path):
+    from app.stampimages import save_stamp_image, saved_stamp_names
+    from app.stampimagesui import StampLibraryDialog
+
+    save_stamp_image(tmp_path / 'review.png', asset((180, 90)))
+    save_stamp_image(tmp_path / 'archive.png', asset())
+
+    host, _ = window
+    library = StampLibraryDialog(host, saved_stamp_names(), '')
+    try:
+        library.show()
+        qapp.processEvents()
+        assert library.selected_stamp() is None
+        assert library.preview.text() and library.preview.pixmap().isNull()
+        assert not library.rename_button.isEnabled() and not library.remove_button.isEnabled()
+
+        stamps = library.stamps
+        item, = stamps.findItems('review.png', Qt.MatchFlag.MatchExactly)
+        QTest.mouseClick(stamps.viewport(), Qt.MouseButton.LeftButton, pos=stamps.visualItemRect(item).center())
+        assert library.selected_stamp() is item and not library.preview.pixmap().isNull()
+        assert library.rename_button.isEnabled() and library.remove_button.isEnabled()
+        library.rename_button.setFocus()
+        qapp.processEvents()
+        assert library.selected_stamp() is item
+
+        blank = QPoint(12, stamps.viewport().height() - 12)
+        assert not stamps.indexAt(blank).isValid()
+        QTest.mouseClick(stamps.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+        assert library.selected_stamp() is None and library.preview.pixmap().isNull()
+        assert not library.rename_button.isEnabled() and not library.remove_button.isEnabled()
+        QTest.keyClick(stamps, Qt.Key.Key_Up)
+        assert library.selected_stamp() is not None
+    finally:
+        library.reject()
+        library.deleteLater()
+
+
 def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
     from app.pagegeometry import PT_PER_MM
 
@@ -342,7 +476,8 @@ def test_single_selected_page_stays_selected_when_choosing_stamp_mode(window, qa
     dialog.show()
     QTest.mouseClick(dialog.choose, Qt.MouseButton.LeftButton)
     assert not dialog.seal_preview.pixmap().isNull(), '导入图片后，即使页数不足也应显示印章图片'
-    assert dialog.choose.text() == '更换图片…'
+    assert dialog.choose.text() == '导入并保存…'
+    assert dialog.saved_stamps.currentText() == 'stamp.png'
     assert dialog.stamp_mode.currentData() == 'single'
     assert dialog.page_indices() == [1] and dialog.apply_button.isEnabled()
     assert dialog.preview_options['mode'] == 'per_page' and '至少选择两页' not in dialog.status.text()

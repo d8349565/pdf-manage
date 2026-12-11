@@ -331,7 +331,7 @@ _window('history', 'ReadingHistoryDialog', '最近阅读记录窗口', [
     ('clear', '清空记录', 'text:清空记录'),
 ])
 _window('deskew', 'DeskewDialog', '扫描纠偏窗口', [('analyze', '自动分析角度', 'text:自动分析角度')])
-_window('seam', 'SeamStampDialog', '盖章窗口', [('image', '选择印章图片', 'text:选择图片')])
+_window('seam', 'SeamStampDialog', '盖章窗口', [('image', '选择印章图片', 'attr:choose')])
 _window('ocr', 'OCRDialog', '文字识别窗口', [
     ('install', '安装本地 OCR 增强包', 'text:安装本地 OCR 增强包'),
     ('storage', '存储位置', 'text:存储位置'), ('output', '选择输出位置', 'text:选择位置'),
