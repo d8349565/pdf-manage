@@ -38,6 +38,14 @@ class NeedPassword(PdfError):
     pass
 
 
+class PdfRecoveryError(PdfError):
+    """Recovery cannot safely finish by choosing a different destination."""
+
+
+def _recovery_error(detail):
+    return PdfRecoveryError(f"保存时检测到 PDF 内部索引有错误。{detail}为避免丢失内容，已停止保存。")
+
+
 class _RepairDuringSave(PdfError):
     def __init__(self, expected):
         super().__init__("写入时触发了 PDF 索引修复。")
@@ -822,7 +830,37 @@ class PdfStore:
                                          "请明确选择新的输出密码，或选择不加密。", "encryption")
         return numbers, preserve_structure, warnings
 
-    def _assemble(self, pages, sources, options, progress_callback, *, recover=False):
+    def _repair_source_pages(self, doc, cancel):
+        originals = []
+        was_repaired = doc.is_repaired
+        for number in range(doc.page_count):
+            check_cancel(cancel)
+            try:
+                xref = doc.page_xref(number)
+                definition = doc.xref_object(xref, compressed=True, ascii=True)
+            except Exception as exc:
+                raise _recovery_error(f"修复前无法读取第 {number + 1} 页的页面信息。") from exc
+            if not definition.startswith('<<') or (doc.is_repaired and not was_repaired):
+                raise _recovery_error(f"修复前无法确认第 {number + 1} 页的页面信息。")
+            originals.append((xref, definition))
+        try:
+            doc.repair()
+        except Exception as exc:
+            raise _recovery_error("PDF 引擎未能重建内部索引。") from exc
+        if doc.page_count != len(originals):
+            raise _recovery_error(f"修复使页数从 {len(originals)} 页变为 {doc.page_count} 页。")
+        # The rebuilt index can pick an older definition of the same page object.
+        for number, (xref, definition) in enumerate(originals):
+            check_cancel(cancel)
+            if doc.page_xref(number) != xref:
+                raise _recovery_error(f"修复后第 {number + 1} 页与原来的页面对应不上。")
+            try:
+                if doc.xref_object(xref, compressed=True, ascii=True) != definition:
+                    doc.update_object(xref, definition)
+            except Exception as exc:
+                raise _recovery_error(f"无法恢复第 {number + 1} 页原有的页面信息。") from exc
+
+    def _assemble(self, pages, sources, options, progress_callback, *, recover=False, cancel=None):
         import pymupdf
         from app.pdfattachments import select_pages_preserving_attachments, stabilize_page_attachment_links
         from app.pdfstructure import (
@@ -843,11 +881,18 @@ class PdfStore:
                 if doc.is_encrypted and doc.authenticate(source.password or "") <= 0:
                     raise PdfError("无法读取源文档的加密信息")
                 if recover:
-                    # Check all references on pristine bytes, before replaying even the first edit.
-                    doc.repair()
+                    self._repair_source_pages(doc, cancel)
                     auth = doc.authenticate(source.password or "") if source.safety.encrypted else 0
-                    if (doc.page_count != len(source.sizes) or inspect_safety(doc, auth) != source.safety):
-                        raise PdfError("修复后来源文件的页数或保护信息发生变化，已停止写入。")
+                    if doc.page_count != len(source.sizes):
+                        raise _recovery_error(f"修复后可读取 {doc.page_count} 页，当前文档有 {len(source.sizes)} 页。")
+                    repaired_safety = inspect_safety(doc, auth)
+                    if repaired_safety.signature != source.safety.signature:
+                        raise _recovery_error("修复后文档的数字签名状态发生变化。")
+                    if repaired_safety.special_structures != source.safety.special_structures:
+                        structures = set(repaired_safety.special_structures) ^ set(source.safety.special_structures)
+                        raise _recovery_error(f"修复后以下文档设置发生变化。{'、'.join(sorted(structures))}。")
+                    if repaired_safety != source.safety:
+                        raise _recovery_error("修复后文档的加密或权限设置发生变化。")
                 return doc
             except Exception:
                 doc.close()
@@ -1522,7 +1567,7 @@ class PdfStore:
         if not pages:
             raise PdfError("没有可保存的页面")
         import pymupdf
-        from app.pdfstructure import document_signature, signature_state
+        from app.pdfstructure import document_signature, document_signature_difference, signature_state
         dest = os.path.abspath(dest)
         options = options or WriteOptions()
         check_cancel(cancel)
@@ -1562,7 +1607,7 @@ class PdfStore:
                 raise PdfError("页面引用或旋转角度无效，已停止写入。")
         target_stamp = self._check_destination(dest)
         if recovery_signature is not None and (target_stamp is not None or self.is_source_destination(dest)):
-            raise PdfError("恢复副本需要新文件名，请另存到尚不存在的文件。")
+            raise PdfError("PDF 的内部索引有错误，恢复副本需要尚未使用的新文件名。")
         if (options.encryption or options.compression or options.page_numbers) and self.is_source_destination(dest):
             raise PdfError("此操作只能另存副本，不能覆盖来源文件。")
         if options.allow_structure_loss and self.is_source_destination(dest):
@@ -1585,7 +1630,7 @@ class PdfStore:
                     locks.enter_context(cancellable_lock(source.lock, cancel))
                     source.doc_locked()
                 out, password, keep_encryption, warnings = self._assemble(
-                    pages, sources, options, progress_callback, recover=recovery_signature is not None)
+                    pages, sources, options, progress_callback, recover=recovery_signature is not None, cancel=cancel)
             check_cancel(cancel)
             if signature_copy:
                 from app.pdfsecurity import freeze_signatures
@@ -1638,10 +1683,12 @@ class PdfStore:
                 subset |= apply_page_numbers(out, options.page_numbers, progress_callback, cancel)
             if subset or (options.compression and not out.is_form_pdf and not out.has_annots()):
                 out.subset_fonts()
-            edited_pages = {index for index, ref in enumerate(pages) if ref.edits}
-            expected = document_signature(out, annotation_pages=edited_pages)
-            if recovery_signature is not None and expected != recovery_signature:
-                raise PdfError("恢复后的页面、批注或文档结构与本次编辑不符，已停止写入。")
+            annotation_pages = range(len(pages))
+            expected = document_signature(out, annotation_pages=annotation_pages)
+            if recovery_signature is not None:
+                difference = document_signature_difference(recovery_signature, expected)
+                if difference:
+                    raise _recovery_error(f"重建索引后，{difference}")
             fd, tmp = output_mkstemp(_staging_dir or folder, prefix=".pdfasm-", suffix=".pdf", cancel=cancel)
             os.close(fd)
             if progress_callback:
@@ -1661,9 +1708,9 @@ class PdfStore:
                 if str(exc) != "Document save did a repair" or not out.is_repaired:
                     raise
                 if recovery_signature is not None:
-                    raise PdfError("恢复副本仍需修复，无法确认本次编辑完整，已停止写入。") from exc
+                    raise _recovery_error("写入恢复副本时，PDF 引擎仍需重建索引。") from exc
                 if target_stamp is not None or self.is_source_destination(dest):
-                    raise PdfError("PDF 的内部索引需要修复。请另存为新文件名，程序会恢复并核对本次编辑。") from exc
+                    raise PdfError("PDF 的内部索引有错误。请另存为新文件名，程序会尝试修复并核对本次编辑。") from exc
                 raise _RepairDuringSave(expected) from exc
             out.close()
             out = None
@@ -1682,14 +1729,25 @@ class PdfStore:
                     protection = next(iter(sources.values())).safety
                     keep_permissions = keep_encryption and protection.encrypted and not options.encryption
                     if (options.encryption or keep_permissions) and not authentication:
-                        raise PdfError("恢复副本未保留加密保护，已停止写入。")
+                        raise _recovery_error("副本缺少应保留的密码保护。")
                     if keep_permissions and check.permissions != protection.permissions:
-                        raise PdfError("恢复副本的文档权限发生变化，已停止写入。")
-                    check.repair()  # Also check objects that reopening alone would not load.
-                if document_signature(check, annotation_pages=edited_pages) != expected or check.is_repaired:
-                    raise PdfError("待保存文件的页面、跳转或对象核对失败，原文件未改动。")
+                        raise _recovery_error("副本的文档权限发生变化。")
+                    try:
+                        check.repair()  # Also check objects that reopening alone would not load.
+                    except Exception as exc:
+                        raise _recovery_error("重新打开副本后，无法完成内部索引检查。") from exc
+                actual = document_signature(check, annotation_pages=annotation_pages)
+                difference = document_signature_difference(expected, actual)
+                if check.is_repaired and not difference:
+                    difference = "文件的内部索引仍需修复。"
+                if difference:
+                    if recovery_signature is not None:
+                        raise _recovery_error(f"核对副本时发现{difference}")
+                    raise PdfError(f"核对待保存文件时发现{difference}已停止保存，原文件未改动。")
                 if signature_copy and signature_state(check) != "none":
                     raise PdfError("签名验证结构未完整移除，已停止输出。")
+                if recovery_signature is not None:
+                    warnings.append("源 PDF 的内部索引有错误。副本已重建索引，并核对了页面、批注和书签。")
                 candidate = _Source(dest, check, data, password, authentication, _file_stamp(tmp))
                 check = None
             finally:

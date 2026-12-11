@@ -398,3 +398,34 @@ def document_signature(doc, *, annotation_pages=()):
     toc = [(row[0], row[1], row[2], row[3].get("kind")) for row in doc.get_toc(False)]
     attachments = [(name, doc.embfile_info(name).get("size")) for name in doc.embfile_names()]
     return (result, toc, doc.get_page_labels(), attachments)
+
+
+def document_signature_difference(expected, actual):
+    """Describe the first difference that blocked saving, without exposing document contents."""
+    if expected == actual:
+        return ""
+    pages, bookmarks, labels, attachments = expected
+    actual_pages, actual_bookmarks, actual_labels, actual_attachments = actual
+    if len(pages) != len(actual_pages):
+        return f"页数从预期的 {len(pages)} 页变为 {len(actual_pages)} 页。"
+    for number, (before, after) in enumerate(zip(pages, actual_pages), 1):
+        if before == after:
+            continue
+        if before[:3] != after[:3]:
+            return f"第 {number} 页的尺寸或方向与预期不符。"
+        old_annots, old_widgets = before[3]
+        new_annots, new_widgets = after[3]
+        if len(old_annots) != len(new_annots):
+            return f"第 {number} 页的批注数量从预期的 {len(old_annots)} 条变为 {len(new_annots)} 条。"
+        if old_annots != new_annots or before[6] != after[6]:
+            return f"第 {number} 页的批注与本次编辑不符。"
+        if old_widgets != new_widgets:
+            return f"第 {number} 页的表单字段或填写内容与预期不符。"
+        return f"第 {number} 页的链接或跳转目标与预期不符。"
+    if bookmarks != actual_bookmarks:
+        return "书签或书签跳转目标与预期不符。"
+    if labels != actual_labels:
+        return "页码标签与预期不符。"
+    if attachments != actual_attachments:
+        return "文档附件与预期不符。"
+    return "文档结构与预期不符。"

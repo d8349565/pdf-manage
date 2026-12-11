@@ -6,7 +6,7 @@ import pymupdf
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from app.pdfio import NeedPassword, PdfError, PdfStore, apply_output_conflicts, is_encrypted_file
+from app.pdfio import NeedPassword, PdfError, PdfRecoveryError, PdfStore, apply_output_conflicts, is_encrypted_file
 from app.workspace import Workspace, parse_range_segments
 
 
@@ -106,10 +106,48 @@ def test_recovery_refuses_same_count_with_lost_note_text(tmp_path, late_repair_s
     try:
         ref, = store.load(str(source))
         ref = ref.edited(PageEdit("note_text", annotation_id=old_id, text="Updated note"))
-        with pytest.raises(PdfError, match="本次编辑不符"):
+        with pytest.raises(PdfRecoveryError, match="内部索引有错误。重建索引后，第 1 页的批注与本次编辑不符"):
             store.write([ref], str(dest))
         assert not dest.exists() and not list(tmp_path.glob(".pdfasm-*"))
         assert source.read_bytes() == original
+    finally:
+        store.close_all()
+
+
+def test_recovery_keeps_the_page_version_selected_by_the_original_index(tmp_path, late_repair_source):
+    from app.pdfworker import write_pdf
+    from app.workspace import PageEdit
+
+    source, old_id, _ = late_repair_source
+    raw = source.read_bytes()
+    with pymupdf.open(source) as doc:
+        xref = doc.page_xref(0)
+        doc.xref_set_key(xref, 'Annots', 'null')
+        stale_page = f'{xref} 0 obj\n{doc.xref_object(xref, ascii=True)}\nendobj\n'.encode('ascii')
+    # A stale definition exists physically, but the original index points to the annotated one.
+    marker = raw.rindex(b'startxref\n')
+    start = int(raw[marker:].splitlines()[1])
+    source_bytes = (raw[:start] + stale_page + raw[start:marker]
+                    + f'startxref\n{start + len(stale_page)}\n%%EOF\n'.encode('ascii'))
+    source.write_bytes(source_bytes)
+    with pymupdf.open(source) as doc:
+        assert [a.info['id'] for a in doc[0].annots()] == [old_id]
+        doc.repair()
+        assert doc.is_repaired and not list(doc[0].annots())
+
+    store = PdfStore()
+    target = tmp_path / 'recovered.pdf'
+    try:
+        page, = store.load(str(source))
+        page = page.edited(PageEdit('note', ((120, 160),), text='After editing', annotation_id='new-note'))
+        result = write_pdf(store, [page], str(target))
+        assert any('内部索引' in message for message in result.warnings)
+        with pymupdf.open(target) as saved:
+            saved.repair()
+            assert not saved.is_repaired
+            assert [(a.info['id'], a.info['content']) for a in saved[0].annots()] == [
+                (old_id, 'Before editing'), ('new-note', 'After editing')]
+        assert source.read_bytes() == source_bytes
     finally:
         store.close_all()
 

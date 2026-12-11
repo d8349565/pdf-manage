@@ -99,7 +99,7 @@ from app.runtime import portable_root, preferences
 from app.icons import brand_icon, note_marker, toolbar_icon
 from app.progress import TaskProgressDialog, run_operation
 from app.output import OperationCancelled
-from app.pdfio import (NeedPassword, PdfError, PdfStore, WriteNeedsConfirmation,
+from app.pdfio import (NeedPassword, PdfError, PdfRecoveryError, PdfStore, WriteNeedsConfirmation,
                        WriteOptions, apply_output_conflicts, is_encrypted_file)
 from app.workspace import Workspace
 from app.startup import mark
@@ -7789,6 +7789,10 @@ class MainWindow(QMainWindow):
             except PdfError as exc:
                 workspace.last_error = str(exc)
                 self.refresh()
+                if isinstance(exc, PdfRecoveryError):
+                    QMessageBox.warning(self, tr('保存失败'),
+                                        str(exc) + tr('\n修改仍保留在当前窗口，原件未改动。'))
+                    return False
                 box = QMessageBox(QMessageBox.Icon.Warning, tr('保存失败'), str(exc), parent=self)
                 box.setInformativeText(tr('修改仍保留在当前窗口，可另存到其他位置，或取消后继续编辑。'))
                 copy_btn = box.addButton(tr('另存为…'), QMessageBox.ButtonRole.AcceptRole)

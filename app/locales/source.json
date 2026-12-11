@@ -1,6 +1,7 @@
 {
   "\n修改仍保留在当前窗口，原件未改动。": [
-    "app/colorcleanupui.py:932"
+    "app/colorcleanupui.py:932",
+    "app/ui.py:7794"
   ],
   "\n原文件、导出结果和当前 OCR 组件保留。": [
     "app/storageui.py:357"
@@ -9,7 +10,7 @@
     "app/wordui.py:815"
   ],
   "\n已完整写出的文件会保留。": [
-    "app/ui.py:8003"
+    "app/ui.py:8007"
   ],
   "\n当前显示已保存的同版更新说明。": [
     "app/updateui.py:523"
@@ -21,7 +22,7 @@
     "app/mergeopenui.py:385"
   ],
   "\n提示：有 {p0} 条提示，可展开详细信息查看。": [
-    "app/ui.py:8202"
+    "app/ui.py:8206"
   ],
   "\n文件权限：": [
     "app/signatureui.py:106"
@@ -39,7 +40,7 @@
     "app/readingsettings.py:222"
   ],
   " · 保存期间的修改仍待保存": [
-    "app/ui.py:7826"
+    "app/ui.py:7830"
   ],
   " · 已命中缓存": [
     "app/translation/ui.py:2590"
@@ -174,7 +175,7 @@
     "app/exportdialogs.py:755"
   ],
   "Excel 工作簿 (*.xlsx)": [
-    "app/ui.py:8125"
+    "app/ui.py:8129"
   ],
   "GitHub 下载": [
     "app/ocrui.py:118",
@@ -216,7 +217,7 @@
     "app/shortcutcommands.py:markdown.open_folder"
   ],
   "OCR 后转换（推荐）": [
-    "app/ui.py:8079"
+    "app/ui.py:8083"
   ],
   "OCR 增强包 (*.zip)": [
     "app/ocrui.py:33"
@@ -312,7 +313,7 @@
     "app/exportdialogs.py:818",
     "app/ui.py:3828",
     "app/ui.py:4542",
-    "app/ui.py:8150",
+    "app/ui.py:8154",
     "app/shortcutcommands.py:convert.pdf_excel",
     "app/shortcutcommands.py:convert.pdf_excel",
     "app/shortcutcommands.py:export_excel.apply",
@@ -574,7 +575,7 @@
     "app/annotcropui.py:537"
   ],
   "{p0}{p1}\n覆盖会替换这些文件；签名与权限检查不通过的目标不会覆盖。": [
-    "app/ui.py:8011"
+    "app/ui.py:8015"
   ],
   "{p0}。旋转、删除、抽取作用于已选页面。": [
     "app/ui.py:5461"
@@ -642,7 +643,7 @@
     "app/shortcuts.py:216"
   ],
   "“{p0}”已存在，是否覆盖？": [
-    "app/ui.py:8145"
+    "app/ui.py:8149"
   ],
   "“全部内容”按页保留文字、表格和图片。扫描文字请先完成 OCR。": [
     "app/exportdialogs.py:774"
@@ -836,9 +837,9 @@
     "app/imaging.py:231"
   ],
   "不能覆盖来源": [
-    "app/ui.py:7881",
-    "app/ui.py:7983",
-    "app/ui.py:8138"
+    "app/ui.py:7885",
+    "app/ui.py:7987",
+    "app/ui.py:8142"
   ],
   "不透明度": [
     "app/watermarkui.py:213"
@@ -1265,7 +1266,8 @@
     "app/regioncapture.py:334"
   ],
   "保存失败": [
-    "app/ui.py:7792"
+    "app/ui.py:7796",
+    "app/ui.py:7793"
   ],
   "保存完成，请留意以下信息：\n": [
     "app/ui.py:7643"
@@ -1369,7 +1371,7 @@
     "app/shortcutcommands.py:context.repair"
   ],
   "修改仍保留在当前窗口，可另存到其他位置，或取消后继续编辑。": [
-    "app/ui.py:7793"
+    "app/ui.py:7797"
   ],
   "修改内容": [
     "app/signatureui.py:103"
@@ -1525,7 +1527,7 @@
     "app/settingsui.py:815"
   ],
   "共导出页面：{p0} 页\n": [
-    "app/ui.py:8197"
+    "app/ui.py:8201"
   ],
   "关于": [
     "app/aboutui.py:88"
@@ -1661,7 +1663,7 @@
     "app/shortcutcommands.py:compare.zoom_out"
   ],
   "内容导出.xlsx": [
-    "app/ui.py:8113"
+    "app/ui.py:8117"
   ],
   "内容核对说明": [
     "app/pdfcontentcompareui.py:445"
@@ -1670,7 +1672,7 @@
     "app/exportdialogs.py:104"
   ],
   "准备分割预览": [
-    "app/ui.py:7910"
+    "app/ui.py:7914"
   ],
   "准备离线 OCR": [
     "app/ui.py:1940"
@@ -1686,7 +1688,7 @@
   ],
   "分割单页": [
     "app/pagesplitui.py:16",
-    "app/ui.py:7903",
+    "app/ui.py:7907",
     "app/shortcutcommands.py:pages.split_page",
     "app/shortcutcommands.py:pages.split_page"
   ],
@@ -1717,7 +1719,7 @@
     "app/pagesplitui.py:74"
   ],
   "分割失败": [
-    "app/ui.py:7936"
+    "app/ui.py:7940"
   ],
   "分割方向": [
     "app/pagesplitui.py:33"
@@ -1727,7 +1729,7 @@
   ],
   "分割页面": [
     "app/pagesplitui.py:110",
-    "app/ui.py:7929"
+    "app/ui.py:7933"
   ],
   "分成 2 页": [
     "app/pagesplitui.py:35"
@@ -2316,7 +2318,7 @@
     "app/shortcutcommands.py:reader.spread"
   ],
   "发现扫描页": [
-    "app/ui.py:8075"
+    "app/ui.py:8079"
   ],
   "发现文字差异，对应位置需要确认": [
     "app/pdfcontentcompareui.py:46"
@@ -2356,10 +2358,10 @@
     "app/shortcutui.py:270",
     "app/storageui.py:114",
     "app/translation/ui.py:753",
-    "app/ui.py:8014",
+    "app/ui.py:8018",
     "app/ui.py:6428",
     "app/ui.py:7508",
-    "app/ui.py:7795",
+    "app/ui.py:7799",
     "app/ui.py:7264"
   ],
   "取消 (Esc)": [
@@ -2424,7 +2426,7 @@
   "另存为…": [
     "app/annotcropui.py:262",
     "app/attachmentui.py:135",
-    "app/ui.py:7794"
+    "app/ui.py:7798"
   ],
   "另存为新文件（默认）": [
     "app/mergeopenui.py:184",
@@ -2538,7 +2540,7 @@
   ],
   "可重试，或前往蓝奏云手动更新。": [
     "app/aboutui.py:280",
-    "app/ui.py:8264",
+    "app/ui.py:8268",
     "app/updateui.py:544"
   ],
   "右侧": [
@@ -3436,7 +3438,7 @@
     "app/shortcutui.py:527"
   ],
   "导出 Excel": [
-    "app/ui.py:8125"
+    "app/ui.py:8129"
   ],
   "导出 TXT": [
     "app/ui.py:7309"
@@ -3525,7 +3527,7 @@
     "app/ocrui.py:180"
   ],
   "尚未安装本地 OCR 增强包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。": [
-    "app/ui.py:8100"
+    "app/ui.py:8104"
   ],
   "尚未打开文档": [
     "app/ui.py:4063"
@@ -3576,13 +3578,13 @@
     "app/ui.py:6869"
   ],
   "工作区没有页面": [
-    "app/ui.py:7966"
+    "app/ui.py:7970"
   ],
   "工作区没有页面可供打印": [
-    "app/ui.py:7839"
+    "app/ui.py:7843"
   ],
   "工作区没有页面，请先打开或拖入 PDF。": [
-    "app/ui.py:8029"
+    "app/ui.py:8033"
   ],
   "工作区第 {p0} / {p1} 页 · 来自 {p2} 原第 {p3} 页 · {p4}×{p5} pt · 本次旋转 {p6}°{p7}": [
     "app/ui.py:5486"
@@ -3683,7 +3685,7 @@
   ],
   "已保存到 {p0}": [
     "app/annotcropui.py:607",
-    "app/ui.py:7824",
+    "app/ui.py:7828",
     "app/ui.py:7535",
     "app/ui.py:7531"
   ],
@@ -3722,10 +3724,10 @@
     "app/ui.py:6638"
   ],
   "已写出 {p0} 个文件，工作区未改动": [
-    "app/ui.py:7998"
+    "app/ui.py:8002"
   ],
   "已分割为 {p0} 页；可撤销。": [
-    "app/ui.py:7934"
+    "app/ui.py:7938"
   ],
   "已分片盖骑缝章": [
     "app/seamstampui.py:685"
@@ -3743,7 +3745,7 @@
     "app/signatureui.py:16"
   ],
   "已发送打印任务": [
-    "app/ui.py:7846"
+    "app/ui.py:7850"
   ],
   "已取消": [
     "app/compression.py:560",
@@ -3785,7 +3787,7 @@
     "app/translation/ui.py:1517"
   ],
   "已取消检查扫描页，未生成 Excel。": [
-    "app/ui.py:8067"
+    "app/ui.py:8071"
   ],
   "已取消生成区域图片。": [
     "app/regioncapture.py:552"
@@ -3901,7 +3903,7 @@
     "app/ui.py:7659"
   ],
   "已导出 Excel: {p0}": [
-    "app/ui.py:8192"
+    "app/ui.py:8196"
   ],
   "已导出 {p0} 个区域，共 {p1} 页：\n{p2}": [
     "app/annotcropui.py:596"
@@ -3913,7 +3915,7 @@
     "app/ui.py:3717"
   ],
   "已抽取到 {p0}": [
-    "app/ui.py:7889"
+    "app/ui.py:7893"
   ],
   "已插入 {p0} 页 · 可拖动调整顺序或撤销": [
     "app/ui.py:6808"
@@ -4439,7 +4441,7 @@
     "app/shortcutcommands.py:watermark.nudge_left_fast"
   ],
   "忽略并直接转换": [
-    "app/ui.py:8080"
+    "app/ui.py:8084"
   ],
   "总数为实际参与编号的页数。奇偶页按输出文件的物理页序判断。": [
     "app/outputui.py:347"
@@ -4517,7 +4519,7 @@
     "app/readingcolors.py:244"
   ],
   "所选 {p0} 页中有 {p1} 页可能是扫描件。": [
-    "app/ui.py:8076"
+    "app/ui.py:8080"
   ],
   "所选文件目前仅支持另存新文件，请切换保存方式。": [
     "app/mergeopenui.py:372"
@@ -4552,7 +4554,7 @@
     "app/rasterui.py:48"
   ],
   "所选页面中未检测到可提取的表格，未生成或覆盖 Excel 文件。\n跳过页面：{p0}。\n可选择“全部内容”保留正文与图片；扫描文字需先完成 OCR。": [
-    "app/ui.py:8187"
+    "app/ui.py:8191"
   ],
   "所选页面尺寸异常，请缩小导出范围后重试。": [
     "app/imaging.py:51",
@@ -4910,8 +4912,8 @@
   ],
   "找不到此附件。": [
     "app/pdfattachments.py:193",
-    "app/pdfio.py:654",
-    "app/pdfio.py:683"
+    "app/pdfio.py:662",
+    "app/pdfio.py:691"
   ],
   "找到 {p0} 组水印。点击列表中的已有水印，再修改或删除。": [
     "app/watermarkui.py:381"
@@ -4939,43 +4941,43 @@
     "app/shortcutcommands.py:outline.collapse"
   ],
   "抽取": [
-    "app/ui.py:7871"
+    "app/ui.py:7875"
   ],
   "抽取.pdf": [
-    "app/ui.py:7873"
+    "app/ui.py:7877"
   ],
   "抽取为": [
-    "app/ui.py:7873"
+    "app/ui.py:7877"
   ],
   "抽取写出的是另一个文件，不能覆盖当前文档或本次用过的源文件。请另选位置。": [
-    "app/ui.py:7882"
+    "app/ui.py:7886"
   ],
   "抽取失败": [
-    "app/ui.py:7892"
+    "app/ui.py:7896"
   ],
   "抽取页面": [
-    "app/ui.py:7887"
+    "app/ui.py:7891"
   ],
   "拆分": [
-    "app/ui.py:7966",
-    "app/ui.py:7971",
-    "app/ui.py:7976"
+    "app/ui.py:7970",
+    "app/ui.py:7975",
+    "app/ui.py:7980"
   ],
   "拆分 PDF": [
-    "app/ui.py:7996"
+    "app/ui.py:8000"
   ],
   "拆分与提取": [
     "app/ui.py:3388"
   ],
   "拆分写出的是新文件，不能覆盖当前文档或本次用过的源文件。\n受阻：{p0}": [
-    "app/ui.py:7984"
+    "app/ui.py:7988"
   ],
   "拆分到文件夹…": [
     "app/ui.py:4538",
     "app/ui.py:3876"
   ],
   "拆分失败": [
-    "app/ui.py:8003"
+    "app/ui.py:8007"
   ],
   "拆分文件": [
     "app/ui.py:3827",
@@ -5426,7 +5428,7 @@
   "文件已保存": [
     "app/annotcropui.py:609",
     "app/savesettings.py:223",
-    "app/ui.py:7830"
+    "app/ui.py:7834"
   ],
   "文件已保存到：\n{p0}": [
     "app/rasterui.py:178"
@@ -5436,11 +5438,11 @@
     "app/ui.py:7345"
   ],
   "文件已存在": [
-    "app/ui.py:8007"
+    "app/ui.py:8011"
   ],
   "文件已成功保存到：\n{p0}\n界面刷新未完成，请重新打开该文件查看。": [
     "app/annotcropui.py:609",
-    "app/ui.py:7830"
+    "app/ui.py:7834"
   ],
   "文件顺序": [
     "app/mergeopenui.py:126"
@@ -5713,7 +5715,7 @@
     "app/imaging.py:201"
   ],
   "无法检查转换页面：{p0}": [
-    "app/ui.py:8070"
+    "app/ui.py:8074"
   ],
   "无法比较": [
     "app/pdfcompareui.py:464",
@@ -5736,8 +5738,8 @@
     "app/translation/client.py:171"
   ],
   "无法识别扫描页": [
-    "app/ui.py:8093",
-    "app/ui.py:8107"
+    "app/ui.py:8097",
+    "app/ui.py:8111"
   ],
   "无法识别此操作，请重新选择拆分或合并。": [
     "app/ui.py:7016"
@@ -5783,7 +5785,7 @@
     "app/output.py:81"
   ],
   "无法预览页面": [
-    "app/ui.py:7913"
+    "app/ui.py:7917"
   ],
   "无论默认方式如何，随时可用“文件 → 新建窗口”或右键标签页打开独立窗口。": [
     "app/settingsui.py:588"
@@ -5957,7 +5959,7 @@
     "app/shortcutcommands.py:updates.lanzou"
   ],
   "更新尚未安装，可稍后从更新窗口继续。": [
-    "app/ui.py:8242"
+    "app/ui.py:8246"
   ],
   "更新设置": [
     "app/settingsui.py:847",
@@ -6088,7 +6090,7 @@
     "app/ui.py:4062"
   ],
   "未安装 OCR 增强包，本次转换未开始。": [
-    "app/ui.py:8103"
+    "app/ui.py:8107"
   ],
   "未完成：{p0}": [
     "app/imagequick.py:245"
@@ -6141,10 +6143,10 @@
     "app/wordui.py:725"
   ],
   "未检测到表格": [
-    "app/ui.py:8186"
+    "app/ui.py:8190"
   ],
   "未能启动更新": [
-    "app/ui.py:8264"
+    "app/ui.py:8268"
   ],
   "未能在所选页面插入文本框。": [
     "app/editingui.py:2214"
@@ -6425,7 +6427,7 @@
     "app/compression.py:394"
   ],
   "检查 Excel 转换页面": [
-    "app/ui.py:8062"
+    "app/ui.py:8066"
   ],
   "检查更新": [
     "app/aboutui.py:175",
@@ -6519,10 +6521,10 @@
     "app/progress.py:109"
   ],
   "正在取消转换，结束后可关闭窗口": [
-    "app/ui.py:8252"
+    "app/ui.py:8256"
   ],
   "正在启动更新安装程序": [
-    "app/ui.py:8261"
+    "app/ui.py:8265"
   ],
   "正在处理本次操作，请稍候。": [
     "app/editingui.py:2134",
@@ -6566,7 +6568,7 @@
   ],
   "正在查找附件…": [
     "app/attachmentui.py:158",
-    "app/pdfio.py:615"
+    "app/pdfio.py:623"
   ],
   "正在核对表格行列 · 第 {p0}/{p1} 页": [
     "app/ocr/word_scan.py:330"
@@ -7294,7 +7296,7 @@
     "app/editingui.py:330"
   ],
   "目标位置已有 {p0} 个同名文件。": [
-    "app/ui.py:8010"
+    "app/ui.py:8014"
   ],
   "目标文件": [
     "app/savesettings.py:117",
@@ -7319,7 +7321,7 @@
     "app/settingsui.py:592"
   ],
   "直接转换可能无法提取这些页面的表格和可编辑文字。可先在本机识别，原 PDF 不会改动。": [
-    "app/ui.py:8078"
+    "app/ui.py:8082"
   ],
   "相同内容": [
     "app/pdfcontentcompareui.py:294"
@@ -7515,7 +7517,7 @@
     "app/recentui.py:115"
   ],
   "第 {p0} 页 / 表格 {p1}：{p2}": [
-    "app/ui.py:8206"
+    "app/ui.py:8210"
   ],
   "第 {p0} 页 · {p1}": [
     "app/scanwhiteui.py:545"
@@ -8053,7 +8055,7 @@
     "app/translation/extractor.py:324"
   ],
   "表格导出.xlsx": [
-    "app/ui.py:8113"
+    "app/ui.py:8117"
   ],
   "表格排版无法读取，已按普通文字复制。": [
     "app/textselection.py:319"
@@ -8069,7 +8071,7 @@
     "app/savesettings.py:106"
   ],
   "覆盖": [
-    "app/ui.py:8012"
+    "app/ui.py:8016"
   ],
   "覆盖到": [
     "app/mergeopenui.py:188"
@@ -8091,7 +8093,7 @@
     "app/settingsui.py:662"
   ],
   "覆盖现有 Excel？": [
-    "app/ui.py:8144"
+    "app/ui.py:8148"
   ],
   "覆盖目标已改变，请重新选择。": [
     "app/annotcrop.py:312"
@@ -8335,7 +8337,7 @@
     "app/printing.py:1993"
   ],
   "请先选择一页。": [
-    "app/ui.py:7903"
+    "app/ui.py:7907"
   ],
   "请先选择上级书签。": [
     "app/editingui.py:542"
@@ -8355,7 +8357,7 @@
     "app/ui.py:7773"
   ],
   "请在 Windows 设置中将 .pdf 的默认应用选择为「{p0}」": [
-    "app/ui.py:7860"
+    "app/ui.py:7864"
   ],
   "请在右侧需要的页面上画框；每个页面分别选择区域。": [
     "app/annotcropui.py:491"
@@ -8432,7 +8434,7 @@
     "app/contextmenuui.py:72"
   ],
   "请运行打包后的 {p0}，再从此菜单设置默认应用。": [
-    "app/ui.py:7850"
+    "app/ui.py:7854"
   ],
   "请选择 PNG、降低 DPI 或缩小导出范围。": [
     "app/imaging.py:120"
@@ -8450,7 +8452,7 @@
     "app/colorcleanupui.py:490"
   ],
   "请选择新的 Excel 文件名，不能覆盖源文档。": [
-    "app/ui.py:8138"
+    "app/ui.py:8142"
   ],
   "请选择有效的 PDF 文件进行合并。": [
     "app/ui.py:7021"
@@ -8548,7 +8550,7 @@
     "app/compression.py:234"
   ],
   "跳过": [
-    "app/ui.py:8013"
+    "app/ui.py:8017"
   ],
   "跳过前几页": [
     "app/outputui.py:289"
@@ -8584,7 +8586,7 @@
     "app/shortcutcommands.py:convert.pdf_raster"
   ],
   "转换为 Excel": [
-    "app/ui.py:8029"
+    "app/ui.py:8033"
   ],
   "转换为 Excel · {p0}": [
     "app/ui.py:1957"
@@ -8597,16 +8599,16 @@
     "app/ui.py:1973"
   ],
   "转换完成！\n已生成：{p0}\n{p1}共提取表格：{p2} 个\n转换摘要：{p3}": [
-    "app/ui.py:8199"
+    "app/ui.py:8203"
   ],
   "转换已被取消": [
     "app/ui.py:1971"
   ],
   "转换提示": [
-    "app/ui.py:8209",
-    "app/ui.py:8070",
-    "app/ui.py:8141",
-    "app/ui.py:8180"
+    "app/ui.py:8213",
+    "app/ui.py:8074",
+    "app/ui.py:8145",
+    "app/ui.py:8184"
   ],
   "转换未启动": [
     "app/wordui.py:801"
@@ -9011,7 +9013,7 @@
   ],
   "选择输出目录": [
     "app/outputui.py:437",
-    "app/ui.py:7973",
+    "app/ui.py:7977",
     "app/shortcutcommands.py:word.choose_output",
     "app/shortcutcommands.py:markdown.output"
   ],
@@ -9260,7 +9262,7 @@
     "app/wordui.py:725"
   ],
   "需要 OCR 增强包": [
-    "app/ui.py:8099"
+    "app/ui.py:8103"
   ],
   "需要先识别页面文字": [
     "app/translation/ui.py:2533"
@@ -9312,7 +9314,7 @@
     "app/outputui.py:277"
   ],
   "页码错误": [
-    "app/ui.py:8048"
+    "app/ui.py:8052"
   ],
   "页脚": [
     "app/translation/extractor.py:306"
@@ -9583,7 +9585,7 @@
   ],
   "默认 PDF 应用": [
     "app/settingsui.py:889",
-    "app/ui.py:7850"
+    "app/ui.py:7854"
   ],
   "默认不放大小页面，只有超出打印区域时才缩小。多页排列时按每个格子的大小计算。": [
     "app/printing.py:1309"
@@ -9602,7 +9604,7 @@
     "app/settingsui.py:37"
   ],
   "默认应用设置": [
-    "app/ui.py:7862"
+    "app/ui.py:7866"
   ],
   "默认快捷键": [
     "app/shortcutui.py:180"

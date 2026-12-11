@@ -344,6 +344,26 @@ def test_save_and_close_cannot_reenter_during_failed_save(window, monkeypatch, p
     assert window.ws.dirty and not window._saving
 
 
+def test_failed_index_recovery_explains_the_problem_and_keeps_edits(window, monkeypatch):
+    from app.pdfio import PdfRecoveryError
+
+    window.ws.select_index(0)
+    window.ws.rotate(90)
+    edited = list(window.ws.pages)
+    reason = 'PDF 的内部索引有错误。修复后第 1 页缺少原有批注，已停止保存。'
+    dialogs = []
+
+    def cannot_recover(*args, **kwargs):
+        raise PdfRecoveryError(reason)
+
+    monkeypatch.setattr(window, '_write_pdf', cannot_recover)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda _, title, text: dialogs.append((title, text)))
+    assert not window.save()
+    assert len(dialogs) == 1 and dialogs[0][0] == '保存失败'
+    assert reason in dialogs[0][1] and '修改仍保留在当前窗口' in dialogs[0][1]
+    assert window.ws.pages == edited and window.ws.dirty
+
+
 @pytest.mark.parametrize('recovery', ['save_as', 'cancel_destination', 'escape', 'close'])
 def test_readonly_save_can_recover_or_cancel_then_close(window, tmp_path, monkeypatch, recovery):
     import stat

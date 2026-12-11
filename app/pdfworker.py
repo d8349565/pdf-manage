@@ -16,7 +16,7 @@ import uuid
 from app.output import (
     OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file, output_tempdir, stamp,
 )
-from app.pdfio import PdfError, WriteNeedsConfirmation, WriteOptions, WriteResult
+from app.pdfio import PdfError, PdfRecoveryError, WriteNeedsConfirmation, WriteOptions, WriteResult
 from app.storage import TemporaryWorkspace
 from app.wordconvert import _read_json, _write_json
 
@@ -82,6 +82,8 @@ def _worker(folder, request, progress, cancel, *, on_prepared=None):
             raise WriteNeedsConfirmation(result["error"], result["confirmation"])
         if result.get("error_kind") == "output_permission":
             raise OutputPermissionError()
+        if result.get("error_kind") == "pdf_recovery":
+            raise PdfRecoveryError(result["error"])
         if result.get("error"):
             raise PdfError(result["error"])
         return result
@@ -606,6 +608,8 @@ def worker_main(folder):
         _write_json(root / "result.json", dict(error=str(exc), confirmation=exc.kind))
     except OutputPermissionError as exc:
         _write_json(root / "result.json", dict(error=str(exc), error_kind="output_permission"))
+    except PdfRecoveryError as exc:
+        _write_json(root / "result.json", dict(error=str(exc), error_kind="pdf_recovery"))
     except Exception as exc:
         _write_json(root / "result.json", dict(error=str(exc)))
     finally:
