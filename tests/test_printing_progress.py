@@ -3,9 +3,10 @@ import sys
 
 import pymupdf
 import pytest
-from PyQt6.QtCore import QTimer, qWarning
+from PyQt6.QtCore import QTimer, Qt, qWarning
 from PyQt6.QtGui import QPainter, QPageSize
 from PyQt6.QtPrintSupport import QPrinter
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from app.output import OperationCancelled
@@ -280,3 +281,55 @@ def test_print_dialog_171_pages_uses_worker_and_preserves_workspace_edits(qapp, 
             dialog.reject()
             dialog.deleteLater()
         store.close_all()
+
+
+def test_batch_print_previews_independent_sheets_and_resumes_after_failure(qapp, tmp_path, monkeypatch):
+    paths = [tmp_path / f"{name}.pdf" for name in ("A", "B", "C")]
+    for path in paths:
+        with pymupdf.open() as document:
+            document.new_page().insert_text((30, 60), path.stem)
+            document.save(path)
+
+    monkeypatch.setattr("app.printing.QPrinterInfo.availablePrinterNames", lambda: ["Batch test printer"])
+    calls, warnings = [], []
+
+    def submit(_store, pages, options, *, doc_name, **_kwargs):
+        calls.append(doc_name)
+        assert len(pages) == 1 and options.page_indices == [0]
+        assert options.copies == 2 and options.duplex == "long_edge"
+        if len(calls) == 2:
+            raise PdfError("queue interrupted")
+
+    monkeypatch.setattr("app.pdfworker.print_pdf", submit)
+    monkeypatch.setattr("app.printing.QMessageBox.warning", lambda _parent, _title, message: warnings.append(message))
+    from PyQt6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+
+    dialog = PrintDialog.for_files(None, list(reversed(paths)))
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    try:
+        dialog.show()
+        deadline = monotonic() + 5
+        while dialog._batch_reader is not None and monotonic() < deadline:
+            QTest.qWait(10)
+        assert dialog._batch_reader is None and dialog.btn_print.isEnabled()
+        assert dialog.batch_list.currentItem().text().startswith("A.pdf")
+
+        dialog.radio_double.setChecked(True)
+        dialog.spin_copies.setValue(2)
+        dialog.batch_list.setCurrentRow(2)
+        dialog.btn_batch_up.click()
+        assert dialog.batch_list.currentRow() == 1
+        assert len(dialog.canvas.sheets) == 1 and dialog.canvas.sheets[0].back is None
+        assert "预计 6 张纸" in dialog.label_batch_info.text()
+
+        dialog.btn_print.click()
+        assert calls == ["A.pdf", "C.pdf"]
+        assert "已提交 1 个文件，1 个待发送" in warnings[0]
+        assert "C.pdf" in warnings[0]
+        dialog.btn_print.click()
+        assert calls == ["A.pdf", "C.pdf", "C.pdf", "B.pdf"]
+        assert dialog.result() == PrintDialog.DialogCode.Accepted
+    finally:
+        dialog.close()
+        dialog.deleteLater()

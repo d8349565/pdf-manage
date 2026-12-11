@@ -71,6 +71,7 @@ THEMES = (
     )),
 )
 DEFAULT_THEME = "graphite"
+UI_FONT_FAMILIES = '"Segoe UI", "Microsoft YaHei UI", sans-serif'
 THEME_SETTING = "appearance/theme"
 DEFAULT_FONT_SCALE = 100
 FONT_SCALE_SETTING = "appearance/fontScale"

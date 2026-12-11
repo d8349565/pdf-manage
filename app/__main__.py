@@ -121,19 +121,21 @@ def main() -> None:
         win = ImageQuickDialog(sys.argv[2:], image_mode)
         win.show()
         sys.exit(app.exec())
-    if len(sys.argv) > 1 and sys.argv[1] in ("--pdf-shell-server", "--image-pdf-shell-server", "--word-shell-server"):
+    shell_modes = {"--pdf-shell-server": "merge", "--image-pdf-shell-server": "images",
+                   "--word-shell-server": "word", "--pdf-print-shell-server": "print"}
+    if len(sys.argv) > 1 and sys.argv[1] in shell_modes:
         from PyQt6.QtWidgets import QMessageBox
         try:
             from app.pdfshell import serve
-            mode = {"--pdf-shell-server": "merge", "--image-pdf-shell-server": "images",
-                    "--word-shell-server": "word"}[sys.argv[1]]
+            mode = shell_modes[sys.argv[1]]
             clsid = None
             if '--context-id' in sys.argv:
                 from app.contextmenus import registration_plan
                 position = sys.argv.index('--context-id')
                 clsid = sys.argv[position + 1] if position + 1 < len(sys.argv) else ''
                 plan = registration_plan(sys.executable)
-                expected = {"merge": plan.clsid, "images": plan.image_clsid, "word": plan.word_clsid}[mode]
+                expected = {"merge": plan.clsid, "images": plan.image_clsid,
+                            "word": plan.word_clsid, "print": plan.print_clsid}[mode]
                 if clsid != expected:
                     raise ValueError(tr('此右键入口的位置已改变，请从“文件 → 应用设置 → 更新与系统集成 → 右键快捷工具”修复。'))
             code = serve(app, clsid=clsid, mode=mode)

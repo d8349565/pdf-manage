@@ -112,6 +112,8 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.markdown\shell\Zhi
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageSplit"; ValueType: none; Flags: deletekey; Tasks: not contextmenus
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageMerge"; ValueType: none; Flags: deletekey; Tasks: not contextmenus
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{6C0E4D2A-73C6-4D15-AF0E-619C12573B89}"; ValueType: none; Flags: deletekey; Tasks: not contextmenus
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageBatchPrint"; ValueType: none; Flags: deletekey; Tasks: not contextmenus
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{24CDC528-4112-4C8B-8C06-FAC901D52FC9}"; ValueType: none; Flags: deletekey; Tasks: not contextmenus
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageSplit"; ValueType: string; ValueName: ""; ValueData: "用纸序 PDF 拆分"; Flags: uninsdeletekey; Tasks: contextmenus
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageSplit"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName}"; Tasks: contextmenus
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageSplit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: contextmenus
@@ -123,6 +125,13 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManag
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{6C0E4D2A-73C6-4D15-AF0E-619C12573B89}"; ValueType: string; ValueName: ""; ValueData: "纸序 PDF 多选合并入口"; Flags: uninsdeletekey; Tasks: contextmenus
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{6C0E4D2A-73C6-4D15-AF0E-619C12573B89}\LocalServer32"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --pdf-shell-server"; Tasks: contextmenus
 Root: HKCU; Subkey: "Software\Classes\CLSID\{{6C0E4D2A-73C6-4D15-AF0E-619C12573B89}\PythonCOM"; ValueType: string; ValueName: ""; ValueData: "app.pdfshell.MergeDropTarget"; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageBatchPrint"; ValueType: string; ValueName: ""; ValueData: "用纸序 PDF 批量打印"; Flags: uninsdeletekey; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageBatchPrint"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName}"; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageBatchPrint"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFManageBatchPrint\DropTarget"; ValueType: string; ValueName: "CLSID"; ValueData: "{{24CDC528-4112-4C8B-8C06-FAC901D52FC9}"; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{24CDC528-4112-4C8B-8C06-FAC901D52FC9}"; ValueType: string; ValueName: ""; ValueData: "纸序 PDF 批量打印入口"; Flags: uninsdeletekey; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{24CDC528-4112-4C8B-8C06-FAC901D52FC9}\LocalServer32"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --pdf-print-shell-server"; Tasks: contextmenus
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{24CDC528-4112-4C8B-8C06-FAC901D52FC9}\PythonCOM"; ValueType: string; ValueName: ""; ValueData: "app.pdfshell.MergeDropTarget"; Tasks: contextmenus
 Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}"; ValueType: string; ValueName: ""; ValueData: "PDF 文档"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",1"
 Root: HKCU; Subkey: "Software\Classes\{#MyAppProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""

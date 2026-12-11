@@ -29,7 +29,7 @@ def all_commands(window):
 # Complete user-facing command contract, including nested reading options. This
 # list was checked against the pre-migration runtime menu, not just toolbar IDs.
 EXPECTED={
-    ('文件',):['打开 PDF / OFD / 图片','新建窗口','保存','另存为','关闭当前文件','打印','最近阅读记录','应用设置','退出'],
+    ('文件',):['打开 PDF / OFD / 图片','新建窗口','保存','另存为','关闭当前文件','打印','批量打印','最近阅读记录','应用设置','退出'],
     ('编辑',):['撤销','重做','复制页面','粘贴为页面','全选','全文搜索','审阅与文字修正','框选翻译','区域摘录'],
     ('编辑','框选图片'):['框选并复制图片','预览／另存为 PNG'],
     ('页面',):['插入页面','合并文件','合并已打开文件','交叉合并两个 PDF','提取页面','拆分文件','分割单页',

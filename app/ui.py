@@ -1,8 +1,8 @@
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import (
-    CommandMenu, THEMES, current_theme, ensure_chevron_icons, initialize_theme, scaled_font_pixels, set_theme_style,
-    theme_manager, theme_swatch, ui_color,
+    CommandMenu, THEMES, UI_FONT_FAMILIES, current_theme, ensure_chevron_icons, initialize_theme,
+    scaled_font_pixels, set_theme_style, theme_manager, theme_swatch, ui_color,
 )
 
 import ctypes
@@ -239,7 +239,7 @@ QMainWindow[maximized="true"], QMainWindow[borderlessReader="true"] { border: no
 QMainWindow, QWidget {
     background: #F3F6F5;
     color: #1E293B;
-    font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-family: __UI_FONT_FAMILIES__;
     font-size: 13px;
 }
 QFrame#card, QFrame#exportSidebar {
@@ -902,7 +902,8 @@ QToolButton#docTabNew {
 QToolButton#docTabNew:hover {
     background: #E2EEEB;
 }
-""".replace("__CHEVRON_DOWN_URL__", _CHEVRON_DOWN_URL).replace("__CHEVRON_DOWN_DISABLED_URL__", _CHEVRON_DOWN_DISABLED_URL)
+""".replace("__UI_FONT_FAMILIES__", UI_FONT_FAMILIES).replace(
+    "__CHEVRON_DOWN_URL__", _CHEVRON_DOWN_URL).replace("__CHEVRON_DOWN_DISABLED_URL__", _CHEVRON_DOWN_DISABLED_URL)
 
 
 def _is_image_path(path):
@@ -3334,6 +3335,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self.print_action = self._act(tr('打印'), self.print_document)
         file_menu.addAction(self.print_action)
+        file_menu.addAction(self._act(tr('批量打印'), self.batch_print_documents))
         file_menu.addSeparator()
         self.settings_action = self._act(tr('应用设置'), lambda: self.open_settings('general'))
         self.settings_action.setStatusTip(tr('集中管理常规、保存、存储、翻译、快捷键与更新设置'))
@@ -7848,6 +7850,14 @@ class MainWindow(QMainWindow):
         dlg = PrintDialog(self, self.ws, self.store)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.statusBar().showMessage(tr('已发送打印任务'))
+
+    def batch_print_documents(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, tr('批量打印'), "", tr('PDF 文件 (*.pdf)'))
+        if paths:
+            from app.printing import PrintDialog
+
+            if PrintDialog.for_files(self, paths).exec() == QDialog.DialogCode.Accepted:
+                self.statusBar().showMessage(tr('已发送打印任务'))
 
     def choose_default_application(self) -> None:
         if not getattr(sys, "frozen", False):

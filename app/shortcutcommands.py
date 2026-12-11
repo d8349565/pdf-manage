@@ -48,6 +48,7 @@ for _key, _path, _keys in (
     ('file.save_as', '文件/另存为', ('Ctrl+Shift+S',)),
     ('file.close', '文件/关闭当前文件', ('Ctrl+W',)),
     ('file.print', '文件/打印', ('Ctrl+P',)),
+    ('file.batch_print', '文件/批量打印', ()),
     ('app.settings', '文件/应用设置', ('Ctrl+,',)),
     ('file.exit', '文件/退出', ()),
     ('app.storage', '文件/应用设置/存储管理', ()),

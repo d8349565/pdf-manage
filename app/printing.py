@@ -1,19 +1,25 @@
 from __future__ import annotations
 from app.i18n import mark_text, tr
-from app.themes import set_theme_style, ui_color
+from app.themes import UI_FONT_FAMILIES, ensure_chevron_icons, scaled_font_pixels, set_theme_style, ui_color
 
 from collections import OrderedDict
 from bisect import bisect_left
 import base64
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from html import escape
 import math
+import os
 import sys
 
-from PyQt6.QtCore import QEvent, QMarginsF, QObject, QPointF, QRunnable, QRectF, QSize, QThreadPool, Qt, pyqtSignal, qInstallMessageHandler
+from PyQt6.QtCore import (
+    QEvent, QMarginsF, QObject, QPointF, QRunnable, QRectF, QSignalBlocker, QSize,
+    QThreadPool, Qt, pyqtSignal, qInstallMessageHandler,
+)
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QFontMetrics,
     QImage,
     QPageLayout,
     QPageSize,
@@ -24,28 +30,36 @@ from PyQt6.QtGui import (
 from PyQt6.QtPrintSupport import QPrinter, QPrinterInfo
 from PyQt6.QtWidgets import (
     QApplication,
+    QAbstractItemView,
     QButtonGroup,
     QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
+    QStyle,
+    QStyleOptionComboBox,
+    QStyledItemDelegate,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from app.icons import toolbar_icon
 from app.pagetoolsui import ClearComboBox, ClearSpinBox
-from app.pdfio import PdfError, PdfStore
+from app.pdfio import NeedPassword, PdfError, PdfStore
 from app.output import OperationCancelled, check_cancel
-from app.progress import run_operation
+from app.progress import OperationThread, run_operation
 from app import APP_NAME, winprint
 from app.workspace import PageRef, Workspace, parse_page_range
 
@@ -64,6 +78,47 @@ MAX_PREVIEW_PX = 1400
 MAX_PREVIEW_PIXELS = 2_000_000
 PREVIEW_CACHE_SIZE = 48
 PREVIEW_CACHE_BYTES = 64 * 1024 * 1024
+
+BATCH_PRINT_STYLE = """
+QWidget { background: transparent; }
+QDialog#batchPrintDialog, QFrame#batchFiles, QFrame#sidebar, QWidget#sidebarInner,
+QFrame#batchPreviewHeader, QFrame#batchPrintFooter { background: #FFFFFF; }
+QFrame#batchFiles { border-right: 1px solid #D7E8E4; }
+QFrame#batchPreviewHeader { border-bottom: 1px solid #D7E8E4; }
+QFrame#batchPrintFooter { border-top: 1px solid #D7E8E4; }
+QComboBox QAbstractItemView { background: #FFFFFF; border: 1px solid #C5D5D2; border-radius: 8px; padding: 4px 0px; }
+QListWidget#batchPrintFiles { border: none; padding: 0; }
+QListWidget#batchPrintFiles::item { border: none; padding: 0; margin: 0; }
+QToolButton#previewBtn {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+}
+QToolButton#previewBtn:hover { background: #F0FDFA; border-color: transparent; }
+QToolButton#previewBtn:pressed, QToolButton#previewBtn:checked { background: #CCFBF1; }
+QToolButton#previewBtn:checked:hover { background: #CCFBF1; border-color: transparent; }
+QToolButton#previewBtn:focus { border-color: #0F766E; }
+QPushButton#batchListButton {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    color: #134E4A;
+    min-width: 0;
+    min-height: 20px;
+    padding: 4px 8px;
+}
+QPushButton#batchListButton:hover { background: #F0FDFA; }
+QPushButton#batchListButton:pressed { background: #CCFBF1; }
+QPushButton#batchListButton:focus { border-color: #0F766E; }
+QPushButton#batchListButton:disabled { color: #94A3B8; background: transparent; }
+QFrame#batchPrintFooter QPushButton#secondaryBtn { border: 2px solid #D7E8E4; min-height: 18px; }
+QFrame#batchPrintFooter QPushButton#primaryBtn { border: 2px solid transparent; min-height: 18px; }
+QFrame#batchPrintFooter QPushButton#secondaryBtn:focus { border-color: #0F766E; }
+QFrame#batchPrintFooter QPushButton#primaryBtn:focus { border-color: #1E293B; }
+"""
 
 FALLBACK_PAPERS = (
     QPageSize.PageSizeId.A4,
@@ -102,6 +157,19 @@ class PrintOptions:
     two_page_layout: str = "horizontal"  # "horizontal" | "vertical"
     scale_mode: str = "shrink"  # "shrink" | "fit" | "actual"
     devmode_b64: str = ""  # Windows 打印机属性窗口返回的序列化 DEVMODE（含驱动私有段）
+
+
+@dataclass
+class _BatchPrintFile:
+    path: str
+    pages: list[PageRef] = field(default_factory=list)
+    issue: str = ""
+    needs_password: bool = False
+    submission: str = ""
+
+    @property
+    def name(self) -> str:
+        return os.path.basename(self.path)
 
 
 @dataclass(frozen=True)
@@ -445,6 +513,7 @@ def render_pages_to_printer(
             paper_windows_id=paper_win_id,
             paper_size_mm=paper_mm,
             duplex=duplex,
+            doc_name=printer.docName() or APP_NAME,
             progress_callback=progress_callback,
             cancel_check=cancel_check,
         )
@@ -986,14 +1055,108 @@ class SheetPreview(QWidget):
         self.update()
 
 
+class _BatchPrintCombo(ClearComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+
+    def initStyleOption(self, option):  # noqa: N802 - Qt 回调
+        super().initStyleOption(option)
+        text_rect = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self)
+        text = " ".join(option.currentText.splitlines())
+        option.currentText = option.fontMetrics.elidedText(
+            text, Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and (value := self.currentText()):
+            option = QStyleOptionComboBox()
+            self.initStyleOption(option)
+            if option.currentText != value:
+                parts = [escape(value)]
+                if self.toolTip():
+                    parts.append(escape(self.toolTip()))
+                QToolTip.showText(event.globalPos(), "<qt>" + "<br>".join(parts) + "</qt>", self)
+                return True
+        return super().event(event)
+
+    def showPopup(self):  # noqa: N802 - Qt 回调
+        view = self.view()
+        selected_font = QFont(view.font())
+        selected_font.setWeight(max(selected_font.weight(), QFont.Weight.DemiBold))
+        metrics = QFontMetrics(selected_font)
+        widest = max((metrics.horizontalAdvance(self.itemText(row)) for row in range(self.count())), default=0)
+        # 选中项加粗，右侧还要为勾选标记、边框和滚动条预留空间。
+        width = widest + 46 + view.verticalScrollBar().sizeHint().width()
+        view.setMinimumWidth(min(width, self.screen().availableGeometry().width()))
+        super().showPopup()
+
+
+class _BatchFileDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):  # noqa: N802 - Qt 回调
+        return QSize(0, max(46, option.fontMetrics.height() * 2 + 12))
+
+    def paint(self, painter, option, index):
+        title, _, detail = index.data().partition("\n")
+        row = QRectF(option.rect).adjusted(1, 2, -1, -2)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        accent = QColor(ui_color("accent"))
+        painter.save()
+        painter.setClipRect(option.rect)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if selected or hovered or focused:
+            painter.setBrush(QColor(ui_color("selected" if selected else "hover")))
+            painter.setPen(QPen(accent, 2) if focused else Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(row.adjusted(1, 1, -1, -1), 6, 6)
+        if selected:
+            painter.fillRect(QRectF(row.left() + 2, row.top() + 9, 3, row.height() - 18), accent)
+
+        text_rect = row.adjusted(13, 3, -9, -3)
+        line_height = text_rect.height() / 2
+        font = QFont(option.font)
+        font.setWeight(QFont.Weight.Medium)
+        painter.setFont(font)
+        painter.setPen(QColor(ui_color("text")))
+        painter.drawText(QRectF(text_rect.left(), text_rect.top(), text_rect.width(), line_height),
+                         int(Qt.AlignmentFlag.AlignVCenter),
+                         painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideMiddle, int(text_rect.width())))
+        font.setPixelSize(scaled_font_pixels(12))
+        font.setWeight(QFont.Weight.Normal)
+        painter.setFont(font)
+        painter.setPen(QColor(ui_color("text" if selected or hovered else "muted")))
+        painter.drawText(QRectF(text_rect.left(), text_rect.top() + line_height, text_rect.width(), line_height),
+                         int(Qt.AlignmentFlag.AlignVCenter),
+                         painter.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideRight, int(text_rect.width())))
+        painter.restore()
+
+
 class PrintDialog(QDialog):
     """集成纸张预览与打印设置的一体化对话框。"""
 
-    def __init__(self, parent: QWidget | None, ws: Workspace, store: PdfStore) -> None:
+    @classmethod
+    def for_files(cls, parent: QWidget | None, paths: list[str]) -> PrintDialog:
+        paths_by_key = {}
+        for path in paths:
+            if path:
+                absolute = os.path.abspath(path)
+                paths_by_key.setdefault(os.path.normcase(absolute), absolute)
+        ordered = sorted(paths_by_key.values(), key=lambda path: (os.path.basename(path).casefold(), path.casefold()))
+        dialog = cls(parent, None, PdfStore(), files=[_BatchPrintFile(path) for path in ordered])
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        return dialog
+
+    def __init__(self, parent: QWidget | None, ws: Workspace | None, store: PdfStore, *,
+                 files: list[_BatchPrintFile] | None = None) -> None:
         super().__init__(parent)
         self.ws = ws
         self.store = store
-        self.pages = list(ws.pages)
+        self.pages = list(ws.pages) if ws is not None else []
+        self._batch_files = files or []
+        self._batch_read_on_show = bool(self._batch_files)
+        self._batch_reader: OperationThread | None = None
+        self._close_after_batch_read = False
         # 默认的 QPrinter 按屏幕分辨率作画，纸面会发虚，必须要高分辨率模式。
         self.printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         self._auto_fit = True
@@ -1004,11 +1167,20 @@ class PrintDialog(QDialog):
         self._devmode_printer = ""
         self._driver_paper_label = ""
 
-        self.setWindowTitle(tr('打印'))
+        self.setWindowTitle(tr('批量打印') if ws is None else tr('打印'))
+        if ws is None:
+            self.setObjectName("batchPrintDialog")
         available = self.screen().availableGeometry()
         width, height = min(1120, available.width() - 32), min(760, available.height() - 32)
         self.setMinimumSize(min(880, width), min(600, height))
         self.resize(width, height)
+        batch_style = ""
+        if ws is None:
+            arrow, disabled_arrow = ensure_chevron_icons()
+            batch_style = BATCH_PRINT_STYLE + (
+                f'QComboBox::down-arrow {{ image: url("{arrow}"); width: 12px; height: 12px; }}\n'
+                f'QComboBox::down-arrow:disabled {{ image: url("{disabled_arrow}"); }}\n'
+            )
         set_theme_style(self,
             """
             QDialog {
@@ -1114,36 +1286,65 @@ class PrintDialog(QDialog):
                 border: none;
                 width: 20px;
             }
-            """
+            """ + batch_style
         )
 
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(self._build_preview_pane(), 1)
-        root.addWidget(self._build_sidebar())
+        columns = QHBoxLayout()
+        columns.setSpacing(0)
+        if ws is None:
+            columns.addWidget(self._build_batch_file_list())
+        columns.addWidget(self._build_preview_pane(), 1)
+        columns.addWidget(self._build_sidebar())
+        root.addLayout(columns, 1)
+        if ws is None:
+            root.addWidget(self._build_batch_footer())
 
         self._on_printer_changed()
         from app.shortcuts import bind_window
         bind_window(self)
+        if ws is None and self._batch_files:
+            self.batch_list.setFocus()
 
-    # ---- 左侧预览 ----
+    # ---- 纸张预览 ----
 
     def _build_preview_pane(self) -> QWidget:
         container = QWidget()
         lay = QVBoxLayout(container)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(8)
+        batch = self.ws is None
+        header = lay
+        if batch:
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(0)
+            header_frame = QFrame()
+            header_frame.setObjectName("batchPreviewHeader")
+            header = QVBoxLayout(header_frame)
+            header.setContentsMargins(16, 16, 16, 8)
+            header.setSpacing(6)
+            self.label_preview_file = QLabel()
+            self.label_preview_file.setTextFormat(Qt.TextFormat.PlainText)
+            self.label_preview_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            set_theme_style(self.label_preview_file, "font-size: 15px; font-weight: 600; color: #1E293B;")
+            self.label_preview_file.installEventFilter(self)
+            header.addWidget(self.label_preview_file)
+            lay.addWidget(header_frame)
+        else:
+            lay.setContentsMargins(12, 12, 12, 12)
+            lay.setSpacing(8)
 
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(6)
-        toolbar.addWidget(self._tool_btn("zoom-out", tr('缩小'), self._zoom_out))
-        toolbar.addWidget(self._tool_btn("zoom-in", tr('放大'), self._zoom_in))
-        self.btn_fit = self._tool_btn("layout-grid", tr('适应窗口'), self._on_fit_clicked)
+        toolbar.setSpacing(4 if batch else 6)
+        zoom_out = self._tool_btn("zoom-out", tr('缩小'), self._zoom_out)
+        zoom_in = self._tool_btn("zoom-in", tr('放大'), self._zoom_in)
+        self.btn_fit = self._tool_btn("fit-width" if batch else "layout-grid", tr('适应窗口'), self._on_fit_clicked)
         self.btn_fit.setCheckable(True)
         self.btn_fit.setChecked(True)
-        toolbar.addWidget(self.btn_fit)
-        toolbar.addSpacing(14)
+        if not batch:
+            for button in (zoom_out, zoom_in, self.btn_fit):
+                toolbar.addWidget(button)
+            toolbar.addSpacing(14)
 
         self.btn_prev = self._tool_btn("chevron-left", tr('上一张纸'), self._prev_sheet)
         self.label_sheet = QLabel(tr('第 1 / 1 张纸'))
@@ -1154,7 +1355,10 @@ class PrintDialog(QDialog):
         toolbar.addWidget(self.btn_next)
 
         toolbar.addStretch(1)
-        lay.addLayout(toolbar)
+        if batch:
+            for button in (zoom_out, self.btn_fit, zoom_in):
+                toolbar.addWidget(button)
+        header.addLayout(toolbar)
 
         self.label_hint = QLabel("")
         self.label_hint.setWordWrap(True)
@@ -1162,46 +1366,290 @@ class PrintDialog(QDialog):
             "background: #F0FDFA; border: 1px solid #CCFBF1; border-radius: 6px;"
             "padding: 7px 10px; color: #134E4A; font-size: 12px;"
         )
-        lay.addWidget(self.label_hint)
+        header.addWidget(self.label_hint)
 
         self.canvas = SheetPreview(self.store)
         self.canvas.zoom_steps.connect(self._on_zoom_steps)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.canvas)
         self.scroll.setWidgetResizable(True)
-        set_theme_style(self.scroll,
-            "QScrollArea { background: #EDF2F1; border: 1px solid #CBD5E1; border-radius: 4px; }"
-        )
+        set_theme_style(self.scroll, "QScrollArea { background: #EDF2F1; border: none; }" if batch else
+                        "QScrollArea { background: #EDF2F1; border: 1px solid #CBD5E1; border-radius: 4px; }")
         self.scroll.verticalScrollBar().valueChanged.connect(self._update_sheet_counter)
         self.scroll.viewport().installEventFilter(self)
         lay.addWidget(self.scroll, 1)
 
-        self.label_summary = QLabel("")
-        self.label_summary.setWordWrap(True)
-        set_theme_style(self.label_summary, "color: #475569; font-size: 12px;")
-        lay.addWidget(self.label_summary)
+        if batch:
+            self._update_batch_preview_title()
+        else:
+            self.label_summary = QLabel("")
+            self.label_summary.setWordWrap(True)
+            set_theme_style(self.label_summary, "color: #475569; font-size: 12px;")
+            lay.addWidget(self.label_summary)
         return container
+
+    def _build_batch_file_list(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("batchFiles")
+        panel.setFixedWidth(228)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(12, 16, 12, 10)
+        layout.setSpacing(8)
+        heading = QLabel(tr('文件顺序'))
+        heading.setContentsMargins(4, 0, 0, 0)
+        set_theme_style(heading, "font-size: 16px; font-weight: 600; color: #1E293B;")
+        layout.addWidget(heading)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
+        self.btn_batch_up = self._tool_btn("arrow-up", tr('上移'), lambda: self._move_batch_file(-1))
+        self.btn_batch_down = self._tool_btn("arrow-down", tr('下移'), lambda: self._move_batch_file(1))
+        buttons.addWidget(self.btn_batch_up)
+        buttons.addWidget(self.btn_batch_down)
+        buttons.addStretch(1)
+        self.btn_batch_remove = QPushButton(tr('移除'))
+        self.btn_batch_unlock = QPushButton(tr('输入密码'))
+        self.btn_batch_remove.clicked.connect(self._remove_batch_file)
+        self.btn_batch_unlock.clicked.connect(self._unlock_batch_file)
+        for button in (self.btn_batch_remove, self.btn_batch_unlock):
+            button.setObjectName("batchListButton")
+            button.setAutoDefault(False)
+        buttons.addWidget(self.btn_batch_remove)
+        layout.addLayout(buttons)
+        layout.addWidget(self.btn_batch_unlock)
+
+        self.batch_list = QListWidget()
+        self.batch_list.setObjectName("batchPrintFiles")
+        set_theme_style(self.batch_list, f"font-family: {UI_FONT_FAMILIES}; font-size: 14px;")
+        self.batch_list.setAccessibleName(tr('批量文件'))
+        self.batch_list.setItemDelegate(_BatchFileDelegate(self.batch_list))
+        self.batch_list.setUniformItemSizes(True)
+        self.batch_list.setMouseTracking(True)
+        self.batch_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.batch_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        for file in self._batch_files:
+            self.batch_list.addItem(f"{file.name}\n{tr('正在打开…')}")
+        self.batch_list.setCurrentRow(0)
+        self.batch_list.currentRowChanged.connect(self._select_batch_file)
+        layout.addWidget(self.batch_list, 1)
+        return panel
+
+    def _build_batch_footer(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("batchPrintFooter")
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(16)
+        self.label_batch_info = QLabel()
+        self.label_batch_info.setWordWrap(True)
+        self.label_batch_info.setTextFormat(Qt.TextFormat.PlainText)
+        self.label_batch_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        set_theme_style(self.label_batch_info, "font-size: 13px; font-weight: 600; color: #1E293B;")
+        layout.addWidget(self.label_batch_info, 1)
+        layout.addLayout(self._build_print_actions())
+        return panel
+
+    def _selected_batch_file(self) -> _BatchPrintFile | None:
+        row = self.batch_list.currentRow()
+        return self._batch_files[row] if 0 <= row < len(self._batch_files) else None
+
+    def _select_batch_file(self) -> None:
+        file = self._selected_batch_file()
+        self.pages = file.pages if file is not None and not file.issue else []
+        self.scroll.verticalScrollBar().setValue(0)
+        self._update_batch_preview_title()
+        self._refresh()
+
+    def _update_batch_preview_title(self) -> None:
+        file = self._selected_batch_file()
+        title = file.name if file else tr('批量打印')
+        label = self.label_preview_file
+        label.setText(label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideMiddle, label.width()))
+        label.setAccessibleName(title)
+        label.setToolTip(file.path if file else "")
+
+    def _move_batch_file(self, offset: int) -> None:
+        row = self.batch_list.currentRow()
+        target = row + offset
+        if row < 0 or not 0 <= target < len(self._batch_files):
+            return
+        with QSignalBlocker(self.batch_list):
+            self._batch_files.insert(target, self._batch_files.pop(row))
+            self.batch_list.insertItem(target, self.batch_list.takeItem(row))
+            self.batch_list.setCurrentRow(target)
+        self._select_batch_file()
+
+    def _remove_batch_file(self) -> None:
+        row = self.batch_list.currentRow()
+        if row < 0:
+            return
+        with QSignalBlocker(self.batch_list):
+            self._batch_files.pop(row)
+            self.batch_list.takeItem(row)
+            self.batch_list.setCurrentRow(min(row, len(self._batch_files) - 1))
+        self._select_batch_file()
+
+    def _unlock_batch_file(self) -> None:
+        file = self._selected_batch_file()
+        if file is None or not file.needs_password:
+            return
+        password, accepted = QInputDialog.getText(
+            self, tr('输入密码'), tr('{p0} 需要密码', p0=file.name), QLineEdit.EchoMode.Password)
+        if accepted and password:
+            self._read_batch_files([self.batch_list.currentRow()], password)
+
+    def _read_batch_files(self, rows, password: str | None = None) -> None:
+        requests = [(row, self._batch_files[row].path) for row in rows]
+
+        def read_files(progress, cancelled):
+            results = []
+            for index, (row, path) in enumerate(requests, 1):
+                check_cancel(cancelled)
+                file = _BatchPrintFile(path)
+                progress(index, len(requests), tr('正在打开 · {p0}', p0=file.name))
+                try:
+                    if not path.lower().endswith(".pdf"):
+                        raise PdfError(tr('请选择 PDF 文件。'))
+                    file.pages = self.store.load(path, password, cancel=cancelled, defer_safety=True)
+                    file.issue = tr(self.store.operation_reason(file.pages, "print"))
+                except NeedPassword:
+                    file.issue = tr('需要密码')
+                    file.needs_password = True
+                except (PdfError, OSError) as exc:
+                    file.issue = tr(str(exc))
+                    file.needs_password = str(exc) == "密码不正确"
+                results.append((row, file))
+            return results
+
+        reader = OperationThread(read_files, self, cancellable=True)
+        self._batch_reader = reader
+        reader.progress.connect(self._batch_read_progress, Qt.ConnectionType.QueuedConnection)
+        reader.finished.connect(self._batch_read_finished, Qt.ConnectionType.QueuedConnection)
+        self.label_batch_info.setText(tr('正在打开 PDF…'))
+        self._refresh()
+        reader.start()
+
+    def _batch_read_progress(self, _current: int, _total: int, message: str) -> None:
+        if not self._close_after_batch_read:
+            self.label_batch_info.setText(message)
+
+    def _batch_read_finished(self) -> None:
+        reader = self._batch_reader
+        reader.wait()
+        self._batch_reader = None
+        reader.deleteLater()
+        if self._close_after_batch_read:
+            self.reject()
+            return
+
+        initial_load = any(not file.issue and not file.pages for file in self._batch_files)
+        if reader.error is not None:
+            for file in self._batch_files:
+                if not file.issue and not file.pages:
+                    file.issue = str(reader.error)
+        else:
+            for row, file in reader.result:
+                self._batch_files[row] = file
+        selected = self._selected_batch_file()
+        if initial_load and (selected is None or selected.issue):
+            first_ready = next((row for row, file in enumerate(self._batch_files) if file.pages and not file.issue), 0)
+            with QSignalBlocker(self.batch_list):
+                self.batch_list.setCurrentRow(first_ready)
+        self._select_batch_file()
+
+    def _sync_batch_file_labels(self, pending_paths: set[str]) -> None:
+        has_submissions = any(file.submission for file in self._batch_files)
+        for row, file in enumerate(self._batch_files):
+            detail = file.issue
+            if not detail:
+                detail = tr('{p0} 页', p0=len(file.pages)) if file.pages else tr('正在打开…')
+                if file.submission == "submitted":
+                    detail += " · " + tr('已提交到打印队列')
+                elif file.submission == "interrupted":
+                    detail += " · " + tr('请核对打印队列')
+                elif file.pages and file.path not in pending_paths:
+                    detail += " · " + tr('没有可打印的页面')
+                elif has_submissions:
+                    detail += " · " + tr('待发送')
+            item = self.batch_list.item(row)
+            item.setText(f"{file.name}\n{detail}")
+            item.setToolTip(f"{file.path}\n{detail}")
+
+    def _batch_jobs(self, options: PrintOptions) -> list[tuple[_BatchPrintFile, PrintOptions]]:
+        jobs = []
+        for file in self._batch_files:
+            if file.issue or file.submission == "submitted":
+                continue
+            indices = self._filter_page_subset(range(len(file.pages)))
+            if indices:
+                jobs.append((file, replace(options, page_indices=indices)))
+        return jobs
+
+    def _update_batch_controls(self, options: PrintOptions, preview_sheets: int) -> None:
+        row = self.batch_list.currentRow()
+        selected = self._selected_batch_file()
+        reading = self._batch_read_on_show or self._batch_reader is not None
+        enabled = not (reading or self._printing)
+        self.batch_list.setEnabled(not self._printing)
+        self.btn_batch_up.setEnabled(enabled and row > 0)
+        self.btn_batch_down.setEnabled(enabled and 0 <= row < len(self._batch_files) - 1)
+        self.btn_batch_remove.setEnabled(enabled and selected is not None)
+        self.btn_batch_unlock.setVisible(selected is not None and selected.needs_password)
+        self.btn_batch_unlock.setEnabled(enabled)
+        if reading:
+            self.btn_print.setEnabled(False)
+            return
+
+        jobs = self._batch_jobs(options)
+        self._sync_batch_file_labels({file.path for file, _ in jobs})
+        blocked = any(file.issue for file in self._batch_files)
+        self.btn_print.setText(tr('打印 {p0} 个文件', p0=len(jobs)) if jobs else tr('打印'))
+        self.btn_print.setEnabled(enabled and bool(options.printer_name) and bool(jobs) and not blocked)
+        if blocked:
+            message = tr('请处理或移除不可打印的文件。')
+            if selected is not None and selected.issue:
+                message = f"{selected.issue}\n{message}"
+        elif jobs:
+            pages = sum(len(job.page_indices) for _, job in jobs)
+            sheets = sum(preview_sheets if file is selected else len(build_sheets(file.pages, job, self.store))
+                         for file, job in jobs)
+            message = tr('{p0} 个文件 · {p1} 页 · 预计 {p2} 张纸',
+                         p0=len(jobs), p1=pages, p2=sheets * options.copies)
+        else:
+            message = tr('没有可打印的页面')
+        self.label_batch_info.setText(message)
 
     def _tool_btn(
         self, icon_name: str, tip: str, callback
     ) -> QToolButton:
         btn = QToolButton()
         btn.setObjectName("previewBtn")
-        btn.setIcon(toolbar_icon(icon_name, "#134E4A", 18))
-        btn.setIconSize(QSize(18, 18))
+        size = 16 if self.ws is None else 18
+        btn.setIcon(toolbar_icon(icon_name, "#134E4A", size))
+        btn.setIconSize(QSize(size, size))
+        if self.ws is None:
+            btn.setFixedSize(32, 32)
         btn.setToolTip(tip)
+        btn.setAccessibleName(tip)
         btn.clicked.connect(callback)
         return btn
 
     # ---- 右侧设置 ----
 
     def _build_sidebar(self) -> QWidget:
+        batch = self.ws is None
+        combo_type = _BatchPrintCombo if batch else ClearComboBox
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(356)
+        sidebar.setFixedWidth(312 if batch else 356)
         outer = QVBoxLayout(sidebar)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+        title = QLabel(tr('打印设置'))
+        set_theme_style(title, "font-size: 16px; font-weight: 600; color: #134E4A;")
+        if batch:
+            title.setContentsMargins(16, 16, 16, 10)
+            outer.addWidget(title)
         self.sidebar_scroll = QScrollArea()
         self.sidebar_scroll.setObjectName("sidebarScroll")
         self.sidebar_scroll.setWidgetResizable(True)
@@ -1209,15 +1657,14 @@ class PrintDialog(QDialog):
         inner = QWidget()
         inner.setObjectName("sidebarInner")
         lay = QVBoxLayout(inner)
-        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setContentsMargins(16, 0 if batch else 12, 16, 12)
         lay.setSpacing(8)
         self.sidebar_scroll.setWidget(inner)
         outer.addWidget(self.sidebar_scroll, 1)
-        title = QLabel(tr('打印设置'))
-        set_theme_style(title, "font-size: 16px; font-weight: 600; color: #134E4A;")
-        lay.addWidget(title)
+        if not batch:
+            lay.addWidget(title)
 
-        self.combo_printer = ClearComboBox()
+        self.combo_printer = combo_type()
         self.combo_printer.setAccessibleName(tr('打印机'))
         printers = [name for name in QPrinterInfo.availablePrinterNames()
                     if name.casefold() != "microsoft print to pdf"]
@@ -1236,6 +1683,11 @@ class PrintDialog(QDialog):
         self.btn_printer_props.setToolTip(tr('打开系统打印机属性/首选项（纸盒、纸张介质、打印质量等）'))
         self.btn_printer_props.setEnabled(bool(printers) and winprint.is_supported())
         self.btn_printer_props.clicked.connect(self._open_printer_properties)
+        if batch:
+            for control in (self.combo_printer, self.btn_printer_props):
+                policy = control.sizePolicy()
+                policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)
+                control.setSizePolicy(policy)
         printer_box = QWidget()
         printer_row = QHBoxLayout(printer_box)
         printer_row.setContentsMargins(0, 0, 0, 0)
@@ -1247,7 +1699,7 @@ class PrintDialog(QDialog):
         self.btn_range_group = QButtonGroup(self)
         self.radio_all = QRadioButton(tr('全部（{p0} 页）', p0=f'{len(self.pages)}'))
         self.radio_all.setChecked(True)
-        selected_count = len(self.ws.target_indices())
+        selected_count = len(self.ws.target_indices()) if self.ws is not None else 0
         self.radio_sel = QRadioButton(tr('已选（{p0} 页）', p0=f'{selected_count}'))
         self.radio_sel.setEnabled(selected_count > 0)
         self.radio_custom = QRadioButton(tr('指定页码'))
@@ -1271,25 +1723,31 @@ class PrintDialog(QDialog):
         range_row.addWidget(self.radio_custom)
         range_row.addWidget(self.edit_range, 1)
         scope_layout.addLayout(range_row)
-        self.combo_page_subset = ClearComboBox()
+        if self.ws is None:
+            for control in (self.radio_all, self.radio_sel, self.radio_custom, self.edit_range):
+                control.hide()
+        self.combo_page_subset = combo_type()
         self.combo_page_subset.setAccessibleName(tr('奇偶页筛选'))
         for text, value in ((tr('全部页'), "all"), (tr('仅奇数页'), "odd"), (tr('仅偶数页'), "even")):
             self.combo_page_subset.addItem(text, value)
-        self.combo_page_subset.setToolTip(tr('在所选范围内，按当前文档从 1 开始的页码筛选，不按纸张正反面筛选。'))
+        self.combo_page_subset.setToolTip(
+            tr('按每份 PDF 的页码筛选。') if self.ws is None else
+            tr('在所选范围内，按当前文档从 1 开始的页码筛选，不按纸张正反面筛选。'))
         scope_layout.addWidget(self.combo_page_subset)
         self.combo_page_subset.currentIndexChanged.connect(self._refresh)
         lay.addWidget(self._field(tr('打印范围'), scope))
         self.label_range_error = QLabel("")
+        self.label_range_error.setWordWrap(batch)
         set_theme_style(self.label_range_error, "color: #DC2626; font-size: 11px;")
         self.label_range_error.hide()
         lay.addWidget(self.label_range_error)
         self.btn_range_group.buttonToggled.connect(self._on_range_mode_changed)
         self.edit_range.textChanged.connect(self._on_custom_range_changed)
 
-        self.combo_paper = ClearComboBox()
+        self.combo_paper = combo_type()
         self.combo_paper.setAccessibleName(tr('纸张大小'))
         self.combo_paper.currentIndexChanged.connect(self._on_paper_changed)
-        self.combo_orient = ClearComboBox()
+        self.combo_orient = combo_type()
         self.combo_orient.setAccessibleName(tr('纸张方向'))
         for text, value in ((tr('自动'), "auto"), (tr('纵向'), "portrait"), (tr('横向'), "landscape")):
             self.combo_orient.addItem(text, value)
@@ -1301,7 +1759,7 @@ class PrintDialog(QDialog):
         paper_row.addWidget(self._field(tr('纸张方向'), self.combo_orient), 1)
         lay.addLayout(paper_row)
 
-        self.combo_scale = ClearComboBox()
+        self.combo_scale = combo_type()
         self.combo_scale.setAccessibleName(tr('页面缩放'))
         self.combo_scale.addItem(tr('缩小过大页面'), "shrink")
         self.combo_scale.addItem(tr('适合纸张'), "fit")
@@ -1316,7 +1774,7 @@ class PrintDialog(QDialog):
         self.label_scale_hint.hide()
         lay.addWidget(self.label_scale_hint)
 
-        self.combo_color = ClearComboBox()
+        self.combo_color = combo_type()
         self.combo_color.setAccessibleName(tr('颜色模式'))
         self.combo_color.addItem(tr('彩色'), "color")
         self.combo_color.addItem(tr('灰度（黑白）'), "grayscale")
@@ -1332,13 +1790,13 @@ class PrintDialog(QDialog):
         count_row.addWidget(self._field(tr('打印份数'), self.spin_copies), 1)
         lay.addLayout(count_row)
 
-        self.combo_layout = ClearComboBox()
+        self.combo_layout = combo_type()
         self.combo_layout.setAccessibleName(tr('打印排版方式'))
         self.combo_layout.addItem(tr('普通打印'), "normal")
         self.combo_layout.addItem(tr('小册子（对折）'), "booklet")
         self.combo_layout.currentIndexChanged.connect(self._refresh)
         self.label_nup = self._caption(tr('每面排列'))
-        self.combo_nup = ClearComboBox()
+        self.combo_nup = combo_type()
         self.combo_nup.setAccessibleName(tr('每面页数与排列方式'))
         layouts = [(tr('1 页'), 1, "horizontal"), (tr('2 页（左右）'), 2, "horizontal"),
                    (tr('2 页（上下）'), 2, "vertical"), (tr('4 页'), 4, "horizontal"),
@@ -1362,13 +1820,13 @@ class PrintDialog(QDialog):
         note = QLabel(tr('每面两页，自动编排对折后的页序。'))
         note.setWordWrap(True)
         booklet_layout.addWidget(note)
-        self.combo_booklet_binding = ClearComboBox()
+        self.combo_booklet_binding = combo_type()
         self.combo_booklet_binding.setAccessibleName(tr('装订方向'))
         self.combo_booklet_binding.addItem(tr('左侧装订'), "left")
         self.combo_booklet_binding.addItem(tr('右侧装订'), "right")
         self.combo_booklet_binding.currentIndexChanged.connect(self._refresh)
         booklet_layout.addWidget(self._field(tr('装订方向'), self.combo_booklet_binding))
-        self.combo_booklet_sides = ClearComboBox()
+        self.combo_booklet_sides = combo_type()
         self.combo_booklet_sides.setAccessibleName(tr('小册子打印面'))
         self.combo_booklet_sides.addItem(tr('双面（自动双面打印机）'), "both")
         self.combo_booklet_sides.addItem(tr('仅正面（手动双面第 1 步）'), "front")
@@ -1380,9 +1838,9 @@ class PrintDialog(QDialog):
 
         self.label_sides = self._caption(tr('纸张面数'))
         self.btn_duplex_group = QButtonGroup(self)
-        self.radio_single = QRadioButton(tr('单面打印'))
+        self.radio_single = QRadioButton(tr('单面') if batch else tr('单面打印'))
         self.radio_single.setChecked(True)
-        self.radio_double = QRadioButton(tr('双面打印'))
+        self.radio_double = QRadioButton(tr('双面') if batch else tr('双面打印'))
         sides = QWidget()
         sides_layout = QHBoxLayout(sides)
         sides_layout.setContentsMargins(0, 0, 0, 0)
@@ -1404,13 +1862,13 @@ class PrintDialog(QDialog):
         advanced_layout = QVBoxLayout(self.advanced)
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         advanced_layout.setSpacing(10)
-        self.combo_margin = ClearComboBox()
+        self.combo_margin = combo_type()
         self.combo_margin.setAccessibleName(tr('页边距'))
         for text, value in MARGIN_PRESETS:
             self.combo_margin.addItem(tr(text), value)
         self.combo_margin.currentIndexChanged.connect(self._on_paper_changed)
         advanced_layout.addWidget(self._field(tr('页边距'), self.combo_margin))
-        self.combo_cell_order = ClearComboBox()
+        self.combo_cell_order = combo_type()
         self.combo_cell_order.setAccessibleName(tr('多页填充顺序'))
         self.combo_cell_order.addItem(tr('先横向，再纵向'), "row")
         self.combo_cell_order.addItem(tr('先纵向，再横向'), "column")
@@ -1419,12 +1877,12 @@ class PrintDialog(QDialog):
         advanced_layout.addWidget(self.cell_order_field)
         from PyQt6.QtWidgets import QCheckBox
         self.check_borders = QCheckBox(tr('显示页面边框'))
-        self.check_reverse = QCheckBox(tr('按相反页序打印'))
+        self.check_reverse = QCheckBox()
         self.check_borders.toggled.connect(self._refresh)
         self.check_reverse.toggled.connect(self._refresh)
         advanced_layout.addWidget(self.check_borders)
         advanced_layout.addWidget(self.check_reverse)
-        self.combo_duplex_mode = ClearComboBox()
+        self.combo_duplex_mode = combo_type()
         self.combo_duplex_mode.setAccessibleName(tr('双面装订边'))
         self.combo_duplex_mode.addItem(tr('沿长边装订'), "long_edge")
         self.combo_duplex_mode.addItem(tr('沿短边装订'), "short_edge")
@@ -1454,8 +1912,14 @@ class PrintDialog(QDialog):
             control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             control.installEventFilter(self)
 
+        if not batch:
+            actions = self._build_print_actions()
+            actions.setContentsMargins(16, 8, 16, 16)
+            outer.addLayout(actions)
+        return sidebar
+
+    def _build_print_actions(self) -> QHBoxLayout:
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(16, 8, 16, 16)
         btn_row.setSpacing(10)
         btn_cancel = QPushButton(tr('取消'))
         btn_cancel.setObjectName("secondaryBtn")
@@ -1465,11 +1929,11 @@ class PrintDialog(QDialog):
         self.btn_print.clicked.connect(self.do_print)
         btn_row.addWidget(btn_cancel)
         btn_row.addWidget(self.btn_print)
-        outer.addLayout(btn_row)
-        return sidebar
+        return btn_row
 
     def _caption(self, text: str) -> QLabel:
         label = QLabel(text)
+        label.setWordWrap(self.ws is None)
         set_theme_style(label, "font-size: 12px; font-weight: 500; color: #4D6B67;")
         return label
 
@@ -1485,6 +1949,12 @@ class PrintDialog(QDialog):
     # ---- 交互 ----
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt 回调
+        if event.type() == QEvent.Type.Resize:
+            if obj is getattr(self, "label_preview_file", None):
+                self._update_batch_preview_title()
+            elif isinstance(self.scroll, QScrollArea) and obj is self.scroll.viewport():
+                if self.isVisible() and self._auto_fit:
+                    self._fit_window()
         if event.type() == QEvent.Type.Wheel and obj in getattr(self, "_wheel_controls", ()):
             if isinstance(obj, QComboBox) and obj.view().isVisible():
                 return super().eventFilter(obj, event)
@@ -1496,18 +1966,13 @@ class PrintDialog(QDialog):
             )
             QApplication.sendEvent(viewport, forwarded)
             return True
-        if (
-            hasattr(self, "scroll")
-            and obj is self.scroll.viewport()
-            and event.type() == QEvent.Type.Resize
-            and self.isVisible()
-            and getattr(self, "_auto_fit", False)
-        ):
-            self._fit_window()
         return super().eventFilter(obj, event)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt 回调
         super().showEvent(event)
+        if self._batch_read_on_show:
+            self._batch_read_on_show = False
+            self._read_batch_files(range(len(self._batch_files)))
         if getattr(self, "_auto_fit", False):
             self._fit_window()
             if hasattr(self, "btn_fit"):
@@ -1802,13 +2267,18 @@ class PrintDialog(QDialog):
                 self.label_range_error.setText(str(exc))
                 self.label_range_error.setVisible(True)
                 return []
+        indices = self._filter_page_subset(indices)
         subset = self.combo_page_subset.currentData()
-        if subset in ("odd", "even"):
-            indices = [index for index in indices if (index + 1) % 2 == (1 if subset == "odd" else 0)]
-        if not indices and subset != "all":
+        if not indices and subset != "all" and (self.ws is not None or self.pages):
             self.label_range_error.setText(tr('所选范围内没有奇数页') if subset == "odd" else tr('所选范围内没有偶数页'))
             self.label_range_error.setVisible(True)
         return indices
+
+    def _filter_page_subset(self, indices) -> list[int]:
+        subset = self.combo_page_subset.currentData()
+        if subset in ("odd", "even"):
+            return [index for index in indices if (index + 1) % 2 == (1 if subset == "odd" else 0)]
+        return list(indices)
 
     def _collect_options(self) -> PrintOptions:
         printer_name = self.combo_printer.currentText()
@@ -1885,7 +2355,12 @@ class PrintDialog(QDialog):
         for widget in (self.label_nup, self.combo_nup, self.label_sides, self.radio_single,
                        self.radio_double, self.combo_duplex_mode):
             widget.setVisible(not options.booklet)
-        self.check_reverse.setText(tr('按相反纸张顺序打印') if options.booklet else tr('按相反页序打印'))
+        reverse_hint = tr('按相反纸张顺序打印') if options.booklet else tr('按相反页序打印')
+        if self.ws is None:
+            self.check_reverse.setText(tr('反转纸序') if options.booklet else tr('反转页序'))
+            self.check_reverse.setToolTip(reverse_hint)
+        else:
+            self.check_reverse.setText(reverse_hint)
 
         geometries = self._geometries(options)
         sheets = build_sheets(self.pages, options, self.store)
@@ -1897,6 +2372,17 @@ class PrintDialog(QDialog):
         if getattr(self, "_auto_fit", False) and self.isVisible():
             self._fit_window()
 
+        self.btn_printer_props.setEnabled(bool(options.printer_name) and winprint.is_supported() and not self._printing)
+        if self.ws is None:
+            self._update_batch_controls(options, len(sheets))
+        else:
+            self._update_print_summary(options, sheets, geometries)
+            self.btn_print.setEnabled(bool(options.printer_name) and bool(sheets) and not self._printing)
+        self._update_hint()
+        self._update_duplex_warning(options)
+        self._update_sheet_counter()
+
+    def _update_print_summary(self, options, sheets, geometries) -> None:
         pages_n = len(options.page_indices)
         sheets_n = len(sheets)
         if sheets_n:
@@ -1907,7 +2393,7 @@ class PrintDialog(QDialog):
                 text += f"（小册子，补 {blank} 个空白页）"
                 if options.booklet_sides != "both":
                     text += " · 本次仅打印" + ("正面" if options.booklet_sides == "front" else "反面")
-            elif is_double and single_sheets > sheets_n:
+            elif options.duplex != "none" and single_sheets > sheets_n:
                 text += f"（双面，比单面省 {single_sheets - sheets_n} 张）"
             if options.copies > 1:
                 text += f" × {options.copies} 份 = {sheets_n * options.copies} 张"
@@ -1927,12 +2413,6 @@ class PrintDialog(QDialog):
         else:
             text = "还没有选定要打印的页面"
         self.label_summary.setText(text)
-
-        self.btn_printer_props.setEnabled(bool(options.printer_name) and winprint.is_supported() and not self._printing)
-        self.btn_print.setEnabled(bool(options.printer_name) and sheets_n > 0 and not self._printing)
-        self._update_hint()
-        self._update_duplex_warning(options)
-        self._update_sheet_counter()
 
     def _update_hint(self) -> None:
         options = self._collect_options()
@@ -1986,6 +2466,9 @@ class PrintDialog(QDialog):
         if self._printing:
             return
         options = self._collect_options()
+        if self.ws is None:
+            self._print_batch(options)
+            return
         if not options.page_indices:
             QMessageBox.warning(self, tr('没有可打印的页面'), tr('请指定有效的打印页码范围。'))
             return
@@ -2014,17 +2497,90 @@ class PrintDialog(QDialog):
             self.canvas.resume_rendering()
             self._refresh()
 
+    def _print_batch(self, options: PrintOptions) -> None:
+        if not self.btn_print.isEnabled():
+            return
+        jobs = self._batch_jobs(options)
+        retry_names = [file.name for file, _ in jobs if file.submission == "interrupted"]
+        if retry_names:
+            answer = QMessageBox.question(
+                self, tr('重新提交打印'),
+                tr('请先在打印队列中核对以下文件。是否重新提交？\n{p0}', p0="\n".join(retry_names)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        self._printing = True
+        self.btn_print.setEnabled(False)
+        self.btn_printer_props.setEnabled(False)
+        self.canvas.pause_rendering()
+        submitted = []
+        in_flight = None
+
+        def work(progress, cancelled):
+            from app.pdfworker import print_pdf
+
+            nonlocal in_flight
+            for index, (file, job) in enumerate(jobs, 1):
+                check_cancel(cancelled)
+                in_flight = file
+                stage = tr('文件 {p0} / {p1}', p0=index, p1=len(jobs))
+                title = f"{stage} · {file.name}"
+                progress(index - 1, len(jobs), title)
+
+                def report(_current, _total, message):
+                    progress(index - 1, len(jobs), f"{title}\n{message}")
+
+                print_pdf(self.store, file.pages, job, doc_name=file.name, progress_callback=report, cancel=cancelled)
+                submitted.append(file)
+                in_flight = None
+                progress(index, len(jobs), title)
+
+        try:
+            run_operation(self, tr('发送打印任务'), work, cancellable=True, show_delay_ms=0)
+        except Exception as exc:
+            for file in submitted:
+                file.submission = "submitted"
+            if in_flight is not None:
+                in_flight.submission = "interrupted"
+            self._printing = False
+            self.canvas.resume_rendering()
+            self._refresh()
+            message = tr('已提交 {p0} 个文件，{p1} 个待发送。',
+                         p0=sum(file.submission == "submitted" for file in self._batch_files),
+                         p1=sum(not file.submission for file, _ in jobs))
+            if in_flight is not None:
+                message += "\n" + tr('请在打印队列中核对「{p0}」的提交状态。', p0=in_flight.name)
+            if isinstance(exc, OperationCancelled):
+                QMessageBox.information(self, tr('已取消打印'), message)
+            else:
+                QMessageBox.warning(self, tr('打印失败'), f"{message}\n\n{exc}")
+        else:
+            self._printing = False
+            self.accept()
+
+    def done(self, result: int) -> None:
+        if self.ws is None:
+            self.canvas.pause_rendering()
+            self.store.close_all()
+        super().done(result)
+
     def reject(self) -> None:
         if self._printing:
             dialog = getattr(self, "_task_dialog", None)
             if dialog is not None:
                 dialog.request_cancel()
             return
+        if self._batch_reader is not None:
+            self._close_after_batch_read = True
+            self._batch_reader.cancel_event.set()
+            self.label_batch_info.setText(tr('取消中'))
+            return
         self.canvas.pause_rendering()
         super().reject()
 
     def closeEvent(self, event) -> None:
-        if self._printing:
+        if self._printing or self._batch_reader is not None:
             self.reject()
             event.ignore()
             return

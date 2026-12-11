@@ -10,7 +10,7 @@ from app import APP_NAME, APP_SLUG
 from app.imagecompress import IMAGE_SUFFIXES
 from app.output import output_mkstemp
 from app.runtime import portable_root
-from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, WORD_PDF_CLSID
+from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, PDF_PRINT_CLSID, WORD_PDF_CLSID
 
 OWNER = 'ZhiXuPDF.Owner'
 EDITION = 'ZhiXuPDF.Edition'
@@ -30,6 +30,7 @@ class MenuPlan:
     trees: dict
     image_clsid: str
     word_clsid: str
+    print_clsid: str
 
 
 def registration_plan(executable, *, portable=None):
@@ -41,6 +42,7 @@ def registration_plan(executable, *, portable=None):
     clsid = '{' + str(uuid.uuid5(uuid.UUID(PDF_MERGE_CLSID), identity)).upper() + '}'
     image_clsid = '{' + str(uuid.uuid5(uuid.UUID(IMAGE_PDF_CLSID), identity)).upper() + '}'
     word_clsid = '{' + str(uuid.uuid5(uuid.UUID(WORD_PDF_CLSID), identity)).upper() + '}'
+    print_clsid = '{' + str(uuid.uuid5(uuid.UUID(PDF_PRINT_CLSID), identity)).upper() + '}'
     trees = {}
     suffix = '（绿色版）' if portable else ''
     def verb(file_type, action, title, arguments=None, target=None):
@@ -63,6 +65,7 @@ def registration_plan(executable, *, portable=None):
     verb('Directory', 'WordPDF', '批量 Word 转 PDF', '--word-to-pdf')
     verb(r'SystemFileAssociations\.pdf', 'Split', f'用{APP_NAME}拆分', '--split-pdf')
     verb(r'SystemFileAssociations\.pdf', 'Merge', f'用{APP_NAME}合并', target=clsid)
+    verb(r'SystemFileAssociations\.pdf', 'Print', f'用{APP_NAME} 批量打印', target=print_clsid)
     trees[fr'{CLASSES}\CLSID\{clsid}'] = {
         '': {OWNER: exe, EDITION: edition, '': APP_NAME + ' 多选合并' + suffix},
         'LocalServer32': {'': f'"{exe}" --pdf-shell-server --context-id {clsid}'},
@@ -78,7 +81,12 @@ def registration_plan(executable, *, portable=None):
         'LocalServer32': {'': f'"{exe}" --word-shell-server --context-id {word_clsid}'},
         'PythonCOM': {'': 'app.pdfshell.MergeDropTarget'},
     }
-    return MenuPlan(exe, portable, token, clsid, trees, image_clsid, word_clsid)
+    trees[fr'{CLASSES}\CLSID\{print_clsid}'] = {
+        '': {OWNER: exe, EDITION: edition, '': APP_NAME + ' 批量打印' + suffix},
+        'LocalServer32': {'': f'"{exe}" --pdf-print-shell-server --context-id {print_clsid}'},
+        'PythonCOM': {'': 'app.pdfshell.MergeDropTarget'},
+    }
+    return MenuPlan(exe, portable, token, clsid, trees, image_clsid, word_clsid, print_clsid)
 
 
 class WindowsRegistry:

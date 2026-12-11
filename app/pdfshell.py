@@ -9,7 +9,7 @@ from win32com.server import factory
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
-from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, WORD_PDF_CLSID
+from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, PDF_PRINT_CLSID, WORD_PDF_CLSID
 
 _controller = None
 _FORMAT = (win32con.CF_HDROP, None, pythoncom.DVASPECT_CONTENT, -1, pythoncom.TYMED_HGLOBAL)
@@ -67,7 +67,7 @@ class _ShellController(QObject):
         self.application = application
         self.mode = mode
         self.windows = []
-        self.requested.connect(self.open_merge, Qt.ConnectionType.QueuedConnection)
+        self.requested.connect(self.open_files, Qt.ConnectionType.QueuedConnection)
         self.failed.connect(self.show_error, Qt.ConnectionType.QueuedConnection)
         self.idle_timer = QTimer(self)
         self.idle_timer.setSingleShot(True)
@@ -75,7 +75,7 @@ class _ShellController(QObject):
         self.idle_timer.timeout.connect(application.quit)
         self.idle_timer.start()
 
-    def open_merge(self, paths):
+    def open_files(self, paths):
         self.idle_timer.stop()
         if self.mode == "images":
             from app.imagequick import ImageQuickDialog
@@ -83,6 +83,9 @@ class _ShellController(QObject):
         elif self.mode == "word":
             from app.wordui import WordConverterWindow
             window = WordConverterWindow(paths)
+        elif self.mode == "print":
+            from app.printing import PrintDialog
+            window = PrintDialog.for_files(None, paths)
         else:
             from app.ui import MainWindow
             window = MainWindow(opening_paths=paths)
@@ -101,7 +104,7 @@ class _ShellController(QObject):
             self.idle_timer.start()
 
     def show_error(self, message):
-        title = tr('右键入口无法启动') if self.mode == "word" else tr('无法打开合并入口')
+        title = tr('右键入口无法启动') if self.mode in ("word", "print") else tr('无法打开合并入口')
         QMessageBox.warning(None, title, message)
         if not self.windows:
             self.idle_timer.start()
@@ -110,7 +113,8 @@ class _ShellController(QObject):
 def serve(application, *, clsid=None, mode="merge") -> int:
     global _controller
     pythoncom.CoInitialize()
-    clsid = clsid or {"images": IMAGE_PDF_CLSID, "word": WORD_PDF_CLSID}.get(mode, PDF_MERGE_CLSID)
+    clsid = clsid or {"images": IMAGE_PDF_CLSID, "word": WORD_PDF_CLSID,
+                      "print": PDF_PRINT_CLSID}.get(mode, PDF_MERGE_CLSID)
     MergeDropTarget._reg_clsid_ = clsid
     registrations = []
     application.setQuitOnLastWindowClosed(False)

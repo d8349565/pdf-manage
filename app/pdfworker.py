@@ -301,7 +301,7 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
         raise PdfError(f"已完整写出 {len(results)} 个文件。\n{exc}") from exc
 
 
-def print_pdf(store, pages, options, *, progress_callback=None, cancel=None, output_path=None):
+def print_pdf(store, pages, options, *, progress_callback=None, cancel=None, output_path=None, doc_name=""):
     """Keep native PDF rendering and printer-driver calls outside the GUI process.
 
     output_path uses Qt's PDF print engine for verification without a physical printer.
@@ -314,7 +314,7 @@ def print_pdf(store, pages, options, *, progress_callback=None, cancel=None, out
         settings = asdict(options)
         settings['paper'] = options.paper.value if options.paper is not None else None
         _worker(folder, dict(operation='print', sources=sources, pages=payload, assets=assets,
-                             options=settings, output_path=output_path), progress_callback, cancel)
+                             options=settings, output_path=output_path, doc_name=doc_name), progress_callback, cancel)
 
 
 def render_preview(refs, passwords, progress, cancel=None, *, width=1100, clip=None, scale=None):
@@ -565,6 +565,8 @@ def worker_main(folder):
                         raise PdfError('没有可用的打印机，请先连接或安装打印机。')
                 if settings['paper'] is not None:
                     settings['paper'] = QPageSize.PageSizeId(settings['paper'])
+                if doc_name := request.get('doc_name'):
+                    printer.setDocName(doc_name)
                 render_pages_to_printer(printer, store, pages, PrintOptions(**settings),
                                         progress_callback=print_progress, cancel_check=cancelled)
                 _write_json(root / 'result.json', dict(success=True))

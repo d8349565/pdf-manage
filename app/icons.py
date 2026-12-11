@@ -98,6 +98,8 @@ _PATHS: dict[str, str] = {
         '<path d="M19 12H6"/>'
         '<path d="m11 6-6 6 6 6"/>'
     ),
+    "arrow-up": '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+    "arrow-down": '<path d="M12 5v14m-6-6 6 6 6-6"/>',
     "undo": '<path d="m9 4-5 5 5 5"/><path d="M4 9h9a7 7 0 0 1 0 14"/>',
     "redo": '<path d="m15 4 5 5-5 5"/><path d="M20 9h-9a7 7 0 0 0 0 14"/>',
     "chevron-left": '<path d="m15 18-6-6 6-6"/>',

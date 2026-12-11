@@ -4,10 +4,10 @@ from pathlib import Path
 import pymupdf
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QThreadPool
-from PyQt6.QtGui import QFontDatabase, QPageSize, QWheelEvent
-from PyQt6.QtPrintSupport import QPrinter
+from PyQt6.QtGui import QColor, QFontDatabase, QHelpEvent, QPageSize, QPainter, QWheelEvent
+from PyQt6.QtPrintSupport import QPrinter, QPrinterInfo
 from PyQt6.QtTest import QSignalSpy, QTest
-from PyQt6.QtWidgets import QApplication, QComboBox, QStyle, QStyleOptionSpinBox
+from PyQt6.QtWidgets import QApplication, QComboBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QToolTip, QWidget
 
 from app.pdfio import PdfStore
 from app.printing import PrintDialog, PrintOptions, build_sheets, face_cells, face_pages, render_pages_to_printer
@@ -246,3 +246,95 @@ def test_open_popup_keyboard_and_copy_steps_keep_working(printing_case, qapp):
         assert dialog.spin_copies.value() == 4
     finally:
         dialog.close()
+
+
+@pytest.mark.parametrize("theme", ["forest", "night"])
+@pytest.mark.parametrize("from_main_window", [False, True], ids=["explorer", "main-window"])
+def test_batch_print_paper_popup_has_opaque_surface(qapp, monkeypatch, theme, from_main_window):
+    from app.themes import current_theme, set_theme_style, theme_manager
+    from app.ui import STYLESHEET
+
+    monkeypatch.setattr(QPrinterInfo, "availablePrinterNames", lambda: [])
+    previous_theme = current_theme().key
+    theme_manager().apply(theme)
+    owner = QWidget() if from_main_window else None
+    if owner is not None:
+        set_theme_style(owner, STYLESHEET)
+    dialog = PrintDialog.for_files(owner, [])
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    combo = dialog.combo_paper
+    try:
+        dialog.show()
+        qapp.processEvents()
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton, pos=combo.rect().center())
+        qapp.processEvents()
+        assert combo.view().isVisible()
+        popup = combo.view().window().grab().toImage()
+        x = int(popup.width() * .82)
+        inset = round(12 * popup.devicePixelRatio())
+        samples = [popup.pixelColor(x, y) for y in range(inset, popup.height() - inset)]
+        assert samples and all(color.alpha() == 255 for color in samples)
+        assert QColor(current_theme().colors["surface"]) in samples
+    finally:
+        combo.hidePopup()
+        dialog.close()
+        dialog.deleteLater()
+        if owner is not None:
+            owner.deleteLater()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        theme_manager().apply(previous_theme)
+
+
+def test_batch_print_printer_row_stays_aligned_and_full_name_is_available(qapp, monkeypatch):
+    from app.themes import current_theme, theme_manager
+
+    name = "HP LaserJet Enterprise MFP M528 (Floor 2)"
+    monkeypatch.setattr(QPrinterInfo, "availablePrinterNames", lambda: [name, "Canon iR-ADV C3530"])
+    monkeypatch.setattr(QPrinterInfo, "defaultPrinterName", lambda: name)
+    previous_theme = current_theme().key
+    theme_manager().apply("forest")
+    dialog = PrintDialog.for_files(None, [])
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    combo = dialog.combo_printer
+    properties = dialog.btn_printer_props
+    combo.setFixedWidth(170)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        option = QStyleOptionComboBox()
+        combo.initStyleOption(option)
+        assert "\n" not in option.currentText and option.currentText.endswith("…")
+        field_rect, button_rect = combo.geometry(), properties.geometry()
+        assert (field_rect.top(), field_rect.height()) == (button_rect.top(), button_rect.height())
+        combo.setCurrentIndex(1)
+        qapp.processEvents()
+        assert combo.geometry() == field_rect and properties.geometry() == button_rect
+        combo.setCurrentIndex(0)
+        qapp.processEvents()
+
+        point = combo.rect().center()
+        qapp.sendEvent(combo, QHelpEvent(QEvent.Type.ToolTip, point, combo.mapToGlobal(point)))
+        assert name in QToolTip.text()
+        QToolTip.hideText()
+
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton, pos=combo.rect().center())
+        qapp.processEvents()
+        assert combo.view().isVisible()
+        labels = []
+        draw_text = QPainter.drawText
+
+        def capture_label(painter, *args):
+            if args and isinstance(args[-1], str):
+                labels.append(args[-1])
+            return draw_text(painter, *args)
+
+        with monkeypatch.context() as popup_paint:
+            popup_paint.setattr(QPainter, "drawText", capture_label)
+            combo.view().window().grab()
+        assert name in labels
+    finally:
+        combo.hidePopup()
+        dialog.close()
+        dialog.deleteLater()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        theme_manager().apply(previous_theme)
