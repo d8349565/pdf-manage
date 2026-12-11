@@ -128,7 +128,7 @@
     "app/translation/ui.py:687"
   ],
   "API Key 包含空格或无效字符。": [
-    "app/translation/config.py:161"
+    "app/translation/config.py:176"
   ],
   "API Key 无效或已过期，请在“翻译设置”中核对密钥。": [
     "app/translation/client.py:151"
@@ -152,10 +152,10 @@
     "app/mosaicui.py:84"
   ],
   "DeepSeek": [
-    "app/translation/config.py:54"
+    "app/translation/config.py:61"
   ],
   "DeepSeek 官方接口，默认使用 V4.1 Flash。": [
-    "app/translation/config.py:57"
+    "app/translation/config.py:64"
   ],
   "Enter 应用修改 · Esc 取消": [
     "app/editingui.py:2887"
@@ -280,7 +280,7 @@
     "app/ui.py:7135"
   ],
   "OpenAI 兼容": [
-    "app/translation/config.py:62"
+    "app/translation/config.py:69"
   ],
   "PDF / OFD / 图片 (*.pdf *.ofd *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)": [
     "app/ui.py:6648",
@@ -879,9 +879,6 @@
   "临时识别图像写入失败，请检查磁盘空间。": [
     "app/translation/extractor.py:430"
   ],
-  "为保护密钥和文档内容，在线接口必须使用 https://。本机地址可以使用 http://。": [
-    "app/translation/config.py:151"
-  ],
   "主快捷键": [
     "app/shortcutui.py:370"
   ],
@@ -1141,7 +1138,7 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "使用 API Key 时，接口必须使用 HTTPS。": [
-    "app/translation/config.py:157"
+    "app/translation/config.py:172"
   ],
   "使用前须知": [
     "app/updateui.py:321"
@@ -1629,7 +1626,7 @@
     "app/storageui.py:243"
   ],
   "其他服务地址请填写在“OpenAI 兼容”中。": [
-    "app/translation/config.py:143"
+    "app/translation/config.py:158"
   ],
   "具体内容变化": [
     "app/pdfcontentcompareui.py:116"
@@ -2962,8 +2959,8 @@
   "填入服务商提供的模型名称": [
     "app/translation/ui.py:639"
   ],
-  "填写任意兼容 OpenAI Chat Completions 协议的 HTTPS 或本机地址。": [
-    "app/translation/config.py:65"
+  "填写兼容 OpenAI Chat Completions 的接口地址。本机和局域网 IP 可用 HTTP（API Key 留空）。": [
+    "app/translation/config.py:72"
   ],
   "增强图片另存为": [
     "app/scanwhiteui.py:584"
@@ -4381,7 +4378,7 @@
     "app/shortcutcommands.py:watermark.nudge_left"
   ],
   "德语": [
-    "app/translation/config.py:78"
+    "app/translation/config.py:85"
   ],
   "快捷工具": [
     "app/ui.py:4505"
@@ -5150,7 +5147,7 @@
     "app/translation/client.py:157"
   ],
   "接口地址格式无效，请检查是否包含完整域名或本机地址。": [
-    "app/translation/config.py:137"
+    "app/translation/config.py:152"
   ],
   "推荐档位适度压缩图片以兼顾清晰度与体积；无损图片可能使文件明显变大。": [
     "app/rasterui.py:61"
@@ -5646,7 +5643,7 @@
   "无法保存设置，请检查当前用户的写入权限。": [
     "app/savesettings.py:90",
     "app/settingsui.py:403",
-    "app/translation/config.py:356"
+    "app/translation/config.py:371"
   ],
   "无法修改已保存的印章，请检查文件是否仍可访问。": [
     "app/stampimagesui.py:111",
@@ -5723,7 +5720,7 @@
     "app/pdfcontentcompareui.py:242"
   ],
   "无法清除 Windows 中已保存的 API Key。请重试。": [
-    "app/translation/config.py:342"
+    "app/translation/config.py:357"
   ],
   "无法直接修改此处文字": [
     "app/editingui.py:2628"
@@ -5762,7 +5759,7 @@
     "app/translation/ui.py:3413"
   ],
   "无法读取翻译授权，请稍后重试。": [
-    "app/translation/config.py:243"
+    "app/translation/config.py:258"
   ],
   "无法读取附件。": [
     "app/attachmentui.py:190",
@@ -5803,7 +5800,7 @@
     "app/ui.py:7451"
   ],
   "日语": [
-    "app/translation/config.py:76"
+    "app/translation/config.py:83"
   ],
   "旧 {p0} / 新 {p1}{p2}\n{p3}": [
     "app/pdfcompareui.py:455"
@@ -6181,6 +6178,9 @@
   ],
   "本指南介绍常用操作。更多功能和演示可在功能全览中查看。": [
     "app/quickstartui.py:113"
+  ],
+  "本机和局域网 IP 地址可使用 http://。其他接口请使用 https://。": [
+    "app/translation/config.py:166"
   ],
   "本机处理": [
     "app/ui.py:4067"
@@ -6916,7 +6916,7 @@
     "app/printing.py:1429"
   ],
   "法语": [
-    "app/translation/config.py:79"
+    "app/translation/config.py:86"
   ],
   "浅绿纸面": [
     "app/readingcolors.py:206"
@@ -7607,7 +7607,7 @@
     "app/signatureui.py:132"
   ],
   "简体中文": [
-    "app/translation/config.py:73"
+    "app/translation/config.py:80"
   ],
   "管理 OCR 组件、任务缓存、默认输出位置与磁盘空间": [
     "app/settingsui.py:38"
@@ -7669,7 +7669,7 @@
     "app/arrowstyleui.py:102"
   ],
   "繁體中文": [
-    "app/translation/config.py:74"
+    "app/translation/config.py:81"
   ],
   "红色": [
     "app/arrowstyleui.py:101"
@@ -7909,7 +7909,7 @@
     "app/translation/ui.py:2827"
   ],
   "翻译设置已在其他窗口更改，请重新打开“翻译设置”后再试。": [
-    "app/translation/config.py:245"
+    "app/translation/config.py:260"
   ],
   "翻译请求失败（HTTP {p0}），请检查接口配置。": [
     "app/translation/client.py:177"
@@ -8003,7 +8003,7 @@
     "app/seamstampui.py:435"
   ],
   "英语": [
-    "app/translation/config.py:75"
+    "app/translation/config.py:82"
   ],
   "范围": [
     "app/watermarkui.py:263"
@@ -8063,7 +8063,7 @@
     "app/printing.py:1370"
   ],
   "西班牙语": [
-    "app/translation/config.py:80"
+    "app/translation/config.py:87"
   ],
   "要覆盖的源文件": [
     "app/savesettings.py:106"
@@ -8370,7 +8370,7 @@
     "app/translation/ui.py:921"
   ],
   "请填写接口地址。": [
-    "app/translation/config.py:134"
+    "app/translation/config.py:149"
   ],
   "请填写模型名称。": [
     "app/translation/client.py:234",
@@ -8383,8 +8383,8 @@
     "app/annotcropui.py:493"
   ],
   "请把密钥填在 API Key 输入框。": [
-    "app/translation/config.py:140",
-    "app/translation/config.py:159"
+    "app/translation/config.py:155",
+    "app/translation/config.py:174"
   ],
   "请拖入或选择 .md、.markdown 文件。": [
     "app/outputui.py:140"
@@ -9269,7 +9269,7 @@
     "app/pdfcontentcompareui.py:30"
   ],
   "韩语": [
-    "app/translation/config.py:77"
+    "app/translation/config.py:84"
   ],
   "页": [
     "app/editingui.py:330"

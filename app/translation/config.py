@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
+from ipaddress import ip_address, ip_network
 import re
 from urllib.parse import parse_qsl, unquote, urlsplit
 from uuid import uuid4
@@ -36,6 +37,12 @@ DEFAULT_PROVIDER = 'deepseek'
 COMPATIBLE_PROVIDER = 'custom'
 DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions'
 DEEPSEEK_MODELS = ('deepseek-flash', 'deepseek-v4-pro')
+_LAN_NETWORKS = (
+    ip_network('10.0.0.0/8'),
+    ip_network('172.16.0.0/12'),
+    ip_network('192.168.0.0/16'),
+    ip_network('fc00::/7'),
+)
 
 
 @dataclass(frozen=True)
@@ -62,7 +69,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
         name=mark_text('OpenAI 兼容'),
         endpoint='',
         model='',
-        description=mark_text('填写任意兼容 OpenAI Chat Completions 协议的 HTTPS 或本机地址。'),
+        description=mark_text('填写兼容 OpenAI Chat Completions 的接口地址。本机和局域网 IP 可用 HTTP（API Key 留空）。'),
     ),
 )
 
@@ -92,6 +99,14 @@ def is_loopback_host(host: str | None) -> bool:
         return False
     lowered = host.strip().lower().strip('[]')
     return lowered in ('127.0.0.1', 'localhost', '::1')
+
+
+def _is_lan_ip(host: str) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in _LAN_NETWORKS)
 
 
 def normalize_endpoint(raw: str) -> str:
@@ -128,7 +143,7 @@ def _is_deepseek_chat_endpoint(url: str) -> bool:
 
 
 def validate_endpoint(raw: str, *, provider: str = COMPATIBLE_PROVIDER) -> tuple[str, bool]:
-    """Validate URL safety. Returns (normalized_url, is_local). Raises ValueError if unsafe."""
+    """Return (normalized_url, is_loopback). Raise ValueError for invalid endpoints."""
     normalized = normalize_endpoint(raw)
     if not normalized:
         raise ValueError(tr('请填写接口地址。'))
@@ -146,9 +161,9 @@ def validate_endpoint(raw: str, *, provider: str = COMPATIBLE_PROVIDER) -> tuple
     local = is_loopback_host(host)
     if scheme == 'https':
         return normalized, local
-    if scheme == 'http' and local:
-        return normalized, True
-    raise ValueError(tr('为保护密钥和文档内容，在线接口必须使用 https://。本机地址可以使用 http://。'))
+    if scheme == 'http' and (local or _is_lan_ip(host)):
+        return normalized, local
+    raise ValueError(tr('本机和局域网 IP 地址可使用 http://。其他接口请使用 https://。'))
 
 
 def validate_api_key(api_key: str, endpoint: str, model: str) -> None:

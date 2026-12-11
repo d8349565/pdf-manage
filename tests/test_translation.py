@@ -199,9 +199,13 @@ def test_endpoint_normalization_and_https_safety():
 
     local_url, is_local = validate_endpoint('http://127.0.0.1:11434/v1')
     assert local_url == 'http://127.0.0.1:11434/v1/chat/completions' and is_local
+    for lan_host in ('10.0.0.1', '172.31.255.254', '[fd12:3456::1]'):
+        base_url = f'http://{lan_host}:1234/v1'
+        assert validate_endpoint(base_url) == (base_url + '/chat/completions', False)
 
-    with pytest.raises(ValueError, match='https://'):
-        validate_endpoint('http://api.deepseek.com/v1/chat/completions')
+    for public_url in ('http://api.deepseek.com/v1/chat/completions', 'http://172.32.0.1/v1'):
+        with pytest.raises(ValueError, match='https://'):
+            validate_endpoint(public_url)
     with pytest.raises(ValueError, match='OpenAI 兼容'):
         validate_endpoint('https://gateway.example.invalid/v1', provider='deepseek')
     assert validate_endpoint('https://api.deepseek.com/v1', provider='deepseek') == (DEEPSEEK_ENDPOINT, False)
@@ -744,6 +748,37 @@ def test_settings_dialog_uses_official_models_and_allows_local_compatible_addres
             dlg2.deleteLater()
     finally:
         dlg.deleteLater()
+
+
+def test_lan_http_translation_settings_can_be_saved_and_used(qapp, tmp_path):
+    from app.translation.ui import TranslationSettingsDialog
+
+    endpoint = 'http://192.168.50.42:1234/v1/chat/completions'
+    settings = QSettings(str(tmp_path / 'translation.ini'), QSettings.Format.IniFormat)
+    manager = _FakeNetworkManager(_translation_reply)
+    client = OpenAICompatibleClient(network_manager=manager, settings=settings)
+    dialog = TranslationSettingsDialog(load_settings(settings), client)
+    try:
+        dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
+        dialog.endpoint_edit.setText(endpoint)
+        dialog.model_edit.setText('local-model')
+        dialog.privacy_check.setChecked(True)
+        dialog.save_button.click()
+        assert dialog.result_config is not None, dialog.feedback.text()
+        save_settings(settings, dialog.result_config)
+        saved = load_settings(settings)
+        assert saved.is_ready and saved.endpoint == endpoint
+        assert not saved.use_selection_context
+
+        result = []
+        client.translate_text(saved, 'Hello', on_success=lambda text, _: result.append(text), on_error=result.append)
+        _wait_until(lambda: result)
+        assert result == ['单段译文']
+        request, _payload = manager.requests[0]
+        assert request.url().toString() == endpoint
+        assert not request.hasRawHeader(b'Authorization')
+    finally:
+        dialog.deleteLater()
 
 
 def test_mainwindow_translation_workflow_themes_and_permissions(qapp, tmp_path):
