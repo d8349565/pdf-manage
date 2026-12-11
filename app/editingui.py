@@ -14,7 +14,7 @@ from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QIcon,
 from PyQt6.QtWidgets import (
     QApplication, QBoxLayout, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem, QGraphicsView, QHeaderView, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMenu, QMessageBox, QProxyStyle, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QProxyStyle, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.icons import toolbar_icon
@@ -271,11 +271,12 @@ class InlineNoteEditor(QFrame):
 
 @dataclass
 class _OutlineNameEdit:
-    editor: QLineEdit
+    editor: QPlainTextEdit
     item: QTreeWidgetItem
     index: int
     previous: QTreeWidgetItem | None
     new_entry: OutlineEntry | None
+    previous_feedback: str
     preedit: bool = False
 
 
@@ -408,10 +409,13 @@ class OutlinePanel(QWidget):
                 self._name_blur_timer.start(0)
             elif (kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                     and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape)):
-                if kind == QEvent.Type.KeyPress and not edit.preedit:
-                    self.finish_name_edit(accept=event.key() != Qt.Key.Key_Escape, focus_tree=True)
-                event.accept()
-                return True
+                cancel = event.key() == Qt.Key.Key_Escape
+                submit = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                if kind == QEvent.Type.ShortcutOverride or edit.preedit or cancel or submit:
+                    event.accept()
+                    if kind == QEvent.Type.KeyPress and not edit.preedit:
+                        self.finish_name_edit(accept=not cancel, focus_tree=True)
+                    return True
         if event.type() in (QEvent.Type.Wheel, QEvent.Type.MouseButtonPress,
                             QEvent.Type.MouseButtonRelease, QEvent.Type.KeyPress):
             self._follow_timer.start()
@@ -568,19 +572,36 @@ class OutlinePanel(QWidget):
         self._start_name_edit(self.tree.currentItem(), index)
 
     def _start_name_edit(self, item, index, *, new_entry=None, previous=None):
-        editor = QLineEdit(item.text(0))
+        editor = QPlainTextEdit(item.text(0), self.tree)
         editor.setObjectName('outlineNameEditor')
+        editor.setTabChangesFocus(True)
+        editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        editor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         label = tr('书签名称')
+        hint = tr('Enter 换行 · Ctrl+Enter 保存 · Esc 取消')
         editor.setAccessibleName(label)
+        editor.setAccessibleDescription(hint)
         editor.setPlaceholderText(label)
         editor.installEventFilter(self)
-        self._name_edit = _OutlineNameEdit(editor, item, index, previous, new_entry)
+        self._name_edit = _OutlineNameEdit(editor, item, index, previous, new_entry, self.feedback.text())
+        self.feedback.setText(hint)
         ancestor = item.parent()
         while ancestor is not None:
             ancestor.setExpanded(True)
             ancestor = ancestor.parent()
         self.tree.setCurrentItem(item)
-        self.tree.scrollToItem(item)
+
+        def resize_editor(block_count):
+            lines = min(block_count, 4)
+            margins = 2 * (math.ceil(editor.document().documentMargin()) + editor.frameWidth())
+            height = editor.fontMetrics().lineSpacing() * lines + margins
+            editor.setFixedHeight(height)
+            item.setSizeHint(0, QSize(0, height))
+            self.tree.scrollToItem(item)
+
+        editor.ensurePolished()
+        resize_editor(editor.blockCount())
+        editor.blockCountChanged.connect(resize_editor)
         self.tree.setItemWidget(item, 0, editor)
         editor.setFocus(Qt.FocusReason.OtherFocusReason)
         editor.selectAll()
@@ -606,10 +627,12 @@ class OutlinePanel(QWidget):
         self._name_blur_timer.stop()
         if accept and edit.preedit and edit.editor.hasFocus():
             QApplication.inputMethod().commit()
-        raw = edit.editor.text()
+        raw = edit.editor.toPlainText()
         title = raw.strip()
         selected = self.selected()
         self.tree.removeItemWidget(edit.item, 0)
+        edit.item.setSizeHint(0, QSize())
+        self.feedback.setText(edit.previous_feedback)
         if edit.new_entry is not None:
             if self.tree.currentItem() is edit.item:
                 self.tree.setCurrentItem(edit.previous)

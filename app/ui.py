@@ -453,6 +453,8 @@ QTreeWidget::item:selected {
     font-weight: 600;
 }
 QTreeWidget#outlineTree::item {
+    height: -1px;
+    min-height: 30px;
     border-radius: 0;
 }
 QTreeWidget#outlineTree::item:hover {
@@ -701,13 +703,15 @@ QLineEdit:disabled {
     background: #F7FAF9;
     border-color: #E5EEEC;
 }
-QLineEdit#outlineNameEditor {
+QPlainTextEdit#outlineNameEditor {
     min-height: 0;
     padding: 0 5px;
     border: 1px solid #C5D8D5;
     border-radius: 3px;
+    background: #FFFFFF;
+    color: #1E293B;
 }
-QLineEdit#outlineNameEditor:focus {
+QPlainTextEdit#outlineNameEditor:focus {
     border: 1px solid #0F766E;
 }
 QRadioButton {
