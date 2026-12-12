@@ -195,11 +195,12 @@ def test_export_result_opens_the_output_folder(exporter, mixed_pdf, monkeypatch)
         opened_folders.append(Path(url.toLocalFile()))
         return True
 
-    def show_after_write(path):
+    def show_after_write(directory, *, path):
         with Image.open(folder / "mixed_0001.png") as image:
             image.verify()
-        shown.append(Path(path))
-        show(path)
+        assert Path(path) == folder / "mixed_0001.png"
+        shown.append(Path(directory))
+        show(directory, path=path)
 
     monkeypatch.setattr(QDesktopServices, "openUrl", open_url)
     monkeypatch.setattr(window, "_show_export_success", show_after_write)

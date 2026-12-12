@@ -148,6 +148,7 @@ class StorageSettingsWidget(QWidget):
             layout.setContentsMargins(0, 0, 4, 0)
             layout.setSpacing(12)
         self.paths = {}
+        self.location_buttons = {}
         for kind, title, explanation in (
             ('ocr', mark_text('OCR 组件'), mark_text('模型、字典与推理程序。迁移会复制并校验，原位置保留。')),
             ('cache', mark_text('任务缓存'), mark_text('识别图像、压缩预览和转换中间文件；任务结束或取消后自动清理。')),
@@ -169,12 +170,13 @@ class StorageSettingsWidget(QWidget):
             card_layout.addWidget(field)
             row = QHBoxLayout()
             row.setSpacing(8)
-            for text, callback in (
-                (mark_text('选择位置…'), lambda checked=False, k=kind: self.choose_directory(k)),
-                (mark_text('恢复默认'), lambda checked=False, k=kind: self.restore_default(k)),
-                (mark_text('打开目录'), lambda checked=False, k=kind: self.open_directory(k)),
+            for key, text, callback in (
+                ('choose', mark_text('选择位置…'), lambda checked=False, k=kind: self.choose_directory(k)),
+                ('reset', mark_text('恢复默认'), lambda checked=False, k=kind: self.restore_default(k)),
+                ('open', mark_text('打开目录'), lambda checked=False, k=kind: self.open_directory(k)),
             ):
                 button = QPushButton(tr(text))
+                self.location_buttons[kind + '_' + key] = button
                 button.setAutoDefault(False)
                 button.setAccessibleName(tr('{p0} {p1}', p0=tr(title), p1=tr(text)))
                 button.clicked.connect(callback)

@@ -48,7 +48,7 @@ THEMES = (
         _LIGHT, on_accent="#FFFFFF", window="#F3F6F5", surface="#FFFFFF", subtle="#EEF3F0",
         canvas="#F4F7F6", text="#134E4A", muted="#4D6B67", disabled="#94A3B8",
         border="#D7E8E4", strong_border="#99B2AC", hover="#F0FDFA",
-        selected="#CCFBF1", accent="#0F766E", accent_hover="#0D9488",
+        selected="#CCFBF1", accent="#0F766E", accent_hover="#0E8076",
         accent_pressed="#115E59", shadow="#E4EAE7", danger="#B91C1C",
         danger_bg="#FEF2F2", danger_border="#FECACA", warning="#D97706",
         warning_bg="#FFFBEB", warning_border="#FDE68A", success="#059669",
@@ -84,7 +84,7 @@ _THEMES_BY_KEY = {theme.key: theme for theme in THEMES}
 # Map those source colors to roles once, without recoloring PDF/annotation data.
 _SOURCE_COLORS = {
     "accent": "0F766E 0F6557 149587 3E6955",
-    "accent_hover": "0D9488",
+    "accent_hover": "0D9488 0E8076",
     "accent_pressed": "115E59",
     "text": "134E4A 173C36 174A3A 1E293B 1F2937 254C45 263F39 29413D 29483B 334155 33483F 344D42 36564F",
     "muted": "475569 4B5563 4D6B67 526B63 526B65 536762 53685B 53635B 536F65 5D6F68 5E7266 5E7B73 60756A 607D6C 64748B 65796E 6A8178 6C8B7C 72847D 738078 3B6654",

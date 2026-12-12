@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialo
 from app.output import OperationCancelled, check_cancel
 from app.progress import run_operation
 from app.rendering import RenderSignals
-from app.workspace import PageEdit, parse_page_range
+from app.workspace import PageEdit, parse_page_range, preferred_scope
 from app.watermarkpreview import PagePreview, AssetJob, AssetSignals
 
 STYLE = """
@@ -155,7 +155,7 @@ class WatermarkDialog(QDialog):
         for label, value in (("文字水印", "text"), ("图片水印", "image")):
             self.kind.addItem(label, value)
         self.kind.hide()
-        _, selection = self.group("选择水印", left)
+        self.selection_group, selection = self.group("选择水印", left)
         self.watermark = QListWidget()
         self.watermark.addItem(tr('＋ 新增水印'))
         self.watermark.setCurrentRow(0)
@@ -255,10 +255,13 @@ class WatermarkDialog(QDialog):
         self.layout_hint.setWordWrap(True)
         placement.addRow(self.layout_hint)
         self.placement_form = placement
-        _, ranges = self.group("应用范围", left)
+        scope_box, ranges = self.group("应用范围", left)
+        left.insertWidget(1, scope_box)
         self.range_mode = QComboBox()
         self.range_mode.addItem(tr('所选水印所在页面'), "watermark")
-        for label, value in (("全部页面", "all"), ("所选页面", "selected"), ("当前页面", "current"), ("指定页码", "custom")):
+        for label, value in ((tr('全部页面（{p0} 页）', p0=len(host.ws.pages)), "all"),
+                             (tr('所选页面（{p0} 页）', p0=len(host.ws.target_indices())), "selected"),
+                             (tr('当前页'), "current"), (tr('指定页码'), "custom")):
             self.range_mode.addItem(label, value)
         ranges.addRow(tr('范围'), self.range_mode)
         self.range_text = QLineEdit()
@@ -381,10 +384,15 @@ class WatermarkDialog(QDialog):
                 self.selection_hint.setText(tr('找到 {p0} 组水印。点击列表中的已有水印，再修改或删除。', p0=f'{len(groups)}'))
             else:
                 self.selection_hint.setText(tr('未找到可管理的水印。已合并进正文或图片的水印无法在此单独删除。'))
+                self.watermark.hide()
+                self.selection_group.setTitle('')
+                layout = self.settings_panel.layout()
+                layout.insertWidget(layout.count() - 1, self.selection_group)
         except Exception as exc:
             self.selection_hint.setText(tr('已有水印未能读取，可关闭后重新打开设置重试。'))
             self.selection_hint.setToolTip(str(exc))
-        self.range_mode.setCurrentIndex(self.range_mode.findData("all"))
+        self._new_scope = preferred_scope(self.host.ws.target_indices(), len(self.host.ws.pages))
+        self.range_mode.setCurrentIndex(self.range_mode.findData(self._new_scope))
         self.range_mode.model().item(0).setEnabled(False)
         self.delete_button.setVisible(bool(self._watermarks))
         if self._watermarks:
@@ -403,7 +411,7 @@ class WatermarkDialog(QDialog):
         self._loading_selection = True
         try:
             self.range_mode.model().item(0).setEnabled(selected is not None)
-            self.range_mode.setCurrentIndex(self.range_mode.findData("watermark" if selected else "all"))
+            self.range_mode.setCurrentIndex(self.range_mode.findData("watermark" if selected else self._new_scope))
             self.delete_button.setEnabled(selected is not None)
             editable = not selected or settings is not None
             for group in (self.appearance_group, self.layout_group):
@@ -514,8 +522,9 @@ class WatermarkDialog(QDialog):
             self.preview_label.asset = None
             self._asset_key = None
             self.preview_label.set_options({})
-        for widget in (self.text, self.text_hint, self.text_align, self.line_spacing):
+        for widget in (self.text, self.text_hint):
             self.content_form.setRowVisible(widget, kind == "text")
+        self._show_multiline_options()
         self.content_form.setRowVisible(self.image_button, kind == "image")
         self.appearance_form.setRowVisible(self.color_button, kind == "text")
         self.position.setEnabled(not self.tile.isChecked())
@@ -527,9 +536,15 @@ class WatermarkDialog(QDialog):
         self.apply_button.setText(tr('保存修改') if self.selected_watermark_id() else tr('添加水印'))
         self.invalidate_preview()
 
+    def _show_multiline_options(self):
+        multiline = self.kind.currentData() == 'text' and '\n' in self.text.text()
+        for field in (self.text_align, self.line_spacing):
+            self.content_form.setRowVisible(field, multiline)
+
     def content_changed(self, *_):
         if self._loading_selection:
             return
+        self._show_multiline_options()
         self._content_pending = True
         self._wanted_asset_key = None
         self._pending_asset = None
@@ -649,7 +664,10 @@ class WatermarkDialog(QDialog):
         self._version += 1
         self.apply_button.setEnabled(False)
         try:
-            index = self.indices()[0]
+            indices = self.indices()
+            index = indices[0]
+            if not self.selected_watermark_id():
+                self.apply_button.setText(tr('为 {p0} 页添加水印', p0=len(indices)))
             pages = self.host.ws.pages
             ref = pages[index]
             selected = self._watermarks.get(self.selected_watermark_id())

@@ -2,29 +2,38 @@
 from app.i18n import tr
 import os
 
-from PyQt6.QtCore import QRect, QRectF, QSize, Qt
+from PyQt6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView, QDialog, QFrame, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy,
-    QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QVBoxLayout, QWidget, QMenu, QFileDialog,
 )
 from app.icons import toolbar_icon
 from app.settingwidgets import SettingSwitch
-from app.themes import scaled_font_pixels, set_theme_style, ui_color
+from app.themes import scaled_font_pixels, set_theme_style, ui_color, theme_manager
 from app import APP_NAME
 
 
 HOME_STYLE = '''
 QWidget#readingHome { background: #F3F6F5; }
 QWidget#homeContent { background: transparent; }
+QPushButton[homeTask="true"] {
+    background: #FFFFFF; color: #134E4A; border: 1px solid #D7E8E4;
+    border-radius: 8px; min-height: 44px; padding: 0 6px; font-weight: 500;
+}
+QPushButton[homeTask="true"]:hover, QPushButton[homeTask="true"]:focus, QPushButton[homeTask="true"][drop="true"] {
+    background: #F0FDFA; border-color: #0F766E;
+}
+QPushButton[homeLink="true"] { border: 1px solid transparent; background: transparent; padding: 2px 6px; color: #4D6B67; }
+QPushButton[homeLink="true"]:hover, QPushButton[homeLink="true"]:focus { border-color: #0F766E; }
 QLabel#homeTitle { font-size: 26px; font-weight: 600; color: #134E4A; }
 QLabel#homeSubtitle { font-size: 13px; color: #4D6B67; }
 QPushButton#homeOpen {
     min-height: 24px; padding: 9px 18px; border-radius: 8px;
     background: #0F766E; color: #FFFFFF; border: 1px solid #0F766E; font-weight: 600;
 }
-QPushButton#homeOpen:hover { background: #0D9488; border-color: #0D9488; }
+QPushButton#homeOpen:hover { background: #0E8076; border-color: #0E8076; }
 QPushButton#homeOpen:pressed { background: #115E59; border-color: #115E59; }
 QPushButton#homeOpen:focus { border: 2px solid #99B2AC; padding: 8px 17px; }
 QFrame#homeRecentPanel {
@@ -103,7 +112,8 @@ class RecentFileDelegate(QStyledItemDelegate):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(ui_color('subtle')))
         painter.drawRoundedRect(QRectF(icon_box), 8, 8)
-        toolbar_icon('folder-open', '#526B63', 20).paint(painter, icon_box.adjusted(8, 8, -8, -8))
+        toolbar_icon('bookmark' if index.data(Qt.ItemDataRole.UserRole + 2) else 'folder-open',
+                     '#526B63', 20).paint(painter, icon_box.adjusted(8, 8, -8, -8))
         title_font = QFont(option.font)
         title_font.setPixelSize(scaled_font_pixels(14))
         title_font.setWeight(QFont.Weight.Medium)
@@ -132,6 +142,85 @@ class RecentFileDelegate(QStyledItemDelegate):
         page_text = small_metrics.elidedText(page_text, Qt.TextElideMode.ElideRight, max(0, page_width - 16))
         painter.drawText(page_box, Qt.AlignmentFlag.AlignCenter, page_text)
         painter.restore()
+
+
+class HomeTask(QPushButton):
+    def __init__(self, host, task, icon, title):
+        super().__init__(title)
+        self.host, self.task, self.symbol = host, task, icon
+        self.setProperty('homeTask', True)
+        self.setAccessibleName(title)
+        self.setToolTip(title)
+        self.setAcceptDrops(task != 'more')
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(48)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setIconSize(QSize(18, 18))
+        self.refresh_icon()
+        theme_manager().changed.connect(self.refresh_icon)
+        self.clicked.connect(lambda: self.run([]))
+
+    def refresh_icon(self):
+        self.setIcon(toolbar_icon(self.symbol, '#0F766E', 18))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.fontMetrics().elidedText(self.accessibleName(), Qt.TextElideMode.ElideRight,
+                                                   max(1, self.width() - 44)))
+
+    def highlight(self, active):
+        self.setProperty('drop', active)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def dragEnterEvent(self, event):
+        from app.ui import _is_image_path
+        paths = [u.toLocalFile() for u in event.mimeData().urls()]
+        valid = (all(_is_image_path(p) for p in paths) if self.task == 'images'
+                 else all(p.lower().endswith('.pdf') for p in paths))
+        if paths and valid and (len(paths) == 1 or self.task in ('images', 'merge')):
+            self.highlight(True)
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event):
+        self.highlight(False)
+        event.accept()
+
+    def dropEvent(self, event):
+        self.highlight(False)
+        paths = [u.toLocalFile() for u in event.mimeData().urls()]
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        QTimer.singleShot(0, lambda: self.run(paths))
+
+    def run(self, paths):
+        host = self.host
+        if self.task == 'more':
+            host.show_command_search()
+            return
+        if self.task == 'images':
+            host.images_to_pdf(paths)
+            return
+        if self.task == 'merge':
+            if paths:
+                host.open_shell_files(paths, 'merge')
+            else:
+                host.append_files()
+            return
+        if not paths:
+            path, _ = QFileDialog.getOpenFileName(host, self.accessibleName(), '', 'PDF (*.pdf)')
+            if not path:
+                return
+            paths = [path]
+        if self.task == 'split':
+            host.open_shell_files(paths, 'split')
+        elif host.open_files_in_tabs(paths):
+            if self.task == 'compress':
+                host.compress_pdf()
+            else:
+                host.open_ocr()
 
 
 class ReadingHome(QWidget):
@@ -170,8 +259,26 @@ class ReadingHome(QWidget):
         self.open_button.clicked.connect(host.open_files)
         header.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
+        tasks = QHBoxLayout()
+        tasks.setSpacing(10)
+        for task, icon, title in (
+            ('merge', 'merge-files', tr('合并文件')), ('split', 'split-file', tr('拆分文件')),
+            ('compress', 'fit-width', tr('压缩 PDF')), ('images', 'image', tr('图片转 PDF')),
+            ('ocr', 'document-search', tr('文字识别')), ('more', 'more-horizontal', tr('查找功能')),
+        ):
+            tasks.addWidget(HomeTask(host, task, icon, title), 1)
+        layout.addLayout(tasks)
         self.recent = RecentFiles(host)
         layout.addWidget(self.recent, 1)
+        links = QHBoxLayout()
+        links.addStretch()
+        for action in (host.quick_start_action, host.feature_overview_action, host.contribution_action):
+            button = QPushButton(action.text())
+            button.setProperty('homeLink', True)
+            button.clicked.connect(action.trigger)
+            links.addWidget(button)
+        links.addStretch()
+        layout.addLayout(links)
         outer.addStretch()
         outer.addWidget(content, 1)
         outer.addStretch()
@@ -184,6 +291,7 @@ def fill_recent_list(widget, entries, *, row_height):
         item = QListWidgetItem(tr('{p0}  ·  第 {p1} 页', p0=f'{os.path.basename(path)}', p1=f"{entry['page'] + 1}"))
         item.setData(Qt.ItemDataRole.UserRole, path)
         item.setData(Qt.ItemDataRole.UserRole + 1, entry['page'])
+        item.setData(Qt.ItemDataRole.UserRole + 2, bool(entry.get('pinned')))
         item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, path)
         item.setToolTip(path)
         item.setSizeHint(QSize(0, row_height))
@@ -204,6 +312,10 @@ class RecentFiles(QFrame):
         title.setObjectName('homeSectionTitle')
         header.addWidget(title)
         header.addStretch()
+        self.pin = QPushButton(tr('固定文件'))
+        self.pin.setProperty('homeLink', True)
+        self.pin.clicked.connect(self.show_pins)
+        header.addWidget(self.pin)
         self.manage = QPushButton(tr('全部记录'))
         self.manage.setObjectName('homeManage')
         self.manage.setToolTip(tr('查看和管理最近 50 条记录'))
@@ -248,12 +360,32 @@ class RecentFiles(QFrame):
         self.resume.toggled.connect(lambda enabled: host._window_settings.setValue('reading/resumeLast', enabled))
         footer.addWidget(self.resume)
         footer.addStretch()
-        privacy = QLabel(tr('文件仅在本机处理'))
+        privacy = QLabel(tr('本机处理文件，在线翻译会发送待译文字'))
+        privacy.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        privacy.setWordWrap(True)
         privacy.setObjectName('homePrivacy')
-        footer.addWidget(privacy)
+        footer.addWidget(privacy, 2)
         layout.addLayout(footer)
         host.reading_history.changed.connect(self.refresh_if_visible)
         self.refresh()
+
+    def show_pins(self):
+        menu = QMenu(self)
+        entries = self.host.reading_history.entries
+        menu.addSection(tr('最多固定 9 份文件'))
+        count = sum(bool(entry.get('pinned')) for entry in entries)
+        for entry in entries:
+            path = entry['path']
+            name = self.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 400)
+            action = menu.addAction(name.replace('&', '&&'))
+            action.setToolTip(path)
+            action.setCheckable(True)
+            action.setChecked(bool(entry.get('pinned')))
+            action.setEnabled(count < self.host.reading_history.PIN_LIMIT or action.isChecked())
+            action.triggered.connect(lambda checked=False, p=path: self.host.reading_history.toggle_pin(p))
+        menu.setToolTipsVisible(True)
+        menu.exec(self.pin.mapToGlobal(self.pin.rect().bottomLeft()))
+        menu.deleteLater()
 
     def open_item(self, item):
         self.host.open_recent_file(item.data(Qt.ItemDataRole.UserRole))
@@ -263,7 +395,8 @@ class RecentFiles(QFrame):
             self.refresh()
 
     def refresh(self):
-        entries = self.host.reading_history.entries[:10]
+        entries = sorted(self.host.reading_history.entries, key=lambda e: not e.get('pinned'))[:10]
+        self.pin.setVisible(bool(entries))
         fill_recent_list(self.files, entries, row_height=64)
         self.files.setVisible(bool(entries))
         self.empty.setVisible(not entries)

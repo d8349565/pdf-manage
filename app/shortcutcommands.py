@@ -134,6 +134,7 @@ for _key, _path, _keys in (
     _menu(_key, _path, _keys)
 
 _add('reader.mode', '切换阅读／整理页面', '视图', defaults=('F6',))
+_add('app.find_command', '查找功能', '视图', defaults=('Ctrl+K',))
 _add('view.fit', '适配当前视图', '视图', defaults=('Ctrl+0',), menu=('视图', '恢复缩略图默认大小'))
 _add('reader.hide_orb', '本次运行隐藏悬浮球', '视图')
 _add('reader.show_orb', '只显示阅读悬浮球', '视图')
@@ -362,9 +363,9 @@ _window('storage', 'StorageDialog', '存储管理窗口', [
 ])
 for _kind, _title in (('ocr', 'OCR 组件'), ('cache', '任务缓存'), ('output', '默认输出')):
     _window('storage', 'StorageDialog', '存储管理窗口', [
-        (_kind + '_choose', '选择' + _title + '位置', 'name:' + _title + '选择位置'),
-        (_kind + '_reset', '恢复' + _title + '默认位置', 'name:' + _title + '恢复默认'),
-        (_kind + '_open', '打开' + _title + '目录', 'name:' + _title + '打开目录'),
+        (_kind + '_choose', '选择' + _title + '位置', 'attr:location_buttons.' + _kind + '_choose'),
+        (_kind + '_reset', '恢复' + _title + '默认位置', 'attr:location_buttons.' + _kind + '_reset'),
+        (_kind + '_open', '打开' + _title + '目录', 'attr:location_buttons.' + _kind + '_open'),
     ])
 _window('runtime', 'RuntimeInstallDialog', '组件安装窗口', [('location', '选择安装位置', 'text:选择位置')])
 _window('progress', 'TaskProgressDialog', '任务进度窗口', [('cancel', '取消任务', 'text:取消任务')])

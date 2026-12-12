@@ -64,7 +64,9 @@ def test_complete_menu_contract_has_no_missing_or_unexpected_commands(qapp,tmp_p
 def test_dynamic_copy_menu_option_survives_refresh(qapp,tmp_path,monkeypatch,signature):
     path=tmp_path/'generated-state.pdf'
     with p.open() as doc:
-        doc.new_page().insert_text((30,60),'Generated menu state');doc.save(path)
+        doc.new_page().insert_text((30,60),'Generated menu state')
+        doc.new_page()
+        doc.save(path)
     window=MainWindow()
     try:
         pages=window.store.load(str(path));window.ws.open_replace(pages,str(path))

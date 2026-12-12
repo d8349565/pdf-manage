@@ -136,10 +136,11 @@ def _watch_export_success(window, output, monkeypatch):
     shown = []
     show = window._show_export_success
 
-    def show_after_write(folder):
+    def show_after_write(folder, *, path):
         assert output.stat().st_size > 0
+        assert Path(path) == output
         shown.append(Path(folder))
-        show(folder)
+        show(folder, path=path)
 
     monkeypatch.setattr(window, '_show_export_success', show_after_write)
     return shown
@@ -349,9 +350,9 @@ def test_export_notice_persists_without_stealing_focus_and_uses_latest_folder(
 
     show = window._show_export_success
 
-    def show_without_stealing_focus(folder):
+    def show_without_stealing_focus(folder, *, path):
         focus = qapp.focusWidget()
-        show(folder)
+        show(folder, path=path)
         assert qapp.focusWidget() is focus
 
     monkeypatch.setattr(window, '_show_export_success', show_without_stealing_focus)
@@ -1289,7 +1290,7 @@ def test_select_all_feedback_while_thumbnails_load(window, tmp_path, qapp, monke
         assert len(window.ws.target_indices()) == count
         assert window.arrange_sel.text() == f"已选全部 {count} 页"
         assert f"已选 {count} 页" in window.statusBar().currentMessage()
-        assert window.delete_action.isEnabled()
+        assert not window.delete_action.isEnabled()
         assert not window.ws.dirty
         deadline = perf_counter() + 2
         while not visible.issubset(painted) and perf_counter() < deadline:

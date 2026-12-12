@@ -144,8 +144,8 @@ class CompressionDialog(QDialog):
         status_row = QHBoxLayout()
         status_row.setSpacing(12)
         self.summary = QLabel(tr('点击「开始压缩」，查看体积变化与前后画质对照。'))
-        self.summary.setWordWrap(False)
-        set_theme_style(self.summary, 'font-size: 13px; font-weight: 600; color: #1E293B; background: transparent;')
+        self.summary.setWordWrap(True)
+        set_theme_style(self.summary, 'font-size: 15px; font-weight: 600; color: #134E4A; background: transparent;')
         status_row.addWidget(self.summary)
         self.result_note = QLabel('')
         self.result_note.setObjectName("hint")
@@ -192,7 +192,8 @@ class CompressionDialog(QDialog):
             }
             QLabel#colMeta {
                 color: #526B65;
-                font-size: 12px;
+                font-size: 14px;
+                font-weight: 600;
             }
             QLabel#colSavings {
                 color: #0F766E;
@@ -494,7 +495,7 @@ class CompressionDialog(QDialog):
             self.before_meta.setText(size_text(before))
             self.after_meta.setText(size_text(after))
             if self.reduced:
-                self.savings_badge.setText(f"-{(1 - after / before) * 100:.1f}%")
+                self.savings_badge.setText(tr('节省 {p0}', p0=size_text(before - after)))
                 self.savings_badge.show()
             else:
                 self.savings_badge.hide()

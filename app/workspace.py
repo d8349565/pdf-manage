@@ -59,6 +59,29 @@ class PageRef:
         return replace(self, edits=(*self.edits, edit), revision=next(_revisions))
 
 
+def preferred_scope(selected, count, default='all'):
+    """Treat an explicit multi-selection as intent. A reading cursor is not a batch."""
+    if count > 1 and len(selected) == count:
+        return 'all'
+    return 'selected' if len(selected) > 1 else default
+
+
+def page_intervals(indices):
+    """Compact, one-based labels for sorted workspace indices."""
+    parts = []
+    first = previous = None
+    for row in indices:
+        if previous is not None and row != previous + 1:
+            parts.append(str(first + 1) if first == previous else f'{first + 1}–{previous + 1}')
+            first = row
+        if first is None:
+            first = row
+        previous = row
+    if first is not None:
+        parts.append(str(first + 1) if first == previous else f'{first + 1}–{previous + 1}')
+    return ', '.join(parts)
+
+
 def parse_page_range(spec: str, count: int) -> list[int]:
     """1-based workspace order, e.g. '1-3,5' -> [0, 1, 2, 4]."""
     return [i for seg in parse_range_segments(spec, count) for i in seg]

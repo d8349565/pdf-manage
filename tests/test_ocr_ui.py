@@ -83,7 +83,11 @@ def test_dirty_workspace_requires_save(qapp, tmp_path, monkeypatch):
         doc.save(source)
     window = MainWindow()
     messages = []
-    monkeypatch.setattr(QMessageBox, 'information', lambda parent, title, message: messages.append(message))
+    def cancel_before_saving(box):
+        messages.append(box.text())
+        assert any('另存副本并继续' in b.text() for b in box.buttons())
+        box.reject()
+    monkeypatch.setattr(QMessageBox, 'exec', cancel_before_saving)
     try:
         window.ws.open_replace(window.store.load(str(source)), str(source))
         window.ws.select_index(0)
