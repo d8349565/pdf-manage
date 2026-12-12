@@ -1,4 +1,6 @@
 {
+  "Enter 确认 · Ctrl+Enter 换行 · Esc 取消": "Enter to confirm · Ctrl+Enter for a new line · Esc to cancel",
+  "全选书签": "Select all bookmarks",
   "反转页序": "Reverse page order",
   "反转纸序": "Reverse sheet order",
   "单面": "Single-sided",
@@ -7,6 +9,7 @@
   "发送打印任务": "Submitting print jobs",
   "已提交 {p0} 个文件，{p1} 个待发送。": "Submitted ({p0}). Waiting to send ({p1}).",
   "已提交到打印队列": "Submitted to the print queue",
+  "已选 {count} 条书签": "{count} bookmarks selected",
   "待发送": "Waiting to send",
   "打印 {p0} 个文件": "Print files ({p0})",
   "批量打印": "Batch Print",

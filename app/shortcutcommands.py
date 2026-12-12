@@ -201,7 +201,7 @@ for _key, _label in (
     ('move_up', '上移书签（含子项）'), ('move_down', '下移书签（含子项）'),
     ('child', '设为子项'), ('raise', '提升层级'), ('expand', '展开全部书签'), ('collapse', '折叠全部书签'),
 ):
-    _add('outline.' + _key, _label, '大纲书签', scope='outline')
+    _add('outline.' + _key, _label, '大纲书签', scope='outline', defaults=('Del',) if _key == 'delete' else ())
 
 
 def _window(prefix, owner, title, rows):

@@ -501,7 +501,7 @@ def test_outline_and_annotation_mouse_flow(qapp, tmp_path, monkeypatch):
         tree = win.outline_panel.tree
         editor = tree.itemWidget(tree.currentItem(), 0)
         editor.setPlainText("Chapter")
-        QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
         assert win.outline_panel.tree.topLevelItem(0).text(0) == "Chapter"
         win.ws.undo_stack.undo()
         win.refresh()

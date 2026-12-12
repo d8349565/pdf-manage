@@ -1,4 +1,6 @@
 {
+  "Enter 确认 · Ctrl+Enter 换行 · Esc 取消": "Eingabe zum Bestätigen · Strg+Eingabe für Zeilenumbruch · Esc zum Abbrechen",
+  "全选书签": "Alle Lesezeichen auswählen",
   "反转页序": "Seitenfolge umkehren",
   "反转纸序": "Blattfolge umkehren",
   "单面": "Einseitig",
@@ -7,6 +9,7 @@
   "发送打印任务": "Druckaufträge werden übermittelt",
   "已提交 {p0} 个文件，{p1} 个待发送。": "{p0} Dateien übermittelt. {p1} noch ausstehend.",
   "已提交到打印队列": "An Druckwarteschlange übermittelt",
+  "已选 {count} 条书签": "{count} Lesezeichen ausgewählt",
   "待发送": "Übermittlung ausstehend",
   "打印 {p0} 个文件": "{p0} Dateien drucken",
   "批量打印": "Stapeldruck",

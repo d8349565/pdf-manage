@@ -3357,7 +3357,7 @@ class MainWindow(QMainWindow):
         self.paste_pages_action = self._act(tr('粘贴为页面'), self.paste_pages)
         self.paste_pages_action.setStatusTip(tr('将复制的 PDF、图片文件或截图粘贴为新页面；可先点击缩略图或页面间隙。'))
         edit.addAction(self.paste_pages_action)
-        edit.addAction(self._act(tr('全选'), self.select_all_pages))
+        edit.addAction(self._act(tr('全选'), self._select_all_in_focus))
         edit.addAction(self.find_action)
         edit.addSection(tr('审阅与框选处理'))
         edit.addAction(self._act(tr('审阅与文字修正…'), self.open_annotation_tools))
@@ -4863,6 +4863,13 @@ class MainWindow(QMainWindow):
         self.ws.select_index(current.row())
         self._sync_selection()
         self._update_preview()
+
+    def _select_all_in_focus(self) -> None:
+        panel = getattr(self, 'outline_panel', None)
+        if panel is not None and panel.tree.hasFocus():
+            panel.select_all()
+        else:
+            self.select_all_pages()
 
     def select_all_pages(self) -> None:
         # 输入框里的 Ctrl+A 由 QLineEdit 自己经 ShortcutOverride 吃掉，不会走到这里；

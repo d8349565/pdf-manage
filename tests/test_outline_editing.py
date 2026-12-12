@@ -58,7 +58,7 @@ def test_add_inserts_sibling_after_selected_subtree_and_is_undoable(reader):
     editor = name_editor(reader)
     assert editor.toPlainText() == '' and not reader.ws.dirty
     editor.setPlainText('Inserted')
-    QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader) == [(1, 'A'), (2, 'A.1'), (3, 'A.1.a'), (2, 'Inserted'),
                             (2, 'A.2'), (1, 'B'), (2, 'B.1')]
     assert reader.ws.outline[3].target_id == reader.ws.pages[1].page_id
@@ -81,15 +81,15 @@ def test_add_child_uses_selected_parent_and_saves_hierarchy(reader, monkeypatch,
     name = '新书签\n第二行\n第三行'
     initial_height = tree.visualItemRect(tree.currentItem()).height()
     editor.insertPlainText('新书签')
-    QTest.keyClick(editor, Qt.Key.Key_Return)
+    QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
     assert name_editor(reader) is editor and not reader.ws.dirty
     editor.insertPlainText('第二行')
-    QTest.keyClick(editor, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Enter,
+                   Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.KeypadModifier)
     editor.insertPlainText('第三行')
     assert editor.toPlainText() == name
     assert tree.visualItemRect(tree.currentItem()).height() > initial_height
-    QTest.keyClick(editor, Qt.Key.Key_Enter,
-                   Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.KeypadModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
     assert tree.currentItem().text(0) == name
     assert tree.visualItemRect(tree.currentItem()).height() > initial_height
     output = tmp_path / 'edited.pdf'
@@ -181,7 +181,7 @@ def test_add_without_selection_appends_root_and_child_is_unavailable(reader, emp
     editor = name_editor(reader)
     assert panel.tree.currentItem().parent() is None
     editor.setPlainText('Root')
-    QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader) == before + [(1, 'Root')]
 
 
@@ -199,8 +199,7 @@ def test_cancel_empty_or_unchanged_name_leaves_bookmarks_unchanged(reader, actio
     reader._shortcut_actions['outline.' + action].trigger()
     editor = name_editor(reader)
     editor.setPlainText(text)
-    modifiers = Qt.KeyboardModifier.ControlModifier if key == Qt.Key.Key_Return else Qt.KeyboardModifier.NoModifier
-    QTest.keyClick(editor, key, modifiers)
+    QTest.keyClick(editor, key)
     assert tree.currentItem() is original_row and original_row.childCount() == child_count
     assert tree.itemWidget(original_row, 0) is None and reader.outline_panel.entries == before
     assert not reader.ws.dirty
@@ -221,7 +220,7 @@ def test_insertion_keeps_its_parent_and_target_page_while_editing(reader):
     panel.sync_position(force=True)
     assert panel.tree.currentItem() is temporary
     editor.setPlainText('Child')
-    QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     assert rows(reader)[3] == (3, 'Child')
     assert reader.ws.outline[3].target_id == reader.ws.pages[3].page_id
     assert panel.tree.currentItem().text(0) == 'Child'
@@ -241,14 +240,145 @@ def test_rename_selects_old_name_and_ime_enter_does_not_end_edit(reader):
     committed.setCommitString('中文书签')
     QApplication.sendEvent(editor, committed)
     assert not reader.ws.dirty
-    QTest.keyClick(editor, Qt.Key.Key_Return)
-    editor.insertPlainText('第二行')
     QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    editor.insertPlainText('第二行')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
     after = tuple(reader.outline_panel.entries)
     assert after[0].title == '中文书签\n第二行' and after[1:] == before[1:]
     assert (after[0].target_id, after[0].level, after[0].destination) == (
         before[0].target_id, before[0].level, before[0].destination)
     assert reader.ws.undo_stack.count() == 1
+
+
+@pytest.mark.parametrize('use_keyboard', [True, False])
+def test_rename_preserves_each_collapsed_branch_and_follow_mode(reader, use_keyboard):
+    reader.show()
+    panel = reader.outline_panel
+    panel.set_all_expanded(False)
+    panel._items[0].setExpanded(True)
+    select(reader, 'A.1')
+    panel.rename()
+    editor = name_editor(reader)
+    editor.setPlainText('Renamed')
+    if use_keyboard:
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+    else:
+        panel.finish_name_edit()
+    assert rows(reader)[1] == (2, 'Renamed')
+    reader.ws.select_index(1)
+    panel.sync_position(force=True)
+    assert [item.isExpanded() for item in panel._items if item.childCount()] == [True, False, False]
+
+
+def test_insertion_keeps_unrelated_branches_closed(reader):
+    panel = reader.outline_panel
+    panel._items[4].setExpanded(False)
+    select(reader, 'A')
+    panel.add_child()
+    editor = name_editor(reader)
+    editor.setPlainText('Added')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    assert panel.tree.currentItem().text(0) == 'Added'
+    assert panel._items[0].isExpanded() and not panel._items[5].isExpanded()
+
+
+def test_select_all_reaches_folded_bookmarks_and_delete_is_undoable(reader, qapp):
+    reader.show()
+    reader.activateWindow()
+    reader.open_outline()
+    qapp.processEvents()
+    panel = reader.outline_panel
+    panel.set_all_expanded(False)
+    panel.tree.setFocus()
+    pages = set(reader.ws.selected)
+    original = rows(reader)
+    QTest.keyClick(panel.tree, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    panel.sync_position(force=True)
+    assert len(panel.tree.selectedItems()) == len(original)
+    assert not any(item.isExpanded() for item in panel._items if item.childCount())
+    assert reader.ws.selected == pages and not reader.ws.dirty
+    assert not reader._shortcut_actions['outline.rename'].isEnabled()
+    assert reader._shortcut_actions['outline.delete'].isEnabled()
+    QTest.keyClick(panel.tree, Qt.Key.Key_Delete)
+    assert not rows(reader) and reader.ws.undo_stack.count() == 1
+    QTest.keyClick(panel.tree, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(panel.tree, Qt.Key.Key_Control)
+    qapp.processEvents()
+    assert rows(reader) == original and not reader.ws.dirty
+
+
+def test_ctrl_and_shift_select_without_jumping_or_losing_selection_on_right_click(reader, qapp, monkeypatch):
+    reader.show()
+    reader.activateWindow()
+    reader.open_outline()
+    qapp.processEvents()
+    panel = reader.outline_panel
+    tree = panel.tree
+    jumps = []
+    monkeypatch.setattr(reader, 'go_to_page', jumps.append)
+    def center(index):
+        return tree.visualItemRect(panel._items[index]).center()
+
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=center(1))
+    assert jumps == [1]
+    jumps.clear()
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, center(2))
+    QTest.keyRelease(tree, Qt.Key.Key_Shift)
+    assert {item.text(0) for item in tree.selectedItems()} == {'A.1', 'A.1.a'}
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, center(4))
+    QTest.keyRelease(tree, Qt.Key.Key_Control)
+    monkeypatch.setattr(QMenu, 'exec', lambda *args: None)
+    panel.context_menu(center(1))
+    assert {item.text(0) for item in tree.selectedItems()} == {'A.1', 'A.1.a', 'B'}
+    assert not jumps
+    panel.delete()
+    assert rows(reader) == [(1, 'A'), (2, 'A.2')]
+    assert reader.ws.undo_stack.count() == 1
+
+
+def test_select_all_in_name_editor_only_selects_text(reader, qapp):
+    reader.show()
+    reader.activateWindow()
+    reader.open_outline()
+    qapp.processEvents()
+    panel = reader.outline_panel
+    select(reader, 'A.1')
+    panel.rename()
+    editor = name_editor(reader)
+    editor.setPlainText('Title')
+    QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert editor.textCursor().selectedText() == 'Title'
+    assert len(panel.tree.selectedItems()) == 1 and not reader.ws.select_all
+    QTest.keyClick(editor, Qt.Key.Key_Delete)
+    assert not editor.toPlainText() and not reader.ws.dirty
+    QTest.keyClick(editor, Qt.Key.Key_Escape)
+
+
+def test_select_all_follows_focus_and_uses_the_users_shortcut(reader, qapp, monkeypatch):
+    reader.show()
+    reader.activateWindow()
+    reader.open_outline()
+    qapp.processEvents()
+    panel = reader.outline_panel
+    values = reader.shortcut_manager.values()
+    values['edit.select_all'] = ['Ctrl+Alt+J']
+    assert reader.shortcut_manager.apply(values) == ''
+    panel.tree.setFocus()
+    QTest.keyClick(panel.tree, Qt.Key.Key_J, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+    QTest.keyRelease(panel.tree, Qt.Key.Key_Alt)
+    QTest.keyRelease(panel.tree, Qt.Key.Key_Control)
+    assert len(panel.tree.selectedItems()) == 6 and not reader.ws.select_all
+    panel.tree.clearSelection()
+    menus = []
+    monkeypatch.setattr(QMenu, 'exec', lambda menu, pos: menus.append(menu))
+    panel.menu(QPoint())
+    action = next(action for action in menus[0].actions() if action.text() == '全选书签')
+    assert action.shortcut().toString() == 'Ctrl+Alt+J'
+    action.trigger()
+    assert len(panel.tree.selectedItems()) == 6 and not reader.ws.select_all
+    reader.preview_view.setFocus()
+    reader._shortcut_actions['edit.select_all'].trigger()
+    assert reader.ws.select_all
 
 
 @pytest.mark.parametrize('name', ['Sibling', '   '])
@@ -306,6 +436,8 @@ def test_move_can_use_configured_keyboard_shortcut(reader):
     reader.outline_panel.tree.setFocus()
     QTest.keyClick(reader.outline_panel.tree, Qt.Key.Key_Down,
                    Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+    QTest.keyRelease(reader.outline_panel.tree, Qt.Key.Key_Alt)
+    QTest.keyRelease(reader.outline_panel.tree, Qt.Key.Key_Control)
     assert rows(reader)[0] == (1, 'B')
     assert reader.outline_panel.tree.currentItem().text(0) == 'A'
 
@@ -335,8 +467,9 @@ def test_read_only_menu_and_buttons_block_edits_but_allow_expansion(reader, monk
     panel.menu(QPoint(0, 0))
     assert not panel.add_button.isEnabled() and not panel.add_child_button.isEnabled()
     actions = {action.text(): action for action in menus[0].actions() if not action.isSeparator()}
-    assert actions['展开全部'].isEnabled() and actions['折叠全部'].isEnabled()
-    assert all(not action.isEnabled() for title, action in actions.items() if title not in ('展开全部', '折叠全部'))
+    view_actions = {'全选书签', '展开全部', '折叠全部'}
+    assert all(actions[title].isEnabled() for title in view_actions)
+    assert all(not action.isEnabled() for title, action in actions.items() if title not in view_actions)
     assert not reader.ws.dirty
 
 

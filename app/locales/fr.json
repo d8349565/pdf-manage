@@ -1,4 +1,6 @@
 {
+  "Enter 确认 · Ctrl+Enter 换行 · Esc 取消": "Entrée pour confirmer · Ctrl+Entrée pour un saut de ligne · Échap pour annuler",
+  "全选书签": "Sélectionner tous les signets",
   "反转页序": "Inverser les pages",
   "反转纸序": "Inverser les feuilles",
   "单面": "Recto",
@@ -7,6 +9,7 @@
   "发送打印任务": "Envoi des travaux d’impression",
   "已提交 {p0} 个文件，{p1} 个待发送。": "Fichiers envoyés ({p0}). En attente ({p1}).",
   "已提交到打印队列": "Envoyé à la file d’attente d’impression",
+  "已选 {count} 条书签": "{count} signets sélectionnés",
   "待发送": "En attente d’envoi",
   "打印 {p0} 个文件": "Imprimer les fichiers ({p0})",
   "批量打印": "Impression par lot",

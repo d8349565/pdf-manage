@@ -134,6 +134,19 @@ def test_outline_following_respects_collapse_all_when_reading_or_reopening_the_s
     assert panel.tree.currentItem().text(0) == 'Topic B'
 
 
+def test_manual_collapse_only_stops_following_inside_that_branch(reader):
+    panel = nested_outline(reader)
+    panel._items[4].setExpanded(False)
+    reader.ws.select_index(3)
+    panel.sync_position(force=True)
+    assert panel.tree.currentItem().text(0) == 'Detail A'
+    assert not panel._items[4].isExpanded()
+    reader.ws.select_index(6)
+    panel.sync_position(force=True)
+    assert panel.tree.currentItem().text(0) == 'Chapter B'
+    assert not panel._items[4].isExpanded()
+
+
 def test_outline_bulk_view_actions_are_available_in_read_only_menus_and_disabled_when_empty(reader, monkeypatch):
     panel = nested_outline(reader)
     menus = []
