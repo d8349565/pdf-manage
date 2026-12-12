@@ -23,7 +23,6 @@ class AboutDialog(QDialog):
     def __init__(self, parent=None, updates=None):
         super().__init__(parent)
         self.updates = updates if updates is not None else UpdateChecker(preferences(QSettings), self)
-        self.installed_updates = self.updates.can_self_update
         self.setObjectName("aboutDialog")
         self.setWindowTitle(tr('关于 {p0}', p0=tr(APP_NAME)))
         self.setWindowIcon(brand_icon())
@@ -156,54 +155,13 @@ class AboutDialog(QDialog):
         details.addWidget(project, 1, 1)
         content.addWidget(info)
 
-        updates_card = QFrame()
-        updates_card.setObjectName("aboutCard")
-        updates_layout = QVBoxLayout(updates_card)
-        updates_layout.setContentsMargins(16, 12, 16, 12)
-        updates_layout.setSpacing(10)
-        self.update_status = QLabel()
-        self.update_status.setObjectName("aboutUpdateStatus")
-        self.update_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.update_status.setWordWrap(True)
-        updates_layout.addWidget(self.update_status)
-        update_buttons = QHBoxLayout()
-        update_buttons.setSpacing(8)
-        self.view_updates_button = QPushButton(tr('查看更新内容'))
-        self.view_updates_button.setObjectName("aboutViewUpdates")
-        self.view_updates_button.clicked.connect(lambda: show_update_dialog(self, self.updates))
-        update_buttons.addWidget(self.view_updates_button)
-        self.check_update_button = QPushButton(tr('检查更新'))
-        self.check_update_button.setObjectName("aboutCheckUpdates")
-        self.check_update_button.clicked.connect(self.updates.check)
-        update_buttons.addWidget(self.check_update_button)
-        self.get_update_button = QPushButton(tr('打开绿色版发布页') if portable_root() else tr('打开发布页'))
-        self.get_update_button.setObjectName("aboutGetUpdate")
-        self.get_update_button.clicked.connect(self._get_update)
-        update_buttons.addWidget(self.get_update_button)
-        self.lanzou_button = QPushButton(tr('蓝奏云 ↗'))
-        self.lanzou_button.setObjectName("aboutLanzouDownload")
-        self.lanzou_button.setIcon(toolbar_icon("cloud-download", "#0F766E"))
-        self.lanzou_button.setIconSize(QSize(16, 16))
-        self.lanzou_button.setToolTip(tr('打开蓝奏云下载，自动复制密码 {p0}', p0=f'{LANZOU_PASSWORD}'))
-        self.lanzou_button.setAccessibleName(tr('蓝奏云下载，复制密码并打开网盘'))
-        self.lanzou_button.clicked.connect(self._open_lanzou_download)
-        update_buttons.addWidget(self.lanzou_button)
-        for button in (self.view_updates_button, self.check_update_button,
-                       self.get_update_button, self.lanzou_button):
-            button.setProperty("aboutUpdateAction", True)
-        update_buttons.addStretch()
-        updates_layout.addLayout(update_buttons)
-        self.lanzou_status = QLabel(tr('蓝奏云密码：{p0}（点击“蓝奏云”自动复制）', p0=f'{LANZOU_PASSWORD}'))
-        self.lanzou_status.setObjectName("aboutUpdateHint")
-        self.lanzou_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.lanzou_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
-                                                  | Qt.TextInteractionFlag.TextSelectableByKeyboard)
-        self.lanzou_status.setWordWrap(True)
-        updates_layout.addWidget(self.lanzou_status)
-
-        content.addWidget(updates_card)
-        self.updates.changed.connect(self._refresh_updates)
-        self._refresh_updates()
+        if self.updates.managed_by_store:
+            update_source = QLabel(tr('应用更新由 Microsoft Store 提供。'))
+            update_source.setObjectName("aboutMuted")
+            update_source.setWordWrap(True)
+            details.addWidget(update_source, 2, 0, 1, 2)
+        else:
+            content.addWidget(self._build_update_card())
 
         support = QVBoxLayout()
         support.setSpacing(8)
@@ -262,8 +220,61 @@ class AboutDialog(QDialog):
         footer.addWidget(close_button)
         layout.addLayout(footer)
         close_button.setFocus()
-        height = 820 if not pixmap.isNull() else 480
+        height = 365 if self.updates.managed_by_store else 480
+        if not pixmap.isNull():
+            height += 340
         self.resize(620, min(height, self.screen().availableGeometry().height() - 48))
+
+    def _build_update_card(self) -> QFrame:
+        self.installed_updates = self.updates.can_self_update
+        updates_card = QFrame()
+        updates_card.setObjectName("aboutCard")
+        updates_layout = QVBoxLayout(updates_card)
+        updates_layout.setContentsMargins(16, 12, 16, 12)
+        updates_layout.setSpacing(10)
+        self.update_status = QLabel()
+        self.update_status.setObjectName("aboutUpdateStatus")
+        self.update_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.update_status.setWordWrap(True)
+        updates_layout.addWidget(self.update_status)
+        update_buttons = QHBoxLayout()
+        update_buttons.setSpacing(8)
+        self.view_updates_button = QPushButton(tr('查看更新内容'))
+        self.view_updates_button.setObjectName("aboutViewUpdates")
+        self.view_updates_button.clicked.connect(lambda: show_update_dialog(self, self.updates))
+        update_buttons.addWidget(self.view_updates_button)
+        self.check_update_button = QPushButton(tr('检查更新'))
+        self.check_update_button.setObjectName("aboutCheckUpdates")
+        self.check_update_button.clicked.connect(self.updates.check)
+        update_buttons.addWidget(self.check_update_button)
+        self.get_update_button = QPushButton(tr('打开绿色版发布页') if portable_root() else tr('打开发布页'))
+        self.get_update_button.setObjectName("aboutGetUpdate")
+        self.get_update_button.clicked.connect(self._get_update)
+        update_buttons.addWidget(self.get_update_button)
+        self.lanzou_button = QPushButton(tr('蓝奏云 ↗'))
+        self.lanzou_button.setObjectName("aboutLanzouDownload")
+        self.lanzou_button.setIcon(toolbar_icon("cloud-download", "#0F766E"))
+        self.lanzou_button.setIconSize(QSize(16, 16))
+        self.lanzou_button.setToolTip(tr('打开蓝奏云下载，自动复制密码 {p0}', p0=f'{LANZOU_PASSWORD}'))
+        self.lanzou_button.setAccessibleName(tr('蓝奏云下载，复制密码并打开网盘'))
+        self.lanzou_button.clicked.connect(self._open_lanzou_download)
+        update_buttons.addWidget(self.lanzou_button)
+        for button in (self.view_updates_button, self.check_update_button,
+                       self.get_update_button, self.lanzou_button):
+            button.setProperty("aboutUpdateAction", True)
+        update_buttons.addStretch()
+        updates_layout.addLayout(update_buttons)
+        self.lanzou_status = QLabel(tr('蓝奏云密码：{p0}（点击“蓝奏云”自动复制）', p0=f'{LANZOU_PASSWORD}'))
+        self.lanzou_status.setObjectName("aboutUpdateHint")
+        self.lanzou_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.lanzou_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                                  | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.lanzou_status.setWordWrap(True)
+        updates_layout.addWidget(self.lanzou_status)
+
+        self.updates.changed.connect(self._refresh_updates)
+        self._refresh_updates()
+        return updates_card
 
     def _refresh_updates(self) -> None:
         message = self.updates.message

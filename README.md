@@ -91,7 +91,7 @@ https://github.com/user-attachments/assets/d4ac3a3d-a558-4e45-b97b-4613ed64aed1
 - **Watermarks and protection:** Only watermarks added by ZhiXu PDF can be managed. Stamps and cross-page stamps are images and do not provide digital signing or signature verification. Print and copy restrictions on PDFs that open without a password depend on the reader honoring them. Digitally signed OFD and some complex OFD files are unsupported; see [OFD compatibility (中文)](docs/USAGE.md#ofd-发票与回单).
 - **Sensitive content:** Pixelated or blurred content may remain recognizable. Use a solid fill for sensitive areas and separately inspect other pages, attachments, and document metadata for the same information.
 
-Documents are processed on your computer. Automatic update checks are enabled by default and can be disabled in **File → App settings → Updates & System**. Both automatic and manual checks first contact `zhixupdf.lzgogogo.cc`. The requests send the app version, distribution channel, and first-use, daily, weekly, and monthly activity flags. They contain no document contents, file paths, or device identifiers. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
+Documents are processed on your computer. Update checks require an internet connection and do not send document contents or file paths. Automatic checks are on by default. To see what an update check sends or to turn off automatic checks, go to **File → App settings → Updates & System**. Recent-reading history stays on your computer and can be removed or cleared from the **File** menu. It does not store opening passwords or unsaved edits.
 
 ## Troubleshooting
 

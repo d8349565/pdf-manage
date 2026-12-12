@@ -205,6 +205,7 @@ class UpdateChecker(QObject):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        self.managed_by_store = is_msix()
         self.busy = False
         self.message = tr("点击检查最新正式版。")
         self.error = ""
@@ -215,14 +216,14 @@ class UpdateChecker(QObject):
         self._github_page_uses_edge = True
         self.downloading = False
         self.downloaded = None
-        self.latest_tag = str(settings.value("updates/latestTag", ""))
+        self.latest_tag = "" if self.managed_by_store else str(settings.value("updates/latestTag", ""))
         try:
             version_parts(self.latest_tag)
         except ValueError:
             self.latest_tag = ""
         self.release_notes = ""
         self.published_at = ""
-        cached = settings.value("updates/releaseDetails", "")
+        cached = settings.value("updates/releaseDetails", "") if self.latest_tag else ""
         if self.latest_tag and isinstance(cached, str) and len(cached) <= MAX_RESPONSE_BYTES:
             try:
                 details = json.loads(cached)
@@ -261,17 +262,16 @@ class UpdateChecker(QObject):
 
     @property
     def update_available(self) -> bool:
-        if not self.latest_tag:
-            return False
-        return newer_than_current(self.latest_tag)
+        return not self.managed_by_store and bool(self.latest_tag) and newer_than_current(self.latest_tag)
 
     @property
     def can_self_update(self):
-        return callable(getattr(self.parent(), 'install_update', None)) and installed_directory() is not None
+        return (not self.managed_by_store and callable(getattr(self.parent(), 'install_update', None))
+                and installed_directory() is not None)
 
     @property
     def automatic(self) -> bool:
-        return self.settings.value(AUTOMATIC_UPDATES_KEY, True, type=bool)
+        return not self.managed_by_store and self.settings.value(AUTOMATIC_UPDATES_KEY, True, type=bool)
 
     def set_automatic(self, enabled: bool) -> None:
         self.settings.setValue(AUTOMATIC_UPDATES_KEY, enabled)
@@ -280,7 +280,7 @@ class UpdateChecker(QObject):
 
     @property
     def reminders_enabled(self) -> bool:
-        return self.settings.value(UPDATE_REMINDERS_KEY, True, type=bool)
+        return not self.managed_by_store and self.settings.value(UPDATE_REMINDERS_KEY, True, type=bool)
 
     def set_reminders_enabled(self, enabled: bool) -> None:
         self.settings.setValue(UPDATE_REMINDERS_KEY, enabled)
@@ -315,6 +315,8 @@ class UpdateChecker(QObject):
         self.changed.emit()
 
     def start(self) -> None:
+        if self.managed_by_store:
+            return
         if installed_directory() is not None:
             from app.installerupdate import clear_installed_packages
             QTimer.singleShot(0, clear_installed_packages)
@@ -332,6 +334,8 @@ class UpdateChecker(QObject):
             self._reply.abort()
 
     def check_if_due(self) -> None:
+        if self.managed_by_store:
+            return
         self.settings.sync()
         if not self.automatic or self.busy:
             return
@@ -345,7 +349,7 @@ class UpdateChecker(QObject):
         self.check()
 
     def check(self) -> None:
-        if self.busy or self.downloading:
+        if self.managed_by_store or self.busy or self.downloading:
             return
         self.settings.setValue("updates/lastAttempt", time.time())
         self.settings.sync()
@@ -500,6 +504,8 @@ class UpdateChecker(QObject):
         self.changed.emit()
 
     def open_release_page(self) -> bool:
+        if self.managed_by_store:
+            return False
         # Construct from the fixed repository and a validated tag, not html_url.
         gitee = self.release_source == GITEE_SOURCE
         if gitee:

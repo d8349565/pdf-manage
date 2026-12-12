@@ -9,7 +9,9 @@ import ast
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -72,6 +74,8 @@ CHANGELOG_INTERNAL_RE = re.compile(
     r"\b(?:MainWindow|PdfStore|QWidget|QDialog|ShortcutManager|Workspace|PyQt6|PyMuPDF)\b|\b[a-z_]+\.py\b"
 )
 PERSONAL_PATH_RE = re.compile(r"(?:[CcDd]:\\Users\\|[Dd]:\\code\\pdf-manage)", re.IGNORECASE)
+DOC_EXTENSIONS = {".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc", ".asciidoc", ".html", ".htm", ".svg"}
+DOC_NAMES = {"readme", "changelog", "license", "news", "authors", "contributing", "notice"}
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 ISCC_CALL_RE = re.compile(
     r'(?i)^(?:@|call\s+|&\s+)*(?:"[^"]*[\\/]iscc(?:\.exe)?"'
@@ -278,6 +282,20 @@ def check_installer_contract(root: Path = ROOT) -> list[str]:
     return errors
 
 
+def public_text_pattern() -> re.Pattern[str]:
+    from app import APP_EDGE_URL
+
+    host = re.escape(urlsplit(APP_EDGE_URL).hostname)
+    return re.compile(
+        rf"{host}|APP_EDGE_URL|EDGE_UPDATE_APIS|edge_check_url|updates/seen(?:Ever|Day|Week|Month)"
+        r"|(?:设备|設備|裝置)\s*(?:占用|使用|活跃|安装|总|總)?的?\s*(?:数(?!据)|數(?!據)|量|计数|统计|統計|台数|个数)"
+        r"|统计(?:活跃|在线|安装)?设备|活跃设备|装机量|(?:首次|[日周月])\s*使用标记|[日周月]活(?:统计|用户|数)"
+        r"|devices?[\s_-]*(?:(?:usage|occupancy)[\s_-]*)?(?:count|quantity|total|statistics|number)"
+        r"|(?:number|count)\s+of\s+(?:active\s+)?devices|active\s+devices|(?:activity|usage)\s+flags",
+        re.IGNORECASE,
+    )
+
+
 def check_repo_hygiene(root: Path = ROOT) -> list[str]:
     """Enforce allowlist .gitignore, banned tracked artifacts, and no personal paths."""
     errors: list[str] = []
@@ -290,6 +308,7 @@ def check_repo_hygiene(root: Path = ROOT) -> list[str]:
             errors.append(".gitignore: private app/assets/donation.png must never be allowlisted")
     if (root / ".git").exists():
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True, encoding="utf-8")
+        restricted = public_text_pattern()
         for rel in filter(None, tracked.split("\0")):
             lower = rel.lower()
             path = Path(lower)
@@ -300,6 +319,12 @@ def check_repo_hygiene(root: Path = ROOT) -> list[str]:
             ext = path.suffix
             if ext in BANNED_TRACKED_EXTENSIONS:
                 errors.append(f"Tracked binary/business/secret file forbidden: {rel}")
+            if (ext in DOC_EXTENSIONS or path.name in DOC_NAMES) and (root / rel).is_file():
+                text = unicodedata.normalize("NFKC", (root / rel).read_text(encoding="utf-8", errors="replace"))
+                match = restricted.search(text)
+                if match:
+                    lineno = text.count("\n", 0, match.start()) + 1
+                    errors.append(f"{rel}:{lineno}: remove internal details from public documentation")
             if ext in {".py", ".iss", ".spec", ".bat", ".yml", ".yaml"}:
                 p = root / rel
                 if p.is_file():

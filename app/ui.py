@@ -2927,6 +2927,9 @@ class MainWindow(QMainWindow):
         self._restore_ui_preferences()
         from app.updates import UpdateChecker
         self.updates = UpdateChecker(self._window_settings, self)
+        if self.updates.managed_by_store:
+            self.about_action.setStatusTip(tr('查看版本、项目地址与赞赏信息'))
+            self.settings_action.setStatusTip(tr('应用设置'))
         self._notified_update_message = ""
         self.updates.changed.connect(self._update_release_notice)
         self._update_release_notice()
@@ -8255,6 +8258,8 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def install_update(self, package):
+        if self.updates.managed_by_store:
+            return
         self._pending_installer = package
         try:
             if self.close():
