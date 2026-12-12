@@ -7,7 +7,7 @@ from zipfile import ZipFile
 import pymupdf
 import pytest
 
-from app.wordconvert import convert_batch, word_available
+from app.wordconvert import _word_process_id, convert_batch, word_available
 
 
 def create_formatted_docx(path, *, template_updates=False):
@@ -135,7 +135,7 @@ def native_word_document():
         before = set(win32process.EnumProcesses())
         word = DispatchEx('Word.Application')
         document = word.Documents.Add(Visible=False)
-        pid = win32process.GetWindowThreadProcessId(int(document.Windows.Item(1).Hwnd))[1]
+        pid = _word_process_id(document.Windows.Item(1), before)
         assert pid not in before, 'The test must own a new Word process'
         owned = True
         job = win32job.CreateJobObject(None, 'ZhiXu-WordFormatTest-' + uuid.uuid4().hex)

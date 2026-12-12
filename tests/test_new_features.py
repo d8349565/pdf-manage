@@ -1094,30 +1094,37 @@ def test_commit_file_tolerates_transient_permission_error(tmp_path, monkeypatch)
     assert attempts == 3
 
 
-def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch):
+@pytest.mark.parametrize('suffix', ['.pdf', '.doc', '.docx'])
+def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch, suffix):
     import json
+    from types import SimpleNamespace
     from app import wordconvert
     folder = tmp_path / "work"
     folder.mkdir()
-    source = tmp_path / "source.pdf"
-    target = tmp_path / "target.docx"
+    legacy = suffix != '.pdf'
+    source = tmp_path / ("source" + suffix)
+    target = tmp_path / ("target.pdf" if legacy else "target.docx")
     source.write_text("%PDF-1.4 dummy", encoding="utf-8")
     req = dict(source=str(source), target=str(target), overwrite=True,
-               expected=None, job="PageArkWord-test", direction="pdf_to_word")
+               expected=None, job="PageArkWord-test", direction="word_to_pdf" if legacy else "pdf_to_word")
     (folder / "request.json").write_text(json.dumps(req), encoding="utf-8")
 
     closed = False
     committed_while_closed = False
+    window = SimpleNamespace(Caption="") if legacy else SimpleNamespace(Hwnd=1234)
 
     class DummyDoc:
         def SaveAs2(self, FileName, FileFormat, AddToRecentFiles):
             Path(FileName).write_text("docx dummy", encoding="utf-8")
+        def ExportAsFixedFormat(self, OutputFileName, ExportFormat, **kwargs):
+            assert ExportFormat == 17
+            make_pdf(OutputFileName, count=1)
         def Close(self, SaveChanges=False):
             nonlocal closed
             closed = True
 
     class DummyWord:
-        Version = "16.0"
+        Version = "14.0" if legacy else "16.0"
         Visible = False
         DisplayAlerts = 0
         ScreenUpdating = False
@@ -1126,10 +1133,8 @@ def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch):
         class Documents:
             @staticmethod
             def Add(Visible=False):
-                class Win:
-                    Hwnd = 1234
                 class Doc:
-                    Windows = type("Windows", (), {"Item": staticmethod(lambda i: Win())})()
+                    Windows = SimpleNamespace(Item=lambda i: window)
                     def Close(self, SaveChanges=False): pass
                 return Doc()
             @staticmethod
@@ -1148,11 +1153,14 @@ def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch):
         return orig_commit(temp, target, expected, cancel=cancel)
 
     monkeypatch.setattr(wordconvert, "commit_file", intercept_commit)
-    import pythoncom, win32process, win32job, win32api
+    import pythoncom, win32process, win32job, win32api, win32gui
     monkeypatch.setattr(pythoncom, "CoInitialize", lambda: None)
     monkeypatch.setattr(pythoncom, "CoUninitialize", lambda: None)
     monkeypatch.setattr(win32process, "EnumProcesses", lambda: [100])
-    monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (0, 200))
+    monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (0, {1: 100, 2: 300, 1234: 200}[hwnd]))
+    monkeypatch.setattr(win32gui, "EnumWindows", lambda cb, arg: [cb(h, arg) for h in (1, 2, 1234)])
+    monkeypatch.setattr(win32gui, "GetClassName", lambda hwnd: 'OpusApp')
+    monkeypatch.setattr(win32gui, "GetWindowText", lambda hwnd: window.Caption + ' - Word' if hwnd == 1234 else 'Word')
     monkeypatch.setattr(win32job, "OpenJobObject", lambda *args: type("Job", (), {"Close": lambda self: None})())
     monkeypatch.setattr(win32api, "OpenProcess", lambda *args: type("Handle", (), {"Close": lambda self: None})())
     monkeypatch.setattr(win32job, "AssignProcessToJobObject", lambda *args: None)
@@ -1161,10 +1169,37 @@ def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch):
 
     wordconvert.worker_main(str(folder))
     result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    assert result["state"] == "success"
+    assert result["state"] == "success", result
+    assert result['word_version'] == DummyWord.Version
+    assert json.loads((folder / 'event.json').read_text(encoding='utf-8'))['pid'] == 200
     assert closed is True
     assert committed_while_closed is True
     assert target.exists()
+
+
+@pytest.mark.parametrize('matches', [(), (1,), (2, 3)])
+def test_legacy_word_process_must_be_new_and_unambiguous(monkeypatch, matches):
+    from types import SimpleNamespace
+    import win32gui, win32process
+    from app import wordconvert
+    window = SimpleNamespace(Caption='')
+    monkeypatch.setattr(win32gui, 'EnumWindows', lambda cb, arg: [cb(h, arg) for h in (1, 2, 3)])
+    monkeypatch.setattr(win32gui, 'GetClassName', lambda hwnd: 'OpusApp')
+    monkeypatch.setattr(win32gui, 'GetWindowText', lambda hwnd: window.Caption if hwnd in matches else 'Other')
+    monkeypatch.setattr(win32process, 'GetWindowThreadProcessId', lambda hwnd: (0, hwnd))
+    with pytest.raises(RuntimeError, match='独立 Word 进程'):
+        wordconvert._word_process_id(window, {1})
+
+
+def test_word_existing_process_is_rejected_even_with_a_window_handle(monkeypatch):
+    from types import SimpleNamespace
+    import win32process
+    from app import wordconvert
+    window = SimpleNamespace(Hwnd=1234, Caption='Untouched')
+    monkeypatch.setattr(win32process, 'GetWindowThreadProcessId', lambda hwnd: (0, 100))
+    with pytest.raises(RuntimeError, match='独立 Word 进程'):
+        wordconvert._word_process_id(window, {100})
+    assert window.Caption == 'Untouched'
 
 
 def test_annotation_tools_replace_robustness(qapp, tmp_path):

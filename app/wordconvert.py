@@ -351,6 +351,44 @@ def convert_batch(items, overwrite, progress, cancel, *, direction="word_to_pdf"
     return results, cancelled or cancel(), version
 
 
+def _word_process_id(window, before_pids):
+    """Identify only the process that owns our hidden, disposable document."""
+    import pythoncom
+    import win32process
+
+    try:
+        hwnd = int(window.Hwnd or 0)
+    except (AttributeError, pythoncom.com_error):
+        hwnd = 0
+    if hwnd:
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if pid and pid not in before_pids:
+            return pid
+    else:
+        # Word 2010 lacks Window.Hwnd. Mark only the unsaved bootstrap window.
+        # A new WINWORD process alone is not proof: the user may also open Word.
+        import win32gui
+
+        marker = "PageArk-" + uuid.uuid4().hex
+        window.Caption = marker
+        matches = set()
+
+        def identify(handle, _):
+            try:
+                if win32gui.GetClassName(handle) == "OpusApp":
+                    pid = win32process.GetWindowThreadProcessId(handle)[1]
+                    if pid and pid not in before_pids and marker in win32gui.GetWindowText(handle):
+                        matches.add(pid)
+            except win32gui.error:
+                pass  # A window may disappear during enumeration.
+            return True
+
+        win32gui.EnumWindows(identify, None)
+        if len(matches) == 1:
+            return matches.pop()
+    raise RuntimeError("无法确认这是独立 Word 进程，已停止；不会结束用户已打开的 Word。")
+
+
 def worker_main(folder):
     """Worker entry: COM stays on this process's STA; no Qt window is created."""
     import pythoncom
@@ -402,11 +440,7 @@ def worker_main(folder):
         # timeout can still terminate only this task's process.
         phase("正在识别本次 Word 进程")
         bootstrap = word.Documents.Add(Visible=False)
-        hwnd = int(bootstrap.Windows.Item(1).Hwnd)
-        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-        if pid in before_pids:
-            owned = False
-            raise RuntimeError("无法确认这是独立 Word 进程，已停止；不会结束用户已打开的 Word。")
+        pid = _word_process_id(bootstrap.Windows.Item(1), before_pids)
         owned = True
         phase("正在登记本次 Word 进程", pid)
         job = win32job.OpenJobObject(win32job.JOB_OBJECT_ALL_ACCESS, False, request["job"])
