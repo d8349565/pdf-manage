@@ -91,6 +91,13 @@ def test_saved_stamps_reopen_without_source_images(window, tmp_path, monkeypatch
             dialog.choose.click()
             assert base64.b64decode(dialog.options()['image']) == image
             source.rename(source.with_suffix('.moved'))
+        # Also find an existing numbered copy after re-encoding and renaming it.
+        renamed = tmp_path / 'renamed.png'
+        with Image.open(io.BytesIO(images[1])) as image:
+            image.save(renamed, compress_level=0)
+        monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(renamed), ''))
+        dialog.choose.click()
+        assert dialog.saved_stamps.currentText() == 'seal (2).png'
         assert dialog.saved_stamps.count() == 2
     finally:
         dialog.reject()
@@ -111,6 +118,78 @@ def test_saved_stamps_reopen_without_source_images(window, tmp_path, monkeypatch
     try:
         assert reopened.saved_stamps.currentText() == 'seal.png'
         assert reopened.apply_button.isEnabled()
+    finally:
+        reopened.reject()
+        reopened.deleteLater()
+
+
+def test_transparent_gif_first_frame_keeps_previous_stamp_and_shows_inline_error(window, tmp_path, monkeypatch):
+    from app.stampimages import saved_stamp_names
+
+    host, warnings = window
+    blank = tmp_path / 'blank.gif'
+    first = Image.new('RGBA', (60, 60), (0, 0, 0, 0))
+    first.save(blank, save_all=True, append_images=[Image.new('RGBA', first.size, 'red')])
+    visible = tmp_path / 'visible.gif'
+    Image.new('RGB', first.size, 'red').save(visible)
+    choices = iter([visible, blank, visible])
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(next(choices)), ''))
+    dialog = SeamStampDialog(host, {})
+    try:
+        dialog.show()
+        dialog.choose.click()
+        previous = dialog.options()
+        dialog.choose.click()
+        assert not warnings and dialog.image_feedback.isVisible()
+        assert '第一帧' in dialog.image_feedback.text() and '透明' in dialog.image_feedback.text()
+        assert dialog.options() == previous and saved_stamp_names() == ['visible.png']
+        dialog.choose.click()
+        assert dialog.image_feedback.isHidden() and dialog.saved_stamps.count() == 1
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
+def test_stamp_white_background_preview_and_pdf_are_reversible(window, tmp_path, monkeypatch):
+    from app.seamstamp import prepare_group
+    from app.stampimages import saved_stamp_path
+
+    host, warnings = window
+    source = tmp_path / 'paper.bmp'
+    stamp = Image.new('RGB', (80, 80), 'white')
+    stamp.paste((210, 20, 30), (20, 20, 60, 60))
+    stamp.save(source)
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(source), ''))
+    dialog = SeamStampDialog(host, {}, [0])
+    try:
+        dialog.choose.click()
+        original = dialog.options()
+        assert not dialog.remove_white.isChecked() and dialog.asset.pixelColor(0, 0).alpha() == 255
+        before = dialog.seal_preview.pixmap().toImage()
+        dialog.remove_white.click()
+        assert dialog.asset.pixelColor(0, 0).alpha() == 0
+        assert dialog.seal_preview.pixmap().toImage() != before
+        assert dialog.preview_options == dict(original, remove_white=True)
+        assert saved_stamp_path('paper.png').read_bytes() == base64.b64decode(original['image'])
+        changes = prepare_group(host.store, host.ws.pages, [0], dialog.options(), 'zhixu-seam-remove-white')
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+    output = tmp_path / 'stamp.pdf'
+    host.store.write([changes[0]], str(output))
+    with p.open(output) as doc:
+        page = doc[0]
+        pixels = page.get_pixmap(clip=page.first_annot.rect, alpha=True)
+        assert pixels.pixel(5, 5)[3] == 0
+        assert pixels.pixel(pixels.width // 2, pixels.height // 2) == (210, 20, 30, 255)
+    saved = list_groups(host.store, host.store.load(str(output)))
+    reopened = SeamStampDialog(host, saved, [0])
+    try:
+        assert reopened.remove_white.isChecked() and reopened.asset.pixelColor(0, 0).alpha() == 0
+        reopened.remove_white.click()
+        assert reopened.options() == original and reopened.asset.pixelColor(0, 0).alpha() == 255
+        assert not warnings
     finally:
         reopened.reject()
         reopened.deleteLater()

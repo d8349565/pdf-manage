@@ -1,15 +1,16 @@
 """Stamp placement: one page, the same full stamp on many pages, or a seam split."""
 from app.i18n import tr, mark_text
-from app.themes import set_theme_style
+from app.themes import current_theme, set_theme_style
 import base64
 import math
 import uuid
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt
-from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QAbstractSpinBox, QDialog, QDialogButtonBox, QFileDialog,
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QCursor, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                              QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
-                             QPushButton, QSlider, QToolButton, QVBoxLayout, QWidget)
+                             QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QToolButton,
+                             QVBoxLayout, QWidget)
 
 from app.imageui import load_image_asset
 from app.output import OperationCancelled
@@ -20,12 +21,46 @@ from app.pdfio import PdfError
 from app.progress import run_operation
 from app.runtime import preferences
 from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
-                           resize_delta, resize_travel, slice_rect)
+                           remove_white_background, resize_delta, resize_travel, slice_rect)
 from app.stampimages import save_stamp_image, saved_stamp_names, saved_stamp_path
 from app.stampimagesui import StampLibraryDialog
 
 
 _LAST_STAMP_KEY = 'stamps/lastImage'
+
+
+def _transparent_preview(image):
+    from PIL import Image
+
+    # Bound the live filter to the preview, including when editing a large embedded image.
+    if max(image.width(), image.height()) > 1024:
+        image = image.scaled(1024, 1024, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    pixels = rgba.constBits().asstring(rgba.sizeInBytes())
+    filtered = remove_white_background(Image.frombytes('RGBA', (rgba.width(), rgba.height()), pixels))
+    return QImage(filtered.tobytes(), rgba.width(), rgba.height(), rgba.bytesPerLine(),
+                  QImage.Format.Format_RGBA8888).copy()
+
+
+def _transparency_grid():
+    colors = current_theme().colors
+    tile = QPixmap(14, 14)
+    tile.fill(QColor(colors['surface']))
+    painter = QPainter(tile)
+    painter.fillRect(0, 0, 7, 7, QColor(colors['border']))
+    painter.fillRect(7, 7, 7, 7, QColor(colors['border']))
+    painter.end()
+    return QBrush(tile)
+
+
+class _StampSelector(ClearComboBox):
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        field = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                            QStyle.SubControl.SC_ComboBoxEditField, self)
+        option.currentText = self.fontMetrics().elidedText(
+            option.currentText, Qt.TextElideMode.ElideRight, max(0, field.width() - 4))
 
 
 class SeamStampDialog(QDialog):
@@ -51,6 +86,8 @@ class SeamStampDialog(QDialog):
         self.resize(1000, 620)
         set_theme_style(self, """
             QDialog#seamStampDialog QComboBox { min-height: 28px; padding: 4px 28px 4px 9px; border-radius: 5px; }
+            QDialog#seamStampDialog QComboBox#savedStamps { min-height: 30px; }
+            QDialog#seamStampDialog QLineEdit#stampRange { min-height: 28px; }
             QDialog#seamStampDialog QComboBox::drop-down { width: 25px; border-left: 1px solid #D7E8E4; }
             QDialog#seamStampDialog QDoubleSpinBox, QDialog#seamStampDialog QSpinBox { min-height: 28px; padding: 3px 24px 3px 9px; }
             QDialog#seamStampDialog QDoubleSpinBox::up-button, QDialog#seamStampDialog QDoubleSpinBox::down-button,
@@ -59,14 +96,18 @@ class SeamStampDialog(QDialog):
             QDialog#seamStampDialog QPushButton#primary { background: #0F766E; color: white; border: 1px solid #0F766E; padding: 6px 22px; }
             QDialog#seamStampDialog QPushButton#primary:disabled { background: #D8E4DE; color: #5E7266; border-color: #D8E4DE; }
             QDialog#seamStampDialog QPushButton#removeGroup { color: #A53930; background: transparent; border: none; }
-            QDialog#seamStampDialog QToolButton { border: none; background: transparent; padding: 6px 0; }
+            QDialog#seamStampDialog QToolButton { min-height: 24px; border: none; background: transparent; padding: 3px 0; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         body = QHBoxLayout()
-        body.setSpacing(22)
+        body.setSpacing(6)
+        self.settings_scroll = QScrollArea(self)
+        self.settings_scroll.setWidgetResizable(True)
+        self.settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body.addWidget(self.settings_scroll)
         settings = QWidget()
-        settings.setFixedWidth(268)
         controls = QVBoxLayout(settings)
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(12)
@@ -85,7 +126,8 @@ class SeamStampDialog(QDialog):
         self.stamp_title = QLabel(tr('选择印章图片'))
         set_theme_style(self.stamp_title, 'font-size: 15px; font-weight: 600;')
         stamp_row.addWidget(self.stamp_title, 1)
-        self.saved_stamps = ClearComboBox()
+        self.saved_stamps = _StampSelector()
+        self.saved_stamps.setObjectName('savedStamps')
         self.saved_stamps.setSizeAdjustPolicy(ClearComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.saved_stamps.setPlaceholderText(tr('选择已保存的印章'))
         self.saved_stamps.setAccessibleName(self.saved_stamps.placeholderText())
@@ -101,7 +143,7 @@ class SeamStampDialog(QDialog):
         self.manage_stamps.clicked.connect(self.open_stamp_library)
         stamp_row.addWidget(self.manage_stamps)
         controls.addLayout(stamp_row)
-        self.seal_preview = QLabel(tr('支持透明 PNG 或 JPEG'))
+        self.seal_preview = QLabel()
         self.seal_preview.setMinimumHeight(122)
         self.seal_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         set_theme_style(self.seal_preview, 'background: white; border: 1px dashed #C3D4C9; border-radius: 7px; color: #60756A;')
@@ -109,12 +151,36 @@ class SeamStampDialog(QDialog):
         controls.addWidget(self.seal_preview)
         self.choose = QPushButton(tr('导入并保存…'))
         self.choose.clicked.connect(self.choose_image)
-        controls.addWidget(self.choose)
+        self.remove_white = QCheckBox(tr('去除白底'))
+        self.remove_white.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.remove_white.toggled.connect(self.update_appearance)
+        self.remove_white.toggled.connect(self.sync)
+        import_row = QHBoxLayout()
+        import_row.setSpacing(12)
+        import_row.addWidget(self.choose, 1)
+        import_row.addWidget(self.remove_white)
+        self.image_feedback = QLabel()
+        self.image_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.image_feedback.setWordWrap(True)
+        self.image_feedback.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        set_theme_style(self.image_feedback, """
+            background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA;
+            border-radius: 5px; padding: 6px 9px; font-size: 12px;
+        """)
+        self.image_feedback.hide()
+        image_controls = QVBoxLayout()
+        image_controls.setSpacing(6)
+        image_controls.addLayout(import_row)
+        image_controls.addWidget(self.image_feedback)
+        controls.addLayout(image_controls)
         self.stamp_mode = ClearComboBox()
         for label, value in ((tr('单页盖章'), 'single'), (tr('多页完整盖章'), 'per_page'), (tr('骑缝章'), 'seam')):
             self.stamp_mode.addItem(label, value)
         self.stamp_mode.setAccessibleName(tr('盖章方式'))
         self.scope = PageScope(self.pages, selected)
+        self.scope.range.setObjectName('stampRange')
+        self.scope.range.setMinimumWidth(84)
+        self.scope.range.textChanged.connect(self.scope.range.setToolTip)
         self.single_page = ClearSpinBox()
         self.single_page.setRange(1, max(1, len(self.pages)))
         self.single_page.setValue(self._single_row + 1)
@@ -126,6 +192,7 @@ class SeamStampDialog(QDialog):
         page_row.addWidget(self.scope, 1)
         form = QFormLayout()
         form.setVerticalSpacing(12)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow(tr('盖章方式'), self.stamp_mode)
         form.addRow(tr('盖章页面'), pages)
         self.width_input = spin_mm(42)
@@ -166,8 +233,15 @@ class SeamStampDialog(QDialog):
         self.hint.setWordWrap(True)
         set_theme_style(self.hint, 'color: #60756A; font-size: 11px;')
         controls.addWidget(self.hint)
-        body.addWidget(settings)
+        self.settings_scroll.setWidget(settings)
+        settings.setAutoFillBackground(False)
+        settings.setFixedWidth(max(268, min(352, import_row.sizeHint().width())))
+        # Leave room for the scrollbar so feedback and advanced settings never squeeze the form.
+        self.settings_scroll.setFixedWidth(settings.width() + 16)
+        if import_row.sizeHint().width() > settings.width():
+            import_row.setDirection(QBoxLayout.Direction.TopToBottom)
         right = QVBoxLayout()
+        right.setSpacing(22)
         self.preview_caption = QLabel(tr('拖动印章放置'))
         set_theme_style(self.preview_caption, 'color: #53685B; font-size: 12px;')
         right.addWidget(self.preview_caption)
@@ -211,6 +285,12 @@ class SeamStampDialog(QDialog):
     def show_advanced(self, checked):
         self.advanced.setVisible(checked and self.stamp_mode.currentData() == 'seam')
         self.advanced_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+        if checked:
+            QTimer.singleShot(0, self.reveal_advanced)
+
+    def reveal_advanced(self):
+        if self.advanced.isVisible():
+            self.settings_scroll.ensureWidgetVisible(self.advanced, 0, 0)
 
     def on_mode(self, *_):
         if self.loading:
@@ -267,13 +347,15 @@ class SeamStampDialog(QDialog):
 
     def set_group_image(self, group):
         self.image = group['image'] if group else ''
-        self.asset = QImage.fromData(base64.b64decode(self.image)) if group else QImage()
-        self._source_aspect = None
+        image = QImage.fromData(base64.b64decode(self.image)) if group else QImage()
+        self.set_preview_image(image, bool(group and group.get('remove_white')))
+        self._source_aspect = image.height() / image.width() if not image.isNull() else None
 
     def set_saved_stamp_selection(self, name):
         self._current_saved_stamp = name
         with QSignalBlocker(self.saved_stamps):
             self.saved_stamps.setCurrentIndex(self.saved_stamps.findText(name))
+        self.saved_stamps.setToolTip(name or self.saved_stamps.placeholderText())
         has_images = self.saved_stamps.count() > 0
         self.saved_stamps.setVisible(has_images)
         self.manage_stamps.setVisible(has_images)
@@ -283,7 +365,7 @@ class SeamStampDialog(QDialog):
         try:
             names = saved_stamp_names()
         except OSError:
-            QMessageBox.warning(self, tr('管理印章'), tr('无法读取印章列表。'))
+            self.show_image_feedback(tr('无法读取印章列表。'))
             return
         library = StampLibraryDialog(self, names, self._current_saved_stamp)
         library.image_changed.connect(self.saved_stamp_changed)
@@ -317,12 +399,8 @@ class SeamStampDialog(QDialog):
             asset = load_image_asset(saved_stamp_path(name))
         except (OSError, ValueError):
             self.set_saved_stamp_selection(self._current_saved_stamp)
-            message = tr('无法读取已保存的印章，请重新导入。')
-            if remember:
-                QMessageBox.warning(self, tr('无法使用图片'), message)
-            else:
-                self.sync()
-                self.status.setText(message)
+            self.sync()
+            self.show_image_feedback(tr('无法读取已保存的印章，请重新导入。'))
             return
         self.set_stamp_image(asset)
         self.set_saved_stamp_selection(name)
@@ -330,32 +408,67 @@ class SeamStampDialog(QDialog):
             self._stamp_settings.setValue(_LAST_STAMP_KEY, name)
 
     def choose_image(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr('选择印章图片'), '', tr('图片 (*.png *.jpg *.jpeg)'))
+        image_filter = tr('PNG、JPEG、GIF、BMP 图片') + ' (*.png *.jpg *.jpeg *.gif *.bmp)'
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择印章图片'), '', image_filter, '',
+                                              QFileDialog.Option.HideNameFilterDetails)
         if not path:
             return
+
+        def import_stamp(_progress):
+            asset = load_image_asset(path, allow_gif_bmp=True)
+            try:
+                return asset, save_stamp_image(path, asset[0])
+            except OSError:
+                return asset, ''
+
         try:
-            asset = load_image_asset(path)
+            asset, name = run_operation(self, tr('导入印章'), import_stamp)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, tr('无法使用图片'), str(exc))
+            self.sync()
+            self.show_image_feedback(tr('无法读取图片，请换一张图片。') if isinstance(exc, OSError) else str(exc))
+            self.choose.setFocus(Qt.FocusReason.OtherFocusReason)
             return
         self.set_stamp_image(asset)
-        try:
-            name = save_stamp_image(path, asset[0])
-        except OSError:
+        if not name:
             self.set_saved_stamp_selection('')
-            QMessageBox.warning(self, tr('印章未能保存到本机'), tr('这张图片可用于本次盖章。下次使用时请重新导入。'))
+            self.show_image_feedback(tr('印章未保存，本次仍可使用。'))
             return
         if self.saved_stamps.findText(name) < 0:
             with QSignalBlocker(self.saved_stamps):
                 self.saved_stamps.addItem(name)
+        elif self.apply_button.isEnabled():
+            self.status.setText(tr('已选用图章库中的相同印章。'))
         self.set_saved_stamp_selection(name)
         self._stamp_settings.setValue(_LAST_STAMP_KEY, name)
 
+    def show_image_feedback(self, message):
+        self.image_feedback.setText(message)
+        self.image_feedback.setVisible(bool(message))
+        self.choose.setAccessibleDescription(message)
+
     def set_stamp_image(self, asset):
         data, width, height, image = asset
-        self.image, self.asset = base64.b64encode(data).decode('ascii'), image
+        self.image = base64.b64encode(data).decode('ascii')
+        self.set_preview_image(image)
         self._source_aspect = height / width
         self.resize_asset(True)
+
+    def set_preview_image(self, image, remove_white=False):
+        self._original_asset = image
+        with QSignalBlocker(self.remove_white):
+            self.remove_white.setChecked(remove_white)
+        self.update_appearance()
+
+    def update_appearance(self):
+        self.asset = self._original_asset
+        self._appearance_error = ''
+        if self.remove_white.isChecked() and not self.asset.isNull():
+            try:
+                self.asset = _transparent_preview(self._original_asset)
+            except ValueError as exc:
+                self._appearance_error = str(exc)
+        self.remove_white.setAccessibleDescription(self._appearance_error)
+        self.show_image_feedback(self._appearance_error)
 
     def _aspect_ratio(self):
         return self._source_aspect or self.asset.height() / self.asset.width()
@@ -381,11 +494,15 @@ class SeamStampDialog(QDialog):
     def options(self):
         if not self.image or self.asset.isNull():
             raise ValueError(tr('先选择印章图片，再确认盖章范围。'))
+        if self._appearance_error:
+            raise ValueError(self._appearance_error)
         mode = self.stamp_mode.currentData()
         width, height = self._stamp_size
         result = dict(image=self.image, width=width, height=height, edge=self.edge.currentData(),
                       position=self.position.value() / 100,
                       mode='seam' if mode == 'seam' else 'per_page')
+        if self.remove_white.isChecked():
+            result['remove_white'] = True
         if result['mode'] == 'per_page':
             result.update(placement='free', x=self.free_x, y=self.free_y)
         return result
@@ -455,17 +572,18 @@ class SeamStampDialog(QDialog):
             enabled = True
         except (ValueError, PdfError) as exc:
             self.preview_options = None
-            self.status.setText(str(exc))
+            self.status.setText('' if self._appearance_error else str(exc))
             enabled = False
         # The imported image must remain visible even while the page range or
         # stamping mode needs correcting. Only a valid seam gets slice lines.
+        self.remove_white.setEnabled(not self.asset.isNull())
         if not self.asset.isNull():
             height = round(self._stamp_size[1] / PT_PER_MM, 2)
             self.dimensions.setText(tr('{p0} × {p1} mm · 保持原图比例', p0=f'{self.width_input.value():g}', p1=f'{height:g}'))
             self.update_seal_preview(len(self.preview.rows) if self.preview_options else 1)
         else:
             self.dimensions.setText(tr('宽高自动保持比例'))
-            self.seal_preview.setText(tr('支持透明 PNG 或 JPEG'))
+            self.seal_preview.setText(tr('支持 PNG、JPEG、GIF、BMP'))
         if self.preview.current_source_row is not None:
             self.update_preview_caption(self.preview.current_source_row)
         self.preview.refresh_pages()
@@ -636,6 +754,10 @@ class SeamStampDialog(QDialog):
             count = 1
         seal = self.asset.scaled(240, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         painter = QPainter(seal)
+        if self.remove_white.isChecked() and not self._appearance_error:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
+            painter.fillRect(seal.rect(), _transparency_grid())
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         painter.setPen(QPen(QColor('#6C8B7C'), 1))
         for index in range(1, count, max(1, (count + 79) // 80)):
             if self.edge.currentData() in ('left', 'right'):

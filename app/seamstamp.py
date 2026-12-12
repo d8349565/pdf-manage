@@ -1,5 +1,6 @@
 """Split or repeat one image over page edges as one editable stamp group."""
 import base64
+import io
 import json
 import math
 from functools import lru_cache
@@ -33,6 +34,7 @@ def settings(page, annot):
             or value['width'] <= 0 or value['height'] <= 0
             or placement not in ('edge', 'free')
             or mode not in ('seam', 'per_page')
+            or not isinstance(value.get('remove_white', False), bool)
             or not isinstance(value.get('count'), int)
             or not (1 if mode == 'per_page' else 2) <= value['count'] <= 10000
             or not isinstance(value.get('ordinal'), int) or not 0 <= value['ordinal'] < value['count']
@@ -107,10 +109,35 @@ def resize_travel(x, y, width, height, delta_pt, page_width, page_height, aspect
             0.0 if span_y <= 1e-6 else top / span_y, new_width, new_height)
 
 
+def remove_white_background(image):
+    """Fade near-white paper while preserving ink colors and existing transparency."""
+    from PIL import ImageChops
+
+    rgba = image.convert('RGBA')
+    # All three channels must be light. Saturated red and blue stay opaque.
+    lightness = ImageChops.darker(rgba.getchannel('R'), rgba.getchannel('G'))
+    lightness = ImageChops.darker(lightness, rgba.getchannel('B'))
+    coverage = lightness.point(lambda level: (245 - level) * 255 / 50)
+    alpha = ImageChops.multiply(rgba.getchannel('A'), coverage)
+    if alpha.getbbox() is None:
+        raise ValueError(tr('去白底后印章为空，请取消勾选。'))
+    rgba.putalpha(alpha)
+    return rgba
+
+
 @lru_cache(maxsize=2)
-def image_pdf(encoded):
+def image_pdf(encoded, remove_white=False):
     data = base64.b64decode(encoded, validate=True)
     width, height = validate_image(data)
+    if remove_white:
+        from PIL import Image
+
+        # The PDF appearance uses the full resolution. SEAM_ASSET keeps the
+        # original so the user can turn the effect off after reopening the PDF.
+        png = io.BytesIO()
+        with Image.open(io.BytesIO(data)) as source:
+            remove_white_background(source).save(png, format='PNG', compress_level=1)
+        data = png.getvalue()
     with p.open() as doc:
         page = doc.new_page(width=width, height=height)
         page.insert_image(page.rect, stream=data)
@@ -150,7 +177,7 @@ def apply_seam(page, edit):
     if edit.kind == 'seam_remove':
         return
     options = dict(edit.details)
-    data, iw, ih = image_pdf(options['image'])
+    data, iw, ih = image_pdf(options['image'], options.get('remove_white', False))
     rotation = page.rotation
     try:
         page.set_rotation(options['rotation'])
@@ -180,7 +207,7 @@ def apply_seam(page, edit):
             metadata = {key: value for key, value in options.items() if key != 'image'}
             metadata.update(version=1, group=group)
             doc.xref_set_key(annot.xref, SEAM_DATA, p.get_pdf_str(json.dumps(metadata)))
-            # Keep the user's original PNG/JPEG, including its alpha channel,
+            # Keep the imported PNG/JPEG asset, including its alpha channel,
             # available for editing after saving without the original file path.
             assets = getattr(doc, '_zhixu_seam_assets', None)
             if assets is None:

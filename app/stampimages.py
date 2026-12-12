@@ -1,8 +1,14 @@
 """Keep reusable stamp images in the current application profile."""
+import io
 import os
+from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 
-from app.output import available_path, commit_file, output_mkstemp
+from PyQt6.QtCore import QLockFile
+
+from app.output import available_path, commit_file, output_mkstemp, stamp
+from app.pdfimages import MAX_IMAGE_BYTES, validate_image
 from app.storage import data_directory
 
 
@@ -48,18 +54,48 @@ def rename_stamp_image(name, title):
     return target.name
 
 
-def save_stamp_image(source, data):
-    """Store validated bytes, keeping different images with the same name."""
-    root = stamp_directory()
-    name = Path(Path(source).name)
-    if name.suffix.lower() not in _IMAGE_SUFFIXES:
-        name = name.with_suffix('.png' if data.startswith(b'\x89PNG') else '.jpg')
-    original = root / name
-    if not original.is_symlink() and original.is_file():
-        with original.open('rb') as stream:
-            if stream.read(len(data) + 1) == data:
-                return original.name
+def _image_key(data):
+    """Compare pixels, including transparency, independently of name and encoding."""
+    from PIL import Image
 
+    size = validate_image(data)
+    with Image.open(io.BytesIO(data)) as image:
+        return size, sha256(image.convert('RGBA').tobytes()).digest()
+
+
+@lru_cache(maxsize=256)
+def _saved_image_key(path, file_stamp):
+    # The file stamp invalidates the cached digest when a file is replaced.
+    with path.open('rb') as stream:
+        return _image_key(stream.read(MAX_IMAGE_BYTES + 1))
+
+
+def save_stamp_image(source, data):
+    """Reuse an identical library image, even after a rename or name collision."""
+    key = _image_key(data)
+    root = stamp_directory()
+    root.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(root / '.import.lock'))
+    if not lock.tryLock(5000):
+        raise OSError('Could not lock the stamp library')
+    try:
+        for saved in saved_stamp_names():
+            try:
+                path = saved_stamp_path(saved)
+                if _saved_image_key(path, stamp(path)) == key:
+                    return saved
+            except (OSError, ValueError):
+                continue  # A damaged or concurrently removed entry cannot be reused.
+        return _store_new_stamp(root, source, data)
+    finally:
+        lock.unlock()
+
+
+def _store_new_stamp(root, source, data):
+    name = Path(Path(source).name)
+    suffixes = ('.png',) if data.startswith(b'\x89PNG') else ('.jpg', '.jpeg')
+    if name.suffix.lower() not in suffixes:
+        name = name.with_suffix(suffixes[0])
     fd, temporary = output_mkstemp(root, prefix='.stamp-', suffix='.tmp')
     try:
         with os.fdopen(fd, 'wb') as stream:

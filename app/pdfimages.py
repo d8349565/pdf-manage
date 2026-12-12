@@ -4,6 +4,8 @@ import io
 import json
 import math
 
+from app.i18n import tr
+
 IMAGE_SETTINGS = 'ZhiXuImage'
 IMAGE_SOURCE = 'ZhiXuImageSource'
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -11,20 +13,41 @@ MAX_IMAGE_PIXELS = 20_000_000
 
 
 def validate_image(data):
-    from PIL import Image, UnidentifiedImageError
+    _, width, height = prepare_image(data)
+    return width, height
+
+
+def prepare_image(data, *, allow_gif_bmp=False):
+    """Validate the asset and convert GIF/BMP imports to a static PNG."""
+    from PIL import Image
     if not data or len(data) > MAX_IMAGE_BYTES:
+        if allow_gif_bmp:
+            raise ValueError(tr('请选择 10 MB 内的 PNG、JPEG、GIF 或 BMP 图片。'))
         raise ValueError('请选择 10 MB 内的 PNG 或 JPEG 图片。')
+    extra_formats = ('GIF', 'BMP') if allow_gif_bmp else ()
     try:
         with Image.open(io.BytesIO(data)) as picture:
-            if picture.format not in ('PNG', 'JPEG'):
+            if picture.format not in ('PNG', 'JPEG') + extra_formats:
+                if allow_gif_bmp:
+                    raise ValueError(tr('仅支持 PNG、JPEG、GIF 和 BMP 图片。'))
                 raise ValueError('仅支持 PNG 和 JPEG 图片。')
             width, height = picture.size
             if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
-                raise ValueError('图片超过 2000 万像素，请先缩小图片。')
-            picture.verify()
-        return width, height
-    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
-        raise ValueError('图片损坏或像素过多，请换一张图片。') from exc
+                raise ValueError(tr('图片超过 2000 万像素，请先缩小图片。'))
+            if picture.format in extra_formats:
+                # Pillow opens GIFs on the first frame and keeps its palette transparency.
+                if picture.format == 'GIF' and picture.convert('RGBA').getbbox() is None:
+                    raise ValueError(tr('GIF 第一帧全透明，请换一张图片。'))
+                png = io.BytesIO()
+                picture.save(png, format='PNG')
+                data = png.getvalue()
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ValueError(tr('图片超过 10 MB，请先缩小图片。'))
+            else:
+                picture.verify()
+        return data, width, height
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(tr('图片损坏或像素过多，请换一张图片。')) from exc
 
 
 def image_bounds(settings):

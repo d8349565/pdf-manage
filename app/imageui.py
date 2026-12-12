@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QDoubleSpinBox, QFileDialo
                             QGridLayout, QLabel, QMessageBox, QPushButton)
 
 from app.output import OperationCancelled
-from app.pdfimages import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, fit_image, validate_image
+from app.pdfimages import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, fit_image, prepare_image
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.workspace import PageEdit
@@ -23,13 +23,13 @@ def _image_preview(image):
                         Qt.TransformationMode.SmoothTransformation)
 
 
-def load_image_asset(path):
+def load_image_asset(path, *, allow_gif_bmp=False):
     with open(path, 'rb') as stream:
         data = stream.read(MAX_IMAGE_BYTES + 1)
-    width, height = validate_image(data)
+    data, width, height = prepare_image(data, allow_gif_bmp=allow_gif_bmp)
     image = QImage.fromData(data)
     if image.isNull():
-        raise ValueError('图片无法解码，请换一张图片。')
+        raise ValueError(tr('无法读取图片，请换一张图片。'))
     return data, width, height, _image_preview(image)
 
 
