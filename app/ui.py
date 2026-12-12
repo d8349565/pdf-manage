@@ -16,6 +16,7 @@ from itertools import count
 from pathlib import Path
 from bisect import bisect_left, bisect_right
 
+from PyQt6 import sip
 from PyQt6.QtCore import (
     QAbstractListModel,
     QByteArray,
@@ -923,15 +924,15 @@ def _document_paths_from_mime(mime: QMimeData) -> list[str]:
 
 class PageThumbDelegate(QStyledItemDelegate):
     """选中：主题色描边和角标；文档缩略图保持原色。"""
+    footer_height = 0
 
     def paint(self, painter, option, index) -> None:
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
-        rect = option.rect.adjusted(3, 3, -3, -3)
+        rect = option.rect.adjusted(3, 3, -3, -3 - self.footer_height)
         if rect.width() < 8 or rect.height() < 8:
             return
-
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -1020,7 +1021,7 @@ class PageThumbDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         hint = index.data(Qt.ItemDataRole.SizeHintRole)
-        return hint if isinstance(hint, QSize) else super().sizeHint(option, index)
+        return hint + QSize(0, self.footer_height) if isinstance(hint, QSize) else super().sizeHint(option, index)
 
 
 class PageListView(QListView):
@@ -1047,28 +1048,19 @@ class PageListView(QListView):
         self._drop_fade.finished.connect(self._clear_highlight)
         self.verticalScrollBar().valueChanged.connect(self._relocate_highlight)
         self.horizontalScrollBar().valueChanged.connect(self._relocate_highlight)
-        # 网格槽位可以统一，但卡片必须保留各页尺寸；横竖混排时不能复用某一页的高度。
-        self.setUniformItemSizes(False)
+        self.setUniformItemSizes(False)  # 横竖混排时，各页卡片尺寸不同。
         self.setIconSize(QSize(THUMB_W, int(THUMB_W * THUMB_RATIO_DEFAULT)))
         self.setSelectionMode(QListView.SelectionMode.ExtendedSelection)
         self.setToolTip(tr('单击选择一页；Ctrl+单击加选或取消，Shift+单击连续选择。拖动调整顺序，Ctrl+拖动复制页面。'))
         self.setItemDelegate(PageThumbDelegate(self))
         self.setMovement(QListView.Movement.Static)
-        if arrange:
-            self.setViewMode(QListView.ViewMode.IconMode)
-            self.setFlow(QListView.Flow.LeftToRight)
-            self.setWrapping(True)
-            self.setResizeMode(QListView.ResizeMode.Adjust)
-            self.setSpacing(12)
-            self.setGridSize(QSize())
-        else:
-            self.setViewMode(QListView.ViewMode.IconMode)
-            self.setFlow(QListView.Flow.TopToBottom)
-            self.setWrapping(False)
-            self.setResizeMode(QListView.ResizeMode.Adjust)
-            self.setSpacing(THUMB_LIST_SPACING)
-            # 竖条常驻：viewport 宽度就不会随内容变，缩略图宽度也就定得死。宽度里已经
-            # 留出滚动条的位置，条目正好占满，不会再多出一条横向滚动条。
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setFlow(QListView.Flow.LeftToRight if arrange else QListView.Flow.TopToBottom)
+        self.setWrapping(arrange)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setSpacing(12 if arrange else THUMB_LIST_SPACING)
+        if not arrange:
+            # 侧栏滚动条常驻，保证缩略图可用宽度不随内容变化。
             self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
@@ -1077,6 +1069,14 @@ class PageListView(QListView):
         self.setDropIndicatorShown(False)
         self.setDragDropMode(QListView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def indexAt(self, point):
+        index = super().indexAt(point)
+        # 悬浮条所在行的空白仍可用于取消选择和定位粘贴。
+        if (self._arrange and index.isValid()
+                and point.y() > self.visualRect(index).bottom() - self.itemDelegate().footer_height):
+            return QModelIndex()
+        return index
 
     def _drop_row_at(self, pos) -> int:
         """落点格：拖到空白处按「落到末尾」算，与 drop_target 的口径一致。"""
@@ -1237,7 +1237,7 @@ class PageListView(QListView):
             self._move_highlight(QRectF(self.visualRect(self.model().index(self._drop_row, 0))))
 
     def _show_landing(self, row) -> None:
-        if not self.isVisible():
+        if sip.isdeleted(self) or not self.isVisible():
             return
         index = self.model().index(row, 0)
         if not index.isValid():
@@ -4591,14 +4591,14 @@ class MainWindow(QMainWindow):
         return box
 
     def extract_selected(self) -> None:
+        self._extract_pages("")
+
+    def extract_and_delete_selected(self) -> None:
+        self._extract_pages("", delete_after=True)
+
+    def extract(self) -> None:
         self._ensure_tools()
-        # 编排视图的快捷操作始终使用当前选择，不受另一视图输入过的范围影响。
-        previous = self.extract_range.text()
-        self.extract_range.clear()
-        try:
-            self.extract()
-        finally:
-            self.extract_range.setText(previous)
+        self._extract_pages(self.extract_range.text())
 
     def _list_view(self, arrange: bool) -> QListView:
         view = PageListView(arrange)
@@ -7885,21 +7885,23 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, tr('默认应用设置'), str(exc))
 
-    def extract(self) -> None:
-        self._ensure_tools()
+    def _extract_pages(self, range_text: str, *, delete_after: bool = False) -> None:
         if not self._allow_operation("modify") or not self._allow_operation("copy"):
             return
+        workspace = self.ws
+        source_pages = workspace.pages
         try:
-            indices = self.ws.extract_indices(self.extract_range.text())
+            indices = workspace.extract_indices(range_text)
         except ValueError as exc:
             QMessageBox.information(self, tr('抽取'), str(exc))
             return
-        path, _ = QFileDialog.getSaveFileName(self, tr('抽取为'), export_path(tr('抽取.pdf')), "PDF (*.pdf)")
+        title = tr('提取并删除页面') if delete_after else tr('抽取为')
+        path, _ = QFileDialog.getSaveFileName(self, title, export_path(tr('抽取.pdf')), "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        if self.ws.blocks_export_to(path):
+        if workspace.blocks_export_to(path):
             QMessageBox.warning(
                 self,
                 tr('不能覆盖来源'),
@@ -7907,13 +7909,28 @@ class MainWindow(QMainWindow):
             )
             return
         try:
-            pages = [self.ws.pages[i] for i in indices]
+            pages = [source_pages[i] for i in indices]
             result = self._write_pdf(pages, path, tr('抽取页面'))
-            if result is not None:
-                self.statusBar().showMessage(tr('已抽取到 {p0}', p0=f'{os.path.basename(result.path)}'))
-                self._show_write_notes((result,))
         except PdfError as exc:
             QMessageBox.warning(self, tr('抽取失败'), str(exc))
+            return
+        if result is None:
+            return
+
+        name = os.path.basename(result.path)
+        if not delete_after:
+            self.statusBar().showMessage(tr('已抽取到 {p0}', p0=name))
+        elif (self.ws is not workspace or workspace.pages is not source_pages
+              or workspace.target_indices() != indices or self.store.operation_reason(source_pages, "modify")):
+            QMessageBox.information(self, title, tr('已提取到 {p0}。文档或选区已变化，未删除页面。', p0=name))
+        else:
+            workspace.delete_selected()
+            # 立即刷新，避免撤销栈排队的刷新覆盖下方提示。
+            self._undo_refresh_timer.stop()
+            self.refresh()
+            message = tr('已提取到 {p0}，已从当前文档删除所选页，可撤销', p0=name)
+            self.statusBar().showMessage(self.shortcut_manager.hint('edit.undo', message), 8000)
+        self._show_write_notes((result,))
 
     def _split_groups(self) -> list[list[int]]:
         self._ensure_tools()

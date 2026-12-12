@@ -3,8 +3,11 @@ import pytest
 import sys
 from dataclasses import replace
 import pymupdf as p
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QKeySequence
-from PyQt6.QtWidgets import QApplication,QMenu
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QToolButton
+from app.pdfio import PdfError, WriteResult
 from app.ui import MainWindow
 
 
@@ -110,25 +113,159 @@ def test_existing_shortcuts_survive_nested_menu_relocation(qapp):
         window.close();qapp.processEvents()
 
 
-def test_arrange_context_menu_retains_preview_copy_and_positioned_paste(qapp,tmp_path,monkeypatch):
-    path=tmp_path/'context-pages.pdf'
+@pytest.fixture
+def arranged_pages(qapp, tmp_path):
+    path = tmp_path / 'context-pages.pdf'
     with p.open() as doc:
-        doc.new_page().insert_text((30,60),'Generated context menu');doc.save(path)
-    window=MainWindow();captured=[]
+        for n in range(1, 5):
+            doc.new_page().insert_text((30, 60), f'Page {n}')
+        doc.save(path)
+    window = MainWindow()
     try:
-        window.ws.open_replace(window.store.load(str(path)),str(path))
-        window.resize(1180,800);window.show();window.stack.setCurrentIndex(1);window.refresh();qapp.processEvents()
-        def capture(menu,*_):
-            captured.extend(menu.actions());return None
-        monkeypatch.setattr(QMenu,'exec',capture)
-        point=window.arrange_view.visualRect(window.model.index(0)).center()
-        window.arrange_preview.context_menu(point)
-        assert all('…' not in action.text() and '...' not in action.text() for action in captured)
-        assert any(action.text()=='放大预览（Esc 关闭）' for action in captured)
-        assert window.copy_pages_action in captured
-        assert any('粘贴为页面' in action.text() for action in captured)
+        window.ws.open_replace(window.store.load(str(path)), str(path))
+        window.resize(1180, 800)
+        window.show()
+        window.set_work_mode(1)
+        window.refresh()
+        qapp.processEvents()
+        view = window.arrange_view
+
+        def center(row):
+            return view.visualRect(window.model.index(row)).center()
+
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=center(1))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, center(3))
+        bar = window.arrange_preview.selection_bar
+        assert bar.isVisible()
+        yield window, {button.accessibleName(): button for button in bar.findChildren(QToolButton)}
     finally:
-        window.ws.reset();window.close();qapp.processEvents()
+        window.ws.reset()
+        window.close()
+        qapp.processEvents()
+
+
+def test_arrange_context_menu_retains_preview_copy_and_positioned_paste(arranged_pages, monkeypatch):
+    window, _ = arranged_pages
+    view = window.arrange_view
+    menu = {}
+
+    def capture(popup, *_):
+        menu.update((a.text(), a) for a in popup.actions() if not a.isSeparator())
+
+    monkeypatch.setattr(QMenu, 'exec', capture)
+    point = view.visualRect(window.model.index(1)).center()
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.RightButton, pos=point)
+    view.customContextMenuRequested.emit(point)
+    assert window.ws.target_indices() == [1, 3]
+    assert all('…' not in text and '...' not in text for text in menu)
+    assert '放大预览（Esc 关闭）' in menu
+    assert menu['复制页面'] is window.copy_pages_action
+    assert any('在第 4 页后粘贴为页面' in text for text in menu)
+    assert len(menu) == 3
+    assert not window.arrange_preview.selection_bar.isVisible()
+
+
+def test_arrange_bar_follows_clicked_page_and_dismisses_on_whitespace(arranged_pages, qapp):
+    window, buttons = arranged_pages
+    view = window.arrange_view
+    bar = window.arrange_preview.selection_bar
+    assert list(buttons) == ['向左旋转 90°', '向右旋转 90°', '提取所选页', '提取并删除页面', '删除页面']
+    for name, button in buttons.items():
+        assert not button.text() and not button.icon().isNull()
+        assert button.toolTip().startswith(name)
+    assert len({(b.y(), b.width(), b.height()) for b in buttons.values()}) == 1
+    window.resize(980, 680)
+    for zoom in (1, 2.5, 5, 1):
+        window._set_arrange_zoom(zoom)
+        QTest.qWait(50)
+        rect = view.visualRect(window.model.index(3))
+        assert bar.isVisible() and view.viewport().rect().contains(bar.geometry())
+        assert bar.geometry().bottom() == rect.bottom()
+        assert bar.x() <= rect.center().x() < bar.x() + bar.width()
+    blank = QPoint(view.visualRect(window.model.index(0)).center().x(), bar.geometry().center().y())
+    assert not view.indexAt(blank).isValid()
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+    qapp.processEvents()
+    assert not bar.isVisible() and not window.ws.target_indices()
+
+
+def test_arrange_bar_rotates_selection_and_deletes_clicked_page(arranged_pages, qapp):
+    window, buttons = arranged_pages
+    QTest.mouseClick(buttons['向右旋转 90°'], Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert [page.rotation for page in window.ws.pages] == [0, 90, 0, 90]
+    assert buttons['向左旋转 90°'].isVisible()
+    QTest.mouseClick(buttons['向左旋转 90°'], Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert [page.rotation for page in window.ws.pages] == [0] * 4
+    view = window.arrange_view
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(window.model.index(2)).center())
+    assert window.ws.target_indices() == [2] and buttons['删除页面'].isVisible()
+    QTest.mouseClick(buttons['删除页面'], Qt.MouseButton.LeftButton)
+    assert [page.source_page for page in window.ws.pages] == [0, 1, 3]
+    QTest.qWait(50)
+    assert not buttons['删除页面'].isVisible()
+    window.ws.undo_stack.undo()
+    assert len(window.ws.pages) == 4
+
+
+def test_arrange_bar_respects_page_permissions(arranged_pages):
+    window, buttons = arranged_pages
+    source = window.store._source(window.ws.pages[0].source_id)
+    source.safety = replace(source.safety, owner_authenticated=False, permissions=p.PDF_PERM_MODIFY)
+    window._sync_controls()
+    assert buttons['删除页面'].isEnabled()
+    assert not buttons['提取所选页'].isEnabled() and not buttons['提取并删除页面'].isEnabled()
+    source.safety = replace(source.safety, signature='unknown')
+    window._sync_controls()
+    assert not any(button.isEnabled() for button in buttons.values())
+
+
+@pytest.mark.parametrize('command', ['提取所选页', '提取并删除页面'])
+def test_arrange_bar_extracts_only_selected_pages(arranged_pages, tmp_path, monkeypatch, command):
+    window, buttons = arranged_pages
+    output = tmp_path / 'selected.pdf'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(output), ''))
+    QTest.mouseClick(buttons[command], Qt.MouseButton.LeftButton)
+    with p.open(output) as doc:
+        assert [page.get_text().strip() for page in doc] == ['Page 2', 'Page 4']
+    with p.open(window.ws.path) as original:
+        assert len(original) == 4
+    if command == '提取并删除页面':
+        assert [page.source_page for page in window.ws.pages] == [0, 2]
+        assert window.ws.dirty
+        window.ws.undo_stack.undo()
+    assert not window.ws.dirty and len(window.ws.pages) == 4
+    assert output.is_file()
+
+
+@pytest.mark.parametrize('case', ['cancel', 'source', 'cancel_write', 'failed', 'selection', 'document'])
+def test_extract_and_delete_preserves_pages_on_interruption(arranged_pages, tmp_path, monkeypatch, case):
+    window, buttons = arranged_pages
+    ws = window.ws
+    target = {'cancel': '', 'source': ws.path}.get(case, str(tmp_path / 'output.pdf'))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (target, ''))
+    notices = []
+    for kind in ('warning', 'information'):
+        monkeypatch.setattr(QMessageBox, kind, lambda parent, title, message: notices.append(message))
+
+    def write(pages, path, title):
+        assert case not in ('cancel', 'source')
+        if case == 'failed':
+            raise PdfError('Write failed')
+        if case == 'cancel_write':
+            return None
+        if case == 'selection':
+            ws.select_index(0)
+        if case == 'document':
+            ws.rotate(90)
+        return WriteResult(path)
+
+    monkeypatch.setattr(window, '_write_pdf', write)
+    QTest.mouseClick(buttons['提取并删除页面'], Qt.MouseButton.LeftButton)
+    assert len(ws.pages) == 4
+    assert ws.undo_stack.count() == (1 if case == 'document' else 0)
+    assert bool(notices) == (case not in ('cancel', 'cancel_write'))
 
 
 @pytest.fixture(scope='session')

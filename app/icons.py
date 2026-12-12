@@ -270,6 +270,10 @@ _REFRESHED_PATHS: dict[str, str] = {
     ),
     "split-file": _SPLIT_FILE_PAGE + '<g transform="translate(10.75 0)">' + _SPLIT_FILE_PAGE + "</g>",
     "extract-pages": '<path d="M12 6V2.75H2.75v14.5H6M16 11V6H6v15.25h10V17m-4-3h9.25m-3-3 3 3-3 3"/>',
+    "cut-pages": (
+        '<circle cx="6" cy="6" r="3.25"/><circle cx="6" cy="18" r="3.25"/>'
+        '<path d="m8.4 8.2 12 12M8.4 15.8l12-12"/>'
+    ),
     "insert-page": (
         '<path d="M13 2.75H5a2.25 2.25 0 0 0-2.25 2.25v14A2.25 2.25 0 0 0 5 21.25h7M13 2.75l5.5 5.5v2.25M13 2.75'
         'v4a1.5 1.5 0 0 0 1.5 1.5h4"/>'
