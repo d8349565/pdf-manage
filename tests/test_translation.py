@@ -336,6 +336,133 @@ def test_local_compatible_endpoint_is_ready_without_key_or_cloud_consent():
     assert cfg.is_ready
 
 
+@pytest.mark.parametrize('key, remember', [('', False), ('test-local-token', False), ('test-local-token', True)])
+def test_loopback_restart_preserves_auth_choice_and_retries_directly(qapp, tmp_path, windows_vault,
+                                                                    monkeypatch, key, remember):
+    from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkProxy
+    from app.translation.ui import TranslationSettingsDialog
+
+    path = tmp_path / 'local.ini'
+    settings = QSettings(str(path), QSettings.Format.IniFormat)
+    dialog = TranslationSettingsDialog(load_settings(settings), OpenAICompatibleClient(settings=settings))
+    dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
+    dialog.endpoint_edit.setText('http://127.0.0.1:1234/v1')
+    dialog.model_edit.setText('local-model')
+    dialog.key_edit.setText(key)
+    dialog.remember_key_check.setChecked(remember)
+    dialog.save_button.click()
+    assert dialog.result_config is not None, dialog.feedback.text()
+    save_settings(settings, dialog.result_config)
+    dialog.deleteLater()
+
+    reopened = QSettings(str(path), QSettings.Format.IniFormat)
+    config = load_settings(reopened)
+    assert config.is_ready and not config.requires_key and not config.needs_api_key
+    assert config.api_key == (key if remember else '')
+    assert not key or key not in path.read_text(encoding='utf-8')
+    requests = []
+
+    def post(manager, request, data):
+        assert manager.proxy().type() == QNetworkProxy.ProxyType.NoProxy
+        requests.append(bytes(request.rawHeader(b'Authorization')))
+        if len(requests) == 1:
+            return _FakeReply(None, b'', QNetworkReply.NetworkError.ConnectionRefusedError)
+        return _translation_reply(request, json.loads(bytes(data)))
+
+    monkeypatch.setattr(QNetworkAccessManager, 'post', post)
+    client = OpenAICompatibleClient(settings=reopened)
+    results = []
+    for count in (1, 2):
+        client.translate_text(config, 'Hello', on_success=lambda text, _: results.append(text), on_error=results.append)
+        _wait_until(lambda: len(results) == count)
+    assert '本机翻译服务' in results[0] and 'Key' not in results[0]
+    assert results[1] == '单段译文'
+    assert requests == [b'Bearer test-local-token' if remember else b''] * 2
+
+
+def test_unread_local_key_survives_model_edit_and_recovers_on_retry(qapp, tmp_path, windows_vault, monkeypatch):
+    from pywintypes import error
+    from app.translation.ui import TranslationSettingsDialog
+
+    settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
+    saved = save_settings(settings, TranslationSettings(
+        provider='custom', endpoint='http://localhost:1234/v1', model='first',
+        api_key='test-local-token', session_only_key=False))
+    manager = _FakeNetworkManager(_translation_reply)
+    client = OpenAICompatibleClient(network_manager=manager, settings=settings)
+    results = []
+
+    def unavailable(*_args):
+        raise error(5, 'CredRead', 'temporarily unavailable')
+
+    with monkeypatch.context() as vault:
+        vault.setattr(keystore.win32cred, 'CredRead', unavailable)
+        config = load_settings(settings)
+        assert config.key_read_failed and not config.api_key
+        dialog = TranslationSettingsDialog(config, client)
+        assert '无法读取' in dialog.feedback.text()
+        dialog.model_edit.setText('second')
+        dialog.save_button.click()
+        updated = save_settings(settings, dialog.result_config)
+        dialog.reset_initial(updated)
+        assert dialog.remember_key_check.isChecked() and windows_vault
+        dialog.deleteLater()
+        client.test_connection(updated, on_success=lambda *_: pytest.fail('unexpected request'), on_error=results.append)
+        assert not manager.requests and '无法读取' in results[0]
+
+    client.test_connection(updated, on_success=lambda text, _: results.append(text), on_error=results.append)
+    _wait_until(lambda: len(results) == 2)
+    assert results[1] == '单段译文'
+    assert bytes(manager.requests[0][0].rawHeader(b'Authorization')) == b'Bearer test-local-token'
+    restored = save_settings(settings, updated)
+    assert restored.api_key == saved.api_key and restored.model == 'second' and not restored.key_read_failed
+    assert load_settings(settings) == restored
+    dialog = TranslationSettingsDialog(restored, client)
+    dialog.clear_key_btn.click()
+    dialog.save_button.click()
+    save_settings(settings, dialog.result_config)
+    dialog.deleteLater()
+    assert not windows_vault and not load_settings(settings).api_key and load_settings(settings).is_ready
+
+
+def test_failed_key_update_preserves_previous_credential_and_settings(tmp_path, windows_vault, monkeypatch):
+    settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
+    config = save_settings(settings, TranslationSettings(
+        provider='custom', endpoint='http://localhost:1234/v1', model='local',
+        api_key='first-token', session_only_key=False))
+    monkeypatch.setattr(keystore, 'write_key', lambda *_: False)
+    assert save_settings(settings, replace(config, model='new')).api_key == config.api_key
+    updated = load_settings(settings)
+    with pytest.raises(ValueError, match='原密钥已保留'):
+        save_settings(settings, replace(updated, api_key='second-token'))
+    assert load_settings(settings) == updated and updated.api_key == config.api_key
+
+
+def test_retrying_vault_read_cannot_send_without_key_or_reuse_it_at_another_origin(qapp, tmp_path, windows_vault,
+                                                                                  monkeypatch):
+    from app.translation.ui import TranslationSettingsDialog
+
+    settings = QSettings(str(tmp_path / 'service.ini'), QSettings.Format.IniFormat)
+    save_settings(settings, TranslationSettings(api_key='test-service-token', session_only_key=False,
+                                                 privacy_accepted=True))
+    manager = _FakeNetworkManager(_translation_reply)
+    client = OpenAICompatibleClient(network_manager=manager, settings=settings)
+    with monkeypatch.context() as vault:
+        vault.setattr(keystore, 'read_key', lambda *_: None)
+        config = load_settings(settings)
+        assert not config.needs_api_key
+        dialog = TranslationSettingsDialog(config, client)
+        dialog.test_button.click()
+        assert '无法读取' in dialog.feedback.text() and not manager.requests
+    dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
+    dialog.endpoint_edit.setText('http://localhost:1234/v1')
+    dialog.model_edit.setText('local-model')
+    dialog.test_button.click()
+    _wait_until(lambda: dialog.test_button.isEnabled())
+    assert len(manager.requests) == 1 and not manager.requests[0][0].hasRawHeader(b'Authorization')
+    dialog.deleteLater()
+
+
 # --- 2. Protocol parsing & async QtNetwork client ---
 
 def test_batch_parsing_and_think_stripping():
@@ -468,6 +595,19 @@ def test_key_appears_only_in_the_approved_https_header_and_is_hidden_in_provider
     assert request.attribute(QNetworkRequest.Attribute.RedirectPolicyAttribute) == QNetworkRequest.RedirectPolicy.ManualRedirectPolicy
     assert secret not in request.url().toString() and secret not in json.dumps(body)
     assert '[API Key]' in errors[-1] and secret not in errors[-1]
+
+
+@pytest.mark.parametrize('key, expected', [('', '服务要求身份验证'), ('test-local-token', '未接受此 API Key')])
+def test_local_401_explains_whether_a_key_was_sent(qapp, key, expected):
+    config = TranslationSettings(provider='custom', endpoint='http://localhost:1234/v1',
+                                 model='local', api_key=key)
+    manager = _FakeNetworkManager(lambda *_: _FakeReply(401, b'{}'))
+    client = OpenAICompatibleClient(network_manager=manager)
+    errors = []
+    client.test_connection(config, on_success=lambda *_: pytest.fail('unexpected success'), on_error=errors.append)
+    _wait_until(lambda: errors)
+    assert expected in errors[0] and '过期' not in errors[0]
+    assert manager.requests[0][0].hasRawHeader(b'Authorization') == bool(key)
 
 
 @pytest.mark.parametrize('host', ['127.0.0.1', 'localhost', '[::1]'])
@@ -767,6 +907,8 @@ def test_settings_dialog_uses_official_models_and_allows_local_compatible_addres
             qapp.processEvents()
             assert not dlg2.privacy_box.isVisible()
             assert dlg2.local_box.isVisible()
+            assert dlg2.key_edit.height() == dlg2.toggle_key_btn.height()
+            assert dlg2.model_edit.height() == dlg2.lang_combo.height()
             dlg2._save()
             assert dlg2.result_config is not None and dlg2.result_config.is_local
         finally:
@@ -946,7 +1088,7 @@ def translation_window(qapp, tmp_path):
     window.act_translation.trigger()
     controller = window._translation
     manager = _FakeNetworkManager(_translation_reply)
-    controller.client._manager = manager
+    controller.client._manager = controller.client._direct_manager = manager
     controller.config = TranslationSettings(api_key='sk-test', privacy_accepted=True, session_only_key=True)
     controller.sync_page(force=True)
     QTest.qWait(30)
@@ -2377,12 +2519,12 @@ def test_inline_overlay_background_sampling_guards_contrast(qapp):
     assert _contrast_ratio(fallback, QColor('#1E293B')) >= 4.5
 
 
-def test_save_settings_write_failure_falls_back_even_when_clear_key_fails(tmp_path, monkeypatch):
+def test_save_settings_write_failure_without_previous_key_never_deletes(tmp_path, monkeypatch, windows_vault):
     ini = QSettings(str(tmp_path / 'fallback.ini'), QSettings.Format.IniFormat)
     ini.setValue('translation/sessionOnlyKey', False)
     ini.sync()
     monkeypatch.setattr(keystore, 'write_key', lambda *_: False)
-    monkeypatch.setattr(keystore, 'clear_key', lambda *_: False)
+    monkeypatch.setattr(keystore, 'clear_key', lambda *_: pytest.fail('unexpected deletion'))
 
     saved = save_settings(
         ini,

@@ -18,18 +18,21 @@ def _target(profile: str) -> str:
     return f'{APP_SLUG}/Translation/{digest}'
 
 
-def read_key(profile: str, recipient: str) -> str:
+def read_key(profile: str, recipient: str) -> str | None:
+    """An empty string means no matching key. None means the read failed."""
     if sys.platform != 'win32':
         return ''
     try:
         item = win32cred.CredRead(_target(profile), win32cred.CRED_TYPE_GENERIC, 0)
         blob = item.get('CredentialBlob')
-        if item.get('UserName') == recipient and isinstance(blob, bytes):
-            # CredWrite accepts text and CredRead returns its Windows WCHAR bytes.
-            return blob.decode('utf-16-le')
-    except (pywintypes.error, UnicodeError):
-        pass
-    return ''
+        if item.get('UserName') != recipient:
+            return ''
+        # CredWrite accepts text and CredRead returns its Windows WCHAR bytes.
+        return blob.decode('utf-16-le') if isinstance(blob, bytes) else None
+    except pywintypes.error as exc:
+        return '' if exc.winerror == 1168 else None  # ERROR_NOT_FOUND
+    except UnicodeError:
+        return None
 
 
 def write_key(profile: str, recipient: str, key: str) -> bool:

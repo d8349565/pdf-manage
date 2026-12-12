@@ -647,12 +647,13 @@ class TranslationSettingsWidget(QWidget):
         lang_col.setSpacing(4)
         lang_col.addWidget(QLabel(tr('默认目标语言'), self))
         self.lang_combo = ClearComboBox(self)
+        self.lang_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.lang_combo.setAccessibleName(tr('默认目标语言'))
         for code, label, _ in TARGET_LANGUAGES:
             self.lang_combo.addItem(tr(label), code)
         lang_idx = self.lang_combo.findData(config.target_language)
         self.lang_combo.setCurrentIndex(lang_idx if lang_idx >= 0 else 0)
-        lang_col.addWidget(self.lang_combo)
+        lang_col.addWidget(self.lang_combo, 1)
         model_lang_row.addLayout(lang_col, 2)
         layout.addLayout(model_lang_row)
 
@@ -662,17 +663,17 @@ class TranslationSettingsWidget(QWidget):
         key_row = QHBoxLayout()
         self.key_edit = QLineEdit(config.api_key, self)
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText(tr('粘贴从服务商获取的 API Key'))
         self.key_edit.setAccessibleName(tr('翻译 API Key'))
         key_row.addWidget(self.key_edit, 1)
         self.toggle_key_btn = QPushButton(tr('显示'), self)
+        self.toggle_key_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
         self.toggle_key_btn.setCheckable(True)
         self.toggle_key_btn.setAutoDefault(False)
         self.toggle_key_btn.toggled.connect(self._toggle_key_echo)
         key_row.addWidget(self.toggle_key_btn)
         layout.addLayout(key_row)
 
-        self.remember_key_check = QCheckBox(tr('保存到 Windows 凭据管理器'), self)
+        self.remember_key_check = QCheckBox(tr('保存到 Windows 凭据管理器，下次自动填入'), self)
         self.remember_key_check.setToolTip(tr('默认仅本次运行有效。'))
         self.remember_key_check.setChecked(not config.session_only_key)
         layout.addWidget(self.remember_key_check)
@@ -774,6 +775,8 @@ class TranslationSettingsWidget(QWidget):
         self.lang_combo.currentIndexChanged.connect(self._invalidate_connection_test)
         self.privacy_check.toggled.connect(self._invalidate_connection_test)
         self._apply_preset_meta(self.provider_combo.currentData(), update_fields=False)
+        if config.key_read_failed:
+            self._set_feedback(tr('暂时无法读取已保存的 API Key，请重试。'), 'error')
         self._initial_service_form = self._draft_config()
         self.preferences_only = False
         if initial_tab in (0, 1):
@@ -791,7 +794,7 @@ class TranslationSettingsWidget(QWidget):
         self._initial = config
         self._clear_key_requested = False
         self.key_edit.setText(config.api_key)
-        self.remember_key_check.setChecked(bool(config.api_key) and not config.session_only_key)
+        self.remember_key_check.setChecked(not config.session_only_key)
         self.privacy_check.setChecked(config.privacy_accepted)
         self.context_check.setChecked(config.online_selection_context and config.privacy_accepted)
         self.lang_combo.setCurrentIndex(self.lang_combo.findData(config.target_language))
@@ -863,6 +866,7 @@ class TranslationSettingsWidget(QWidget):
         self.privacy_box.setVisible(not is_local)
         self.local_box.setVisible(is_local)
         self.key_label.setText(tr('API Key（本机模型通常可留空）') if is_local else 'API Key')
+        self.key_edit.setPlaceholderText(tr('仅在本机服务开启身份验证时填写') if is_local else tr('粘贴从服务商获取的 API Key'))
         self._invalidate_connection_test()
 
     def _reset_credentials(self) -> None:
@@ -879,6 +883,7 @@ class TranslationSettingsWidget(QWidget):
 
     def _clear_key(self) -> None:
         self.key_edit.clear()
+        self.remember_key_check.setChecked(False)
         self._clear_key_requested = True
         self._set_feedback(tr('已清空密钥输入框，保存后生效。'), 'ok')
         self.draft_changed.emit()
@@ -891,6 +896,8 @@ class TranslationSettingsWidget(QWidget):
 
     def _draft_config(self) -> TranslationSettings:
         provider = self.provider_combo.currentData() or DEFAULT_PROVIDER
+        key = self.key_edit.text().strip()
+        remember = self.remember_key_check.isChecked()
         if provider == DEFAULT_PROVIDER:
             model = self.deepseek_model_combo.currentText()
         else:
@@ -900,8 +907,11 @@ class TranslationSettingsWidget(QWidget):
             provider=provider,
             endpoint=self.endpoint_edit.text().strip(),
             model=model,
-            api_key=self.key_edit.text().strip(),
-            session_only_key=not self.remember_key_check.isChecked(),
+            api_key=key,
+            session_only_key=not remember,
+            key_read_failed=(self._initial.key_read_failed and remember and not key
+                             and provider == self._initial.provider
+                             and self._endpoint_origin == endpoint_origin(self._initial.endpoint)),
             privacy_accepted=self.privacy_check.isChecked(),
             online_selection_context=self.privacy_check.isChecked() and self.context_check.isChecked(),
             target_language=self.lang_combo.currentData() or 'zh-CN',
@@ -917,7 +927,7 @@ class TranslationSettingsWidget(QWidget):
             return tr('请填写模型名称。')
         if disabling:
             return ''
-        if draft.requires_key and not draft.api_key:
+        if draft.missing_required_key:
             return tr('请填写 API Key。')
         if not is_local and not draft.privacy_accepted:
             return tr('请先勾选上方的在线翻译数据外发确认。')
@@ -2781,7 +2791,7 @@ class TranslationController(QObject):
 
     def refresh_service_settings(self) -> None:
         settings = self.host._window_settings
-        if service_revision(settings) != self.config.service_revision:
+        if self.config.key_read_failed or service_revision(settings) != self.config.service_revision:
             self.stop_page_translation()
             self._dismiss_bubble()
             self.config = load_settings(settings)
@@ -2817,7 +2827,9 @@ class TranslationController(QObject):
             self.mini_bar.hide()
         self.panel.sync_config(self.config)
         self.sync_page(force=True)
-        if self.config.session_only_key and not draft.session_only_key:
+        if self.config.key_read_failed:
+            message = tr('设置已保存，下次翻译时将重试读取 API Key。')
+        elif draft.api_key and self.config.session_only_key and not draft.session_only_key:
             message = tr('系统加密暂不可用，API Key 仅在本次运行有效。')
         elif self.config.api_key and self.config.session_only_key:
             message = tr('翻译设置已保存。API Key 仅本次运行有效。')

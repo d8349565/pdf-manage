@@ -196,6 +196,7 @@ class TranslationSettings:
     auto_translate_on_page_turn: bool = False
     online_selection_context: bool = False
     service_revision: str = field(default='', repr=False, compare=False)
+    key_read_failed: bool = field(default=False, repr=False, compare=False)
 
     @property
     def use_selection_context(self) -> bool:
@@ -214,6 +215,10 @@ class TranslationSettings:
         return self.provider == DEFAULT_PROVIDER or endpoint_origin(self.endpoint) == ('https', 'api.openai.com', 443)
 
     @property
+    def missing_required_key(self) -> bool:
+        return self.requires_key and not self.api_key.strip() and not self.key_read_failed
+
+    @property
     def is_ready(self) -> bool:
         try:
             _, local = validate_endpoint(self.endpoint, provider=self.provider)
@@ -222,7 +227,7 @@ class TranslationSettings:
             return False
         if not self.model.strip():
             return False
-        if self.requires_key and not self.api_key.strip():
+        if self.missing_required_key:
             return False
         if not local and not self.privacy_accepted:
             return False
@@ -230,7 +235,7 @@ class TranslationSettings:
 
     @property
     def needs_api_key(self) -> bool:
-        return self.privacy_accepted and self.requires_key and not self.api_key.strip()
+        return self.privacy_accepted and self.missing_required_key
 
     @property
     def provider_label(self) -> str:
@@ -308,6 +313,9 @@ def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
     # and origin. Save will bind it to the compatible preset at the same origin.
     recipient = replace(config, provider=stored_provider).credential_recipient
     key = keystore.read_key(profile, recipient)
+    if key is None:
+        # Don't migrate an old credential over one we couldn't read.
+        return replace(config, key_read_failed=True)
     if key:
         return replace(config, api_key=key, privacy_accepted=privacy)
     legacy = keystore.read_legacy_key(str(qsettings.value(_LEGACY_KEY, '') or ''))
@@ -339,6 +347,31 @@ def save_settings(qsettings, config: TranslationSettings, *, update_key: bool = 
         return _write_settings(qsettings, config, update_key=update_key, reading_fields=reading_fields)
 
 
+def _save_key(qsettings, config: TranslationSettings) -> TranslationSettings:
+    profile = qsettings.fileName()
+    had_saved = not qsettings.value(_SESSION_ONLY, True, type=bool)
+    if config.key_read_failed and not config.api_key and not config.session_only_key:
+        # An unreadable field isn't a request to delete the credential.
+        restored = keystore.read_key(profile, config.credential_recipient)
+        if not restored:
+            return config
+        validate_api_key(restored, config.endpoint, config.model)
+        return replace(config, api_key=restored, key_read_failed=False)
+
+    if config.session_only_key or not config.api_key:
+        if had_saved and not keystore.clear_key(profile):
+            raise ValueError(tr('无法清除 Windows 中已保存的 API Key。请重试。'))
+        return replace(config, session_only_key=True, key_read_failed=False)
+
+    recipient = config.credential_recipient
+    previous = keystore.read_key(profile, recipient) if had_saved else ''
+    if previous == config.api_key or keystore.write_key(profile, recipient, config.api_key):
+        return replace(config, key_read_failed=False)
+    if previous != '':
+        raise ValueError(tr('无法更新已保存的 API Key，原密钥已保留。请重试。'))
+    return replace(config, session_only_key=True, key_read_failed=False)
+
+
 def _write_settings(qsettings, config: TranslationSettings, *, update_key: bool,
                     reading_fields: Collection[str] | None) -> TranslationSettings:
     normalized_endpoint = normalize_endpoint(config.endpoint) if config.endpoint.strip() else ''
@@ -348,17 +381,9 @@ def _write_settings(qsettings, config: TranslationSettings, *, update_key: bool,
             endpoint, _ = validate_endpoint(saved.endpoint, provider=saved.provider)
             saved = replace(saved, endpoint=endpoint)
         validate_api_key(saved.api_key, saved.endpoint, saved.model)
-        profile = qsettings.fileName()
-        write_failed = False
-        if saved.api_key and not saved.session_only_key:
-            if not keystore.write_key(profile, saved.credential_recipient, saved.api_key):
-                saved = replace(saved, session_only_key=True)
-                write_failed = True
-        if saved.session_only_key or not saved.api_key:
-            had_saved = not qsettings.value(_SESSION_ONLY, True, type=bool)
-            if had_saved and not keystore.clear_key(profile) and not write_failed:
-                raise ValueError(tr('无法清除 Windows 中已保存的 API Key。请重试。'))
-        qsettings.remove(_LEGACY_KEY)
+        saved = _save_key(qsettings, saved)
+        if not saved.key_read_failed:
+            qsettings.remove(_LEGACY_KEY)
         qsettings.setValue(_SESSION_ONLY, saved.session_only_key)
         qsettings.setValue(SETTINGS_PREFIX + 'provider', saved.provider)
         qsettings.setValue(SETTINGS_PREFIX + 'endpoint', saved.endpoint)

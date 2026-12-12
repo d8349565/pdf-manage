@@ -12,6 +12,7 @@ from PyQt6.QtCore import QByteArray, QObject, QTimer, QUrl
 from app import APP_SLUG, __version__
 from app.i18n import tr
 from app.runtime import settings_lock
+from app.translation import keystore
 from app.translation.config import (
     DEFAULT_PROVIDER, TARGET_LANGUAGE_MAP, TranslationSettings,
     require_current_service, validate_api_key, validate_endpoint,
@@ -134,7 +135,8 @@ def extract_openai_content(payload: bytes) -> str:
     return cleaned
 
 
-def friendly_http_error(status: int | None, payload: bytes, network_error_name: str, *, is_local: bool) -> str:
+def friendly_http_error(status: int | None, payload: bytes, network_error_name: str, *, is_local: bool,
+                        key_sent: bool = True) -> str:
     detail = ''
     if payload:
         try:
@@ -148,6 +150,10 @@ def friendly_http_error(status: int | None, payload: bytes, network_error_name: 
         except ValueError:
             pass
     if status == 401:
+        if not key_sent:
+            return tr('服务要求身份验证，请在“翻译设置”中填写 API Key。')
+        if is_local:
+            return tr('本机服务未接受此 API Key，请核对密钥。')
         return tr('API Key 无效或已过期，请在“翻译设置”中核对密钥。')
     if status == 402:
         return tr('服务商账户余额不足，请充值或更换其他可用服务。')
@@ -232,6 +238,12 @@ class OpenAICompatibleClient(QObject):
         key = config.api_key.strip()
         try:
             url, is_local = validate_endpoint(config.endpoint, provider=config.provider)
+            if config.key_read_failed and not key and not config.session_only_key:
+                # Retry a failed startup read before sending any document text.
+                if self._settings is not None:
+                    key = keystore.read_key(self._settings.fileName(), config.credential_recipient)
+                if not key:
+                    raise ValueError(tr('暂时无法读取已保存的 API Key，请重试。'))
             validate_api_key(key, url, config.model)
         except ValueError as exc:
             on_error(str(exc))
@@ -254,8 +266,8 @@ class OpenAICompatibleClient(QObject):
         from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 
         request = QNetworkRequest(QUrl(url))
-        # Keep plaintext loopback credentials off any configured proxy.
-        manager = self._ensure_manager(direct=bool(key and is_local and request.url().scheme() == 'http'))
+        # Bypass system proxies for every loopback request, including keyless ones.
+        manager = self._ensure_manager(direct=is_local)
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, 'application/json; charset=utf-8')
         request.setRawHeader(b'Accept', b'application/json')
         request.setRawHeader(b'User-Agent', f'{APP_SLUG}/{__version__}'.encode('ascii'))
@@ -353,7 +365,8 @@ class OpenAICompatibleClient(QObject):
                 on_error(state['failure'])
                 return
             if err != QNetworkReply.NetworkError.NoError or status != 200:
-                on_error(redact(friendly_http_error(status, payload, err_name, is_local=is_local)))
+                message = friendly_http_error(status, payload, err_name, is_local=is_local, key_sent=bool(key))
+                on_error(redact(message))
                 return
             try:
                 content = extract_openai_content(payload)
