@@ -14,7 +14,8 @@ import pytest
 from app import __version__
 from app.ocr.contracts import OCROptions, OCRLine, OCRError
 from app.ocr.model_manager import MODEL_NAMES, install_runtime, relocate_runtime, safe_member, validate_runtime
-from app.ocr.service import run_ocr
+from app.ocr.service import _render_dpi, run_ocr
+from app.ocr.tiles import MAX_TILES, merge_tiles, tile_lines, tile_plan
 from app.output import OperationCancelled
 
 
@@ -215,6 +216,231 @@ def job(tmp_path, monkeypatch):
     monkeypatch.setattr(DeterministicEngine, 'fail', False)
     monkeypatch.setattr(DeterministicEngine, 'closed', False)
     return source, tmp_path / 'output.pdf', OCROptions(runtime_dir=str(runtime))
+
+
+def test_oversized_scan_scales_only_temporary_renders_and_keeps_text_in_place(job, monkeypatch):
+    _, output, options = job
+    source = output.with_name('large-scan.pdf')
+    with p.open() as doc:
+        page = doc.new_page(width=270, height=360)
+        image = p.Pixmap(p.csRGB, p.IRect(0, 0, 3, 4))
+        image.clear_with(220)
+        page.insert_image(page.rect, pixmap=image)
+        page.set_rotation(90)
+        doc.new_page(width=216, height=252)
+        doc.new_page(width=1200, height=1600)  # Unselected, still checked on save.
+        doc.save(source)
+    before = source.read_bytes()
+    # Exercise the same pixel limit with small allocations, including the 72 DPI checks.
+    monkeypatch.setattr('app.ocr.service.MAX_PIXELS', 480_000)
+    renders = []
+    get_pixmap = p.Page.get_pixmap
+
+    def record_render(page, **kwargs):
+        pix = get_pixmap(page, **kwargs)
+        renders.append((page.number, kwargs.get('annots', True), pix.width, pix.height))
+        return pix
+
+    monkeypatch.setattr(p.Page, 'get_pixmap', record_render)
+    result = run_ocr(source, output, [0, 1], options)
+    assert not result.failed_pages
+    assert result.processed_pages == (0, 1)
+    assert source.read_bytes() == before
+    assert all(0 < w * h <= 480_000 for _, _, w, h in renders)
+    assert [(w, h) for _, annots, w, h in renders if not annots] == [(600, 800), (600, 700)]
+    assert sum(index == 2 for index, *_ in renders) == 2
+    with p.open(output) as doc:
+        page = doc[0]
+        assert page.rotation == 90 and page.rect == p.Rect(0, 0, 360, 270)
+        # A moderately oversized page still uses one image, at 160 DPI.
+        hit = page.search_for('中文预算')[0]
+        assert hit.x0 == pytest.approx(45, abs=1) and hit.y0 == pytest.approx(45, abs=1)
+        assert doc[1].search_for('中文预算')[0].x0 == pytest.approx(36, abs=1)
+
+
+@pytest.mark.parametrize('preserve', [False, True])
+def test_tiled_scan_keeps_seam_text_once_and_repeated_values_in_other_cells(job, monkeypatch, preserve):
+    _, output, options = job
+    source = output.with_name('tiled.pdf')
+    with p.open() as doc:
+        page = doc.new_page(width=432, height=432)
+        page.set_rotation(90)
+        doc.save(source)
+    monkeypatch.setattr('app.ocr.service.MAX_PIXELS', 810_000)
+    get_pixmap = p.Page.get_pixmap
+    tiles = []
+
+    def record_render(page, **kwargs):
+        pix = get_pixmap(page, **kwargs)
+        assert pix.width * pix.height <= 810_000
+        if not kwargs.get('annots', True):
+            tiles.append((pix.xres, p.IRect(pix.irect)))
+        return pix
+
+    def recognize(self, image, index, *, word_boxes=True):
+        assert word_boxes != preserve
+        _, bounds = tiles[-1]
+        lines = []
+        for x, y in [(600, 600), (980, 940)]:
+            if bounds.contains(p.IRect(x - 60, y - 14, x + 60, y + 14)):
+                # A few pixels of detector jitter on either side of a four-way seam.
+                left = x - 60 - bounds.x0 + (1 if bounds.x0 else -1)
+                top = y - 14 - bounds.y0 + (1 if bounds.y0 else -1)
+                right, bottom = left + 120, top + 28
+                lines.append(OCRLine('123.45', (left, top, right, bottom),
+                                     (left, top, right, top, right, bottom, left, bottom), .99, index))
+        return lines
+
+    monkeypatch.setattr(p.Page, 'get_pixmap', record_render)
+    monkeypatch.setattr(DeterministicEngine, 'recognize', recognize)
+    progress = []
+    result = run_ocr(source, output, [0], replace(options, preserve_line_text=preserve),
+                     lambda done, total, msg: progress.append((done, total)))
+    assert result.processed_pages == (0,) and not result.failed_pages
+    assert len(tiles) == 4 and all(dpi == 200 for dpi, _ in tiles)
+    assert [done for done, total in progress if total == 4] == [0, 1, 2, 3, 4]
+    with p.open(output) as doc:
+        assert doc[0].rotation == 90
+        hits = doc[0].search_for('123.45')
+        assert len(hits) == 2
+        assert p.Point(216, 216) in hits[0] and p.Point(352.8, 338.4) in hits[1]
+        assert len(doc[0].get_texttrace()) == 2
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_interrupted_tile_never_commits_partial_text(job, monkeypatch, cancel):
+    source, output, options = job
+    before = source.read_bytes()
+    monkeypatch.setattr('app.ocr.service._can_parallelize', lambda: False)
+    monkeypatch.setattr('app.ocr.service.MAX_PIXELS', 1_000_000)
+    calls = []
+
+    def recognize(self, image, index):
+        calls.append(index)
+        if len(calls) == 2:
+            raise OCRError('分块识别失败')
+        return [OCRLine('PART', (50, 20, 160, 50), (50, 20, 160, 20, 160, 50, 50, 50), .99, index)]
+
+    monkeypatch.setattr(DeterministicEngine, 'recognize', recognize)
+    with pytest.raises(OperationCancelled if cancel else OCRError):
+        run_ocr(source, output, [0], options, cancel_check=lambda: cancel and bool(calls))
+    assert len(calls) == (1 if cancel else 2) and DeterministicEngine.closed
+    assert source.read_bytes() == before and not output.exists()
+
+
+@pytest.mark.parametrize('second', ['ready', 'unavailable', 'cancel', 'failure'])
+def test_two_tile_readers_use_separate_files_and_close_before_cleanup(job, monkeypatch, second):
+    from threading import Barrier
+
+    source, output, options = job
+    readers = []
+    ready = Barrier(2, timeout=5)
+
+    class Reader(DeterministicEngine):
+        def __init__(self, root, cancel=None):
+            super().__init__(root, cancel)
+            if readers and second == 'unavailable':
+                raise OCRError('辅助进程启动失败')
+            self.paths = set()
+            readers.append(self)
+
+        def recognize(self, image, index):
+            if not self.paths and second != 'unavailable':
+                ready.wait()
+            self.paths.add(Path(image))
+            if self is readers[-1] and second == 'cancel':
+                raise OperationCancelled()
+            if self is readers[-1] and second == 'failure':
+                raise OCRError('分块识别失败')
+            return super().recognize(image, index)
+
+        def close(self):
+            self.closed = all(path.exists() for path in self.paths)
+
+    monkeypatch.setattr('app.ocr.service.MAX_PIXELS', 1_000_000)
+    monkeypatch.setattr('app.ocr.service._can_parallelize', lambda: True)
+    monkeypatch.setattr('app.ocr.service.OCREngine', Reader)
+    if second in ('failure', 'cancel'):
+        with pytest.raises(OCRError if second == 'failure' else OperationCancelled):
+            run_ocr(source, output, [0], options)
+        assert not output.exists()
+    else:
+        result = run_ocr(source, output, [0], options)
+        assert result.processed_pages == (0,) and not result.failed_pages
+    assert len(readers) == (1 if second == 'unavailable' else 2)
+    assert all(reader.closed and len(reader.paths) == 1 for reader in readers)
+    paths = set.union(*(reader.paths for reader in readers))
+    assert len(paths) == len(readers) and not any(path.exists() for path in paths)
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_tiled_parentheses_require_visible_full_width_spacing(split):
+    from app.ocr.spacing import refine_spacing
+
+    # A tile away from the page origin, with a narrow pair around one glyph.
+    tile = p.Pixmap(p.csRGB, p.IRect(300, 400, 500, 460))
+    for gap, expected in [(20, '重量（吨）'), (4, '重量(吨)')]:
+        tile.clear_with(255)
+        end = 386 + gap
+        for x, width in [(310, 36), (350, 36), (end, 10), (end+14, 36), (end+54, 10)]:
+            tile.set_rect(p.IRect(x, 410, x+width, 450), (0, 0, 0))
+        if split:
+            # Separate left and right radicals of one glyph.
+            tile.set_rect(p.IRect(end+26, 410, end+28, 450), (255, 255, 255))
+        line = OCRLine('重量(吨)', (10, 8, 180, 52), (10, 8, 180, 8, 180, 52, 10, 52), .9, 0)
+        assert next(refine_spacing(tile, [line])).text == expected
+        other = replace(line, text='A1(2)')
+        assert next(refine_spacing(tile, [other])) == other
+
+
+def test_tiled_code_spacing_preserves_characters_and_needs_ink():
+    from app.ocr.spacing import refine_spacing
+
+    pix = p.Pixmap(p.csRGB, p.IRect(0, 0, 160, 60))
+    pix.clear_with(255)
+    line = OCRLine('ID12', (10, 8, 150, 52), (10, 8, 150, 8, 150, 52, 10, 52), .9, 0)
+    assert next(refine_spacing(pix, [line])) == line
+    for x in (15, 45, 89, 119):
+        pix.set_rect(p.IRect(x, 10, x+24, 50), (0, 0, 0))
+    assert next(refine_spacing(pix, [line])).text == 'ID 12'
+    assert next(refine_spacing(pix, [replace(line, text='1.25')])).text == '1.25'
+
+
+def test_ocr_dpi_counts_rounded_pixel_bounds():
+    assert _render_dpi(p.Rect(0, 0, 1800, 2880), 200) == 200  # Exactly 5000 × 8000.
+    assert _render_dpi(p.Rect(0, 0, 1800.03, 2879.95), 200) == 199  # Would be 5001 × 8000.
+
+
+def test_tile_plan_bounds_work_and_keeps_page_edges():
+    rect = p.Rect(0, 0, 14400.1, 12700.2)
+    dpi, bounds, clips, overlap = tile_plan(rect, 200, 40_000_000)
+    assert _render_dpi(rect, 200) < dpi < 200
+    assert 1 < len(clips) <= MAX_TILES
+    matrix = p.Matrix(dpi / 72, dpi / 72)
+    rendered = [(clip * matrix).irect for clip in clips]
+    assert all(0 < box.width * box.height <= 40_000_000 for box in rendered)
+    assert (rendered[0] & rendered[1]).width >= overlap - 1
+    assert rendered[0].tl == bounds.tl and rendered[-1].br == bounds.br
+
+
+def test_overlapping_tiles_keep_one_intact_number_without_joining_columns():
+    def digits(text, x):
+        return [OCRLine(ch, (a, 20, a + 12, 50), (a, 20, a + 12, 20, a + 12, 50, a, 50),
+                        .99, 0, word_box=True) for i, ch in enumerate(text) for a in [x + 13 * i]]
+
+    bounds = p.IRect(0, 0, 600, 100)
+    left = tile_lines(digits('2026-0', 221), p.IRect(0, 0, 300, 100), bounds, 160)
+    right = tile_lines(digits('2026-08-05', 80) + digits('300', 240),
+                       p.IRect(140, 0, 600, 100), bounds, 160)
+    merged = merge_tiles([*left, *right])
+    assert [line.text for line in merged] == ['2026-08-05', '300']
+    assert merged[0].polygon == (220, 20, 349, 20, 349, 50, 220, 50)
+
+
+@pytest.mark.parametrize('rect', [p.Rect(), p.Rect(0, 0, 500_000, 500_000)])
+def test_ocr_rejects_invalid_pages_or_those_over_budget_even_at_one_dpi(rect):
+    with pytest.raises(OCRError, match='页面尺寸'):
+        _render_dpi(rect, 200)
 
 
 @pytest.mark.parametrize('signed', [False, True])

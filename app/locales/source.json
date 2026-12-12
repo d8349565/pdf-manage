@@ -7599,6 +7599,7 @@
   ],
   "第 {p0} 页": [
     "app/attachmentui.py:198",
+    "app/ocr/service.py:137",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
     "app/pdfcontentcompareui.py:292",
@@ -8347,6 +8348,7 @@
     "app/ui.py:1939"
   ],
   "识别段 {p0}": [
+    "app/ocr/service.py:137",
     "app/translation/extractor.py:415"
   ],
   "识别范围": [

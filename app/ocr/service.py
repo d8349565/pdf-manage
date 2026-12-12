@@ -1,23 +1,51 @@
 """Independent document processing with checked, non-overwriting output."""
-import os
 import hashlib
+import math
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from contextlib import ExitStack
 from pathlib import Path
 
 import pymupdf as p
 
+from app.i18n import tr
 from app.ocr.contracts import OCROptions, OCRJobResult, OCRError
 from app.ocr.engine import OCREngine
 from app.ocr.model_manager import validate_runtime
 from app.ocr.page_detector import has_effective_text
 from app.ocr.pdf_export import add_text_layer
+from app.ocr.recheck import recheck_small_text
+from app.ocr.spacing import refine_spacing
+from app.ocr.tiles import merge_tiles, tile_lines, tile_plan
 from app.output import OperationCancelled, check_cancel, commit_file, output_mkstemp, stamp
 from app.pdfstructure import document_signature, inspect_safety, signature_state
 from app.storage import StorageError, TemporaryWorkspace
 
 DPI = 200
+MIN_WHOLE_PAGE_DPI = 160
 MAX_PIXELS = 40_000_000
+
+
+def _render_dpi(rect, requested):
+    """Use the highest safe whole DPI for this page, before allocating a pixmap."""
+    area = rect.get_area()
+    if rect.is_infinite or not math.isfinite(area) or area <= 0:
+        raise OCRError('页面尺寸无效，无法识别。')
+    limit = min(requested, math.ceil(72 * math.sqrt(MAX_PIXELS / area)))
+    for dpi in range(limit, 0, -1):
+        # MuPDF rounds the two raster edges separately, even at the pixel limit.
+        scale = dpi / 72
+        bounds = (rect * p.Matrix(scale, scale)).irect
+        if 0 < bounds.width * bounds.height <= MAX_PIXELS:
+            return dpi
+    raise OCRError('页面尺寸过大，请缩小页面后再识别。')
+
+
+def _appearance_digest(page):
+    pix = page.get_pixmap(dpi=_render_dpi(page.rect, 72))
+    return hashlib.sha256(pix.samples_mv).digest()
 
 
 def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
@@ -48,6 +76,97 @@ def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
                 output[index]=replace(candidate,bbox=tuple(box),polygon=polygon)
                 break
     return output
+
+
+def _can_parallelize():
+    # Each offline worker uses four CPU threads and its own model buffers.
+    if os.name != 'nt' or (os.cpu_count() or 1) < 8:
+        return False
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32),
+                    ('total', ctypes.c_uint64), ('available', ctypes.c_uint64),
+                    ('remaining', ctypes.c_uint64 * 5)]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    return bool(ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+                and status.available >= 4 * 1024**3)
+
+
+def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_helper):
+    index = page.number
+    dpi = _render_dpi(page.rect, DPI)
+
+    def render(path, dpi, clip=None):
+        check_cancel(cancel)
+        pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=p.csRGB, alpha=False, annots=False)
+        pix.save(path)
+        return pix
+
+    def read(reader, path):
+        check_cancel(cancel)
+        if preserve_lines:
+            return reader.recognize(path, index, word_boxes=False)
+        return reader.recognize(path, index)
+
+    writing = f'正在写入第 {index + 1} 页文字层'
+    if dpi >= MIN_WHOLE_PAGE_DPI:
+        pix = render(image, dpi)
+        origin = p.IRect(pix.irect).tl
+        progress(f'正在识别第 {index + 1} 页文字')
+        lines = read(engine, image)
+        lines = list(refine_spacing(pix, lines, cancel))
+        del pix
+        if preserve_lines:
+            lines = retry_sparse_lines(engine, image, lines, index, cancel)
+        lines = recheck_small_text(page, lines, dpi, engine, image, cancel)
+        progress(writing)
+        return lines, origin, dpi
+
+    dpi, bounds, clips, overlap = tile_plan(page.rect, DPI, MAX_PIXELS)
+    candidates = []
+    readers = [(engine, image)]
+    if len(clips) >= 6 and _can_parallelize():
+        helper = get_helper()
+        if helper is not None:
+            readers.append((helper, image.with_name('page-2.png')))
+
+    def stage(number):
+        message = tr('第 {p0} 页', p0=index + 1) + ' · ' + tr('识别段 {p0}', p0=f'{number}/{len(clips)}')
+        progress(message, number - 1, len(clips))
+
+    stage(1)
+    pending = deque()
+
+    def collect(number):
+        reader, path, pix, task = pending.popleft()
+        lines = task.result()
+        check_cancel(cancel)
+        if preserve_lines:
+            lines = retry_sparse_lines(reader, path, lines, index, cancel)
+        lines = list(refine_spacing(pix, lines, cancel))
+        candidates.extend(tile_lines(lines, p.IRect(pix.irect), bounds, overlap))
+        if number < len(clips):
+            stage(number + 1)
+
+    # Only IPC runs on threads. Render, retry and merge in page order on the
+    # owning thread. Each worker has one file and at most one pending request.
+    with ThreadPoolExecutor(max_workers=len(readers)) as pool:
+        for i, clip in enumerate(clips):
+            if len(pending) == len(readers):
+                collect(i - len(pending) + 1)
+            reader, path = readers[i % len(readers)]
+            pix = render(path, dpi, clip)
+            pending.append((reader, path, pix, pool.submit(read, reader, path)))
+            del pix
+        while pending:
+            collect(len(clips) - len(pending) + 1)
+    check_cancel(cancel)
+    lines = recheck_small_text(page, merge_tiles(candidates), dpi, engine, image, cancel)
+    progress(writing, len(clips), len(clips))
+    return lines, p.Point(), dpi
 
 
 def run_ocr(source_path, destination_path, page_indices, options=None,
@@ -97,8 +216,26 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
             root, _ = validate_runtime(options.runtime_dir, cancel=cancel_check)
             with TemporaryWorkspace('ocr') as scratch, ExitStack() as resources:
                 image = Path(scratch) / 'page.png'
+                helper = None
+                def get_helper():
+                    nonlocal helper
+                    if helper is None:
+                        try:
+                            helper = OCREngine(root, cancel_check)
+                        except (OCRError, OSError, MemoryError):
+                            return None
+                        resources.callback(helper.close)
+                    return helper
+
                 for current, index in enumerate(indices):
-                    report(current, len(indices), f'正在识别第 {index + 1} 页')
+                    def page_progress(message, done=0, total=1):
+                        # In multi-page jobs the main counter always counts pages.
+                        if len(indices) == 1:
+                            report(done, total, message)
+                        else:
+                            report(current, len(indices), message)
+
+                    page_progress(f'正在识别第 {index + 1} 页')
                     try:
                         page = doc[index]
                         skip_page = options.skip_existing_text and has_effective_text(page)
@@ -114,24 +251,16 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                             engine = OCREngine(root, cancel_check)
                             resources.callback(close_engine)
                         try:
-                            if page.rect.width * page.rect.height * (DPI / 72) ** 2 > MAX_PIXELS:
-                                raise OCRError('页面尺寸过大，超过轻量 OCR 的 4000 万像素限制。')
-                            appearances[index] = hashlib.sha256(page.get_pixmap(dpi=72).samples).digest()
+                            appearances[index] = _appearance_digest(page)
                             # Normalize /Rotate for recognition; restore it before writing/saving.
                             rotation = page.rotation
                             page.set_rotation(0)
                             try:
-                                report(current, len(indices), f'正在渲染第 {index + 1} 页')
-                                pix = page.get_pixmap(dpi=DPI, colorspace=p.csRGB, alpha=False, annots=False)
-                                pix.save(image)
-                                report(current, len(indices), f'正在识别第 {index + 1} 页文字')
-                                lines = (engine.recognize(image,index,word_boxes=False) if options.preserve_line_text
-                                         else engine.recognize(image,index))
-                                if options.preserve_line_text:
-                                    lines=retry_sparse_lines(engine,image,lines,index,cancel_check)
+                                page_progress(f'正在渲染第 {index + 1} 页')
+                                lines, origin, dpi = _recognize_page(
+                                    page, engine, image, options.preserve_line_text, page_progress, cancel_check, get_helper)
                                 check_cancel(cancel_check)
-                                report(current, len(indices), f'正在写入第 {index + 1} 页文字层')
-                                written = add_text_layer(page, lines, pix, DPI,
+                                written = add_text_layer(page, lines, origin, dpi,
                                                          protect_existing=options.skip_existing_text)
                             finally:
                                 page.set_rotation(rotation)
@@ -174,7 +303,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                             hits = searches[text]
                             if not any(hit.intersects(box) and (hit & box).get_area() >= box.get_area() * .4 for hit in hits):
                                 raise OCRError(f'第 {index + 1} 页文字搜索或位置校验失败，未提交结果。')
-                        if hashlib.sha256(page.get_pixmap(dpi=72).samples).digest() != appearances[index]:
+                        if _appearance_digest(page) != appearances[index]:
                             raise OCRError('输出页面显示校验失败，未提交结果。')
                     # Font subsetting can touch shared resources: also verify skipped/unselected pages.
                     with p.open(source) as original:
@@ -182,7 +311,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                             raise OCRError('原文档在校验期间无法授权，未提交结果。')
                         for index in range(doc.page_count):
                             check_cancel(cancel_check)
-                            if index not in checks and original[index].get_pixmap(dpi=72).samples != check[index].get_pixmap(dpi=72).samples:
+                            if index not in checks and _appearance_digest(original[index]) != _appearance_digest(check[index]):
                                 raise OCRError('未识别页面的可见内容校验失败，未提交结果。')
             if stamp(source) != source_stamp:
                 raise OCRError('识别期间原文件发生变化，未提交过期结果。')
