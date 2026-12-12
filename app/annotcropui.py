@@ -18,6 +18,7 @@ from app.pagetoolsui import ClearComboBox, PageScope
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.themes import ui_color
+from app.workspace import preferred_scope
 
 
 class RegionPreview(ScrollablePagePreview):
@@ -212,7 +213,7 @@ class AnnotationCropDialog(QDialog):
         sidebar = QVBoxLayout(controls)
         sidebar.setContentsMargins(0, 0, 8, 0)
         self.scope = PageScope(self.pages, sorted(host.ws.selected), self)
-        self.scope.mode.setCurrentIndex(self.scope.mode.findData('all'))
+        self.scope.mode.setCurrentIndex(self.scope.mode.findData(preferred_scope(host.ws.selected, len(self.pages))))
         form = QFormLayout()
         form.addRow(tr('页面范围'), self.scope)
         self.source = ClearComboBox()
@@ -260,9 +261,11 @@ class AnnotationCropDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.start = buttons.button(QDialogButtonBox.StandardButton.Save)
         self.start.setText(tr('另存为…'))
+        self.start.setObjectName('primary')
         self.start.setDefault(True)
         self.overwrite = buttons.addButton(tr('覆盖当前 PDF…'), QDialogButtonBox.ButtonRole.DestructiveRole)
         self.overwrite.setAutoDefault(False)
+        self.overwrite.setProperty('danger', True)
         self.overwrite.setToolTip(self.overwrite_reason or self.current_path)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('取消'))
         buttons.accepted.connect(self.save_result)

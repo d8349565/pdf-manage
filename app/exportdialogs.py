@@ -6,7 +6,9 @@ from app.themes import set_theme_style
 from pathlib import Path
 
 import pymupdf
-from PyQt6.QtCore import QEvent, QObject, QSettings, QSignalBlocker, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import (QEvent, QObject, QSettings, QSignalBlocker, Qt, QTimer, pyqtSignal,
+                          QSize, QThreadPool, QPersistentModelIndex)
+from PyQt6.QtGui import QIcon, QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -15,7 +17,7 @@ from PyQt6.QtWidgets import (
 
 from app.imaging import IMAGE_FILTER, IMAGE_SUFFIXES, plan_long_image, require_saved_image_pages
 from app.pdfio import EncryptionOptions, PdfError
-from app.workspace import parse_page_range
+from app.workspace import parse_page_range, preferred_scope, page_intervals
 from app.storage import export_path
 
 # The global sheet forces `min-height: 30px` + `padding: 6px` on every QPushButton,
@@ -195,6 +197,8 @@ class EncryptionDialog(QDialog):
 
 
 class ImageImportDialog(QDialog):
+    preview_ready = pyqtSignal(object, QImage, int, bool)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptDrops(True)
@@ -255,8 +259,26 @@ class ImageImportDialog(QDialog):
         self.files.setAccessibleName(tr('图片页序，可拖动或使用上移下移按钮'))
         self.files.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.files.setUniformItemSizes(True)
+        self.files.setIconSize(QSize(40, 48))
+        self.files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.files.hide()
-        list_area.addWidget(self.files, 1)
+        previews = QHBoxLayout()
+        previews.addWidget(self.files, 1)
+        self.page_image = QLabel()
+        self.page_image.setFixedSize(202, 258)
+        self.page_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.page_image.setWordWrap(True)
+        self.page_image.setAccessibleName(tr('页面预览'))
+        self.page_image.hide()
+        previews.addWidget(self.page_image)
+        list_area.addLayout(previews, 1)
+        self._pending_image = False
+        self._shown_file = ''
+        self.preview_ready.connect(self._show_image)
+        self.files.currentRowChanged.connect(self._queue_image)
+        self.files.verticalScrollBar().valueChanged.connect(self._queue_image)
+        self.files.model().rowsMoved.connect(self._queue_image)
 
         drop_zone = QFrame()
         drop_zone.setObjectName("dropZone")
@@ -301,6 +323,68 @@ class ImageImportDialog(QDialog):
         self._refresh_state()
 
     # ----- core actions -------------------------------------------------------
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._queue_image()
+
+    def _queue_image(self, *_):
+        if self._pending_image or not self.isVisible() or not self.files.count():
+            return
+        # Decode one visible image at a time. Re-check the viewport after every result.
+        model = self.files.model()
+        first = max(0, self.files.indexAt(self.files.viewport().rect().topLeft()).row())
+        current = max(0, self.files.currentRow())
+        limit = min(self.files.count(), first + 2 + self.files.viewport().height() // 48)
+        for row in [current, *range(first, limit)]:
+            item = self.files.item(row)
+            large = row == current
+            if item is None or (self._shown_file == item.text() if large else item.data(Qt.ItemDataRole.UserRole)):
+                continue
+            self._pending_image = True
+            index = QPersistentModelIndex(model.index(row, 0))
+            path = item.text()
+            if large:
+                self.page_image.setText(tr('正在生成清晰预览…'))
+
+            def load():
+                reader = QImageReader(path)
+                reader.setAutoTransform(True)
+                frames = max(1, reader.imageCount())
+                size = reader.size()
+                if size.isValid():
+                    bound = 520 if large else 100
+                    reader.setScaledSize(size.scaled(bound, bound, Qt.AspectRatioMode.KeepAspectRatio))
+                image = reader.read()
+                try:
+                    self.preview_ready.emit(index, image, frames, large)
+                except RuntimeError:
+                    pass  # Dialog closed before the background decode finished.
+            QThreadPool.globalInstance().start(load, -1)
+            return
+
+    def _show_image(self, index, image, frames, large):
+        self._pending_image = False
+        if index.isValid():
+            item = self.files.item(index.row())
+            item.setData(Qt.ItemDataRole.UserRole, True)
+            if not image.isNull():
+                thumb = image.scaled(80, 96, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                item.setIcon(QIcon(QPixmap.fromImage(thumb)))
+            if large and index.row() == max(0, self.files.currentRow()) and self._shown_file != item.text():
+                self._shown_file = item.text()
+                self.page_image.setToolTip(item.text())
+                if image.isNull():
+                    self.page_image.setText(tr('预览未完成，请重试'))
+                else:
+                    pix = QPixmap.fromImage(image).scaled(self.page_image.size(),
+                        Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    self.page_image.setPixmap(pix)
+                if frames > 1:
+                    self.page_image.setToolTip(item.text() + ' · ' + tr('第 1 帧，共 {p0} 帧', p0=frames))
+        if large and (not index.isValid() or index.row() != max(0, self.files.currentRow())):
+            self._shown_file = ''
+        self._queue_image()
+
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr('按顺序添加图片'), "", IMAGE_FILTER)
         if paths:
@@ -318,6 +402,7 @@ class ImageImportDialog(QDialog):
                 continue
             seen.add(resolved.casefold())
             item = QListWidgetItem(resolved)
+            item.setSizeHint(QSize(0, 62))
             item.setToolTip(resolved)
             self.files.addItem(item)
             added += 1
@@ -361,6 +446,11 @@ class ImageImportDialog(QDialog):
 
     def _refresh_state(self, added=0):
         count = self.files.count()
+        self.page_image.setVisible(bool(count))
+        if not count:
+            self.page_image.clear()
+            self._shown_file = ''
+        QTimer.singleShot(0, self._queue_image)
         self.count_label.setText(tr('{p0} 张', p0=f'{count}'))
         self.start.setEnabled(count > 0)
         self._update_button_states()
@@ -547,7 +637,9 @@ class ImageExportDialog(QDialog):
         self.all_mode = QRadioButton(tr('全部页面（{p0} 页）', p0=self.count))
         self.selected_mode = QRadioButton(tr('所选页面（{p0} 页）', p0=selected_count))
         self.range_mode = QRadioButton(tr('按页码范围'))
-        self.current_mode.setChecked(True)
+        scope = preferred_scope(self.selected, self.count, 'current')
+        {'current': self.current_mode, 'selected': self.selected_mode, 'all': self.all_mode}[scope].setChecked(True)
+        self.selected_mode.setToolTip(page_intervals(self.selected))
         for radio in (self.current_mode, self.all_mode, self.selected_mode, self.range_mode):
             scope_layout.addWidget(radio)
             radio.toggled.connect(self.validate)
@@ -700,12 +792,14 @@ class ImageExportDialog(QDialog):
         message = ""
         valid = True
         try:
-            pages = (self.pages[i] for i in self.indices())
+            indices = self.indices()
+            pages = (self.pages[i] for i in indices)
             if long_image:
                 plan = plan_long_image(self.store, pages, self.format.currentData(), self.dpi.currentData())
                 message = plan.summary()
             else:
                 require_saved_image_pages(pages)
+                message = tr('预计输出 {p0} 个文件', p0=len(indices))
         except (ValueError, PdfError) as exc:
             message = str(exc)
             valid = False
@@ -819,6 +913,8 @@ class ExcelExportDialog(QDialog):
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
         self.options = ExcelExportOptions()
+        if preferred_scope(workspace.target_indices(), len(workspace.pages)) == 'selected':
+            self.options.selected.setChecked(True)
         layout.addWidget(self.options)
         self.start = buttons(self, layout, tr('转换为 Excel…'))
         self.options.changed.connect(lambda: self.options.validate(self.start, workspace))

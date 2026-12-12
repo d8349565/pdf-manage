@@ -5,7 +5,7 @@ from threading import Event
 
 from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QSize, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QPushButton
 
 from app.icons import toolbar_icon
 
@@ -126,6 +126,10 @@ class SearchBar(QFrame):
         self.feedback.setMinimumWidth(56)
         self.feedback.setMaximumWidth(130)
         layout.addWidget(self.feedback)
+        self.recognize = QPushButton(tr('识别文字'))
+        self.recognize.setToolTip(tr('打开并继续查找'))
+        self.recognize.clicked.connect(self.recognize_document)
+        layout.addWidget(self.recognize)
         self.previous = host._icon_btn("chevron-left", tr('上一处匹配 (Shift+Enter / Shift+F3)'), lambda: self.step(-1))
         self.next = host._icon_btn("chevron-right", tr('下一处匹配 (Enter / F3)'), lambda: self.step(1))
         self.close_button = host._icon_btn("x", tr('关闭搜索 (Esc)'), self.close_search)
@@ -148,6 +152,10 @@ class SearchBar(QFrame):
         host.preview_view.view_changed.connect(self.position_bar)
         self.position_bar()
         self.hide()
+
+    def recognize_document(self):
+        from app.ocrui import open_ocr
+        open_ocr(self.host, query=self.input.text().strip())
 
     def position_bar(self):
         viewport = self.host.preview_view.viewport()
@@ -270,6 +278,11 @@ class SearchBar(QFrame):
         self.feedback.setText(text)
         self.feedback.setToolTip(detail)
         self.feedback.setAccessibleDescription(detail)
+        offer_ocr = bool(self.input.text().strip() and not self.busy and self.scanned
+                         and not self.text_pages and not count and not self.failures)
+        self.recognize.setVisible(offer_ocr)
+        for button in (self.previous, self.next):
+            button.setVisible(not offer_ocr)
         self.previous.setEnabled(bool(count))
         self.next.setEnabled(bool(count))
 

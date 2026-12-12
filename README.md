@@ -16,6 +16,8 @@ For Windows x64. Neither the installer nor the portable edition requires a separ
 2. Drag a PDF, OFD, or image into the window, or open it from the **File** menu, to view its pages.
 3. Switch to the page organizer to reorder, rotate, or copy pages. Choose **File → Save As** to create a new PDF. Open that copy to see the saved result.
 
+Use the home page to merge, split or compress PDFs, convert images to PDF, or run OCR. Press **Ctrl+K** to find a tool by name or shortcut. When you select multiple pages, image export, OCR, new watermarks and printing use that selection by default. You can switch to all pages before starting.
+
 In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Updates & System**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
@@ -70,7 +72,7 @@ The current source shows a tab close button even for a single PDF and returns to
 
 Enable the Explorer context-menu tools during installation to merge, split, or batch print PDFs, combine images into a PDF, compress images, or convert Word/Markdown to PDF directly from Explorer. On Windows 11, these commands may appear under **Show more options**. Enable them inside the app when using the portable edition. [Explorer integration (中文)](docs/USAGE.md#安装与快捷入口)
 
-Click the question mark in the title bar and choose **Acknowledgments** to see the people who share suggestions and report problems. Names appear in random order, with equal recognition. The acknowledgments open once on the first main-window launch after installation or upgrade. Dismissing them saves that choice for subsequent launches and upgrades.
+The home page and the question mark menu both offer the quick start guide, feature overview and acknowledgments. The first launch takes you directly to the home page or the requested document. Contributors appear in random order, with equal recognition.
 
 ## Video Demo
 

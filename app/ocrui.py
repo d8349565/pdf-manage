@@ -7,7 +7,7 @@ from PyQt6.QtCore import QUrl, Qt
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                             QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                            QPushButton, QVBoxLayout)
+                            QPushButton, QVBoxLayout, QWidget)
 
 from app.exportdialogs import hint
 from app.ocr.contracts import OCROptions, OCRError
@@ -16,7 +16,7 @@ from app.output import OperationCancelled, stamp
 from app.progress import run_operation
 from app.runtime import is_msix
 from app.storage import check_directory, export_path, save_directory
-from app.workspace import parse_page_range
+from app.workspace import parse_page_range, preferred_scope, page_intervals
 
 
 def unused_output(source):
@@ -90,9 +90,12 @@ def _install_archive(parent, archive, *, expected_sha256=None):
 
 
 class OCRDialog(QDialog):
-    def __init__(self, source, count, current, parent=None):
+    def __init__(self, source, count, current, parent=None, *, selected=None):
         super().__init__(parent)
         self.count, self.current = count, current
+        if selected is None and hasattr(parent, 'ws'):
+            selected = parent.ws.target_indices()
+        self.selected = sorted({i for i in selected or () if 0 <= i < count})
         self.setWindowTitle(tr('OCR 文字识别'))
         from app.storageui import SETTINGS_QSS, settings_form
         self.setObjectName('ocrSettings')
@@ -104,7 +107,21 @@ class OCRDialog(QDialog):
         self.environment = QLabel()
         self.environment.setWordWrap(True)
         self.environment.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.environment)
+        header = QHBoxLayout()
+        header.addWidget(self.environment, 1)
+        self.manage = QPushButton(tr('管理组件'))
+        self.manage.setCheckable(True)
+        header.addWidget(self.manage)
+        layout.addLayout(header)
+        self.component_panel = QWidget()
+        panel = QVBoxLayout(self.component_panel)
+        panel.setContentsMargins(0, 0, 0, 0)
+        self.component_path = QLabel()
+        self.component_path.setTextFormat(Qt.TextFormat.PlainText)
+        self.component_path.setWordWrap(True)
+        panel.addWidget(self.component_path)
+        self.manage.toggled.connect(self.component_panel.setVisible)
+        layout.addWidget(self.component_panel)
         self.install_button = QPushButton(tr('安装本地 OCR 增强包…'))
         self.install_button.clicked.connect(self.install_package)
         row = QHBoxLayout()
@@ -112,7 +129,7 @@ class OCRDialog(QDialog):
         locations = QPushButton(tr('存储位置…'))
         locations.clicked.connect(self.manage_storage)
         row.addWidget(locations)
-        layout.addLayout(row)
+        panel.addLayout(row)
         sources = QHBoxLayout()
         sources.addWidget(QLabel(tr('下载 OCR 增强包')))
         self.download_button = QPushButton(tr('GitHub 下载'))
@@ -122,17 +139,22 @@ class OCRDialog(QDialog):
         self.gitee_download_button.clicked.connect(self.download_from_gitee)
         sources.addWidget(self.gitee_download_button)
         sources.addStretch()
-        layout.addLayout(sources)
+        panel.addLayout(sources)
         form = settings_form()
         self.scope = QComboBox()
-        self.scope.addItems([tr('当前页'), tr('全部页面'), tr('指定页码')])
-        self.scope.setCurrentIndex(1)
+        self.scope.addItem(tr('当前页') + f' ({current+1})', 'current')
+        self.scope.addItem(tr('全部页面（{p0} 页）', p0=count), 'all')
+        self.scope.addItem(tr('指定页码'), 'range')
+        if 1 < len(self.selected) < count:
+            self.scope.addItem(tr('所选页面（{p0} 页）', p0=len(self.selected)), 'selected')
+        self.scope.setCurrentIndex(self.scope.findData(preferred_scope(self.selected, count)))
         self.scope.setAccessibleName(tr('识别范围'))
         form.addRow(tr('识别范围'), self.scope)
         self.range = QLineEdit()
         self.range.setPlaceholderText(tr('例如 1-3,5,8'))
         self.range.setAccessibleName(tr('指定识别页码'))
         form.addRow(tr('指定页码'), self.range)
+        self.range_label = form.itemAtPosition(1, 0).widget()
         layout.addLayout(form)
         self.skip = QCheckBox(tr('跳过已有文字的页面'))
         self.skip.setChecked(True)
@@ -162,9 +184,11 @@ class OCRDialog(QDialog):
         self.validate()
 
     def indices(self):
-        if self.scope.currentIndex() == 0:
+        if self.scope.currentData() == 'selected':
+            return self.selected
+        if self.scope.currentData() == 'current':
             return [self.current]
-        if self.scope.currentIndex() == 1:
+        if self.scope.currentData() == 'all':
             return list(range(self.count))
         return list(dict.fromkeys(parse_page_range(self.range.text(), self.count)))
 
@@ -172,19 +196,26 @@ class OCRDialog(QDialog):
         try:
             root = default_runtime_dir()
             self.runtime_ready = (root / 'manifest.json').is_file()
-            location = f'\n组件位置：{root}'
+            location = str(root)
         except OCRError:
             self.runtime_ready = False
             location = ''
         self.environment.setText((tr('OCR 增强包已安装 · 开始前自动检查完整性') if self.runtime_ready
-                                 else tr('尚未安装 OCR 增强包，可下载或导入本地 ZIP。')) + location)
+                                 else tr('尚未安装 OCR 增强包，可下载或导入本地 ZIP。')))
+        self.component_path.setText(location)
+        self.component_path.setVisible(self.runtime_ready)
+        self.manage.setVisible(self.runtime_ready)
+        self.manage.setChecked(False)
+        self.component_panel.setVisible(not self.runtime_ready)
         self.install_button.setText(tr('重新安装本地 OCR 增强包…') if self.runtime_ready else tr('安装本地 OCR 增强包…'))
 
     def validate(self):
-        specified = self.scope.currentIndex() == 2
+        specified = self.scope.currentData() == 'range'
+        self.range_label.setVisible(specified)
+        self.range.setVisible(specified)
         self.range.setEnabled(specified)
         try:
-            self.indices()
+            indices = self.indices()
             output = Path(self.output.text().strip()).resolve()
             if output == self.source:
                 raise ValueError('请选择新的输出文件，保留原 PDF。')
@@ -192,9 +223,13 @@ class OCRDialog(QDialog):
                 raise ValueError('请选择已有文件夹中的 PDF 输出路径。')
             if output.exists():
                 raise ValueError('该文件已存在，请选择新的文件名。')
-            self.feedback.setText('')
+            pages = page_intervals(sorted(indices))
+            self.feedback.setToolTip(pages)
+            self.feedback.setText(tr('已选 {p0} 页', p0=len(indices)) +
+                                  (' · ' + (pages if len(pages) <= 38 else pages[:36] + '…')))
             self.start.setEnabled(self.runtime_ready)
         except (ValueError, OSError) as exc:
+            self.feedback.setToolTip('')
             self.feedback.setText(str(exc))
             self.start.setEnabled(False)
 
@@ -231,7 +266,7 @@ class OCRDialog(QDialog):
             super().accept()
 
 
-def show_result(host, result):
+def show_result(host, result, *, query=''):
     dialog = QDialog(host)
     dialog.setWindowTitle(tr('OCR 识别完成'))
     dialog.setMinimumWidth(520)
@@ -255,7 +290,12 @@ def show_result(host, result):
     folder = buttons.addButton(tr('打开文件夹'), QDialogButtonBox.ButtonRole.ActionRole)
     def open_output():
         dialog.accept()
-        host._ingest([result.output_path], replace=True)
+        if host._ingest([result.output_path], replace=True) and query:
+            host.search_bar.input.setText(query)
+            host.search_bar.open_search()
+    if query:
+        open_pdf.setText(tr('打开并继续查找'))
+        open_pdf.setDefault(True)
     open_pdf.clicked.connect(open_output)
     folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(result.output_path).parent))))
     buttons.rejected.connect(dialog.reject)
@@ -264,15 +304,20 @@ def show_result(host, result):
     dialog.deleteLater()
 
 
-def open_ocr(host):
+def open_ocr(host, *, query=''):
     if not host.ws.pages:
         QMessageBox.information(host, tr('OCR 文字识别'), tr('请先打开要识别的 PDF。'))
         return
     if host.ws.path and host.ws.path.lower().endswith('.ofd') and not host.save(True):
         return
     if host.ws.dirty or not host.ws.path:
-        QMessageBox.information(host, tr('先保存当前文档'), tr('当前工作区有未保存的修改，请先保存或另存 PDF，再开始 OCR。'))
-        return
+        box = QMessageBox(QMessageBox.Icon.Information, tr('先保存当前文档'),
+                          tr('当前工作区有未保存的修改，请先保存或另存 PDF，再开始 OCR。'), parent=host)
+        save = box.addButton(tr('另存副本并继续'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is not save or not host.save(True):
+            return
     if not host._allow_operation('content_edit') or not host._allow_operation('copy'):
         return
     # Only immutable metadata is read here; the worker opens its own Document.
@@ -290,7 +335,10 @@ def open_ocr(host):
         result = run_operation(host, 'OCR 文字识别',
                                lambda progress, cancel: run_ocr(host.ws.path, output, indices, options, progress, cancel),
                                cancellable=True)
-        show_result(host, result)
+        if query:
+            show_result(host, result, query=query)
+        else:
+            show_result(host, result)
     except OperationCancelled:
         host.statusBar().showMessage(tr('OCR 已取消，原 PDF 保留，临时文件已清理。'), 6000)
     except OCRError as exc:

@@ -6,7 +6,7 @@ import sys
 from PyQt6.QtCore import QSettings, QSignalBlocker, QSize, Qt
 from PyQt6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
-    QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QRadioButton, QScrollArea, QSizePolicy, QStackedWidget,
     QVBoxLayout, QWidget,
 )
@@ -43,6 +43,7 @@ SETTINGS_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
 SECTION_KEYS = tuple(item[0] for item in SETTINGS_SECTIONS)
 
 SETTINGS_CENTER_QSS = CARD_QSS + """
+QLineEdit QToolButton { min-width: 16px; min-height: 16px; padding: 0; border: none; }
 QDialog#settingsCenter {
     background: #F3F6F5;
 }
@@ -263,6 +264,11 @@ class SettingsCenterDialog(QDialog):
         title = QLabel(tr('应用设置'), sidebar)
         title.setObjectName('settingsSidebarTitle')
         side_layout.addWidget(title)
+        self.search = QLineEdit(sidebar)
+        self.search.setPlaceholderText(tr('搜索设置'))
+        self.search.setAccessibleName(tr('搜索设置'))
+        self.search.setClearButtonEnabled(True)
+        side_layout.addWidget(self.search)
 
         self.nav = QListWidget(sidebar)
         self.nav.setObjectName('settingsNav')
@@ -274,6 +280,12 @@ class SettingsCenterDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.nav.addItem(item)
         side_layout.addWidget(self.nav, 1)
+        self.no_match = QLabel(tr('未找到匹配'), sidebar)
+        self.no_match.setWordWrap(True)
+        self.no_match.hide()
+        side_layout.addWidget(self.no_match)
+        self.search.textChanged.connect(self.filter_sections)
+        self.search.returnPressed.connect(self.nav.setFocus)
         body.addWidget(sidebar)
 
         # Right content area
@@ -339,7 +351,24 @@ class SettingsCenterDialog(QDialog):
             return SECTION_KEYS[row]
         return 'general'
 
+    def filter_sections(self, text):
+        aliases = ('默认打开 窗口 继续阅读 界面大小', '保存方式 保存位置 另存 备份',
+                   '保存位置 输出目录 缓存 OCR', 'API Key 翻译 模型', '快捷键 按键',
+                   '默认打开 默认程序 右键菜单 更新 下载')
+        query = text.casefold().split()
+        matches = []
+        for row, (_, label, detail, _) in enumerate(SETTINGS_SECTIONS):
+            haystack = ' '.join((tr(label), tr(detail), aliases[row])).casefold()
+            match = all(term in haystack for term in query)
+            self.nav.item(row).setHidden(not match)
+            if match:
+                matches.append(row)
+        self.no_match.setVisible(not matches)
+        if matches and self.nav.currentRow() not in matches:
+            self.nav.setCurrentRow(matches[0])
+
     def select_tab(self, tab: str) -> None:
+        self.search.clear()
         key = tab if tab in SECTION_KEYS else 'general'
         row = SECTION_KEYS.index(key)
         if self.nav.currentRow() == row:
@@ -682,7 +711,7 @@ class SettingsCenterDialog(QDialog):
         row.addWidget(self.overwrite_reminder_label, 1)
         row.addWidget(self.restore_overwrite_btn)
         remind_layout.addLayout(row)
-        hint(remind_layout, tr('同一文档在同一位置保存成功后，后续保存不再提醒。勾选“下次不再提示”并保存成功，还可关闭其他文档及重启后的首次覆盖提醒。'))
+        hint(remind_layout, tr('同一文档保存成功后，本次打开期间不再重复确认。勾选后，其他文档及重启后的首次覆盖也不再提示。'))
         layout.addWidget(remind_card)
 
         self._saved[SKIP_CONFIRMATION_KEY] = skips_overwrite_confirmation(self.settings)

@@ -127,12 +127,7 @@ def test_theme_text_and_controls_have_readable_contrast(theme):
         for background in ("surface", "window", "subtle"):
             assert contrast(colors[text], colors[background]) >= 4.5, (theme.key, text, background)
     for background in ("accent", "accent_hover", "accent_pressed"):
-        if theme.key == "forest" and background == "accent_hover":
-            # Original appearance is an explicit compatibility requirement, including its shipped hover shade.
-            assert colors["on_accent"] == "#FFFFFF" and colors[background] == "#0D9488"
-            assert contrast(colors["on_accent"], colors[background]) == pytest.approx(contrast("#FFFFFF", "#0D9488"))
-        else:
-            assert contrast(colors["on_accent"], colors[background]) >= 4.5
+        assert contrast(colors["on_accent"], colors[background]) >= 4.5
     assert contrast(colors["accent"], colors["selected"]) >= 4.5
 
 

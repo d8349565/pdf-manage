@@ -2371,7 +2371,7 @@ class TranslationPanel(QFrame):
         if hasattr(self, '_provider_text'):
             remaining = available - self._title.sizeHint().width() - self.close_btn.width() - 24
             full_width = self.engine_pill.fontMetrics().horizontalAdvance(self._provider_text) + 20
-            self.engine_pill.setText(self._provider_text if full_width <= remaining else tr('设置'))
+            self.engine_pill.setText(self._provider_text if full_width <= remaining else self._provider_short)
 
     def _on_primary_clicked(self) -> None:
         if self._busy:
@@ -2385,11 +2385,14 @@ class TranslationPanel(QFrame):
         self.view_mode_changed.emit(mode)
 
     def sync_config(self, config: TranslationSettings) -> None:
-        self._provider_text = (tr(config.provider_label) + ' · ' + tr('设置')
-                               if config.is_ready or config.needs_api_key else tr('翻译设置'))
-        self.engine_pill.setToolTip(tr('翻译设置') + ' · ' + tr(config.provider_label))
+        configured = config.is_ready or config.needs_api_key
+        route = tr('本机接口') if config.is_local else tr('在线翻译')
+        self._provider_short = route + ' · ' + tr('设置') if configured else tr('设置')
+        self._provider_text = (route + ' · ' + tr(config.provider_label) + ' · ' + tr('设置')
+                               if configured else tr('翻译设置'))
+        self.engine_pill.setToolTip(tr('翻译设置') + ' · ' + self._provider_text)
         self._fit_controls()
-        self.engine_pill.setAccessibleName(tr('翻译设置'))
+        self.engine_pill.setAccessibleName(self.engine_pill.toolTip())
         self.lang_combo.blockSignals(True)
         idx = self.lang_combo.findData(config.target_language)
         if idx >= 0:

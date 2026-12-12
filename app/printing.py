@@ -61,7 +61,7 @@ from app.pdfio import NeedPassword, PdfError, PdfStore
 from app.output import OperationCancelled, check_cancel
 from app.progress import OperationThread, run_operation
 from app import APP_NAME, winprint
-from app.workspace import PageRef, Workspace, parse_page_range
+from app.workspace import PageRef, Workspace, parse_page_range, preferred_scope
 
 DUPLEX_MODES = {
     "none": QPrinter.DuplexMode.DuplexNone,
@@ -1382,6 +1382,10 @@ class PrintDialog(QDialog):
         if batch:
             self._update_batch_preview_title()
         else:
+            self.print_total = QLabel()
+            self.print_total.setWordWrap(True)
+            set_theme_style(self.print_total, 'font-size: 14px; font-weight: 600; color: #134E4A;')
+            lay.addWidget(self.print_total)
             self.label_summary = QLabel("")
             self.label_summary.setWordWrap(True)
             set_theme_style(self.label_summary, "color: #475569; font-size: 12px;")
@@ -1705,6 +1709,8 @@ class PrintDialog(QDialog):
         self.radio_custom = QRadioButton(tr('指定页码'))
         for radio in (self.radio_all, self.radio_sel, self.radio_custom):
             self.btn_range_group.addButton(radio)
+        if self.ws is not None and preferred_scope(self.ws.target_indices(), len(self.pages)) == 'selected':
+            self.radio_sel.setChecked(True)
         scope = QWidget()
         scope_layout = QVBoxLayout(scope)
         scope_layout.setContentsMargins(0, 0, 0, 0)
@@ -2386,6 +2392,11 @@ class PrintDialog(QDialog):
         pages_n = len(options.page_indices)
         sheets_n = len(sheets)
         if sheets_n:
+            sides = tr('双面打印') if options.duplex != "none" else tr('单面打印')
+            if options.booklet and options.booklet_sides != 'both':
+                sides = tr('仅正面') if options.booklet_sides == 'front' else tr('仅反面')
+            self.print_total.setText(tr('共 {p0} 张纸 · {p1} 份 · {p2}',
+                                        p0=sheets_n * options.copies, p1=options.copies, p2=sides))
             text = f"{pages_n} 页内容 → 需要 {sheets_n} 张纸"
             single_sheets = math.ceil(pages_n / options.pages_per_face)
             if options.booklet:
@@ -2411,6 +2422,7 @@ class PrintDialog(QDialog):
                     and self.printer.outputFormat() == QPrinter.OutputFormat.NativeFormat):
                 text += " · 已应用打印机属性"
         else:
+            self.print_total.clear()
             text = "还没有选定要打印的页面"
         self.label_summary.setText(text)
 

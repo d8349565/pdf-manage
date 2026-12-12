@@ -175,6 +175,8 @@ def test_help_button_keyboard_and_minimum_width(input_app, tmp_path, language, t
             menu = QApplication.activePopupWidget()
             assert menu is win.help_menu and menu.activeAction() is win.quick_start_action
             QTest.keyClick(menu, Qt.Key.Key_Down)
+            assert menu.activeAction() is win.feature_overview_action
+            QTest.keyClick(menu, Qt.Key.Key_Down)
             assert menu.activeAction() is win.contribution_action
             QTest.keyClick(menu, Qt.Key.Key_Escape)
             input_app.processEvents()
@@ -564,13 +566,13 @@ def test_save_state_tracks_edit_undo_merge_and_save(loaded_window, tmp_path, mon
     assert window.save_state.text() == '已保存'
     window.rotate(90)
     QApplication.processEvents()
-    assert window.save_state.text() == '有未保存的修改'
+    assert window.save_state.text() == '未保存 · 保存为新文件'
     window.undo_action.trigger()
     QApplication.processEvents()
     assert window.save_state.text() == '已保存'
     window.ws.merge_pages(window.ws.pages[:1])
     window.refresh()
-    assert window.save_state.text() == '有未保存的修改'
+    assert window.save_state.text() == '未保存 · 保存为新文件'
     output = tmp_path / 'combined.pdf'
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(output), ''))
     assert window.save()

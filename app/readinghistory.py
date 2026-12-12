@@ -19,6 +19,7 @@ class ReadingHistory(QObject):
     changed = pyqtSignal()
     checked = pyqtSignal(list)
     LIMIT = 50
+    PIN_LIMIT = 9
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -35,6 +36,7 @@ class ReadingHistory(QObject):
             saved = []
         entries = []
         seen = set()
+        pinned = 0
         for entry in saved if isinstance(saved, list) else []:
             if not isinstance(entry, dict):
                 continue
@@ -44,6 +46,9 @@ class ReadingHistory(QObject):
                 continue
             seen.add(path_key(path))
             state = self._state(entry)
+            if entry.get('pinned') is True and pinned < self.PIN_LIMIT:
+                state['pinned'] = True
+                pinned += 1
             opened = entry.get('opened')
             if isinstance(opened, str):
                 state['opened'] = opened
@@ -87,7 +92,11 @@ class ReadingHistory(QObject):
             if entry is None:
                 entry = dict(path=os.path.abspath(path), page=0, offset=0.)
             latest = dict(entry, opened=uuid4().hex)
-            return [latest, *(item for item in entries if path_key(item['path']) != key)][:self.LIMIT]
+            updated = [latest, *(item for item in entries if path_key(item['path']) != key)]
+            if len(updated) > self.LIMIT:
+                last = next(i for i in range(len(updated)-1, 0, -1) if not updated[i].get('pinned'))
+                updated.pop(last)
+            return updated
 
         self._edit_entries(move_to_front)
 
@@ -97,6 +106,18 @@ class ReadingHistory(QObject):
         self._edit_entries(lambda entries: [
             dict(entry, **state) if path_key(entry['path']) == key else entry for entry in entries
         ])
+
+    def toggle_pin(self, path):
+        key = path_key(path)
+        def toggle(entries):
+            result = [dict(entry) for entry in entries]
+            for entry in result:
+                if path_key(entry['path']) == key:
+                    if not entry.pop('pinned', False) and sum(bool(e.get('pinned')) for e in result) < self.PIN_LIMIT:
+                        entry['pinned'] = True
+                    break
+            return result
+        return self._edit_entries(toggle)
 
     def remove(self, paths):
         keys = {path_key(path) for path in paths}
