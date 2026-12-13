@@ -1161,7 +1161,7 @@
   "位置调整": [
     "app/pdfcontentcompareui.py:29"
   ],
-  "使用 API Key 时，请填写本机 HTTP 地址或 HTTPS 接口地址。": [
+  "使用 API Key 时，请填写本机或局域网 HTTP 地址，或 HTTPS 接口地址。": [
     "app/translation/config.py:175"
   ],
   "使用前须知": [
@@ -3013,7 +3013,7 @@
   "填入服务商提供的模型名称": [
     "app/translation/ui.py:639"
   ],
-  "填写兼容 OpenAI Chat Completions 的接口地址。本机 HTTP（如 localhost）可填写 API Key，其他地址带密钥须用 HTTPS。": [
+  "填写兼容 OpenAI Chat Completions 的接口地址。本机和局域网 IP 的 HTTP 地址可填写 API Key，其他地址带密钥须用 HTTPS。": [
     "app/translation/config.py:72"
   ],
   "增强图片另存为": [
@@ -6582,7 +6582,7 @@
     "app/translation/ui.py:632"
   ],
   "模型未按分段格式返回译文，请重试或更换兼容模型。": [
-    "app/translation/client.py:435",
+    "app/translation/client.py:438",
     "app/translation/ui.py:3542",
     "app/translation/ui.py:3588"
   ],
@@ -7021,7 +7021,7 @@
     "app/printing.py:2476"
   ],
   "没有可翻译的文字内容。": [
-    "app/translation/client.py:393"
+    "app/translation/client.py:396"
   ],
   "没有缩小": [
     "app/compression.py:544"
@@ -7984,7 +7984,7 @@
   ],
   "翻译接口返回内容过大，已安全中止。": [
     "app/translation/client.py:108",
-    "app/translation/client.py:342"
+    "app/translation/client.py:345"
   ],
   "翻译接口返回格式不受支持。": [
     "app/translation/client.py:114"
@@ -8056,7 +8056,7 @@
   ],
   "翻译请求超时，请检查网络或稍后重试。": [
     "app/translation/client.py:179",
-    "app/translation/client.py:334"
+    "app/translation/client.py:337"
   ],
   "翻译面板": [
     "app/ui.py:3077",
