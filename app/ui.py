@@ -5350,6 +5350,9 @@ class MainWindow(QMainWindow):
             self.delete_action.setEnabled(selected)
             for button in self._selection_buttons:
                 button.setEnabled(selected)
+            if self._tools_ready:
+                read_only = self.store.operation_reason(self.ws.pages, "modify")
+                self.tool_selection.setText(read_only or self._selection_caption() or tr('选择页面后可旋转或删除'))
         self.find_action.setEnabled(bool(self.ws.pages))
         self.search_bar.sync_document()
         self.text_selection.sync()
