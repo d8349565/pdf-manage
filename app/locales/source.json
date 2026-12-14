@@ -87,25 +87,25 @@
     "app/exportdialogs.py:225"
   ],
   "1 页": [
-    "app/printing.py:1801"
+    "app/printing.py:1810"
   ],
   "16 页": [
-    "app/printing.py:1803"
+    "app/printing.py:1812"
   ],
   "2 页（上下）": [
-    "app/printing.py:1802"
+    "app/printing.py:1811"
   ],
   "2 页（左右）": [
-    "app/printing.py:1801"
+    "app/printing.py:1810"
   ],
   "4 页": [
-    "app/printing.py:1802"
+    "app/printing.py:1811"
   ],
   "6 页": [
-    "app/printing.py:1803"
+    "app/printing.py:1812"
   ],
   "9 页": [
-    "app/printing.py:1803"
+    "app/printing.py:1812"
   ],
   "A4 横向（宽表格）": [
     "app/outputui.py:71"
@@ -526,7 +526,7 @@
     "app/imagequick.py:262"
   ],
   "{p0} 个文件 · {p1} 页 · 预计 {p2} 张纸": [
-    "app/printing.py:1616"
+    "app/printing.py:1625"
   ],
   "{p0} 个路径未能读取。": [
     "app/wordui.py:677"
@@ -566,11 +566,11 @@
     "app/ui.py:7479"
   ],
   "{p0} 需要密码": [
-    "app/printing.py:1497",
+    "app/printing.py:1506",
     "app/ui.py:7164"
   ],
   "{p0} 页": [
-    "app/printing.py:1565",
+    "app/printing.py:1574",
     "app/ui.py:4755"
   ],
   "{p0} 页 · 可拖到页面任意位置 · 图片盖章，不提供数字签名或验签": [
@@ -675,7 +675,7 @@
     "app/signatureui.py:108"
   ],
   "「{p0}」没有报告支持所选的双面装订方式。请检查打印机驱动中的双面设置，或改选单面打印。": [
-    "app/printing.py:2459"
+    "app/printing.py:2480"
   ],
   "上一个标签页": [
     "app/shortcutcommands.py:tabs.previous"
@@ -696,7 +696,7 @@
     "app/shortcutcommands.py:visual_compare.previous"
   ],
   "上一张纸": [
-    "app/printing.py:1349",
+    "app/printing.py:1358",
     "app/shortcutcommands.py:print.previous",
     "app/shortcutcommands.py:print.previous"
   ],
@@ -729,7 +729,7 @@
     "app/shortcutcommands.py:compare.previous"
   ],
   "上下两页适合纵向纸张，左右两页适合横向纸张。": [
-    "app/printing.py:1807"
+    "app/printing.py:1816"
   ],
   "上下分割": [
     "app/pagesplitui.py:30"
@@ -737,7 +737,7 @@
   "上移": [
     "app/exportdialogs.py:275",
     "app/mergeopenui.py:160",
-    "app/printing.py:1405",
+    "app/printing.py:1414",
     "app/shortcutcommands.py:quick_image.up",
     "app/shortcutcommands.py:merge.up"
   ],
@@ -760,7 +760,7 @@
     "app/shortcutcommands.py:visual_compare.next"
   ],
   "下一张纸": [
-    "app/printing.py:1352",
+    "app/printing.py:1361",
     "app/shortcutcommands.py:print.next",
     "app/shortcutcommands.py:print.next"
   ],
@@ -806,7 +806,7 @@
   "下移": [
     "app/exportdialogs.py:276",
     "app/mergeopenui.py:161",
-    "app/printing.py:1406",
+    "app/printing.py:1415",
     "app/shortcutcommands.py:quick_image.down",
     "app/shortcutcommands.py:merge.down"
   ],
@@ -1051,19 +1051,19 @@
     "app/annotcropui.py:250"
   ],
   "仅偶数页": [
-    "app/printing.py:1731"
+    "app/printing.py:1740"
   ],
   "仅删除当前页": [
     "app/editingui.py:2006"
   ],
   "仅反面（手动双面第 2 步）": [
-    "app/printing.py:1833"
+    "app/printing.py:1842"
   ],
   "仅在本机服务开启身份验证时填写": [
     "app/translation/ui.py:875"
   ],
   "仅奇数页": [
-    "app/printing.py:1731"
+    "app/printing.py:1740"
   ],
   "仅当前页": [
     "app/textboxui.py:145"
@@ -1078,7 +1078,7 @@
     "app/readingcolors.py:261"
   ],
   "仅正面（手动双面第 1 步）": [
-    "app/printing.py:1832"
+    "app/printing.py:1841"
   ],
   "仅表格": [
     "app/exportdialogs.py:754"
@@ -1195,7 +1195,7 @@
     "app/ui.py:4349"
   ],
   "例如 1-3, 5": [
-    "app/printing.py:1721"
+    "app/printing.py:1730"
   ],
   "例如 1-3,5": [
     "app/exportdialogs.py:565",
@@ -1338,7 +1338,7 @@
     "app/pagesplitui.py:62"
   ],
   "保持原始尺寸；超出可打印区域的部分不会打印，请核对预览。": [
-    "app/printing.py:1771"
+    "app/printing.py:1780"
   ],
   "保留内容": [
     "app/shortcutcommands.py:cleanup.keep"
@@ -1446,10 +1446,10 @@
     "app/editingui.py:1332"
   ],
   "先横向，再纵向": [
-    "app/printing.py:1873"
+    "app/printing.py:1886"
   ],
   "先纵向，再横向": [
-    "app/printing.py:1874"
+    "app/printing.py:1887"
   ],
   "先自动清理，再用橡皮擦补一补": [
     "app/colorcleanupui.py:363"
@@ -1524,7 +1524,7 @@
     "app/recentui.py:207"
   ],
   "全部页": [
-    "app/printing.py:1731"
+    "app/printing.py:1740"
   ],
   "全部页面": [
     "app/editingui.py:2225",
@@ -1538,7 +1538,7 @@
     "app/pagetoolsui.py:116"
   ],
   "全部（{p0} 页）": [
-    "app/printing.py:1700"
+    "app/printing.py:1709"
   ],
   "共 {p0} 张。列表顺序就是页序，可拖动或用上移/下移调整。": [
     "app/exportdialogs.py:377"
@@ -2025,10 +2025,10 @@
     "app/shortcutcommands.py:review.replace"
   ],
   "单面": [
-    "app/printing.py:1841"
+    "app/printing.py:1850"
   ],
   "单面打印": [
-    "app/printing.py:1841"
+    "app/printing.py:1850"
   ],
   "单页": [
     "app/readingsettings.py:224"
@@ -2332,20 +2332,20 @@
     "app/exportdialogs.py:80"
   ],
   "双面": [
-    "app/printing.py:1843"
+    "app/printing.py:1852"
   ],
   "双面打印": [
-    "app/printing.py:1843"
+    "app/printing.py:1852"
   ],
   "双面装订": [
     "app/outputui.py:303",
-    "app/printing.py:1891"
+    "app/printing.py:1904"
   ],
   "双面装订边": [
-    "app/printing.py:1886"
+    "app/printing.py:1899"
   ],
   "双面（自动双面打印机）": [
-    "app/printing.py:1831"
+    "app/printing.py:1840"
   ],
   "双页": [
     "app/readingsettings.py:224"
@@ -2356,10 +2356,10 @@
     "app/shortcutcommands.py:reader.spread"
   ],
   "反转纸序": [
-    "app/printing.py:2360"
+    "app/printing.py:2383"
   ],
   "反转页序": [
-    "app/printing.py:2360"
+    "app/printing.py:2383"
   ],
   "发现扫描页": [
     "app/ui.py:8122"
@@ -2374,10 +2374,10 @@
     "app/ui.py:3734"
   ],
   "发送打印任务": [
-    "app/printing.py:2540"
+    "app/printing.py:2561"
   ],
   "发送打印任务时出错：{p0}\n\n任务可能已经部分发送，请检查系统打印队列后再重试。": [
-    "app/printing.py:2494"
+    "app/printing.py:2515"
   ],
   "取消": [
     "app/annotcropui.py:267",
@@ -2394,7 +2394,7 @@
     "app/pagesplitui.py:111",
     "app/pagetoolsui.py:205",
     "app/pdfcompareui.py:186",
-    "app/printing.py:1924",
+    "app/printing.py:1937",
     "app/rasterui.py:76",
     "app/readingcolors.py:278",
     "app/savesettings.py:75",
@@ -2415,7 +2415,7 @@
     "app/editingui.py:3078"
   ],
   "取消中": [
-    "app/printing.py:2577",
+    "app/printing.py:2598",
     "app/progress.py:112"
   ],
   "取消任务": [
@@ -2595,7 +2595,7 @@
     "app/seamstampui.py:221"
   ],
   "右侧装订": [
-    "app/printing.py:1826"
+    "app/printing.py:1835"
   ],
   "右对齐": [
     "app/watermarkui.py:185"
@@ -2977,7 +2977,7 @@
     "app/ui.py:3418"
   ],
   "在所选范围内，按当前文档从 1 开始的页码筛选，不按纸张正反面筛选。": [
-    "app/printing.py:1735"
+    "app/printing.py:1744"
   ],
   "在文档开头粘贴为页面": [
     "app/ui.py:1166"
@@ -3008,7 +3008,7 @@
     "app/shortcutui.py:260"
   ],
   "填充顺序": [
-    "app/printing.py:1876"
+    "app/printing.py:1889"
   ],
   "填入服务商提供的模型名称": [
     "app/translation/ui.py:639"
@@ -3111,7 +3111,7 @@
     "app/watermarkui.py:193"
   ],
   "多页填充顺序": [
-    "app/printing.py:1872"
+    "app/printing.py:1885"
   ],
   "多页完整盖章": [
     "app/seamstampui.py:177"
@@ -3168,7 +3168,7 @@
     "app/editingui.py:576"
   ],
   "奇偶页筛选": [
-    "app/printing.py:1730"
+    "app/printing.py:1739"
   ],
   "奇数页右侧、偶数页左侧": [
     "app/outputui.py:302"
@@ -3390,7 +3390,7 @@
     "app/colorcleanupui.py:397"
   ],
   "实际大小（100%）": [
-    "app/printing.py:1766"
+    "app/printing.py:1775"
   ],
   "实际宽高": [
     "app/pagetoolsui.py:188"
@@ -3567,10 +3567,10 @@
     "app/compression.py:389"
   ],
   "小册子打印面": [
-    "app/printing.py:1830"
+    "app/printing.py:1839"
   ],
   "小册子（对折）": [
-    "app/printing.py:1796"
+    "app/printing.py:1805"
   ],
   "尚有未识别页面，请先完成识别": [
     "app/pdfcontentcompareui.py:307"
@@ -3610,8 +3610,8 @@
     "app/updateui.py:478"
   ],
   "展开更多打印设置": [
-    "app/printing.py:1859",
-    "app/printing.py:1899"
+    "app/printing.py:1872",
+    "app/printing.py:1912"
   ],
   "展开页面与大纲侧栏": [
     "app/immersivereading.py:36",
@@ -3622,7 +3622,7 @@
     "app/shortcutcommands.py:seam.advanced"
   ],
   "属性…": [
-    "app/printing.py:1680"
+    "app/printing.py:1691"
   ],
   "工作区已改变，请重新应用修改。": [
     "app/editingui.py:2207",
@@ -3702,7 +3702,7 @@
     "app/seamstampui.py:221"
   ],
   "左侧装订": [
-    "app/printing.py:1825"
+    "app/printing.py:1834"
   ],
   "左右分割": [
     "app/pagesplitui.py:29"
@@ -3833,8 +3833,8 @@
     "app/editingui.py:2365"
   ],
   "已取消打印": [
-    "app/printing.py:2492",
-    "app/printing.py:2555"
+    "app/printing.py:2513",
+    "app/printing.py:2576"
   ],
   "已取消打开，原文件未修改": [
     "app/ui.py:7158"
@@ -3978,10 +3978,10 @@
     "app/ui.py:7928"
   ],
   "已提交 {p0} 个文件，{p1} 个待发送。": [
-    "app/printing.py:2549"
+    "app/printing.py:2570"
   ],
   "已提交到打印队列": [
-    "app/printing.py:1567"
+    "app/printing.py:1576"
   ],
   "已提取到 {p0}。文档或选区已变化，未删除页面。": [
     "app/ui.py:7931"
@@ -4047,7 +4047,7 @@
     "app/translation/ui.py:2648"
   ],
   "已请求停止发送。已经交给打印机的页面可能仍会打印，可在系统打印队列中取消。": [
-    "app/printing.py:2492"
+    "app/printing.py:2513"
   ],
   "已调整 {p0} 页；Ctrl+Z 可撤销，保存时另存副本。": [
     "app/pagetoolsui.py:305"
@@ -4099,7 +4099,7 @@
     "app/ui.py:4777"
   ],
   "已选（{p0} 页）": [
-    "app/printing.py:1703"
+    "app/printing.py:1712"
   ],
   "已逐页盖完整印章": [
     "app/seamstampui.py:811"
@@ -4387,7 +4387,7 @@
     "app/editingui.py:1247"
   ],
   "彩色": [
-    "app/printing.py:1779"
+    "app/printing.py:1788"
   ],
   "彩色和灰度图片的目标分辨率": [
     "app/compression.py:123"
@@ -4423,7 +4423,7 @@
     "app/deskewui.py:101"
   ],
   "待发送": [
-    "app/printing.py:1573"
+    "app/printing.py:1582"
   ],
   "待发送的文字包含当前 API Key，已停止发送。": [
     "app/translation/client.py:263"
@@ -4624,14 +4624,14 @@
     "app/ui.py:1950"
   ],
   "所选范围内没有偶数页": [
-    "app/printing.py:2273"
+    "app/printing.py:2297"
   ],
   "所选范围内没有可摘录区域。": [
     "app/annotcropui.py:387",
     "app/annotcropui.py:491"
   ],
   "所选范围内没有奇数页": [
-    "app/printing.py:2273"
+    "app/printing.py:2297"
   ],
   "所选范围未找到纸序添加的水印。": [
     "app/watermarkui.py:850"
@@ -4678,9 +4678,9 @@
     "app/shortcutcommands.py:reader.hand"
   ],
   "打印": [
-    "app/printing.py:1927",
-    "app/printing.py:1170",
-    "app/printing.py:1606",
+    "app/printing.py:1940",
+    "app/printing.py:1179",
+    "app/printing.py:1615",
     "app/settingsui.py:789",
     "app/signatureui.py:102",
     "app/ui.py:3339",
@@ -4688,25 +4688,25 @@
     "app/shortcutcommands.py:file.print"
   ],
   "打印 {p0} 个文件": [
-    "app/printing.py:1606"
+    "app/printing.py:1615"
   ],
   "打印份数": [
-    "app/printing.py:1783",
-    "app/printing.py:1790"
+    "app/printing.py:1792",
+    "app/printing.py:1799"
   ],
   "打印失败": [
-    "app/printing.py:2494",
-    "app/printing.py:2557"
+    "app/printing.py:2515",
+    "app/printing.py:2578"
   ],
   "打印排版方式": [
-    "app/printing.py:1794"
+    "app/printing.py:1803"
   ],
   "打印机": [
-    "app/printing.py:1668",
-    "app/printing.py:1697"
+    "app/printing.py:1678",
+    "app/printing.py:1706"
   ],
   "打印机属性": [
-    "app/printing.py:1682",
+    "app/printing.py:1693",
     "app/shortcutcommands.py:print.properties"
   ],
   "打印机未接受所选的双面装订方式。请检查纸张大小和打印机驱动中的双面设置后重试。": [
@@ -4731,13 +4731,13 @@
     "app/shortcutcommands.py:print.next"
   ],
   "打印范围": [
-    "app/printing.py:1738"
+    "app/printing.py:1747"
   ],
   "打印设置": [
-    "app/printing.py:1648"
+    "app/printing.py:1658"
   ],
   "打印页码范围": [
-    "app/printing.py:1720"
+    "app/printing.py:1729"
   ],
   "打开": [
     "app/attachmentui.py:134",
@@ -4848,7 +4848,7 @@
     "app/storageui.py:175"
   ],
   "打开系统打印机属性/首选项（纸盒、纸张介质、打印质量等）": [
-    "app/printing.py:1683"
+    "app/printing.py:1694"
   ],
   "打开绿色版发布页": [
     "app/aboutui.py:250",
@@ -4997,15 +4997,15 @@
     "app/shortcutcommands.py:numbers.batch"
   ],
   "批量打印": [
-    "app/printing.py:1465",
-    "app/printing.py:1170",
+    "app/printing.py:1474",
+    "app/printing.py:1179",
     "app/ui.py:7871",
     "app/ui.py:3341",
     "app/shortcutcommands.py:file.batch_print",
     "app/shortcutcommands.py:file.batch_print"
   ],
   "批量文件": [
-    "app/printing.py:1424",
+    "app/printing.py:1433",
     "app/shortcutcommands.py:numbers.batch"
   ],
   "批量文件…": [
@@ -5172,7 +5172,7 @@
     "app/ocrui.py:128",
     "app/pagetoolsui.py:117",
     "app/pagetoolsui.py:121",
-    "app/printing.py:1705",
+    "app/printing.py:1714",
     "app/rasterui.py:54",
     "app/rasterui.py:48"
   ],
@@ -5220,13 +5220,13 @@
     "app/pdfcontentcompareui.py:93"
   ],
   "按每份 PDF 的页码筛选。": [
-    "app/printing.py:1734"
+    "app/printing.py:1743"
   ],
   "按相反纸张顺序打印": [
-    "app/printing.py:2358"
+    "app/printing.py:2382"
   ],
   "按相反页序打印": [
-    "app/printing.py:2358"
+    "app/printing.py:2382"
   ],
   "按键查找": [
     "app/shortcutui.py:141"
@@ -5243,7 +5243,7 @@
     "app/exportdialogs.py:305"
   ],
   "排版方式": [
-    "app/printing.py:1812"
+    "app/printing.py:1821"
   ],
   "接口发生重定向，为保护 API Key 已停止请求，请填写最终接口地址。": [
     "app/translation/client.py:169"
@@ -5394,7 +5394,7 @@
     "app/shortcutcommands.py:annotation.deactivate"
   ],
   "收起更多打印设置": [
-    "app/printing.py:1899"
+    "app/printing.py:1912"
   ],
   "收起翻译面板": [
     "app/translation/ui.py:2170"
@@ -5408,7 +5408,7 @@
   "放大": [
     "app/annotcroppreview.py:360",
     "app/pdfcontentcompareui.py:133",
-    "app/printing.py:1340",
+    "app/printing.py:1349",
     "app/ui.py:4270",
     "app/ui.py:4357",
     "app/ui.py:4443",
@@ -5518,7 +5518,7 @@
     "app/shortcutcommands.py:tabs.previous"
   ],
   "文件 {p0} / {p1}": [
-    "app/printing.py:2527"
+    "app/printing.py:2548"
   ],
   "文件上移": [
     "app/shortcutcommands.py:merge.up"
@@ -5561,7 +5561,7 @@
   ],
   "文件顺序": [
     "app/mergeopenui.py:126",
-    "app/printing.py:1398"
+    "app/printing.py:1407"
   ],
   "文字": [
     "app/watermarkui.py:179"
@@ -5807,7 +5807,7 @@
     "app/pdfshell.py:107"
   ],
   "无法打开打印机属性": [
-    "app/printing.py:2196"
+    "app/printing.py:2220"
   ],
   "无法打开文件": [
     "app/__main__.py:187",
@@ -6008,10 +6008,10 @@
     "app/shortcutcommands.py:view.toggle_orb"
   ],
   "显示页面边框": [
-    "app/printing.py:1879"
+    "app/printing.py:1892"
   ],
   "普通打印": [
-    "app/printing.py:1795"
+    "app/printing.py:1804"
   ],
   "暂无大纲，可为关键页面添加书签。": [
     "app/editingui.py:759"
@@ -6042,7 +6042,7 @@
   "更多设置": [
     "app/pdfcompareui.py:305",
     "app/pdfcontentcompareui.py:91",
-    "app/printing.py:1855",
+    "app/printing.py:1868",
     "app/shortcutcommands.py:compare.more",
     "app/shortcutcommands.py:visual_compare.more"
   ],
@@ -6238,7 +6238,7 @@
     "app/signatureui.py:137"
   ],
   "未找到可用打印机": [
-    "app/printing.py:1677"
+    "app/printing.py:1687"
   ],
   "未找到可管理的水印。已合并进正文或图片的水印无法在此单独删除。": [
     "app/watermarkui.py:383"
@@ -6326,7 +6326,7 @@
     "app/translation/ui.py:810"
   ],
   "本次打印": [
-    "app/printing.py:1835"
+    "app/printing.py:1844"
   ],
   "本次操作未应用": [
     "app/editingui.py:2086",
@@ -6600,7 +6600,7 @@
   "横向": [
     "app/pagesplitui.py:71",
     "app/pagetoolsui.py:178",
-    "app/printing.py:1752"
+    "app/printing.py:1761"
   ],
   "橙色": [
     "app/arrowstyleui.py:101"
@@ -6671,19 +6671,19 @@
     "app/ui.py:6056"
   ],
   "正在打开 PDF…": [
-    "app/printing.py:1528",
+    "app/printing.py:1537",
     "app/ui.py:4283"
   ],
   "正在打开 PDF…\n{p0}": [
     "app/ui.py:5462"
   ],
   "正在打开 · {p0}": [
-    "app/printing.py:1509",
+    "app/printing.py:1518",
     "app/ui.py:4752"
   ],
   "正在打开…": [
-    "app/printing.py:1565",
-    "app/printing.py:1431",
+    "app/printing.py:1574",
+    "app/printing.py:1440",
     "app/ui.py:4079"
   ],
   "正在提取框选区域文字（扫描区将自动尝试本地 OCR）…": [
@@ -6907,13 +6907,13 @@
     "app/pagesplitui.py:244"
   ],
   "每面两页，自动编排对折后的页序。": [
-    "app/printing.py:1820"
+    "app/printing.py:1829"
   ],
   "每面排列": [
-    "app/printing.py:1798"
+    "app/printing.py:1807"
   ],
   "每面页数与排列方式": [
-    "app/printing.py:1800"
+    "app/printing.py:1809"
   ],
   "每页一个文件": [
     "app/filesplitui.py:19"
@@ -7017,15 +7017,15 @@
     "app/shortcutui.py:358"
   ],
   "没有可打印的纸张": [
-    "app/printing.py:2047"
+    "app/printing.py:2071"
   ],
   "没有可打印的页面": [
-    "app/printing.py:1619",
-    "app/printing.py:2473",
-    "app/printing.py:1571"
+    "app/printing.py:1628",
+    "app/printing.py:2494",
+    "app/printing.py:1580"
   ],
   "没有可用的打印机": [
-    "app/printing.py:2476"
+    "app/printing.py:2497"
   ],
   "没有可翻译的文字内容。": [
     "app/translation/client.py:396"
@@ -7047,13 +7047,13 @@
     "app/editingui.py:3008"
   ],
   "沿短边装订": [
-    "app/printing.py:1888"
+    "app/printing.py:1901"
   ],
   "沿边位置": [
     "app/seamstampui.py:228"
   ],
   "沿长边装订": [
-    "app/printing.py:1887"
+    "app/printing.py:1900"
   ],
   "法语": [
     "app/translation/config.py:86"
@@ -7240,7 +7240,7 @@
     "app/pagetoolsui.py:200"
   ],
   "灰度（黑白）": [
-    "app/printing.py:1780"
+    "app/printing.py:1789"
   ],
   "点一下添加便签；Esc 取消工具。": [
     "app/editingui.py:1607"
@@ -7571,7 +7571,7 @@
   "移除": [
     "app/contextmenuui.py:52",
     "app/exportdialogs.py:277",
-    "app/printing.py:1410",
+    "app/printing.py:1419",
     "app/shortcutui.py:386",
     "app/stampimagesui.py:59",
     "app/stampimagesui.py:122",
@@ -7636,10 +7636,10 @@
     "app/pagetoolsui.py:171"
   ],
   "第 1 / 1 张纸": [
-    "app/printing.py:1350"
+    "app/printing.py:1359"
   ],
   "第 {p0} / {p1} 张纸": [
-    "app/printing.py:2047"
+    "app/printing.py:2071"
   ],
   "第 {p0} / {p1} 页": [
     "app/colorcleanupui.py:679"
@@ -7824,7 +7824,7 @@
   "纵向": [
     "app/pagesplitui.py:70",
     "app/pagetoolsui.py:177",
-    "app/printing.py:1752"
+    "app/printing.py:1761"
   ],
   "纸序 PDF": [
     "app/__init__.py:APP_NAME"
@@ -7837,17 +7837,17 @@
   ],
   "纸张大小": [
     "app/pagetoolsui.py:167",
-    "app/printing.py:1748",
-    "app/printing.py:1758"
+    "app/printing.py:1757",
+    "app/printing.py:1767"
   ],
   "纸张方向": [
     "app/outputui.py:72",
     "app/pagetoolsui.py:179",
-    "app/printing.py:1751",
-    "app/printing.py:1759"
+    "app/printing.py:1760",
+    "app/printing.py:1768"
   ],
   "纸张面数": [
-    "app/printing.py:1839"
+    "app/printing.py:1848"
   ],
   "纸面底色": [
     "app/readingcolors.py:233"
@@ -7933,7 +7933,7 @@
   ],
   "缩小": [
     "app/pdfcontentcompareui.py:133",
-    "app/printing.py:1339",
+    "app/printing.py:1348",
     "app/ui.py:4263",
     "app/ui.py:4358",
     "app/ui.py:4437",
@@ -7955,7 +7955,7 @@
     "app/shortcutcommands.py:print.zoom_out"
   ],
   "缩小过大页面": [
-    "app/printing.py:1764"
+    "app/printing.py:1773"
   ],
   "缩小预览": [
     "app/shortcutcommands.py:cleanup.zoom_out",
@@ -8075,7 +8075,7 @@
   ],
   "自动": [
     "app/imagequick.py:93",
-    "app/printing.py:1752"
+    "app/printing.py:1761"
   ],
   "自动分析角度": [
     "app/deskewui.py:29",
@@ -8092,7 +8092,7 @@
     "app/wordui.py:323"
   ],
   "自动时，单页跟随原页方向；两页根据上下或左右排布决定纸张方向。": [
-    "app/printing.py:1754"
+    "app/printing.py:1763"
   ],
   "自动检查更新": [
     "app/settingsui.py:897",
@@ -8203,8 +8203,8 @@
     "app/textselection.py:319"
   ],
   "装订方向": [
-    "app/printing.py:1824",
-    "app/printing.py:1828"
+    "app/printing.py:1833",
+    "app/printing.py:1837"
   ],
   "西班牙语": [
     "app/translation/config.py:87"
@@ -8449,7 +8449,7 @@
     "app/translation/client.py:259"
   ],
   "请先在打印队列中核对以下文件。是否重新提交？\n{p0}": [
-    "app/printing.py:2508"
+    "app/printing.py:2529"
   ],
   "请先在页面上拖动选择要翻译的文字。": [
     "app/translation/ui.py:3235"
@@ -8483,7 +8483,7 @@
     "app/outputui.py:169"
   ],
   "请先连接或安装打印机。保存 PDF 请使用“文件 → 另存为”。": [
-    "app/printing.py:2476"
+    "app/printing.py:2497"
   ],
   "请先选择一页。": [
     "app/ui.py:7950"
@@ -8512,7 +8512,7 @@
     "app/annotcropui.py:491"
   ],
   "请在打印队列中核对「{p0}」的提交状态。": [
-    "app/printing.py:2553"
+    "app/printing.py:2574"
   ],
   "请在文件资源管理器中打开：\n{p0}": [
     "app/storageui.py:87"
@@ -8531,7 +8531,7 @@
     "app/translation/ui.py:937"
   ],
   "请处理或移除不可打印的文件。": [
-    "app/printing.py:1609"
+    "app/printing.py:1618"
   ],
   "请安装 OCR 增强包后重新比较。": [
     "app/pdfcontentcompareui.py:257"
@@ -8550,13 +8550,13 @@
     "app/exportdialogs.py:370"
   ],
   "请指定有效的打印页码范围。": [
-    "app/printing.py:2473"
+    "app/printing.py:2494"
   ],
   "请按下一个有效的按键组合。": [
     "app/shortcuts.py:26"
   ],
   "请核对打印队列": [
-    "app/printing.py:1569"
+    "app/printing.py:1578"
   ],
   "请求过于频繁或已超出速率限制，请稍等片刻后重试。": [
     "app/translation/client.py:165"
@@ -8598,7 +8598,7 @@
     "app/pdfimages.py:25"
   ],
   "请选择 PDF 文件。": [
-    "app/printing.py:1512"
+    "app/printing.py:1521"
   ],
   "请选择 PNG、降低 DPI 或缩小导出范围。": [
     "app/imaging.py:120"
@@ -8808,8 +8808,8 @@
     "app/searchui.py:106"
   ],
   "输入密码": [
-    "app/printing.py:1411",
-    "app/printing.py:1497"
+    "app/printing.py:1420",
+    "app/printing.py:1506"
   ],
   "输入文字…": [
     "app/textboxui.py:45"
@@ -8961,7 +8961,7 @@
     "app/ui.py:4444"
   ],
   "适合纸张": [
-    "app/printing.py:1765"
+    "app/printing.py:1774"
   ],
   "适合页面": [
     "app/colorcleanupui.py:397",
@@ -8970,7 +8970,7 @@
     "app/shortcutcommands.py:reader.fit_page"
   ],
   "适应窗口": [
-    "app/printing.py:1341",
+    "app/printing.py:1350",
     "app/shortcutcommands.py:print.fit",
     "app/shortcutcommands.py:cleanup.fit"
   ],
@@ -9275,7 +9275,7 @@
     "app/languageui.py:47"
   ],
   "重新提交打印": [
-    "app/printing.py:2507"
+    "app/printing.py:2528"
   ],
   "重新框选": [
     "app/regioncapture.py:338",
@@ -9436,7 +9436,7 @@
     "app/translation/ui.py:2556"
   ],
   "需要密码": [
-    "app/printing.py:1516"
+    "app/printing.py:1525"
   ],
   "需要核对": [
     "app/pdfcontentcompareui.py:30"
@@ -9492,8 +9492,8 @@
   ],
   "页边距": [
     "app/outputui.py:81",
-    "app/printing.py:1866",
-    "app/printing.py:1870"
+    "app/printing.py:1879",
+    "app/printing.py:1883"
   ],
   "页边距（每边 12.7 mm）": [
     "app/annotcropui.py:219"
@@ -9582,8 +9582,8 @@
     "app/shortcutcommands.py:view.pages"
   ],
   "页面缩放": [
-    "app/printing.py:1763",
-    "app/printing.py:1769"
+    "app/printing.py:1772",
+    "app/printing.py:1778"
   ],
   "页面缩略图": [
     "app/ui.py:4213"
@@ -9675,8 +9675,8 @@
     "app/watermarkui.py:217"
   ],
   "颜色模式": [
-    "app/printing.py:1778",
-    "app/printing.py:1789"
+    "app/printing.py:1787",
+    "app/printing.py:1798"
   ],
   "首次使用，安装 OCR 增强包": [
     "app/quickstartui.py:83"
@@ -9725,7 +9725,7 @@
     "app/mosaicui.py:68"
   ],
   "驱动纸张": [
-    "app/printing.py:2137"
+    "app/printing.py:2161"
   ],
   "验证管理密码": [
     "app/ui.py:7483"
@@ -9759,7 +9759,7 @@
     "app/ui.py:7880"
   ],
   "默认不放大小页面，只有超出打印区域时才缩小。多页排列时按每个格子的大小计算。": [
-    "app/printing.py:1767"
+    "app/printing.py:1776"
   ],
   "默认仅本次运行有效。": [
     "app/translation/ui.py:677"
