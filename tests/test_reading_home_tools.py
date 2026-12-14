@@ -96,6 +96,124 @@ def test_history_is_bounded_deduplicated_and_checks_missing_off_the_ui_thread(ap
     assert visited and all(visited)
 
 
+def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog, QFileDialog
+    from app.exportdialogs import ImageImportDialog
+
+    source = generated(tmp_path / 'first.pdf')
+    calls = []
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda host, title, *_: (calls.append(title) or [], ''))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *_: (source, 'PDF'))
+    monkeypatch.setattr(ImageImportDialog, 'exec', lambda d: calls.append(d.windowTitle()) or QDialog.DialogCode.Rejected)
+    window = MainWindow(resume_last=False)
+    monkeypatch.setattr(window, 'open_shell_files', lambda paths, mode: calls.append((paths, mode)))
+    try:
+        window.resize(980, 680)
+        window.show()
+        app.processEvents()
+        home = window.preview_empty
+        assert home.open_button.isVisible() and home.recent.isHidden()
+        assert home.picture.isVisible() and home.shortcuts.isVisible()
+        assert len({button.height() for button in home.tasks}) == 1
+        for button in home.tasks:
+            assert button.isVisible() and button.accessibleName() == button.toolTip()
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key.Key_Space)
+        assert calls == ['合并 PDF / 图片', ([source], 'split'), '图片转 PDF', '批量打印']
+        window.reading_history.touch(source)
+        assert home.recent.isVisible() and home.recent.files.count() == 1
+        assert home.shortcuts.isHidden()
+        window.reading_history.clear()
+        assert home.shortcuts.isVisible() and home.recent.isHidden()
+        assert home.recent.files.count() == 0
+    finally:
+        dispose(window)
+
+
+def test_disabling_history_hides_existing_entries_and_suspends_recording_and_resume(app, tmp_path):
+    from app.settingsui import SettingsCenterDialog
+    first, second = (generated(tmp_path / name) for name in ('first.pdf', 'second.pdf'))
+    window = MainWindow(resume_last=False)
+    window.show()
+    window.reading_history.touch(first)
+    window.reading_history.remember(first, 3)
+    window.recent_files.resume.setChecked(True)
+    other = ReadingHistory(window._window_settings)
+    dialog = SettingsCenterDialog(window)
+    try:
+        dialog.history_switch.click()
+        assert not dialog.resume_last_switch.isEnabled()
+        assert window.reading_history.entries
+        dialog.apply_button.click()
+        assert window.recent_files.isHidden() and not window.recent_files.files.count()
+        assert window.preview_empty.shortcuts.isVisible()
+        assert not window.reading_history.entries
+        other.touch(second)
+        other.remember(first, 1)
+        other.clear()
+        assert not other.entries
+    finally:
+        dialog.close()
+        dispose(window)
+    restarted = MainWindow()
+    restarted.show()
+    app.processEvents()
+    dialog = SettingsCenterDialog(restarted)
+    try:
+        assert not restarted.ws.pages and restarted.recent_files.isHidden()
+        assert not dialog.history_switch.isChecked()
+        assert restarted.reading_history.find(first) is None
+        dialog.history_switch.click()
+        dialog.apply_button.click()
+        assert restarted.recent_files.isVisible()
+        assert restarted.preview_empty.shortcuts.isHidden()
+        assert restarted.reading_history.find(first)['page'] == 3
+        assert restarted.reading_history.find(second) is None
+    finally:
+        dialog.close()
+        dispose(restarted)
+
+
+def test_inactive_home_and_open_history_stop_showing_files_when_another_window_opts_out(app, tmp_path, monkeypatch):
+    from app.readinghistory import HISTORY_ENABLED_KEY
+
+    first = generated(tmp_path / 'first.pdf')
+    window = MainWindow(resume_last=False)
+    window.show()
+    window.reading_history.touch(first)
+    dialog = ReadingHistoryDialog(window)
+    dialog.show()
+    app.processEvents()
+    try:
+        assert window.recent_files.files.count() == dialog.files.count() == 1
+        settings = window._window_settings
+        other = QSettings(settings.fileName(), settings.format())
+        other.setValue(HISTORY_ENABLED_KEY, False)
+        other.sync()
+        for _ in range(50):
+            if not dialog.isVisible():
+                break
+            QTest.qWait(30)
+        assert not dialog.isVisible() and not dialog.files.count()
+        assert window.recent_files.isHidden() and not window.recent_files.files.count()
+        assert window.preview_empty.shortcuts.isVisible()
+        other.setValue(HISTORY_ENABLED_KEY, True)
+        other.sync()
+        for _ in range(50):
+            if window.recent_files.isVisible():
+                break
+            QTest.qWait(30)
+        assert window.recent_files.files.count() == 1
+        # A click on stale UI before the next refresh must not open a document.
+        monkeypatch.setattr(window, 'open_files_in_tabs', lambda *_: pytest.fail('stale record opened'))
+        other.setValue(HISTORY_ENABLED_KEY, False)
+        other.sync()
+        assert not window.open_recent_file(first)
+    finally:
+        dialog.close()
+        dispose(window)
+
+
 def test_shared_history_merges_positions_and_respects_removals(app, tmp_path):
     profile = str(tmp_path / 'shared-history.ini')
     first = ReadingHistory(QSettings(profile, QSettings.Format.IniFormat))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
 
 from PyQt6.QtCore import QSettings, QSignalBlocker, QSize, Qt
 from PyQt6.QtWidgets import (
@@ -15,7 +16,8 @@ from app.exportdialogs import CARD_QSS, hint
 from app.i18n import LANGUAGE_KEY, LANGUAGES, mark_text, tr
 from app.icons import brand_icon, toolbar_icon
 from app.instance import WINDOW_OPEN_MODE_KEY, window_open_mode
-from app.runtime import portable_root, preferences
+from app.readinghistory import HISTORY_ENABLED_KEY
+from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
     MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, save_preferences,
     skips_overwrite_confirmation,
@@ -403,8 +405,15 @@ class SettingsCenterDialog(QDialog):
                 return False
 
         if changes:
-            self.settings.sync()
-            if not save_preferences(self.settings, changes):
+            # Serialize disabling history with any in-flight history edit in another window.
+            lock = settings_lock(self.settings, 'reading-history') if HISTORY_ENABLED_KEY in changes else nullcontext()
+            try:
+                with lock:
+                    self.settings.sync()
+                    saved = save_preferences(self.settings, changes)
+            except OSError:
+                saved = False
+            if not saved:
                 message = (tr('翻译设置已保存。其他设置写入失败，请检查写入权限后重试。') if translation_message
                            else tr('无法保存设置，请检查当前用户的写入权限。'))
                 self._set_status(message)
@@ -418,6 +427,8 @@ class SettingsCenterDialog(QDialog):
                 )
             if WINDOW_OPEN_MODE_KEY in changes and hasattr(self.host, 'sync_window_open_mode'):
                 self.host.sync_window_open_mode()
+            if HISTORY_ENABLED_KEY in changes:
+                self.host.reading_history.refresh()
             if RESUME_LAST_KEY in changes:
                 recent = getattr(self.host, 'recent_files', None)
                 if recent is not None:
@@ -593,12 +604,23 @@ class SettingsCenterDialog(QDialog):
         win_layout.addWidget(win_desc)
         hint(win_layout, tr('无论默认方式如何，随时可用“文件 → 新建窗口”或右键标签页打开独立窗口。'))
 
+        self.history_switch = SettingSwitch(
+            tr('显示并记录最近阅读'),
+            tr('关闭后隐藏已有记录，暂停记录阅读位置和启动续读。重新开启可恢复原记录。'),
+            win_card,
+        )
+        self.history_switch.setChecked(self.settings.value(HISTORY_ENABLED_KEY, True, type=bool))
+        self._saved[HISTORY_ENABLED_KEY] = self.history_switch.isChecked()
+        self.history_switch.toggled.connect(lambda enabled: self._stage_preference(HISTORY_ENABLED_KEY, enabled))
+        win_layout.addWidget(self.history_switch)
         self.resume_last_switch = SettingSwitch(
             tr('启动时继续上次阅读'),
             tr('直接打开程序且未指定文件时，自动打开上次最后阅读的文档。'),
             win_card,
         )
         self.resume_last_switch.setChecked(self.settings.value(RESUME_LAST_KEY, False, type=bool))
+        self.resume_last_switch.setEnabled(self.history_switch.isChecked())
+        self.history_switch.toggled.connect(self.resume_last_switch.setEnabled)
         self._saved[RESUME_LAST_KEY] = self.resume_last_switch.isChecked()
         self.resume_last_switch.toggled.connect(lambda enabled: self._stage_preference(RESUME_LAST_KEY, enabled))
         win_layout.addWidget(self.resume_last_switch)

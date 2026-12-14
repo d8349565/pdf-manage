@@ -2963,12 +2963,17 @@ class MainWindow(QMainWindow):
     def open_recent_file(self, path):
         if self._saving or self._confirming_leave or getattr(self, '_task_dialog', None):
             return False
+        if not self.reading_history.sync_enabled():
+            return False
         opened = self.open_files_in_tabs([path])
         if not opened:
             self.reading_history.check_missing()
         return opened
 
     def manage_reading_history(self):
+        self.reading_history.refresh()
+        if not self.reading_history.enabled:
+            return
         from app.recentui import ReadingHistoryDialog
         dialog = ReadingHistoryDialog(self)
         dialog.exec()
@@ -3327,7 +3332,10 @@ class MainWindow(QMainWindow):
         self.new_window_action = self._act(tr('新建窗口'), lambda: self.open_new_window())
         self.new_window_action.setStatusTip(tr('打开一个独立的纸序 PDF 窗口，便于并排核对不同文档'))
         file_menu.addAction(self.new_window_action)
-        file_menu.addAction(self._act(tr('最近阅读记录…'), self.manage_reading_history))
+        recent_action = self._act(tr('最近阅读记录…'), self.manage_reading_history)
+        recent_action.setEnabled(self.reading_history.enabled)
+        self.reading_history.enabled_changed.connect(recent_action.setEnabled)
+        file_menu.addAction(recent_action)
         file_menu.addSeparator()
         self.save_action = self._act(tr('保存'), self.save)
         self.save_as_action = self._act(tr('另存为'), lambda: self.save(True))
@@ -5187,6 +5195,8 @@ class MainWindow(QMainWindow):
         btn.style().polish(btn)
 
     def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, 'reading_history'):
+            self.reading_history.refresh()
         if event.type() == QEvent.Type.WindowStateChange:
             if hasattr(self, '_zoom_animation') and self._zoom_animation_running():
                 self._zoom_animation.stop()
