@@ -27,11 +27,11 @@ def draw_fitted_page(painter, rectangle, image, angle=0):
     painter.restore()
 
 
-class _Signals(QObject):
+class PreviewSignals(QObject):
     ready = pyqtSignal(tuple, object, str)
 
 
-class _Render(QRunnable):
+class PreviewRender(QRunnable):
     def __init__(self, store, ref, width, key, signals, cancel, render_image):
         super().__init__()
         self.store, self.ref, self.width = store, ref, width
@@ -125,7 +125,7 @@ class ScrollablePagePreview(QListView):
         self.generation, self.busy, self.closed = 0, False, False
         self.cancel = Event()
         self.current_source_row = None
-        self.signals = _Signals()
+        self.signals = PreviewSignals()
         self.signals.ready.connect(self.rendered)
         self.pump = QTimer(self)
         self.pump.setSingleShot(True)
@@ -244,8 +244,8 @@ class ScrollablePagePreview(QListView):
 
     def request_image(self, ref, key, render_image=None):
         self.busy = True
-        QThreadPool.globalInstance().start(_Render(self.store, ref, key[2], key, self.signals, self.cancel,
-                                                  render_image or self.render_image))
+        QThreadPool.globalInstance().start(PreviewRender(self.store, ref, key[2], key, self.signals, self.cancel,
+                                                        render_image or self.render_image))
 
     def rendered(self, key, image, error):
         self.busy = False

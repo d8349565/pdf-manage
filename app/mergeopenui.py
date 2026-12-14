@@ -7,12 +7,13 @@ from pathlib import Path
 
 from PyQt6.QtCore import QRect, QSignalBlocker, QSize, Qt
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QListWidget,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QListWidgetItem, QMessageBox, QPushButton, QStyle, QStyledItemDelegate,
     QSpinBox, QStackedWidget, QStyleOptionViewItem, QToolButton, QVBoxLayout,
 )
 from PyQt6.QtGui import QColor, QFont, QPalette
 
+from app.fileorderui import FileOrderList
 from app.icons import toolbar_icon
 from app.output import OperationCancelled, check_cancel
 from app.pdfio import PdfError, WriteOptions
@@ -86,13 +87,60 @@ class MergeFileDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class FileOrderDialog(QDialog):
+    """Reorder imported documents without changing the page order within each source."""
+    def __init__(self, host, groups):
+        from app.exportdialogs import buttons, hint
+        super().__init__(host)
+        self.setWindowTitle(tr('按文件排序'))
+        self.resize(760, 540)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(12)
+        hint(layout, tr('拖动封面调整文件顺序。同一文件的页面会合在一起，保留当前页序。'))
+        self.files = FileOrderList(store=host.store, covers={key: pages[0] for key, pages in groups.items()},
+                                   list_delegate=MergeFileDelegate)
+        self.files.setAccessibleName(self.windowTitle())
+        for key, pages in groups.items():
+            path = pages[0].source_path
+            item = QListWidgetItem(Path(path).name + '\n' + tr('{p0} 页', p0=len(pages)))
+            item.setToolTip(path)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setSizeHint(QSize(0, 58))
+            self.files.addItem(item)
+        self.files.setCurrentRow(0)
+        layout.addWidget(self.files, 1)
+        row = QHBoxLayout()
+        self.up = QPushButton(tr('上移'))
+        self.down = QPushButton(tr('下移'))
+        for button, step in ((self.up, -1), (self.down, 1)):
+            button.clicked.connect(lambda unused=False, delta=step: self.files.move_selected(delta))
+            row.addWidget(button)
+        self.files.currentRowChanged.connect(self._sync_buttons)
+        self.files.model().rowsMoved.connect(self._sync_buttons)
+        self._sync_buttons()
+        row.addStretch()
+        row.addWidget(self.files.view_button)
+        layout.addLayout(row)
+        buttons(self, layout, tr('应用顺序'))
+
+    def _sync_buttons(self):
+        row = self.files.currentRow()
+        self.up.setEnabled(row > 0)
+        self.down.setEnabled(0 <= row < self.files.count() - 1)
+
+    def order(self):
+        return [self.files.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.files.count())]
+
+
 class MergeOpenDialog(QDialog):
     def __init__(self, parent, sources, *, interleave=False):
         from app.exportdialogs import COMPACT_QSS
         super().__init__(parent)
         self.setWindowTitle(tr('交叉合并两个 PDF') if interleave else tr('合并已打开的文件'))
         self.setObjectName('mergeOpen')
-        self.resize(960, 620)
+        height = min(710, self.screen().availableGeometry().height() - 48) if len(sources) > 2 else 620
+        self.resize(960, max(620, height))
         self.sources = {source['tab_id']: source for source in sources}
         self.files_from_disk = bool(sources) and all(source.get('from_disk') for source in sources)
         self.output_path = None
@@ -124,25 +172,21 @@ class MergeOpenDialog(QDialog):
         layout.addWidget(self.instruction)
         row = QHBoxLayout()
         row.addWidget(QLabel(tr('文件顺序')), 1)
+        covers = {source['tab_id']: source['refs'][0] for source in sources if source.get('refs')}
+        self.files = FileOrderList(store=parent.store, covers=covers, list_delegate=MergeFileDelegate, compact=True)
+        self.files.view_button.setChecked(bool(covers))
+        row.addWidget(self.files.view_button)
         self.select_all_button = QPushButton(tr('全选'))
         self.select_all_button.setProperty('compact', True)
         self.select_all_button.clicked.connect(lambda: self.select_all(
             len(self.selected_ids()) != sum(not source['reason'] for source in self.sources.values())))
         row.addWidget(self.select_all_button)
         layout.addLayout(row)
-        self.files = QListWidget()
         self.files.setObjectName('mergeFiles')
-        self.files.setItemDelegate(MergeFileDelegate(self.files))
-        self.files.setUniformItemSizes(True)
-        self.files.setMinimumHeight(132)
-        self.files.setMaximumHeight(max(142, min(330, len(sources) * 60 + 16)))
-        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.files.setMinimumHeight(182)
         self.files.setAccessibleName(tr('待合并文件，勾选并拖动排序'))
-        self.files.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.files.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.files.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         for source in sources:
-            details = f"{source['pages']} 页" + (' · 未保存修改' if source['dirty'] else '')
+            details = tr('{p0} 页', p0=source['pages']) + (' · 未保存修改' if source['dirty'] else '')
             if source['reason']:
                 details += ' · ' + source['reason']
             item = QListWidgetItem(source['name'] + '\n' + details)
@@ -394,14 +438,7 @@ class MergeOpenDialog(QDialog):
         self.refresh()
 
     def move_selected(self, delta):
-        row = self.files.currentRow()
-        if 0 <= row < self.files.count() and 0 <= row + delta < self.files.count():
-            blocked = self.files.blockSignals(True)
-            item = self.files.takeItem(row)
-            self.files.insertItem(row + delta, item)
-            self.files.setCurrentItem(item)
-            self.files.blockSignals(blocked)
-            self.refresh()
+        self.files.move_selected(delta)
 
     def choose_output(self):
         selected = self.selected_ids()

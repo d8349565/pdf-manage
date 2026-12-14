@@ -343,6 +343,33 @@ def test_canceling_merge_overwrite_confirmation_keeps_the_dialog_and_sources(ope
     assert not window._window_settings.value('saving/skip_overwrite_confirmation', type=bool)
 
 
+def test_drag_pdf_cover_preserves_checks_and_updates_page_preview(opened, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+    window, _ = opened
+    ids = [tab.tab_id for tab in window._tabs]
+
+    def choose(dialog):
+        view = dialog.files
+        dialog.resize(1000, 770)
+        QTest.qWait(50)
+        middle = view.visualItemRect(view.item(1)).topLeft() + QPoint(18, 18)
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=middle)
+        assert dialog.selected_ids() == [ids[0], ids[2]]
+        first = view.visualItemRect(view.item(0)).center()
+        last = view.visualItemRect(view.item(2)).center() + QPoint(25, 0)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
+        QTest.mouseMove(view.viewport(), last)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=last)
+        view.view_button.click()
+        assert dialog.selected_ids() == [ids[2], ids[0]]
+        assert dialog.preview.rows == [3, 0, 1]
+        dialog.reject()
+
+    interact_with_dialog(monkeypatch, choose)
+    assert not window.merge_open_files()
+
+
 def test_file_name_and_metadata_both_render_on_separate_lines(opened, qapp):
     window, paths = opened
     sources = [dict(tab_id=index, name='Visible filename.pdf', path=str(path), pages=7,

@@ -54,6 +54,30 @@ def test_shell_entry_loads_and_opens_requested_mode(window, tmp_path):
     assert all(window.ws.blocks_save_to(path) for path in (first, second))
 
 
+def test_file_order_moves_whole_documents_and_undo_restores_pages(window, qapp, tmp_path, monkeypatch):
+    from app.mergeopenui import FileOrderDialog
+    first = make_pdf(tmp_path / "first.pdf")
+    second = make_pdf(tmp_path / "second.pdf", count=3)
+    assert window.open_shell_files([first, second], "merge")
+    assert not window.file_order_button.isHidden()
+    window.ws.move_page(0, 1)
+    original = list(window.ws.pages)
+    def reorder(dialog):
+        files = dialog.files
+        assert files.view_button.isChecked()
+        assert [files.item(i).text().splitlines()[1] for i in range(2)] == ['2 页', '3 页']
+        files.move_selected(1)
+        files.view_button.click()
+        assert files.currentRow() == 1
+        return dialog.DialogCode.Accepted
+    monkeypatch.setattr(FileOrderDialog, 'exec', reorder)
+    window.order_by_file()
+    assert window.ws.pages == original[2:] + original[:2]
+    assert all(window.ws.blocks_save_to(path) for path in (first, second))
+    window.ws.undo_stack.undo()
+    assert window.ws.pages == original
+
+
 def test_shell_controller_opens_independent_windows_and_cleans_up(qapp, tmp_path):
     pytest.importorskip("pythoncom")
     from app.pdfshell import _ShellController
@@ -105,13 +129,28 @@ def test_image_shell_collects_one_mixed_batch_and_opens_the_complete_pdf(qapp,tm
         dialog=controller.windows[0]
         assert dialog.worker is None and not opened
         assert [dialog.order_list.item(i).text() for i in range(3)]==[first.name,second.name,third.name]
-        dialog.order_list.setCurrentRow(2);dialog.move_image(-1)
+        up, down = dialog.order_buttons
+        assert not up.isEnabled() and down.isEnabled()
+        dialog.order_list.setCurrentRow(2)
+        assert up.isEnabled() and not down.isEnabled()
+        dialog.move_image(-1)
+        assert up.isEnabled() and down.isEnabled()
         dialog.finish.click()
         for _ in range(1000):
             qapp.processEvents()
             if dialog.finish.text()=='完成':break
             QTest.qWait(10)
         assert dialog.worker.error is None and len(opened)==1
+        assert not up.isEnabled() and not down.isEnabled()
+        from app import fileorderui
+        drawn = []
+        monkeypatch.setattr(fileorderui, 'draw_fitted_page', lambda painter, area, image: drawn.append(image))
+        for _ in range(100):
+            if len(dialog.order_list.images) == 3:
+                break
+            QTest.qWait(10)
+        dialog.order_list.viewport().grab()
+        assert len(drawn) >= 3
         assert dialog.paths==list(map(str,(first,third,second)))
         assert Path(opened[0])==Path(dialog.output) and '重试' in dialog.detail.text()
         with pymupdf.open(dialog.output) as doc:

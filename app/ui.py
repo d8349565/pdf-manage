@@ -4040,6 +4040,9 @@ class MainWindow(QMainWindow):
             self.arrange_size_button.setEnabled(self.page_size_action.isEnabled())
         if self._arrange_ready:
             self.arrange_split_button.setEnabled(can_split_page)
+            self.file_order_button.setVisible(bool(count) and any(
+                page.source_id != self.ws.pages[0].source_id for page in self.ws.pages))
+            self.file_order_button.setEnabled(not read_only)
 
         self.convert_action.setEnabled(bool(count) and not copy_reason)
         self.split_tool_button.setEnabled(bool(count) and not read_only and not copy_reason)
@@ -4455,7 +4458,11 @@ class MainWindow(QMainWindow):
         c_l.addWidget(self.arrange_view)
         self.arrange_view.show()
         lay.addLayout(bar)
-        lay.addWidget(hint)
+        order = QHBoxLayout()
+        self.file_order_button = self._btn(tr('按文件排序'), self.order_by_file, icon='layout-grid')
+        order.addWidget(self.file_order_button)
+        order.addWidget(hint, 1)
+        lay.addLayout(order)
         lay.addWidget(card, 1)
         return wrap
 
@@ -6983,12 +6990,49 @@ class MainWindow(QMainWindow):
             tr('PDF / OFD / 图片 (*.pdf *.ofd *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)'))
         if paths:
             pdfs_only = all(path.lower().endswith('.pdf') for path in paths)
+            if not self.ws.pages and len(paths) > 1 and all(_is_image_path(path) for path in paths):
+                self.images_to_pdf(initial_paths=paths)
+                return
+            workspace, count = self.ws, len(self.ws.pages)
             if self.ws.pages or any(_is_image_path(path) for path in paths):
                 self.insert_dropped_files(paths, signed_merge=pdfs_only)
             elif pdfs_only and len(paths) > 1:
                 self._ingest(paths, replace=True, signed_merge=True)
             else:
                 self._ingest(paths, replace=False)
+            if pdfs_only and self.ws is workspace and len(self.ws.pages) > count and (count or len(paths) > 1):
+                self.stack.setCurrentIndex(1)
+
+    def order_by_file(self):
+        from app.mergeopenui import FileOrderDialog
+        if self._saving or getattr(self, '_task_dialog', None) or not self._allow_operation('modify'):
+            return
+        workspace = self.ws
+        before = tuple(workspace.pages)
+        groups = {}
+        for page in before:
+            groups.setdefault(page.source_id, []).append(page)
+        if len(groups) < 2:
+            return
+        dialog = FileOrderDialog(self, groups)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            order = dialog.order()
+        finally:
+            dialog.deleteLater()
+        if workspace is not self.ws or tuple(workspace.pages) != before:
+            self.statusBar().showMessage(tr('来源工作区已改变，请重新选择合并文件。'), 5000)
+            return
+        if len(order) != len(groups) or set(order) != groups.keys():
+            return
+        pages = [page for key in order for page in groups[key]]
+        if pages != workspace.pages:
+            workspace._push(pages, workspace.path, tr('按文件排序'))
+            workspace.select_index(0)
+            self.refresh()
+            self._sync_selection()
+            self.arrange_view.scrollToTop()
 
     def merge_open_files(self):
         from app.mergeopenui import merge_open_files
@@ -7343,10 +7387,12 @@ class MainWindow(QMainWindow):
             self._clear_export_notice()
             QMessageBox.warning(self, tr('文字未导出'), str(exc))
 
-    def images_to_pdf(self):
+    def images_to_pdf(self, *, initial_paths=None):
         from app.exportdialogs import ImageImportDialog, new_pdf_path
         from app.imaging import images_to_pdf
         dialog = ImageImportDialog(self)
+        if initial_paths:
+            dialog.add_paths(initial_paths)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             dialog.deleteLater()
             return

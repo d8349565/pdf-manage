@@ -7,8 +7,8 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QTimer, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFormLayout, QHBoxLayout,
-                            QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout)
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout,
+                            QLabel, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout)
 
 from app.output import OperationCancelled, commit_file, output_tempdir, stamp
 from app.progress import OperationThread
@@ -60,30 +60,35 @@ class ImageQuickDialog(QDialog):
         self.filename.setTextFormat(Qt.TextFormat.PlainText)
         self.filename.setText(Path(self.paths[0]).name if self.paths else tr('未收到图片'))
         self.filename.setWordWrap(True)
-        layout.addWidget(self.filename)
+        header = QHBoxLayout()
+        header.addWidget(self.filename, 1)
+        layout.addLayout(header)
         self.order_list = None
         self.order_buttons = []
         if mode == 'pdf' and len(self.paths) > 1:
             self.filename.setText(tr('已选择 {p0} 张图片，按以下顺序合并：', p0=f'{len(self.paths)}'))
-            self.order_list = QListWidget()
+            from app.fileorderui import FileOrderList
+            self.order_list = FileOrderList()
+            header.addWidget(self.order_list.view_button)
             self.order_list.setAccessibleName(tr('合并图片顺序'))
-            self.order_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-            self.order_list.setDefaultDropAction(Qt.DropAction.MoveAction)
             for path in self.paths:
                 item = QListWidgetItem(Path(path).name)
                 item.setToolTip(path)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 self.order_list.addItem(item)
             self.order_list.setCurrentRow(0)
-            layout.addWidget(self.order_list)
+            layout.addWidget(self.order_list, 1)
             order_buttons = QHBoxLayout()
-            for title, delta in (('上移', -1), ('下移', 1)):
+            for title, delta in ((tr('上移'), -1), (tr('下移'), 1)):
                 button = QPushButton(title)
                 button.clicked.connect(lambda checked=False, step=delta: self.move_image(step))
                 self.order_buttons.append(button)
                 order_buttons.addWidget(button)
+            self.order_list.currentRowChanged.connect(self._sync_order_buttons)
+            self.order_list.model().rowsMoved.connect(self._sync_order_buttons)
+            self._sync_order_buttons()
             layout.addLayout(order_buttons)
-            self.resize(520, 480)
+            self.resize(700, 640)
         if mode == 'compress':
             form = QFormLayout()
             self.format_choice = QComboBox()
@@ -140,14 +145,15 @@ class ImageQuickDialog(QDialog):
         elif mode == 'pdf' and self.order_list is None:
             QTimer.singleShot(0, self.start)
 
+    def _sync_order_buttons(self):
+        row = self.order_list.currentRow()
+        self.order_buttons[0].setEnabled(self.worker is None and row > 0)
+        self.order_buttons[1].setEnabled(self.worker is None and 0 <= row < self.order_list.count() - 1)
+
     def move_image(self, delta):
         if self.worker is not None or self.order_list is None:
             return
-        row = self.order_list.currentRow()
-        if 0 <= row + delta < self.order_list.count():
-            item = self.order_list.takeItem(row)
-            self.order_list.insertItem(row + delta, item)
-            self.order_list.setCurrentRow(row + delta)
+        self.order_list.move_selected(delta)
 
     def finish_clicked(self):
         if self.order_list is not None and self.worker is None and not self.closing:
