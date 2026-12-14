@@ -69,7 +69,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
         name=mark_text('OpenAI 兼容'),
         endpoint='',
         model='',
-        description=mark_text('填写兼容 OpenAI Chat Completions 的接口地址。本机 HTTP（如 localhost）可填写 API Key，其他地址带密钥须用 HTTPS。'),
+        description=mark_text('填写兼容 OpenAI Chat Completions 的接口地址。本机和局域网 IP 的 HTTP 地址可填写 API Key，其他地址带密钥须用 HTTPS。'),
     ),
 )
 
@@ -171,8 +171,8 @@ def validate_api_key(api_key: str, endpoint: str, model: str) -> None:
     if not key:
         return
     scheme, host, _ = endpoint_origin(endpoint) or ('', '', 0)
-    if scheme != 'https' and not (scheme == 'http' and is_loopback_host(host)):
-        raise ValueError(tr('使用 API Key 时，请填写本机 HTTP 地址或 HTTPS 接口地址。'))
+    if scheme != 'https' and not (scheme == 'http' and (is_loopback_host(host) or _is_lan_ip(host))):
+        raise ValueError(tr('使用 API Key 时，请填写本机或局域网 HTTP 地址，或 HTTPS 接口地址。'))
     if key in unquote(endpoint) or key in model:
         raise ValueError(tr('请把密钥填在 API Key 输入框。'))
     if any(not 32 < ord(character) < 127 for character in key):

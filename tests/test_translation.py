@@ -581,7 +581,7 @@ def test_key_appears_only_in_the_approved_https_header_and_is_hidden_in_provider
         replace(config, endpoint='https://gateway.example.invalid/v1'),
         replace(config, provider='custom', endpoint=f'https://gateway.example.invalid/path/{secret}'),
         replace(config, provider='custom', endpoint='https://gateway.example.invalid/v1?api_key=some-value'),
-        replace(config, provider='custom', endpoint='http://192.168.50.42:9000/v1'),
+        replace(config, provider='custom', endpoint='http://gateway.example.invalid/v1'),
         replace(config, model=secret),
     ):
         client.test_connection(risky, on_success=lambda *_: pytest.fail('unexpected request'), on_error=errors.append)
@@ -2642,3 +2642,111 @@ def test_selection_mini_bar_uses_icon_only_buttons_and_help_menu(translation_win
     window.text_selection.clear()
     _drag_preview(window, (49, 115), (345, 115))
     _wait_until(bar.isVisible)
+
+
+LAN_KEY_ENDPOINT = 'http://192.168.1.108:1234/v1/chat/completions'
+
+
+@pytest.mark.parametrize('endpoint', [
+    LAN_KEY_ENDPOINT,
+    'http://10.0.0.5:1234/v1/chat/completions',
+    'http://172.16.0.9:1234/v1/chat/completions',
+    'http://[fd12:3456::1]:1234/v1/chat/completions',
+])
+def test_lan_http_api_key_is_accepted(endpoint):
+    from app.translation.config import validate_api_key
+
+    validate_api_key('lan-service-token', endpoint, 'local-model')
+    config = TranslationSettings(provider='custom', endpoint=endpoint, model='local-model',
+                                 api_key='lan-service-token', privacy_accepted=True)
+    assert config.is_ready and not config.is_local
+
+
+@pytest.mark.parametrize('endpoint', [
+    'http://gateway.example.invalid/v1/chat/completions',
+    'http://8.8.8.8/v1/chat/completions',
+    'http://172.32.0.1/v1/chat/completions',
+])
+def test_public_http_api_key_is_still_rejected(endpoint):
+    from app.translation.config import validate_api_key
+
+    with pytest.raises(ValueError):
+        validate_api_key('public-service-token', endpoint, 'cloud-model')
+
+
+def test_lan_http_api_key_settings_can_be_saved_from_dialog(qapp, tmp_path):
+    from app.translation.ui import TranslationSettingsDialog
+
+    settings = QSettings(str(tmp_path / 'lan.ini'), QSettings.Format.IniFormat)
+    client = OpenAICompatibleClient(network_manager=_FakeNetworkManager(_translation_reply), settings=settings)
+    dialog = TranslationSettingsDialog(load_settings(settings), client)
+    try:
+        dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
+        dialog.endpoint_edit.setText(LAN_KEY_ENDPOINT)
+        dialog.model_edit.setText('local-model')
+        assert '明文' in dialog.privacy_hint.text() and '仅通过 HTTPS' not in dialog.privacy_hint.text()
+        assert '明文' in dialog.privacy_check.text()
+        dialog.privacy_check.setChecked(True)
+        dialog.key_edit.setText('lan-service-token')
+        assert not dialog.privacy_check.isChecked()
+        dialog.test_button.click()
+        assert '外发确认' in dialog.feedback.text()
+        dialog.save_button.click()
+        # LAN stays non-local: the online data consent is still required.
+        assert dialog.result_config is None and '外发确认' in dialog.feedback.text()
+        dialog.privacy_check.setChecked(True)
+        dialog.save_button.click()
+        assert dialog.result_config is not None, dialog.feedback.text()
+        save_settings(settings, dialog.result_config)
+    finally:
+        dialog.deleteLater()
+    saved = load_settings(QSettings(str(tmp_path / 'lan.ini'), QSettings.Format.IniFormat))
+    assert saved.endpoint == LAN_KEY_ENDPOINT and saved.is_ready and not saved.is_local
+    assert 'lan-service-token' not in (tmp_path / 'lan.ini').read_text(encoding='utf-8')
+
+
+def test_public_http_api_key_settings_are_rejected_in_dialog(qapp, tmp_path):
+    from app.translation.ui import TranslationSettingsDialog
+
+    settings = QSettings(str(tmp_path / 'public.ini'), QSettings.Format.IniFormat)
+    client = OpenAICompatibleClient(network_manager=_FakeNetworkManager(_translation_reply), settings=settings)
+    dialog = TranslationSettingsDialog(load_settings(settings), client)
+    try:
+        dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
+        dialog.endpoint_edit.setText('http://gateway.example.invalid/v1/chat/completions')
+        dialog.model_edit.setText('cloud-model')
+        dialog.key_edit.setText('public-service-token')
+        dialog.privacy_check.setChecked(True)
+        dialog.save_button.click()
+        assert dialog.result_config is None
+        assert 'https://' in dialog.feedback.text()
+    finally:
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize('endpoint, key, direct', [
+    (LAN_KEY_ENDPOINT, 'lan-service-token', True),
+    ('http://10.0.0.5:1234/v1/chat/completions', 'lan-service-token', True),
+    (LAN_KEY_ENDPOINT, '', False),
+    ('http://127.0.0.1:1234/v1/chat/completions', 'local-service-token', True),
+    ('https://gateway.example.invalid/v1/chat/completions', 'cloud-service-token', False),
+])
+def test_keyed_lan_http_requests_bypass_the_system_proxy(qapp, endpoint, key, direct, monkeypatch):
+    from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkProxy
+
+    seen = []
+
+    def post(manager, request, data):
+        seen.append((manager.proxy().type() == QNetworkProxy.ProxyType.NoProxy,
+                     bytes(request.rawHeader(b'Authorization'))))
+        return _translation_reply(request, json.loads(bytes(data)))
+
+    monkeypatch.setattr(QNetworkAccessManager, 'post', post)
+    client = OpenAICompatibleClient()
+    config = TranslationSettings(provider='custom', endpoint=endpoint, model='local-model',
+                                 api_key=key, privacy_accepted=True)
+    results = []
+    client.translate_text(config, 'Hello', on_success=lambda text, _: results.append(text), on_error=results.append)
+    _wait_until(lambda: results)
+    assert results == ['单段译文']
+    assert seen == [(direct, f'Bearer {key}'.encode('ascii') if key else b'')]

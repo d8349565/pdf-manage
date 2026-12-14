@@ -684,12 +684,9 @@ class TranslationSettingsWidget(QWidget):
         p_lay = QVBoxLayout(self.privacy_box)
         p_lay.setContentsMargins(12, 10, 12, 10)
         p_lay.setSpacing(6)
-        p_text = QLabel(
-            tr('API Key 仅通过 HTTPS 发给上方服务商用于认证。在线翻译会将待译文字发给此服务商。开启自动翻译后，划词或翻页也会发送对应文字。'),
-            self.privacy_box,
-        )
-        p_text.setWordWrap(True)
-        p_lay.addWidget(p_text)
+        self.privacy_hint = QLabel(self.privacy_box)
+        self.privacy_hint.setWordWrap(True)
+        p_lay.addWidget(self.privacy_hint)
         self.privacy_check = QCheckBox(tr('我同意将待译文字发送至上述服务商'), self.privacy_box)
         self.privacy_check.setChecked(config.privacy_accepted)
         p_lay.addWidget(self.privacy_check)
@@ -772,6 +769,7 @@ class TranslationSettingsWidget(QWidget):
         self.model_edit.textChanged.connect(self._invalidate_connection_test)
         self.deepseek_model_combo.currentTextChanged.connect(self._invalidate_connection_test)
         self.key_edit.textChanged.connect(self._invalidate_connection_test)
+        self.key_edit.textChanged.connect(self._renew_http_consent)
         self.lang_combo.currentIndexChanged.connect(self._invalidate_connection_test)
         self.privacy_check.toggled.connect(self._invalidate_connection_test)
         self._apply_preset_meta(self.provider_combo.currentData(), update_fields=False)
@@ -861,13 +859,25 @@ class TranslationSettingsWidget(QWidget):
             self._reset_credentials()
         try:
             _, is_local = validate_endpoint(raw, provider=self.provider_combo.currentData())
+            self._lan_http = not is_local and origin is not None and origin[0] == 'http'
         except ValueError:
             is_local = False
+            self._lan_http = False
+        self.privacy_hint.setText(
+            tr('局域网 HTTP 不加密。待译文字和填写的 API Key 会以明文发送。开启自动翻译后，划词或翻页也会发送对应文字。建议使用 HTTPS。')
+            if self._lan_http else
+            tr('API Key 仅通过 HTTPS 发给上方服务商用于认证。在线翻译会将待译文字发给此服务商。开启自动翻译后，划词或翻页也会发送对应文字。'))
+        self.privacy_check.setText(tr('我同意明文发送待译文字和填写的密钥') if self._lan_http else
+                                   tr('我同意将待译文字发送至上述服务商'))
         self.privacy_box.setVisible(not is_local)
         self.local_box.setVisible(is_local)
         self.key_label.setText(tr('API Key（本机模型通常可留空）') if is_local else 'API Key')
         self.key_edit.setPlaceholderText(tr('仅在本机服务开启身份验证时填写') if is_local else tr('粘贴从服务商获取的 API Key'))
         self._invalidate_connection_test()
+
+    def _renew_http_consent(self, key: str) -> None:
+        if key.strip() and self._lan_http:
+            self.privacy_check.setChecked(False)
 
     def _reset_credentials(self) -> None:
         self._clear_key_requested = False
