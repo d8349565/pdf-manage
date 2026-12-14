@@ -2705,6 +2705,31 @@ def test_lan_http_api_key_settings_can_be_saved_from_dialog(qapp, tmp_path):
     assert 'lan-service-token' not in (tmp_path / 'lan.ini').read_text(encoding='utf-8')
 
 
+def test_replacing_authorized_lan_key_requires_confirmation_before_save(qapp):
+    from app.translation.ui import TranslationSettingsDialog
+
+    config = TranslationSettings(provider='custom', endpoint=LAN_KEY_ENDPOINT, model='local-model',
+                                 api_key='example-original', privacy_accepted=True)
+    dialog = TranslationSettingsDialog(config, OpenAICompatibleClient())
+    try:
+        dialog.resize(620, 800)
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.model_edit.height() == dialog.lang_combo.height() == dialog.endpoint_edit.height()
+        dialog.privacy_check.setChecked(False)
+        assert not dialog.prepare_save()[0].privacy_accepted
+        dialog.privacy_check.setChecked(True)
+        dialog.key_edit.setText('example-replacement')
+        dialog.save_button.click()
+        assert dialog.result_config is None and '外发确认' in dialog.feedback.text()
+        dialog.privacy_check.setChecked(True)
+        dialog.save_button.click()
+        assert dialog.result_config.is_ready and dialog.result_config.api_key == 'example-replacement'
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_public_http_api_key_settings_are_rejected_in_dialog(qapp, tmp_path):
     from app.translation.ui import TranslationSettingsDialog
 

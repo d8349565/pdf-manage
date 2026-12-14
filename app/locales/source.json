@@ -43,7 +43,7 @@
     "app/ui.py:7848"
   ],
   " · 已命中缓存": [
-    "app/translation/ui.py:2610"
+    "app/translation/ui.py:2613"
   ],
   " · 手工指定": [
     "app/pdfcompareui.py:454"
@@ -246,7 +246,7 @@
     "app/ocrui.py:295"
   ],
   "OCR 并译本页": [
-    "app/translation/ui.py:2549"
+    "app/translation/ui.py:2552"
   ],
   "OCR 文字识别": [
     "app/ocrui.py:96",
@@ -505,7 +505,7 @@
     "app/watermarkui.py:378"
   ],
   "{p0} · 完整译文": [
-    "app/translation/ui.py:3738"
+    "app/translation/ui.py:3741"
   ],
   "{p0} · 操作指南": [
     "app/quickstartui.py:60"
@@ -833,7 +833,7 @@
     "app/ui.py:6445"
   ],
   "不再显示": [
-    "app/translation/ui.py:1096"
+    "app/translation/ui.py:1099"
   ],
   "不支持此快捷键配置版本。": [
     "app/shortcuts.py:112"
@@ -1213,7 +1213,7 @@
     "app/ui.py:3491"
   ],
   "侧栏对照": [
-    "app/translation/ui.py:2231"
+    "app/translation/ui.py:2234"
   ],
   "侧栏自动隐藏": [
     "app/immersivereading.py:54",
@@ -1414,7 +1414,7 @@
     "app/storageui.py:218"
   ],
   "停止翻译": [
-    "app/translation/ui.py:2426"
+    "app/translation/ui.py:2429"
   ],
   "像素块": [
     "app/mosaic.py:12"
@@ -1640,7 +1640,7 @@
     "app/updateui.py:272"
   ],
   "关闭译文详情": [
-    "app/translation/ui.py:1163"
+    "app/translation/ui.py:1166"
   ],
   "其他文件位置": [
     "app/shortcutcommands.py:storage.details",
@@ -1707,7 +1707,7 @@
     "app/ui.py:7225"
   ],
   "准备翻译第 {p0} 页": [
-    "app/translation/ui.py:2560"
+    "app/translation/ui.py:2563"
   ],
   "分别框选身份证正反面": [
     "app/quickstartui.py:87"
@@ -1780,7 +1780,7 @@
     "app/shortcutcommands.py:reader.mode"
   ],
   "划词即译": [
-    "app/translation/ui.py:2523"
+    "app/translation/ui.py:2526"
   ],
   "划词后自动翻译": [
     "app/translation/ui.py:733"
@@ -1792,19 +1792,19 @@
     "app/translation/ui.py:732"
   ],
   "划词浮条选项": [
-    "app/translation/ui.py:1090"
+    "app/translation/ui.py:1093"
   ],
   "划词翻译": [
-    "app/translation/ui.py:1080",
-    "app/translation/ui.py:1156",
-    "app/translation/ui.py:2199",
-    "app/translation/ui.py:2203"
+    "app/translation/ui.py:1083",
+    "app/translation/ui.py:1159",
+    "app/translation/ui.py:2202",
+    "app/translation/ui.py:2206"
   ],
   "划词翻译 · {p0}": [
-    "app/translation/ui.py:3241"
+    "app/translation/ui.py:3244"
   ],
   "划词译文": [
-    "app/translation/ui.py:1363"
+    "app/translation/ui.py:1366"
   ],
   "删除": [
     "app/editingui.py:2117",
@@ -2009,7 +2009,7 @@
     "app/wordui.py:396"
   ],
   "单击切换到原文，按住可临时对照": [
-    "app/translation/ui.py:2094"
+    "app/translation/ui.py:2097"
   ],
   "单击选择一页；Ctrl+单击加选或取消，Shift+单击连续选择。拖动调整顺序，Ctrl+拖动复制页面。": [
     "app/ui.py:1054"
@@ -2228,7 +2228,7 @@
     "app/seamstamp.py:123"
   ],
   "去配置…": [
-    "app/translation/ui.py:2543"
+    "app/translation/ui.py:2546"
   ],
   "去除彩色笔迹": [
     "app/colorcleanupui.py:362",
@@ -2537,10 +2537,10 @@
     "app/pdfcompareui.py:314"
   ],
   "可划词、框选或翻译本页。": [
-    "app/translation/ui.py:2560"
+    "app/translation/ui.py:2563"
   ],
   "可右键选择“翻译所选文字”。": [
-    "app/translation/ui.py:3151"
+    "app/translation/ui.py:3154"
   ],
   "可在这里下载增强包，或用“导入 OCR 增强包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 增强包…”。": [
     "app/quickstartui.py:84"
@@ -2719,7 +2719,7 @@
     "app/seamstampui.py:538"
   ],
   "同时显示原文": [
-    "app/translation/ui.py:2247"
+    "app/translation/ui.py:2250"
   ],
   "同步文本框": [
     "app/editingui.py:2224"
@@ -2784,7 +2784,7 @@
     "app/immersivereading.py:153"
   ],
   "固定到侧栏": [
-    "app/translation/ui.py:1219"
+    "app/translation/ui.py:1222"
   ],
   "固定还是自动收起，由你选择": [
     "app/quickstartui.py:81"
@@ -2942,17 +2942,17 @@
     "app/regioncapture.py:418"
   ],
   "在一页内拖动框选要翻译的区域（文字、图表或扫描区均可）；Esc 或右键取消。": [
-    "app/translation/ui.py:1476"
+    "app/translation/ui.py:1479"
   ],
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": [
     "app/settingsui.py:904",
     "app/updateui.py:628"
   ],
   "在原文位置显示译文": [
-    "app/translation/ui.py:2234"
+    "app/translation/ui.py:2237"
   ],
   "在右侧栏显示译文": [
-    "app/translation/ui.py:2232"
+    "app/translation/ui.py:2235"
   ],
   "在右侧逐页画框，摘出需要的内容。拖动或点击两个角画框；拖动框内可移动，拖动角点可调整大小。": [
     "app/annotcropui.py:206"
@@ -3065,7 +3065,7 @@
   ],
   "复制": [
     "app/signatureui.py:102",
-    "app/translation/ui.py:1083"
+    "app/translation/ui.py:1086"
   ],
   "复制图片": [
     "app/regioncapture.py:329",
@@ -3079,7 +3079,7 @@
     "app/regioncapture.py:331"
   ],
   "复制整页": [
-    "app/translation/ui.py:2312"
+    "app/translation/ui.py:2315"
   ],
   "复制文字": [
     "app/textselection.py:337",
@@ -3090,8 +3090,8 @@
   ],
   "复制译文": [
     "app/textselection.py:208",
-    "app/translation/ui.py:1215",
-    "app/translation/ui.py:2015"
+    "app/translation/ui.py:1218",
+    "app/translation/ui.py:2018"
   ],
   "复制页面": [
     "app/ui.py:3354",
@@ -3263,11 +3263,11 @@
   "安装 OCR 增强包": [
     "app/pdfcontentcompareui.py:108",
     "app/storageui.py:93",
-    "app/translation/ui.py:1234",
+    "app/translation/ui.py:1237",
     "app/shortcutcommands.py:compare.ocr"
   ],
   "安装 OCR 增强包…": [
-    "app/translation/ui.py:2551"
+    "app/translation/ui.py:2554"
   ],
   "安装与备份": [
     "app/storageui.py:220"
@@ -3468,7 +3468,7 @@
     "app/shortcutcommands.py:reader.next_group"
   ],
   "对照栏同时显示原文": [
-    "app/translation/ui.py:2248"
+    "app/translation/ui.py:2251"
   ],
   "对齐": [
     "app/watermarkui.py:188"
@@ -3591,7 +3591,7 @@
     "app/storageui.py:314"
   ],
   "尚未配置翻译服务。": [
-    "app/translation/ui.py:2544"
+    "app/translation/ui.py:2547"
   ],
   "局域网 HTTP 不加密。待译文字和填写的 API Key 会以明文发送。开启自动翻译后，划词或翻页也会发送对应文字。建议使用 HTTPS。": [
     "app/translation/ui.py:867"
@@ -3763,8 +3763,8 @@
     "app/regioncapture.py:374"
   ],
   "已保留 {p0} 段代码": [
-    "app/translation/ui.py:2641",
-    "app/translation/ui.py:3558"
+    "app/translation/ui.py:2644",
+    "app/translation/ui.py:3561"
   ],
   "已修复此版本的右键菜单。": [
     "app/contextmenuui.py:93"
@@ -3773,7 +3773,7 @@
     "app/shortcutui.py:145"
   ],
   "已关闭划词浮条；可在“文件 → 应用设置 → 翻译设置 → 阅读偏好”中重新开启。": [
-    "app/translation/ui.py:3190"
+    "app/translation/ui.py:3193"
   ],
   "已关闭当前文件，返回首页": [
     "app/ui.py:6644"
@@ -3843,8 +3843,8 @@
     "app/regioncapture.py:482"
   ],
   "已取消框选翻译。": [
-    "app/translation/ui.py:1527",
-    "app/translation/ui.py:1537"
+    "app/translation/ui.py:1530",
+    "app/translation/ui.py:1540"
   ],
   "已取消检查扫描页，未生成 Excel。": [
     "app/ui.py:8114"
@@ -3898,7 +3898,7 @@
     "app/contextmenuui.py:93"
   ],
   "已固定 · {p0}": [
-    "app/translation/ui.py:1991"
+    "app/translation/ui.py:1994"
   ],
   "已在 {count} 页同步文本框。": [
     "app/editingui.py:2289"
@@ -3938,13 +3938,13 @@
     "app/ui.py:6929"
   ],
   "已复制当前页全部译文（{p0} 段）。": [
-    "app/translation/ui.py:3781"
+    "app/translation/ui.py:3784"
   ],
   "已复制整张图片，可直接粘贴到聊天窗口。": [
     "app/regioncapture.py:353"
   ],
   "已复制译文。": [
-    "app/translation/ui.py:1357"
+    "app/translation/ui.py:1360"
   ],
   "已完成 {p0} / {p1}": [
     "app/progress.py:98"
@@ -4044,7 +4044,7 @@
     "app/shortcutui.py:145"
   ],
   "已译 {p0}/{p1} 段": [
-    "app/translation/ui.py:2645"
+    "app/translation/ui.py:2648"
   ],
   "已请求停止发送。已经交给打印机的页面可能仍会打印，可在系统打印队列中取消。": [
     "app/printing.py:2492"
@@ -4105,7 +4105,7 @@
     "app/seamstampui.py:811"
   ],
   "已通过本机离线 OCR 临时识别 {p0} 段并翻译（原文件未改动）": [
-    "app/translation/ui.py:2604"
+    "app/translation/ui.py:2607"
   ],
   "已重新读取磁盘上的最新文件": [
     "app/ui.py:6709"
@@ -4363,7 +4363,7 @@
     "app/editingui.py:1752"
   ],
   "当前页未检测到可翻译的文字段落。": [
-    "app/translation/ui.py:3524"
+    "app/translation/ui.py:3527"
   ],
   "当前页没有可选择的文字层。": [
     "app/textselection.py:192"
@@ -5153,10 +5153,10 @@
     "app/annotcroppreview.py:85"
   ],
   "拖动选择要翻译的文字": [
-    "app/translation/ui.py:2206"
+    "app/translation/ui.py:2209"
   ],
   "拖动选择要翻译的文字，Esc 取消。": [
-    "app/translation/ui.py:3222"
+    "app/translation/ui.py:3225"
   ],
   "拖选或点击操作；Ctrl+Z 撤销": [
     "app/editingui.py:1337"
@@ -5205,7 +5205,7 @@
     "app/textselection.py:51"
   ],
   "按修改后原文重译": [
-    "app/translation/ui.py:1184"
+    "app/translation/ui.py:1187"
   ],
   "按列表顺序生成页面，多帧 TIFF 按帧展开。": [
     "app/ui.py:4562"
@@ -5397,7 +5397,7 @@
     "app/printing.py:1899"
   ],
   "收起翻译面板": [
-    "app/translation/ui.py:2167"
+    "app/translation/ui.py:2170"
   ],
   "收起页面与大纲侧栏": [
     "app/immersivereading.py:271"
@@ -5477,7 +5477,7 @@
     "app/shortcutcommands.py:reader.arrange"
   ],
   "整页对照": [
-    "app/translation/ui.py:2523"
+    "app/translation/ui.py:2526"
   ],
   "整页平铺（重复多个水印）": [
     "app/watermarkui.py:242"
@@ -5877,7 +5877,7 @@
     "app/stampimagesui.py:91"
   ],
   "无法读取框选区域，请重试。": [
-    "app/translation/ui.py:3435"
+    "app/translation/ui.py:3438"
   ],
   "无法读取翻译授权，请稍后重试。": [
     "app/translation/config.py:266"
@@ -6155,7 +6155,7 @@
     "app/pdfcontentcompareui.py:231"
   ],
   "服务商和模型已保存。": [
-    "app/translation/ui.py:2541"
+    "app/translation/ui.py:2544"
   ],
   "服务商截断了译文，请缩小选区或更换支持更长输出的模型。": [
     "app/translation/client.py:125"
@@ -6291,12 +6291,12 @@
     "app/shortcutui.py:145"
   ],
   "未配置": [
-    "app/translation/ui.py:3248",
-    "app/translation/ui.py:3421",
-    "app/translation/ui.py:3447"
+    "app/translation/ui.py:3251",
+    "app/translation/ui.py:3424",
+    "app/translation/ui.py:3450"
   ],
   "本地 OCR 识别完成，正在翻译…": [
-    "app/translation/ui.py:3457"
+    "app/translation/ui.py:3460"
   ],
   "本地 ZIP": [
     "app/storageui.py:102"
@@ -6317,7 +6317,7 @@
     "app/translation/client.py:156"
   ],
   "本次不显示": [
-    "app/translation/ui.py:1094"
+    "app/translation/ui.py:1097"
   ],
   "本次仅覆盖您明确选择的一个文件。": [
     "app/savesettings.py:144"
@@ -6341,7 +6341,7 @@
     "app/pdfcontentcompareui.py:239"
   ],
   "本次运行不再显示划词浮条；右键所选文字仍可复制或翻译。": [
-    "app/translation/ui.py:3181"
+    "app/translation/ui.py:3184"
   ],
   "本次运行隐藏悬浮球": [
     "app/readingsettings.py:61",
@@ -6363,7 +6363,7 @@
     "app/colorcleanupui.py:479"
   ],
   "本页译文已按段落重排。": [
-    "app/translation/ui.py:2258"
+    "app/translation/ui.py:2261"
   ],
   "本页预览已更新": [
     "app/colorcleanupui.py:730"
@@ -6390,7 +6390,7 @@
     "app/shortcutcommands.py:cleanup.original"
   ],
   "查看原文": [
-    "app/translation/ui.py:2091"
+    "app/translation/ui.py:2094"
   ],
   "查看原页": [
     "app/deskewui.py:60"
@@ -6454,7 +6454,7 @@
     "app/shortcutcommands.py:annotation.note_text"
   ],
   "查看／微调识别原文": [
-    "app/translation/ui.py:1169"
+    "app/translation/ui.py:1172"
   ],
   "标准": [
     "app/settingsui.py:525",
@@ -6483,15 +6483,15 @@
     "app/scanwhiteui.py:248"
   ],
   "框选 OCR 翻译": [
-    "app/translation/ui.py:3455"
+    "app/translation/ui.py:3458"
   ],
   "框选区域": [
-    "app/translation/ui.py:2523"
+    "app/translation/ui.py:2526"
   ],
   "框选区域内未找到可翻译文字。": [
-    "app/translation/ui.py:3364",
-    "app/translation/ui.py:3414",
-    "app/translation/ui.py:3439"
+    "app/translation/ui.py:3367",
+    "app/translation/ui.py:3417",
+    "app/translation/ui.py:3442"
   ],
   "框选区域内未识别到文字，请放大选区或检查清晰度。": [
     "app/translation/extractor.py:511"
@@ -6500,10 +6500,10 @@
     "app/translation/extractor.py:481"
   ],
   "框选区域翻译": [
-    "app/translation/ui.py:2212"
+    "app/translation/ui.py:2215"
   ],
   "框选区域过小，请重新框选。": [
-    "app/translation/ui.py:1573"
+    "app/translation/ui.py:1576"
   ],
   "框选原文、图表或扫描区域，自动提取文字或本地 OCR 并翻译": [
     "app/ui.py:3377"
@@ -6542,12 +6542,12 @@
     "app/mosaicui.py:88"
   ],
   "框选翻译": [
-    "app/translation/ui.py:2210",
+    "app/translation/ui.py:2213",
     "app/shortcutcommands.py:reader.region_translate",
     "app/shortcutcommands.py:reader.region_translate"
   ],
   "框选翻译 · {p0}": [
-    "app/translation/ui.py:3419"
+    "app/translation/ui.py:3422"
   ],
   "框选翻译…": [
     "app/ui.py:3375"
@@ -6590,8 +6590,8 @@
   ],
   "模型未按分段格式返回译文，请重试或更换兼容模型。": [
     "app/translation/client.py:438",
-    "app/translation/ui.py:3552",
-    "app/translation/ui.py:3598"
+    "app/translation/ui.py:3555",
+    "app/translation/ui.py:3601"
   ],
   "模糊强度": [
     "app/editingui.py:1640",
@@ -6624,7 +6624,7 @@
   ],
   "正在准备当前页文字…": [
     "app/textselection.py:137",
-    "app/translation/ui.py:3382"
+    "app/translation/ui.py:3385"
   ],
   "正在准备转换页面...": [
     "app/ui.py:1922"
@@ -6641,7 +6641,7 @@
     "app/mosaicui.py:91"
   ],
   "正在分析第 {p0} 页版面与段落…": [
-    "app/translation/ui.py:3498"
+    "app/translation/ui.py:3501"
   ],
   "正在加载对应原页": [
     "app/pdfcontentcompareui.py:347"
@@ -6687,7 +6687,7 @@
     "app/ui.py:4079"
   ],
   "正在提取框选区域文字（扫描区将自动尝试本地 OCR）…": [
-    "app/translation/ui.py:3422"
+    "app/translation/ui.py:3425"
   ],
   "正在更新此版本的菜单…": [
     "app/contextmenuui.py:89"
@@ -6759,7 +6759,7 @@
     "app/scanwhiteui.py:289"
   ],
   "正在用本地 OCR 识别第 {p0} 页…": [
-    "app/translation/ui.py:3498"
+    "app/translation/ui.py:3501"
   ],
   "正在结束当前步骤…": [
     "app/progress.py:110"
@@ -6775,12 +6775,12 @@
     "app/shortcutcommands.py:SCOPE_LABELS"
   ],
   "正在翻译…": [
-    "app/translation/ui.py:3255",
-    "app/translation/ui.py:3457",
-    "app/translation/ui.py:2428"
+    "app/translation/ui.py:3258",
+    "app/translation/ui.py:3460",
+    "app/translation/ui.py:2431"
   ],
   "正在翻译第 {p0} 页（{p1}/{p2} 段）…": [
-    "app/translation/ui.py:3567"
+    "app/translation/ui.py:3570"
   ],
   "正在获取…": [
     "app/updateui.py:509"
@@ -6807,8 +6807,8 @@
     "app/installerupdate.py:331"
   ],
   "正在重新翻译…": [
-    "app/translation/ui.py:3304",
-    "app/translation/ui.py:3270"
+    "app/translation/ui.py:3307",
+    "app/translation/ui.py:3273"
   ],
   "正在预览当前页…": [
     "app/outputui.py:338"
@@ -7258,7 +7258,7 @@
     "app/shortcutui.py:56"
   ],
   "点击在侧栏查看完整译文": [
-    "app/translation/ui.py:1600"
+    "app/translation/ui.py:1603"
   ],
   "点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。": [
     "app/editingui.py:1603"
@@ -7575,7 +7575,7 @@
     "app/shortcutui.py:386",
     "app/stampimagesui.py:59",
     "app/stampimagesui.py:122",
-    "app/translation/ui.py:2019"
+    "app/translation/ui.py:2022"
   ],
   "移除后原 OCR 不能再搜索；此处不会自动重做识别。与可见正文重叠时会停止处理。": [
     "app/colorcleanupui.py:493"
@@ -7672,16 +7672,16 @@
     "app/seamstampui.py:512"
   ],
   "第 {p0} 页为扫描图片页": [
-    "app/translation/ui.py:2553"
+    "app/translation/ui.py:2556"
   ],
   "第 {p0} 页共 {p1} 段 · 已跳过 {p2} 处页眉／页脚": [
-    "app/translation/ui.py:2606"
+    "app/translation/ui.py:2609"
   ],
   "第 {p0} 页前": [
     "app/ui.py:1126"
   ],
   "第 {p0} 页按阅读顺序共 {p1} 段": [
-    "app/translation/ui.py:2608"
+    "app/translation/ui.py:2611"
   ],
   "第 {p0} 页的渲染尺寸与预检不符，请重新打开文档后再试。": [
     "app/imaging.py:271"
@@ -7690,7 +7690,7 @@
     "app/deskewui.py:107"
   ],
   "第 {p0} 页翻译完成（共 {p1} 段）。": [
-    "app/translation/ui.py:3561"
+    "app/translation/ui.py:3564"
   ],
   "第一条分割线的位置": [
     "app/pagesplitui.py:46"
@@ -7801,7 +7801,7 @@
     "app/storageui.py:221"
   ],
   "系统加密暂不可用，API Key 仅在本次运行有效。": [
-    "app/translation/ui.py:2843"
+    "app/translation/ui.py:2846"
   ],
   "系统集成": [
     "app/settingsui.py:218"
@@ -7965,19 +7965,19 @@
     "app/signatureui.py:131"
   ],
   "翻译": [
-    "app/translation/ui.py:2154"
+    "app/translation/ui.py:2157"
   ],
   "翻译 API Key": [
     "app/translation/ui.py:666"
   ],
   "翻译偏好已保存。": [
-    "app/translation/ui.py:2819"
+    "app/translation/ui.py:2822"
   ],
   "翻译完成 · {p0} ms": [
-    "app/translation/ui.py:1423"
+    "app/translation/ui.py:1426"
   ],
   "翻译当前页": [
-    "app/translation/ui.py:2142"
+    "app/translation/ui.py:2145"
   ],
   "翻译所选文字": [
     "app/textselection.py:341",
@@ -8007,50 +8007,50 @@
     "app/translation/client.py:167"
   ],
   "翻译服务未返回中文译文，请重试或更换模型。": [
-    "app/translation/ui.py:3268"
+    "app/translation/ui.py:3271"
   ],
   "翻译模型名称": [
     "app/translation/ui.py:634",
     "app/translation/ui.py:638"
   ],
   "翻译目标语言": [
-    "app/translation/ui.py:2176",
-    "app/translation/ui.py:2177"
+    "app/translation/ui.py:2179",
+    "app/translation/ui.py:2180"
   ],
   "翻译第 {p0} 页": [
-    "app/translation/ui.py:2557"
+    "app/translation/ui.py:2560"
   ],
   "翻译结果": [
-    "app/translation/ui.py:1199"
+    "app/translation/ui.py:1202"
   ],
   "翻译结果为空，请重试或更换模型。": [
     "app/translation/client.py:134"
   ],
   "翻译设置": [
     "app/settingsui.py:39",
-    "app/translation/ui.py:1014",
-    "app/translation/ui.py:1228",
-    "app/translation/ui.py:2164",
-    "app/translation/ui.py:2399",
+    "app/translation/ui.py:1017",
+    "app/translation/ui.py:1231",
+    "app/translation/ui.py:2167",
     "app/translation/ui.py:2402",
-    "app/translation/ui.py:2400",
+    "app/translation/ui.py:2405",
+    "app/translation/ui.py:2403",
     "app/shortcutcommands.py:app.translation_settings",
     "app/shortcutcommands.py:app.translation_settings"
   ],
   "翻译设置…": [
-    "app/translation/ui.py:1099"
+    "app/translation/ui.py:1102"
   ],
   "翻译设置已保存。API Key 仅本次运行有效。": [
-    "app/translation/ui.py:2845"
+    "app/translation/ui.py:2848"
   ],
   "翻译设置已保存。其他设置写入失败，请检查写入权限后重试。": [
     "app/settingsui.py:408"
   ],
   "翻译设置已保存，下次打开会自动恢复。": [
-    "app/translation/ui.py:2847"
+    "app/translation/ui.py:2850"
   ],
   "翻译设置已保存：{p0}。": [
-    "app/translation/ui.py:2849"
+    "app/translation/ui.py:2852"
   ],
   "翻译设置已在其他窗口更改，请重新打开“翻译设置”后再试。": [
     "app/translation/config.py:268"
@@ -8188,7 +8188,7 @@
     "app/watermarkui.py:194"
   ],
   "补填 API Key": [
-    "app/translation/ui.py:2540"
+    "app/translation/ui.py:2543"
   ],
   "补识别图片中的文字，并尝试恢复可填写的表格。需要离线识别组件。": [
     "app/wordui.py:333"
@@ -8360,8 +8360,8 @@
     "app/settingsui.py:860"
   ],
   "设置": [
-    "app/translation/ui.py:2398",
-    "app/translation/ui.py:2384"
+    "app/translation/ui.py:2401",
+    "app/translation/ui.py:2387"
   ],
   "设置位置无法写入": [
     "app/shortcuts.py:254"
@@ -8379,7 +8379,7 @@
     "app/settingsui.py:436"
   ],
   "设置已保存，下次翻译时将重试读取 API Key。": [
-    "app/translation/ui.py:2841"
+    "app/translation/ui.py:2844"
   ],
   "设置未保存": [
     "app/savesettings.py:90"
@@ -8442,8 +8442,8 @@
     "app/translation/client.py:256"
   ],
   "请先在“翻译设置”中配置翻译服务。": [
-    "app/translation/ui.py:3250",
-    "app/translation/ui.py:3449"
+    "app/translation/ui.py:3253",
+    "app/translation/ui.py:3452"
   ],
   "请先在“翻译设置”中阅读并勾选在线翻译数据外发确认。": [
     "app/translation/client.py:259"
@@ -8452,7 +8452,7 @@
     "app/printing.py:2508"
   ],
   "请先在页面上拖动选择要翻译的文字。": [
-    "app/translation/ui.py:3232"
+    "app/translation/ui.py:3235"
   ],
   "请先在页面列表中选择需要转换的页面。": [
     "app/exportdialogs.py:793"
@@ -8496,7 +8496,7 @@
     "app/ui.py:6424"
   ],
   "请划选文字": [
-    "app/translation/ui.py:2203"
+    "app/translation/ui.py:2206"
   ],
   "请另存副本": [
     "app/exportdialogs.py:735",
@@ -8875,7 +8875,7 @@
     "app/annotcroppreview.py:361"
   ],
   "返回译文": [
-    "app/translation/ui.py:2091"
+    "app/translation/ui.py:2094"
   ],
   "返回调整": [
     "app/wordui.py:752"
@@ -8889,7 +8889,7 @@
     "app/ui.py:5017"
   ],
   "还差一步即可使用": [
-    "app/translation/ui.py:2541"
+    "app/translation/ui.py:2544"
   ],
   "还没有已保存的印章。": [
     "app/stampimagesui.py:85"
@@ -9234,7 +9234,7 @@
     "app/shortcuts.py:114"
   ],
   "配置翻译引擎": [
-    "app/translation/ui.py:2544"
+    "app/translation/ui.py:2547"
   ],
   "配置翻译服务商、接口模型、密钥与阅读翻译偏好": [
     "app/settingsui.py:39"
@@ -9286,7 +9286,7 @@
     "app/pdfcompareui.py:184"
   ],
   "重新翻译": [
-    "app/translation/ui.py:2598"
+    "app/translation/ui.py:2601"
   ],
   "重新获取": [
     "app/updateui.py:510"
@@ -9297,9 +9297,9 @@
     "app/shortcutcommands.py:whitening.detect"
   ],
   "重试": [
-    "app/translation/ui.py:1223",
-    "app/translation/ui.py:2565",
-    "app/translation/ui.py:2598"
+    "app/translation/ui.py:1226",
+    "app/translation/ui.py:2568",
+    "app/translation/ui.py:2601"
   ],
   "链接指向的页面已不在当前文档中。": [
     "app/readerinteraction.py:214",
@@ -9433,7 +9433,7 @@
     "app/ui.py:8146"
   ],
   "需要先识别页面文字": [
-    "app/translation/ui.py:2553"
+    "app/translation/ui.py:2556"
   ],
   "需要密码": [
     "app/printing.py:1516"
@@ -9449,10 +9449,10 @@
   ],
   "页内译文": [
     "app/translation/reflow.py:64",
-    "app/translation/ui.py:2233",
-    "app/translation/ui.py:3360",
-    "app/translation/ui.py:3410",
-    "app/translation/ui.py:3382"
+    "app/translation/ui.py:2236",
+    "app/translation/ui.py:3363",
+    "app/translation/ui.py:3413",
+    "app/translation/ui.py:3385"
   ],
   "页眉": [
     "app/translation/extractor.py:304"
@@ -9562,8 +9562,8 @@
     "app/exportdialogs.py:698"
   ],
   "页面文字提取失败，请重试。": [
-    "app/translation/ui.py:3393",
-    "app/translation/ui.py:3515"
+    "app/translation/ui.py:3396",
+    "app/translation/ui.py:3518"
   ],
   "页面文本框": [
     "app/shortcutcommands.py:review.freetext"

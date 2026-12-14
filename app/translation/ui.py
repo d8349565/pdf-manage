@@ -723,7 +723,7 @@ class TranslationSettingsWidget(QWidget):
         test_row.addWidget(self.feedback, 1)
         layout.addLayout(test_row)
 
-        layout.addStretch()
+        layout.addStretch(1)
 
         preferences = QWidget()
         pref_layout = QVBoxLayout(preferences)
@@ -986,7 +986,10 @@ class TranslationSettingsWidget(QWidget):
                 and (self.tabs.currentIndex() == 1 or reading_preferences)):
             return replace(self._initial, **reading_preferences), True, reading_preferences
         clearing_key = self._clear_key_requested and not draft.api_key
+        # Editing a LAN key unchecks consent automatically. That is a new
+        # credential awaiting confirmation, not a request to disable the service.
         withdrawing_consent = (self._initial.privacy_accepted and not draft.privacy_accepted
+                               and not (self._lan_http and draft.api_key and draft.api_key != self._initial.api_key)
                                and self._initial.credential_recipient == draft.credential_recipient)
         error = self._validate_draft(draft, disabling=clearing_key or withdrawing_consent)
         if error:
