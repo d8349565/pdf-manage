@@ -2684,7 +2684,13 @@ def test_lan_http_api_key_settings_can_be_saved_from_dialog(qapp, tmp_path):
         dialog.provider_combo.setCurrentIndex(dialog.provider_combo.findData('custom'))
         dialog.endpoint_edit.setText(LAN_KEY_ENDPOINT)
         dialog.model_edit.setText('local-model')
+        assert '明文' in dialog.privacy_hint.text() and '仅通过 HTTPS' not in dialog.privacy_hint.text()
+        assert '明文' in dialog.privacy_check.text()
+        dialog.privacy_check.setChecked(True)
         dialog.key_edit.setText('lan-service-token')
+        assert not dialog.privacy_check.isChecked()
+        dialog.test_button.click()
+        assert '外发确认' in dialog.feedback.text()
         dialog.save_button.click()
         # LAN stays non-local: the online data consent is still required.
         assert dialog.result_config is None and '外发确认' in dialog.feedback.text()
