@@ -14,7 +14,7 @@ from app.i18n import tr
 from app.runtime import settings_lock
 from app.translation import keystore
 from app.translation.config import (
-    DEFAULT_PROVIDER, TARGET_LANGUAGE_MAP, TranslationSettings,
+    DEFAULT_PROVIDER, TARGET_LANGUAGE_MAP, TranslationSettings, _is_lan_ip,
     require_current_service, validate_api_key, validate_endpoint,
 )
 
@@ -266,8 +266,11 @@ class OpenAICompatibleClient(QObject):
         from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 
         request = QNetworkRequest(QUrl(url))
-        # Bypass system proxies for every loopback request, including keyless ones.
-        manager = self._ensure_manager(direct=is_local)
+        # Bypass system proxies for every loopback request, including keyless ones,
+        # and for LAN HTTP requests that carry an API key so the key never reaches a proxy.
+        direct = is_local or bool(
+            key and request.url().scheme() == 'http' and _is_lan_ip(request.url().host()))
+        manager = self._ensure_manager(direct=direct)
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, 'application/json; charset=utf-8')
         request.setRawHeader(b'Accept', b'application/json')
         request.setRawHeader(b'User-Agent', f'{APP_SLUG}/{__version__}'.encode('ascii'))
