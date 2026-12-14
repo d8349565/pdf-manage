@@ -2873,7 +2873,7 @@ class MainWindow(QMainWindow):
         self._scroll_direction = 1
         self._scroll_y = None
         self._reader_updating = False
-        self._controls_read_only = False
+        self._controls_read_only_reason = ''
         self._reading_settle_timer = QTimer(self)
         self._reading_settle_timer.setSingleShot(True)
         self._reading_settle_timer.setInterval(READING_SETTLE_MS)
@@ -3956,7 +3956,7 @@ class MainWindow(QMainWindow):
         for mode, action in self.reading_zoom_actions.items():
             action.setChecked(mode == self._zoom_mode)
         read_only = self.store.operation_reason(self.ws.pages, "modify")
-        self._controls_read_only = bool(read_only)
+        self._controls_read_only_reason = read_only
         copy_reason = self.store.operation_reason(self.ws.pages, "copy")
         ofd_copy = any(ref.source_path.lower().endswith('.ofd') for ref in self.ws.pages)
         self.signature_info_action.setEnabled(bool(count))
@@ -4023,7 +4023,7 @@ class MainWindow(QMainWindow):
         for button in self._selection_buttons:
             button.setEnabled(selected and not read_only)
         if self._tools_ready:
-            self.tool_selection.setText(read_only or self._selection_caption() or tr('选择页面后可旋转或删除'))
+            self._sync_tool_selection()
             self._export_tools.setEnabled(bool(count))
             self.select_pages_button.setEnabled(bool(count) and len(self.ws.target_indices()) < count)
         self.extract_action.setEnabled(bool(count) and not read_only and not copy_reason)
@@ -4761,6 +4761,10 @@ class MainWindow(QMainWindow):
             parts.append(self.ws.last_error)
         return " · ".join(parts)
 
+    def _sync_tool_selection(self):
+        self.tool_selection.setText(self._controls_read_only_reason or self._selection_caption()
+                                    or tr('选择页面后可旋转或删除'))
+
     def _selection_caption(self) -> str:
         n = len(self.ws.pages)
         sel = len(self.ws.target_indices())
@@ -5346,13 +5350,12 @@ class MainWindow(QMainWindow):
             self._sync_controls()
         else:
             self._sync_page_navigation()
-            selected = bool(self.ws.target_indices()) and not self._controls_read_only
+            selected = bool(self.ws.target_indices()) and not self._controls_read_only_reason
             self.delete_action.setEnabled(selected)
             for button in self._selection_buttons:
                 button.setEnabled(selected)
             if self._tools_ready:
-                read_only = self.store.operation_reason(self.ws.pages, "modify")
-                self.tool_selection.setText(read_only or self._selection_caption() or tr('选择页面后可旋转或删除'))
+                self._sync_tool_selection()
         self.find_action.setEnabled(bool(self.ws.pages))
         self.search_bar.sync_document()
         self.text_selection.sync()

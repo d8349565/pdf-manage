@@ -90,3 +90,23 @@ def test_tools_panel_multi_selection_caption_unchanged_by_wheel_scroll(tools_win
     settle(window, qapp)
     assert window.ws.select_all
     assert window.tool_selection.text() == tr('已选全部 {p0} 页', p0='8')
+
+
+def test_lightweight_refresh_preserves_read_only_reason(tools_window, monkeypatch):
+    window = tools_window
+    original = window.store.operation_reason
+    calls = []
+
+    def reason(pages, operation):
+        if operation == 'modify':
+            calls.append(operation)
+            return 'Read-only document'
+        return original(pages, operation)
+
+    monkeypatch.setattr(window.store, 'operation_reason', reason)
+    window._sync_controls()
+    calls.clear()
+    window.ws.select_index(1)
+    window._update_preview(lightweight=True)
+    assert window.tool_selection.text() == 'Read-only document'
+    assert not calls
