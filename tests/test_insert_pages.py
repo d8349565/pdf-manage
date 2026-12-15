@@ -32,6 +32,90 @@ def window(qapp):
     win.close()
 
 
+def _image_paths(tmp_path):
+    from PyQt6.QtGui import QImage
+    paths = [str(tmp_path / name) for name in ("B.png", "A.png", "C.png")]
+    for i, path in enumerate(paths):
+        image = QImage(80, 100, QImage.Format.Format_RGB32)
+        image.fill(0xFFAABBCC + i)
+        assert image.save(path)
+    return paths
+
+
+@pytest.mark.parametrize("insert", [False, True])
+def test_image_batch_uses_one_progress_window(window, tmp_path, monkeypatch, insert):
+    from app import ui
+    from app.progress import run_operation
+
+    paths = _image_paths(tmp_path)
+    if insert:
+        source = tmp_path / "start.pdf"
+        _make_pdf(source, 1, "Start")
+        assert window._load_one(str(source))
+    tasks = []
+
+    def observe(parent, title, work, **kwargs):
+        tasks.append((title, kwargs.get("cancellable")))
+        return run_operation(parent, title, work, show_delay_ms=0, **kwargs)
+
+    monkeypatch.setattr(ui, "run_operation", observe)
+    if insert:
+        assert window.insert_dropped_files(paths, at_index=0)
+    else:
+        assert window.open_files_in_tabs(paths)
+    assert [page.source_path for page in window.ws.pages[:3]] == paths
+    assert tasks == [("导入图片", True)]
+    window.ws.undo_stack.undo()
+    assert len(window.ws.pages) == int(insert)
+
+
+def test_cancel_image_batch_releases_partial_import(window, tmp_path, monkeypatch):
+    from app import ui
+    from app.progress import run_operation
+
+    source = tmp_path / "keep.pdf"
+    _make_pdf(source, 1, "Keep")
+    assert window._load_one(str(source))
+    before = list(window.ws.pages)
+    sources = set(window.store._sources)
+
+    def cancel_after_first(parent, title, work, **kwargs):
+        if not kwargs.get("cancellable"):
+            return run_operation(parent, title, work, **kwargs)
+        cancelled = False
+
+        def progress(current, total, message):
+            nonlocal cancelled
+            if current == 1 and total == 3:
+                cancelled = True
+
+        return work(progress, lambda: cancelled)
+
+    monkeypatch.setattr(ui, "run_operation", cancel_after_first)
+    assert not window.insert_dropped_files(_image_paths(tmp_path))
+    assert window.ws.pages == before and not window.ws.dirty
+    assert set(window.store._sources) == sources
+
+
+def test_mixed_image_batch_keeps_order_and_rejects_incomplete_group(window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    paths = _image_paths(tmp_path)
+    doc = tmp_path / "middle.pdf"
+    _make_pdf(doc, 1, "Middle")
+    mixed = [*paths[:2], str(doc), paths[2], paths[1]]
+    assert window.open_files_in_tabs(mixed)
+    assert [page.source_path for page in window.ws.pages] == mixed
+    before = list(window.ws.pages)
+    sources = set(window.store._sources)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(text))
+    bad = tmp_path / "corrupt.png"
+    bad.write_bytes(b"invalid")
+    assert not window.insert_dropped_files([paths[0], str(bad), paths[1]], at_index=2)
+    assert window.ws.pages == before and set(window.store._sources) == sources
+    assert len(warnings) == 1 and bad.name in warnings[0]
+
+
 def test_workspace_insert_pages_middle(tmp_path):
     ws = Workspace()
     p1 = PageRef("s1", str(tmp_path / "1.pdf"), 0)

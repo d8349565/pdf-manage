@@ -12,7 +12,7 @@ import sys
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from itertools import count
+from itertools import count, groupby
 from pathlib import Path
 from bisect import bisect_left, bisect_right
 
@@ -99,7 +99,7 @@ from app import APP_NAME, APP_EXE_NAME
 from app.runtime import portable_root, preferences
 from app.icons import brand_icon, note_marker, toolbar_icon
 from app.progress import TaskProgressDialog, run_operation
-from app.output import OperationCancelled
+from app.output import OperationCancelled, check_cancel
 from app.pdfio import (NeedPassword, PdfError, PdfRecoveryError, PdfStore, WriteNeedsConfirmation,
                        WriteOptions, apply_output_conflicts, is_encrypted_file)
 from app.workspace import Workspace, page_intervals, preferred_scope
@@ -6908,12 +6908,11 @@ class MainWindow(QMainWindow):
         return opened_any
 
     def _open_image_document(self, paths):
+        batches = self._load_file_batches(paths)
+        if batches is None:
+            return False
         incoming = []
-        for index, path in enumerate(paths, 1):
-            pages = self._try_load(path, index, len(paths))
-            if pages is None:
-                self._release_unused_docs()
-                return False
+        for path, pages in batches:
             reason = self.store.operation_reason(pages, 'modify')
             if reason:
                 self._warn_merge_readonly(path, reason)
@@ -7288,13 +7287,43 @@ class MainWindow(QMainWindow):
 
     def _load_file_batches(self, paths):
         batches = []
-        for index, path in enumerate(paths, start=1):
-            pages = self._try_load(path, index, len(paths))
-            if pages is None:
-                self._release_unused_docs()
-                return None
-            batches.append((os.path.abspath(path), pages))
+        # Keep mixed selections in order. PDFs and OFDs may require UI prompts.
+        for images, group in groupby(paths, key=_is_image_path):
+            files = list(group)
+            if images and len(files) > 1:
+                loaded = self._load_image_batch(files)
+                if loaded is None:
+                    self._release_unused_docs()
+                    return None
+                batches.extend(loaded)
+                continue
+            for path in files:
+                pages = self._try_load(path, len(batches) + 1, len(paths))
+                if pages is None:
+                    self._release_unused_docs()
+                    return None
+                batches.append((os.path.abspath(path), pages))
         return batches
+
+    def _load_image_batch(self, paths):
+        def load(progress, cancel):
+            loaded = []
+            for index, path in enumerate(paths):
+                check_cancel(cancel)
+                progress(index, len(paths), tr('正在打开 · {p0}', p0=os.path.basename(path)))
+                pages = self.store.load(path, cancel=cancel)
+                loaded.append((os.path.abspath(path), pages))
+            check_cancel(cancel)
+            progress(len(paths), len(paths), tr('导入图片'))
+            return loaded
+
+        try:
+            return run_operation(self, tr('导入图片'), load, cancellable=True)
+        except OperationCancelled:
+            self.statusBar().showMessage(tr('已取消打开，原文件未修改'), 5000)
+        except PdfError as exc:
+            QMessageBox.warning(self, tr('无法打开'), str(exc))
+        return None
 
     def _replace_from_batches(self, batches):
         if len(batches) > 1:
