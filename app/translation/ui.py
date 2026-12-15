@@ -912,8 +912,7 @@ class TranslationSettingsWidget(QWidget):
             QDesktopServices.openUrl(QUrl(preset.console_url))
 
     def _clear_key(self) -> None:
-        self.key_edit.clear()
-        self.remember_key_check.setChecked(False)
+        self._reset_credentials()
         self._clear_key_requested = True
         self._set_feedback(tr('已清空密钥输入框，保存后生效。'), 'ok')
         self.draft_changed.emit()

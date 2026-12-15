@@ -2736,7 +2736,7 @@ def test_unchanged_lan_key_preserves_consent(qapp, tmp_path, edit):
         dialog.deleteLater()
 
 
-@pytest.mark.parametrize('reset', ['withdraw', 'endpoint', 'round_trip'])
+@pytest.mark.parametrize('reset', ['withdraw', 'clear', 'clear_invalid', 'endpoint', 'round_trip'])
 def test_lan_key_edits_do_not_restore_revoked_consent(qapp, reset):
     from app.translation.ui import TranslationSettingsDialog
 
@@ -2747,7 +2747,12 @@ def test_lan_key_edits_do_not_restore_revoked_consent(qapp, reset):
         if reset == 'withdraw':
             dialog.privacy_check.click()
         dialog.key_edit.setText('example-replacement')
-        if reset != 'withdraw':
+        if reset in ('clear', 'clear_invalid'):
+            if reset == 'clear_invalid':
+                dialog.endpoint_edit.setText(config.endpoint + '?token=invalid')
+            dialog.clear_key_btn.click()
+            dialog.endpoint_edit.setText(config.endpoint)
+        elif reset != 'withdraw':
             dialog.endpoint_edit.setText('http://10.0.0.5:1234/v1')
             if reset == 'round_trip':
                 dialog.endpoint_edit.setText(config.endpoint)
