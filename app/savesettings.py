@@ -13,6 +13,7 @@ from app.themes import set_theme_style
 
 MODE_KEY = 'saving/default_mode'
 SKIP_CONFIRMATION_KEY = 'saving/skip_overwrite_confirmation'
+SAVE_COPY = object()
 
 
 def default_save_mode(settings):
@@ -69,7 +70,7 @@ class SaveSettingsDialog(QDialog):
         row.addWidget(self.reminder, 1)
         row.addWidget(self.restore)
         layout.addLayout(row)
-        hint(layout, tr('同一文档在同一位置保存成功后，后续保存不再提醒。勾选“下次不再提示”并保存成功，还可关闭其他文档及重启后的首次覆盖提醒。'))
+        hint(layout, tr('同一文档保存成功后，本次打开期间不再重复确认。勾选后，其他文档及重启后的首次覆盖也不再提示。'))
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr('保存设置'))
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('取消'))
@@ -93,7 +94,7 @@ class SaveSettingsDialog(QDialog):
 
 
 class OverwriteDialog(QDialog):
-    def __init__(self, parent, paths, *, show_reminder=True, message=None):
+    def __init__(self, parent, paths, *, show_reminder=True, message=None, allow_copy=True):
         super().__init__(parent)
         self.setWindowTitle(tr('确认覆盖源文件'))
         self.setMinimumWidth(520)
@@ -123,21 +124,32 @@ class OverwriteDialog(QDialog):
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.path_label.setWordWrap(True)
         layout.addWidget(self.path_label)
-        self.skip = QCheckBox(tr('下次不再提示'), self)
+        self.skip = QCheckBox(tr('今后所有文件首次覆盖时都不再提醒'), self)
         self.skip.setToolTip(tr('同一文档保存成功后，本次打开期间不再重复确认。勾选后，其他文档及重启后的首次覆盖也不再提示。'))
         self.skip.setVisible(show_reminder)
         layout.addWidget(self.skip)
+        note = hint(layout, tr('重启后仍生效。可在应用设置中重新开启。'))
+        note.setVisible(show_reminder)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.cancel = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
         self.cancel.setText(tr('取消'))
         self.confirm = self.buttons.addButton(tr('确认覆盖'), QDialogButtonBox.ButtonRole.AcceptRole)
+        self.confirm.setProperty('danger', True)
         self.confirm.setAutoDefault(False)
+        self.copy_requested = False
+        if allow_copy and not message:
+            copy = self.buttons.addButton(tr('改为另存副本'), QDialogButtonBox.ButtonRole.ActionRole)
+            copy.clicked.connect(self._request_copy)
         self.cancel.setDefault(True)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.target.currentIndexChanged.connect(self.update_target)
         self.update_target()
+
+    def _request_copy(self):
+        self.copy_requested = True
+        self.accept()
 
     def update_target(self):
         path = self.target.currentData()
@@ -146,19 +158,21 @@ class OverwriteDialog(QDialog):
         self.confirm.setEnabled(bool(path))
 
     def accept(self):
-        if self.target.currentData():
+        if self.copy_requested or self.target.currentData():
             super().accept()
 
 
-def confirm_overwrite(parent, paths, settings):
+def confirm_overwrite(parent, paths, settings, *, allow_copy=False):
     skip = skips_overwrite_confirmation(settings)
     # Even after opting out, an ambiguous merge destination must be selected.
     if len(paths) == 1 and skip:
         return paths[0], False
-    dialog = OverwriteDialog(parent, paths, show_reminder=not skip)
+    dialog = OverwriteDialog(parent, paths, show_reminder=not skip, allow_copy=allow_copy)
     try:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None, False
+        if dialog.copy_requested:
+            return SAVE_COPY, False
         return dialog.target.currentData(), dialog.skip.isChecked() and not skip
     finally:
         dialog.deleteLater()

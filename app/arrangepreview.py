@@ -55,8 +55,15 @@ class ArrangeSelectionBar(QFrame):
             button = host._icon_btn(icon, tip, slot, danger=icon == 'delete-page')
             button.setFixedSize(30, 28)
             button.setIconSize(QSize(18, 18))
-            button.setEnabled(action.isEnabled())
-            action.enabledChanged.connect(button.setEnabled)
+            if icon == 'cut-pages':
+                def sync_cut(*_, target=button):
+                    target.setEnabled(host.extract_action.isEnabled() and host.delete_action.isEnabled())
+                host.extract_action.enabledChanged.connect(sync_cut)
+                host.delete_action.enabledChanged.connect(sync_cut)
+                sync_cut()
+            else:
+                button.setEnabled(action.isEnabled())
+                action.enabledChanged.connect(button.setEnabled)
             row.addWidget(button)
 
         # Reserve the same space in every row so selecting a page never moves the next row.

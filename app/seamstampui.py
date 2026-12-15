@@ -5,8 +5,8 @@ import base64
 import math
 import uuid
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QCursor, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                              QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
                              QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QToolButton,
@@ -61,6 +61,30 @@ class _StampSelector(ClearComboBox):
                                             QStyle.SubControl.SC_ComboBoxEditField, self)
         option.currentText = self.fontMetrics().elidedText(
             option.currentText, Qt.TextElideMode.ElideRight, max(0, field.width() - 4))
+
+
+def _stamp_mode_icon(mode):
+    """Diagram of a single imprint, repeating imprints or one split across sheets."""
+    colors = current_theme().colors
+    pix = QPixmap(96, 48)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for x in ([32] if mode == 'single' else [11, 53]):
+        paper = QRectF(x, 4, 32, 40)
+        painter.setPen(QPen(QColor(colors['muted']), 2))
+        painter.setBrush(QColor(colors['surface']))
+        painter.drawRoundedRect(paper, 3, 3)
+        painter.save()
+        painter.setClipRect(paper)
+        painter.setPen(QPen(QColor(colors['danger']), 3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        center = (x + 32 if x == 11 else x) if mode == 'seam' else x + 17
+        painter.drawEllipse(QPointF(center, 25), 9, 9)
+        painter.restore()
+    painter.end()
+    pix.setDevicePixelRatio(2)
+    return QIcon(pix)
 
 
 class SeamStampDialog(QDialog):
@@ -174,8 +198,9 @@ class SeamStampDialog(QDialog):
         image_controls.addWidget(self.image_feedback)
         controls.addLayout(image_controls)
         self.stamp_mode = ClearComboBox()
+        self.stamp_mode.setIconSize(QSize(44, 22))
         for label, value in ((tr('单页盖章'), 'single'), (tr('多页完整盖章'), 'per_page'), (tr('骑缝章'), 'seam')):
-            self.stamp_mode.addItem(label, value)
+            self.stamp_mode.addItem(_stamp_mode_icon(value), label, value)
         self.stamp_mode.setAccessibleName(tr('盖章方式'))
         self.scope = PageScope(self.pages, selected)
         self.scope.range.setObjectName('stampRange')

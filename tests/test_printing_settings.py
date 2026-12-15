@@ -68,8 +68,9 @@ def test_print_page_subset_uses_document_numbers(printing_case, scope, subset, e
     workspace.set_selection({1, 2}, 1)
     dialog = PrintDialog(None, workspace, store)
     try:
-        if scope == "selected":
-            dialog.radio_sel.setChecked(True)
+        assert dialog.radio_sel.isChecked()
+        if scope == "all":
+            dialog.radio_all.setChecked(True)
         elif scope == "custom":
             dialog.radio_custom.setChecked(True)
             dialog.edit_range.setText("2-3")

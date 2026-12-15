@@ -67,7 +67,9 @@ def test_complete_menu_contract_has_no_missing_or_unexpected_commands(qapp,tmp_p
 def test_dynamic_copy_menu_option_survives_refresh(qapp,tmp_path,monkeypatch,signature):
     path=tmp_path/'generated-state.pdf'
     with p.open() as doc:
-        doc.new_page().insert_text((30,60),'Generated menu state');doc.save(path)
+        doc.new_page().insert_text((30,60),'Generated menu state')
+        doc.new_page()
+        doc.save(path)
     window=MainWindow()
     try:
         pages=window.store.load(str(path));window.ws.open_replace(pages,str(path))
@@ -142,6 +144,16 @@ def arranged_pages(qapp, tmp_path):
         window.ws.reset()
         window.close()
         qapp.processEvents()
+
+
+def test_extract_and_delete_cannot_remove_the_last_page(arranged_pages, monkeypatch):
+    window, buttons = arranged_pages
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *_: pytest.fail('should not ask for a file'))
+    window.select_all_pages()
+    assert buttons['提取所选页'].isEnabled()
+    assert not buttons['提取并删除页面'].isEnabled()
+    window.extract_and_delete_selected()
+    assert len(window.ws.pages) == 4 and not window.ws.dirty
 
 
 def test_arrange_context_menu_retains_preview_copy_and_positioned_paste(arranged_pages, monkeypatch):

@@ -117,12 +117,14 @@ def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
         assert len({button.height() for button in home.tasks}) == 1
         for button in home.tasks:
             assert button.isVisible() and button.accessibleName() == button.toolTip()
+            if button.task not in ('merge', 'split', 'images', 'print'):
+                continue
             button.setFocus()
             QTest.keyClick(button, Qt.Key.Key_Space)
         assert calls == ['合并 PDF / 图片', ([source], 'split'), '图片转 PDF', '批量打印']
         window.reading_history.touch(source)
         assert home.recent.isVisible() and home.recent.files.count() == 1
-        assert home.shortcuts.isHidden()
+        assert home.shortcuts.isVisible()
         window.reading_history.clear()
         assert home.shortcuts.isVisible() and home.recent.isHidden()
         assert home.recent.files.count() == 0
@@ -166,7 +168,8 @@ def test_disabling_history_hides_existing_entries_and_suspends_recording_and_res
         dialog.history_switch.click()
         dialog.apply_button.click()
         assert restarted.recent_files.isVisible()
-        assert restarted.preview_empty.shortcuts.isHidden()
+        assert restarted.preview_empty.shortcuts.isVisible()
+        assert restarted.preview_empty.picture.isHidden()
         assert restarted.reading_history.find(first)['page'] == 3
         assert restarted.reading_history.find(second) is None
     finally:

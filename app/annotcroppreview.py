@@ -135,6 +135,19 @@ class _SheetView(ScrollablePagePreview):
             painter.drawLine(QPointF(0, sheet.height / 2), QPointF(sheet.width, sheet.height / 2))
             painter.drawLine(QPointF(sheet.width / 2, 0), QPointF(sheet.width / 2, sheet.height))
             area = self.grabbed.draft.target
+            # Show matching edges on the paper only, without changing the user's placement.
+            current = _rect(area)
+            tolerance = 3 * sheet.width / paper.width()
+            for i, placed in enumerate(sheet.placements):
+                if i == self.grabbed.index:
+                    continue
+                other = _rect(placed.target)
+                for x in (other.left(), other.right()):
+                    if min(abs(current.left()-x), abs(current.right()-x)) <= tolerance:
+                        painter.drawLine(QPointF(x, 0), QPointF(x, sheet.height))
+                for y in (other.top(), other.bottom()):
+                    if min(abs(current.top()-y), abs(current.bottom()-y)) <= tolerance:
+                        painter.drawLine(QPointF(0, y), QPointF(sheet.width, y))
         else:
             if index is None and self.hasFocus() and self.movable:
                 index = next((i for i, item in enumerate(sheet.placements) if (item.row, item.number) == self.selected), None)

@@ -305,11 +305,14 @@ class ShortcutManager(QObject):
             text = text.replace(tr(phrase), self.hint(identifier, label))
         return text
 
+    @staticmethod
+    def _track(target, registry, token):
+        # Do not run Python deletion callbacks from QObject.destroyed during cyclic GC.
+        return weakref.ref(target, lambda _: registry.pop(token, None))
+
     def watch_hint(self, identifier, target, text):
         token = (identifier, id(target))
-        if token not in self._hints:
-            target.destroyed.connect(lambda _=None, t=token: self._hints.pop(t, None))
-        self._hints[token] = (weakref.ref(target), text)
+        self._hints[token] = (self._track(target, self._hints, token), text)
         target.setToolTip(self.hint(identifier, text))
         target.setStatusTip(self.hint(identifier, text))
 
@@ -339,9 +342,8 @@ class ShortcutManager(QObject):
         if context is not None:
             action.setShortcutContext(context)
         action.setAutoRepeat(command.repeat)
-        self._bindings[token] = (weakref.ref(action), None, None)
-        action.destroyed.connect(lambda _=None, t=token: self._bindings.pop(t, None))
-        action.changed.connect(lambda t=token: self._action_hint(t))
+        self._bindings[token] = (self._track(action, self._bindings, token), None, None)
+        action.changed.connect(lambda: self._action_hint(token))
         self._sync_binding(token)
         return action
 
@@ -353,10 +355,9 @@ class ShortcutManager(QObject):
     def bind_shortcut(self, identifier, shortcut):
         token = (identifier, id(shortcut))
         if token not in self._bindings:
-            self._bindings[token] = (weakref.ref(shortcut), None, None)
+            self._bindings[token] = (self._track(shortcut, self._bindings, token), None, None)
             shortcut.setAutoRepeat(COMMANDS[identifier].repeat)
             shortcut.setProperty('shortcutCommand', identifier)
-            shortcut.destroyed.connect(lambda _=None, t=token: self._bindings.pop(t, None))
             self._sync_binding(token)
 
     def bind_button(self, identifier, button, owner):
@@ -368,16 +369,10 @@ class ShortcutManager(QObject):
         shortcut = QShortcut(owner)
         shortcut.setAutoRepeat(COMMANDS[identifier].repeat)
         shortcut.activated.connect(button.click)
-        self._bindings[token] = (weakref.ref(button), weakref.ref(shortcut), weakref.ref(owner))
-        button.destroyed.connect(lambda _=None, t=token: self._remove_button(t))
+        self._bindings[token] = (self._track(button, self._bindings, token), weakref.ref(shortcut), weakref.ref(owner))
+        button.destroyed.connect(shortcut.deleteLater)
         button.installEventFilter(self)
         self._sync_binding(token)
-
-    def _remove_button(self, token):
-        binding = self._bindings.pop(token, None)
-        shortcut = binding[1]() if binding and binding[1] else None
-        if shortcut is not None and not sip.isdeleted(shortcut):
-            shortcut.deleteLater()
 
     def _binding(self, token):
         binding = self._bindings.get(token)
@@ -561,6 +556,7 @@ def install_main_shortcuts(host):
     walk(host._menubar)
     walk(host.help_menu, (tr('帮助'),))
     window_actions = {
+        'app.find_command': host.find_command_action,
         'reader.mode': host.toggle_mode_action,
         'view.fit': host.fit_view_action,
         'reader.hide_orb': host.reading_orb.hide_action,

@@ -349,7 +349,9 @@ def test_print_dialog_range_filtering(qapp, tmp_path):
 
     dlg = PrintDialog(None, ws, store)
 
-    # 1. 全部
+    # Explicit multi-selection takes precedence on opening. All remains available.
+    assert dlg.radio_sel.isChecked() and dlg._collect_indices() == [1, 2]
+    dlg.radio_all.setChecked(True)
     assert dlg.radio_all.isChecked()
     assert dlg._collect_indices() == [0, 1, 2, 3]
 
