@@ -2705,7 +2705,71 @@ def test_lan_http_api_key_settings_can_be_saved_from_dialog(qapp, tmp_path):
     assert 'lan-service-token' not in (tmp_path / 'lan.ini').read_text(encoding='utf-8')
 
 
-def test_replacing_authorized_lan_key_requires_confirmation_before_save(qapp):
+@pytest.mark.parametrize('edit', ['restore', 'space', 'empty', 'confirmed_then_restored'])
+def test_unchanged_lan_key_preserves_consent(qapp, tmp_path, edit):
+    from app.translation.ui import TranslationSettingsDialog
+
+    settings = QSettings(str(tmp_path / 'lan.ini'), QSettings.Format.IniFormat)
+    config = TranslationSettings(provider='custom', endpoint=LAN_KEY_ENDPOINT, model='local-model',
+                                 api_key='example-original', privacy_accepted=True, online_selection_context=True)
+    if edit == 'empty':
+        config = replace(config, api_key='')
+    dialog = TranslationSettingsDialog(config, OpenAICompatibleClient(settings=settings))
+    try:
+        if edit != 'space':
+            dialog.key_edit.setText('example-replacement')
+            assert not dialog.privacy_check.isChecked()
+            if edit == 'confirmed_then_restored':
+                dialog.privacy_check.click()
+            dialog.key_edit.setText(config.api_key)
+        else:
+            dialog.key_edit.setText(config.api_key + ' ')
+        assert dialog.privacy_check.isChecked() and dialog.context_check.isEnabled()
+        assert not dialog.has_changes()
+        dialog.save_button.click()
+        assert dialog.result_config == config
+        save_settings(settings, dialog.result_config)
+        saved = load_settings(settings, runtime_key=config.api_key)
+        assert saved.privacy_accepted and saved.online_selection_context and saved.is_ready
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize('reset', ['withdraw', 'clear', 'clear_invalid', 'endpoint', 'round_trip'])
+def test_lan_key_edits_do_not_restore_revoked_consent(qapp, reset):
+    from app.translation.ui import TranslationSettingsDialog
+
+    config = TranslationSettings(provider='custom', endpoint=LAN_KEY_ENDPOINT, model='local-model',
+                                 api_key='example-original', privacy_accepted=True)
+    dialog = TranslationSettingsDialog(config, OpenAICompatibleClient())
+    try:
+        if reset == 'withdraw':
+            dialog.privacy_check.click()
+        dialog.key_edit.setText('example-replacement')
+        if reset in ('clear', 'clear_invalid'):
+            if reset == 'clear_invalid':
+                dialog.endpoint_edit.setText(config.endpoint + '?token=invalid')
+            dialog.clear_key_btn.click()
+            dialog.endpoint_edit.setText(config.endpoint)
+        elif reset != 'withdraw':
+            dialog.endpoint_edit.setText('http://10.0.0.5:1234/v1')
+            if reset == 'round_trip':
+                dialog.endpoint_edit.setText(config.endpoint)
+        dialog.key_edit.setText(config.api_key)
+        assert not dialog.privacy_check.isChecked()
+        dialog.save_button.click()
+        if reset != 'endpoint':
+            assert not dialog.result_config.privacy_accepted
+        else:
+            assert dialog.result_config is None and '外发确认' in dialog.feedback.text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize('invalid_address', [None, 'before_edit', 'after_edit'])
+def test_replacing_authorized_lan_key_requires_confirmation_before_save(qapp, invalid_address):
     from app.translation.ui import TranslationSettingsDialog
 
     config = TranslationSettings(provider='custom', endpoint=LAN_KEY_ENDPOINT, model='local-model',
@@ -2719,10 +2783,17 @@ def test_replacing_authorized_lan_key_requires_confirmation_before_save(qapp):
         dialog.privacy_check.setChecked(False)
         assert not dialog.prepare_save()[0].privacy_accepted
         dialog.privacy_check.setChecked(True)
+        if invalid_address == 'before_edit':
+            dialog.endpoint_edit.setText(config.endpoint + '?token=invalid')
         dialog.key_edit.setText('example-replacement')
+        if invalid_address == 'after_edit':
+            dialog.endpoint_edit.setText(config.endpoint + '?token=invalid')
+            dialog.privacy_check.click()
+        dialog.endpoint_edit.setText(config.endpoint)
         dialog.save_button.click()
         assert dialog.result_config is None and '外发确认' in dialog.feedback.text()
         dialog.privacy_check.setChecked(True)
+        dialog.key_edit.setText('example-replacement ')
         dialog.save_button.click()
         assert dialog.result_config.is_ready and dialog.result_config.api_key == 'example-replacement'
     finally:
