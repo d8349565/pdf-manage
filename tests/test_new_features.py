@@ -226,6 +226,95 @@ def test_page_labels_skip_cover_and_chinese_font_is_subset(qapp, tmp_path):
     store.close_all()
 
 
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_colored_header_footer_and_mirrored_numbers(qapp, tmp_path, rotation):
+    from app.pagenumbers import PageNumberOptions
+    source, target = tmp_path / "original.pdf", tmp_path / "copy.pdf"
+    make_pdf(source, count=3, rotation=rotation, crop=True)
+    original = source.read_bytes()
+    store = PdfStore()
+    try:
+        pages = store.load(str(source))
+        options = PageNumberOptions(skip=1, start=7, mirror=True, color=(0, 0, 1),
+                                    header="资料汇编", header_align="center", footer="校对")
+        preview = store.number_preview(pages, 1, options, 400)
+        store.write(pages, str(target), options=WriteOptions(page_numbers=options))
+        with p.open(target) as doc:
+            assert "资料" not in doc[0].get_text() and "校对" not in doc[0].get_text()
+            for index in (1, 2):
+                page = doc[index]
+                words = {w[4]: p.Rect(w[:4]) * page.rotation_matrix for w in page.get_text("words")}
+                heading = words["资料汇编"]
+                assert heading.y1 < page.rect.height / 4
+                assert (heading.x0 + heading.x1) / 2 == pytest.approx(page.rect.width / 2, abs=1)
+                assert words["校对"].y0 > page.rect.height * .8
+                number = words[str(6 + index)]
+                assert number.x0 > words["校对"].x1
+                assert (number.x0 < page.rect.width / 2) == (index == 1)
+                spans = [s for b in page.get_text("dict")["blocks"] for line in b["lines"]
+                         for s in line["spans"] if "DATE" not in s["text"]]
+                assert spans and all(s["color"] == 0x0000FF for s in spans)
+            zoom = 400 / doc[1].rect.width
+            pix = doc[1].get_pixmap(matrix=p.Matrix(zoom, zoom))
+            exported = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888)
+            assert preview == exported.convertToFormat(preview.format())
+        assert source.read_bytes() == original
+    finally:
+        store.close_all()
+
+
+def test_page_number_font_survives_save_worker(qapp, tmp_path):
+    from app.pagenumbers import PageNumberOptions
+    from app.pdfworker import write_pdf
+    from app.systemfonts import installed_font_buffer
+    if not installed_font_buffer("KaiTi"):
+        pytest.skip("KaiTi unavailable")
+    source, target = tmp_path / "original.pdf", tmp_path / "copy.pdf"
+    make_pdf(source)
+    store = PdfStore()
+    try:
+        pages = store.load(str(source))
+        options = PageNumberOptions(font_family="KaiTi", format="chinese_page", color=(1, 0, 0),
+                                    header="汇编", footer="样本", font_size=14)
+        write_pdf(store, pages, str(target), options=WriteOptions(page_numbers=options))
+        with p.open(target) as doc:
+            for index, page in enumerate(doc, 1):
+                assert f"第 {index} 页" in page.get_text()
+                runs = [run for run in page.get_texttrace() if run["color"] == (1, 0, 0)]
+                assert len(runs) == 3
+                assert all("KaiTi" in run["font"] and run["size"] == pytest.approx(14) for run in runs)
+        assert target.stat().st_size < 100000
+    finally:
+        store.close_all()
+
+
+def test_header_only_and_invalid_margin_text(qapp, tmp_path):
+    from app.pagenumbers import PageNumberOptions
+    source = tmp_path / "original.pdf"
+    make_pdf(source)
+    store = PdfStore()
+    try:
+        pages = store.load(str(source))
+        options = PageNumberOptions(format="none", header="报告", footer="校对")
+        target = tmp_path / "headers.pdf"
+        store.write(pages, str(target), options=WriteOptions(page_numbers=options))
+        with p.open(target) as doc:
+            assert doc[0].get_text().splitlines() == ["DATE2020 KEEP", "报告", "校对"]
+        for invalid, reason in [
+            (replace(options, header=" ", footer=""), "请填写"),
+            (replace(options, font_family="ZhiXuMissingFontForTest"), "无法嵌入"),
+            (replace(options, header="标题" * 40), "放不下"),
+            (replace(options, format="number", footer="校对" * 10), "重叠"),
+        ]:
+            with pytest.raises(ValueError, match=reason):
+                store.number_preview(pages, 0, invalid, 400)
+            with pytest.raises(PdfError, match=reason):
+                store.write(pages, str(tmp_path / "invalid.pdf"), options=WriteOptions(page_numbers=invalid))
+            assert not (tmp_path / "invalid.pdf").exists()
+    finally:
+        store.close_all()
+
+
 def test_annotations_are_independent_for_duplicate_pages_and_undo(qapp, tmp_path):
     source, target = tmp_path / "source.pdf", tmp_path / "annotated.pdf"
     make_pdf(source, count=1)
@@ -540,6 +629,7 @@ def test_outline_and_annotation_mouse_flow(qapp, tmp_path, monkeypatch):
 
 def test_page_number_dialog_preview_modes(qapp, tmp_path):
     from PyQt6.QtCore import QThreadPool
+    from PyQt6.QtGui import QColor
     from app.outputui import PageNumbersDialog
     from app.ui import MainWindow
     source = tmp_path / "source.pdf"
@@ -562,7 +652,20 @@ def test_page_number_dialog_preview_modes(qapp, tmp_path):
         QThreadPool.globalInstance().waitForDone(30000)
         qapp.processEvents()
         assert dialog.preview.pixmap() and not dialog.preview.pixmap().isNull()
+        dialog.format.setCurrentIndex(dialog.format.findData("none"))
+        assert all(not button.isEnabled() for button in dialog.output_buttons)
+        dialog.header.setText("资料汇编")
+        dialog.footer.setText("内部校对")
+        dialog.footer_align.setCurrentIndex(dialog.footer_align.findData("right"))
+        dialog.set_color(QColor("#185fa5"))
+        dialog.set_color(QColor())  # Cancelling the picker preserves the last choice.
+        assert all(button.isEnabled() for button in dialog.output_buttons)
+        settings = dialog.options()
+        assert (settings.header, settings.footer, settings.footer_align) == ("资料汇编", "内部校对", "right")
+        assert settings.color == pytest.approx((24/255, 95/255, 165/255))
+        assert dialog.form.isRowVisible(dialog.header_row) and not dialog.form.isRowVisible(dialog.position)
         dialog.mode.setCurrentIndex(1)
+        assert not dialog.form.isRowVisible(dialog.header_row) and dialog.form.isRowVisible(dialog.label_style)
         dialog.label_style.setCurrentIndex(1)
         dialog.request_preview()
         assert dialog.preview.text() == "当前页阅读器标签：i"

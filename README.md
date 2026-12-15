@@ -49,7 +49,7 @@ Translations are stored in shared text catalogues with checks for new messages a
 | Scanning | Clean backgrounds, crop paper, straighten pages, deskew scans, and remove colored handwriting; install offline OCR to search, copy text, and export editable documents |
 | Conversion | Convert Word, images, and Markdown to PDF; export PDF to Word, Excel, TXT, and images |
 | Printing | Preview multiple PDFs and apply one set of print settings from the File menu or File Explorer. Print multiple pages per sheet, grayscale, single- or double-sided, and odd or even pages. Impose folded booklets with left or right binding and separate front/back passes. Open the system printer properties to set the tray and paper type |
-| Document tools | Compress PDFs and images; manage passwords and permissions; inspect signatures and protection; add page numbers, text/image watermarks (multi-line, with alignment and line spacing), single-page and multi-page stamps, and cross-page stamps |
+| Document tools | Compress PDFs and images; manage passwords and permissions; inspect signatures and protection; add page numbers, headers and footers with custom fonts and colors, text/image watermarks (multi-line, with alignment and line spacing), single-page and multi-page stamps, and cross-page stamps |
 
 </details>
 
