@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 from PyQt6.QtCore import (QEvent, QObject, QSettings, QSignalBlocker, Qt, QTimer, pyqtSignal,
                           QSize, QThreadPool, QPersistentModelIndex)
-from PyQt6.QtGui import QIcon, QImage, QImageReader, QPixmap
+from PyQt6.QtGui import QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -197,7 +197,7 @@ class EncryptionDialog(QDialog):
 
 
 class ImageImportDialog(QDialog):
-    preview_ready = pyqtSignal(object, QImage, int, bool)
+    preview_ready = pyqtSignal(object, QImage, int)
 
     def __init__(self, parent=None):
         from app.fileorderui import FileOrderList
@@ -231,7 +231,8 @@ class ImageImportDialog(QDialog):
         set_theme_style(self.count_label, "color: #4D6B67;")
         self.count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         files_header.addWidget(self.count_label)
-        self.files = FileOrderList()
+        self.files = FileOrderList(image_icons=True)
+        self.finished.connect(self.files.shutdown)
         files_header.addWidget(self.files.view_button)
 
         add = QPushButton(tr('添加图片…'))
@@ -275,7 +276,6 @@ class ImageImportDialog(QDialog):
         self._shown_file = ''
         self.preview_ready.connect(self._show_image)
         self.files.currentRowChanged.connect(self._queue_image)
-        self.files.verticalScrollBar().valueChanged.connect(self._queue_image)
         self.files.model().rowsMoved.connect(self._queue_image)
 
         drop_zone = QFrame()
@@ -327,62 +327,50 @@ class ImageImportDialog(QDialog):
         self._queue_image()
 
     def _queue_image(self, *_):
-        if self._pending_image or not self.isVisible() or not self.files.count():
+        # The list owns both thumbnail views. Decode only the selected large preview here.
+        if self.files.closed or self._pending_image or not self.isVisible() or not self.files.count():
             return
-        # Decode one visible image at a time. Re-check the viewport after every result.
-        model = self.files.model()
-        first = max(0, self.files.indexAt(self.files.viewport().rect().topLeft()).row())
-        current = max(0, self.files.currentRow())
-        limit = min(self.files.count(), first + 2 + self.files.viewport().height() // 48)
-        for row in [current, *range(first, limit)]:
-            item = self.files.item(row)
-            large = row == current
-            if item is None or (self._shown_file == item.text() if large else item.data(Qt.ItemDataRole.UserRole + 1)):
-                continue
-            self._pending_image = True
-            index = QPersistentModelIndex(model.index(row, 0))
-            path = item.text()
-            if large:
-                self.page_image.setText(tr('正在生成清晰预览…'))
-
-            def load():
-                reader = QImageReader(path)
-                reader.setAutoTransform(True)
-                frames = max(1, reader.imageCount())
-                size = reader.size()
-                if size.isValid():
-                    bound = 520 if large else 100
-                    reader.setScaledSize(size.scaled(bound, bound, Qt.AspectRatioMode.KeepAspectRatio))
-                image = reader.read()
-                try:
-                    self.preview_ready.emit(index, image, frames, large)
-                except RuntimeError:
-                    pass  # Dialog closed before the background decode finished.
-            QThreadPool.globalInstance().start(load, -1)
+        row = max(0, self.files.currentRow())
+        path = self.files.item(row).text()
+        if self._shown_file == path:
             return
+        self._pending_image = True
+        index = QPersistentModelIndex(self.files.model().index(row, 0))
+        self.page_image.setText(tr('正在生成清晰预览…'))
 
-    def _show_image(self, index, image, frames, large):
+        def load():
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            frames = max(1, reader.imageCount())
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(520, 520, Qt.AspectRatioMode.KeepAspectRatio))
+            image = reader.read()
+            try:
+                self.preview_ready.emit(index, image, frames)
+            except RuntimeError:
+                pass  # Dialog closed before the background decode finished.
+        QThreadPool.globalInstance().start(load, -1)
+
+    def _show_image(self, index, image, frames):
         self._pending_image = False
-        if index.isValid():
-            item = self.files.item(index.row())
-            item.setData(Qt.ItemDataRole.UserRole + 1, True)
-            if not image.isNull():
-                thumb = image.scaled(80, 96, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                item.setIcon(QIcon(QPixmap.fromImage(thumb)))
-            if large and index.row() == max(0, self.files.currentRow()) and self._shown_file != item.text():
-                self._shown_file = item.text()
-                self.page_image.setToolTip(item.text())
-                if image.isNull():
-                    self.page_image.setText(tr('预览未完成，请重试'))
-                else:
-                    pix = QPixmap.fromImage(image).scaled(self.page_image.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                    self.page_image.setPixmap(pix)
-                if frames > 1:
-                    self.page_image.setToolTip(item.text() + ' · ' + tr('第 1 帧，共 {p0} 帧', p0=frames))
-        if large and (not index.isValid() or index.row() != max(0, self.files.currentRow())):
+        if self.files.closed:
+            return
+        if not index.isValid() or index.row() != max(0, self.files.currentRow()):
             self._shown_file = ''
-        self._queue_image()
+            self._queue_image()
+            return
+        path = self.files.item(index.row()).text()
+        self._shown_file = path
+        self.page_image.setToolTip(path)
+        if image.isNull():
+            self.page_image.setText(tr('预览未完成，请重试'))
+        else:
+            pix = QPixmap.fromImage(image).scaled(self.page_image.size(),
+                Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.page_image.setPixmap(pix)
+        if frames > 1:
+            self.page_image.setToolTip(path + ' · ' + tr('第 1 帧，共 {p0} 帧', p0=frames))
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr('按顺序添加图片'), "", IMAGE_FILTER)

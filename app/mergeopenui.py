@@ -100,6 +100,7 @@ class FileOrderDialog(QDialog):
         hint(layout, tr('拖动封面调整文件顺序。同一文件的页面会合在一起，保留当前页序。'))
         self.files = FileOrderList(store=host.store, covers={key: pages[0] for key, pages in groups.items()},
                                    list_delegate=MergeFileDelegate)
+        self.finished.connect(self.files.shutdown)
         self.files.setAccessibleName(self.windowTitle())
         for key, pages in groups.items():
             path = pages[0].source_path
@@ -174,6 +175,7 @@ class MergeOpenDialog(QDialog):
         row.addWidget(QLabel(tr('文件顺序')), 1)
         covers = {source['tab_id']: source['refs'][0] for source in sources if source.get('refs')}
         self.files = FileOrderList(store=parent.store, covers=covers, list_delegate=MergeFileDelegate, compact=True)
+        self.finished.connect(self.files.shutdown)
         self.files.view_button.setChecked(bool(covers))
         row.addWidget(self.files.view_button)
         self.select_all_button = QPushButton(tr('全选'))
@@ -186,14 +188,16 @@ class MergeOpenDialog(QDialog):
         self.files.setMinimumHeight(182)
         self.files.setAccessibleName(tr('待合并文件，勾选并拖动排序'))
         for source in sources:
-            details = tr('{p0} 页', p0=source['pages']) + (' · 未保存修改' if source['dirty'] else '')
+            details = tr('{p0} 页', p0=source['pages'])
+            if source['dirty']:
+                details = tr('{p0}（有未保存修改）', p0=details)
             if source['reason']:
                 details += ' · ' + source['reason']
             item = QListWidgetItem(source['name'] + '\n' + details)
             item.setData(Qt.ItemDataRole.UserRole, source['tab_id'])
             item.setIcon(toolbar_icon('grip-vertical', '#526B63', 16))
             item.setSizeHint(QSize(0, 58))
-            item.setToolTip(source['path'] + ('\n' + source['reason'] if source['reason'] else ''))
+            item.setToolTip(source['path'] + '\n' + details)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked if source['reason'] else Qt.CheckState.Checked)
             if source['reason']:

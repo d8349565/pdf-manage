@@ -344,6 +344,7 @@ class WatermarkDialog(QDialog):
         self.line_spacing.currentIndexChanged.connect(self.invalidate_preview)
         self.position.currentIndexChanged.connect(self.invalidate_preview)
         self.range_text.textChanged.connect(self.invalidate_preview)
+        self.range_text.textChanged.connect(self.update_apply_text)
         self.update_color()
         self.load_watermarks()
         self.sync()
@@ -533,8 +534,19 @@ class WatermarkDialog(QDialog):
         self.layout_hint.setText(tr('可调整行数和每行个数；单页最多 200 个，数量多时可能重叠。')
                                  if self.tile.isChecked() else tr('当前为单个水印；勾选整页平铺可重复多个。'))
         self.range_form.setRowVisible(self.range_text, self.range_mode.currentData() == "custom")
-        self.apply_button.setText(tr('保存修改') if self.selected_watermark_id() else tr('添加水印'))
+        self.update_apply_text()
         self.invalidate_preview()
+
+    def update_apply_text(self):
+        if self.selected_watermark_id():
+            self.apply_button.setText(tr('保存修改'))
+            return
+        try:
+            count = len(self.indices())
+        except ValueError:
+            self.apply_button.setText(tr('添加水印'))
+        else:
+            self.apply_button.setText(tr('为 {p0} 页添加水印', p0=count))
 
     def _show_multiline_options(self):
         multiline = self.kind.currentData() == 'text' and '\n' in self.text.text()
@@ -666,8 +678,6 @@ class WatermarkDialog(QDialog):
         try:
             indices = self.indices()
             index = indices[0]
-            if not self.selected_watermark_id():
-                self.apply_button.setText(tr('为 {p0} 页添加水印', p0=len(indices)))
             pages = self.host.ws.pages
             ref = pages[index]
             selected = self._watermarks.get(self.selected_watermark_id())

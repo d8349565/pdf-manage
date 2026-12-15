@@ -5,6 +5,7 @@ import sys
 from contextlib import nullcontext
 
 from PyQt6.QtCore import QSettings, QSignalBlocker, QSize, Qt
+from PyQt6.QtGui import QShortcut
 from PyQt6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
@@ -288,16 +289,13 @@ class SettingsCenterDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.nav.addItem(item)
         side_layout.addWidget(self.nav, 1)
-        self.no_match = QLabel(tr('未找到匹配'), sidebar)
-        self.no_match.setWordWrap(True)
-        self.no_match.hide()
-        side_layout.addWidget(self.no_match)
         self.search.textChanged.connect(self.filter_sections)
-        self.search.returnPressed.connect(self.nav.setFocus)
+        for key in ('Return', 'Enter'):
+            QShortcut(key, self.search, self.focus_match, context=Qt.ShortcutContext.WidgetShortcut)
         body.addWidget(sidebar)
 
         # Right content area
-        right = QWidget(self)
+        self.details = right = QWidget(self)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(22, 18, 22, 12)
         right_layout.setSpacing(10)
@@ -323,6 +321,19 @@ class SettingsCenterDialog(QDialog):
             self.stack.addWidget(placeholder)
         right_layout.addWidget(self.stack, 1)
         body.addWidget(right, 1)
+        self.no_match = QWidget(self)
+        empty = QVBoxLayout(self.no_match)
+        empty.setContentsMargins(right_layout.contentsMargins())
+        empty.setSpacing(right_layout.spacing())
+        for text, name in ((tr('未找到匹配'), 'settingsPageTitle'),
+                           (tr('换个关键词，或清空搜索框查看全部设置。'), 'settingsPageSubtitle')):
+            label = QLabel(text)
+            label.setObjectName(name)
+            label.setWordWrap(True)
+            empty.addWidget(label)
+        empty.addStretch()
+        self.no_match.hide()
+        body.addWidget(self.no_match, 1)
         root.addLayout(body, 1)
 
         # Footer
@@ -359,10 +370,14 @@ class SettingsCenterDialog(QDialog):
             return SECTION_KEYS[row]
         return 'general'
 
+    def focus_match(self):
+        if self.nav.isEnabled():
+            self.nav.setFocus()
+
     def filter_sections(self, text):
-        aliases = ('默认打开 窗口 继续阅读 界面大小', '保存方式 保存位置 另存 备份',
-                   '保存位置 输出目录 缓存 OCR', 'API Key 翻译 模型', '快捷键 按键',
-                   '默认打开 默认程序 右键菜单 更新 下载')
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份'),
+                   tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
+                   tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()
         matches = []
         for row, (_, label, detail, _) in enumerate(self._sections):
@@ -372,6 +387,8 @@ class SettingsCenterDialog(QDialog):
             if match:
                 matches.append(row)
         self.no_match.setVisible(not matches)
+        self.details.setVisible(bool(matches))
+        self.nav.setEnabled(bool(matches))
         if matches and self.nav.currentRow() not in matches:
             self.nav.setCurrentRow(matches[0])
 

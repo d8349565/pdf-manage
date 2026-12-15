@@ -2792,5 +2792,21 @@
   "页码格式": "Numérotation",
   "页脚右侧": "Pied de page à droite",
   "页脚居中": "Pied de page centré",
-  "页脚左侧": "Pied de page à gauche"
+  "页脚左侧": "Pied de page à gauche",
+  "API Key 翻译 模型": "clé API traduction modèle",
+  "OCR 扫描识别": "OCR numériser reconnaissance de texte",
+  "保存位置 输出目录 缓存 OCR": "emplacement de sauvegarde dossier de sortie cache OCR",
+  "保存方式 保存位置 另存 备份": "mode d’enregistrement enregistrer sous sauvegarde",
+  "去水印 删除水印 加水印": "supprimer enlever ajouter filigrane",
+  "快捷键 按键": "raccourcis touches clavier",
+  "扫描图片需要 OCR 才能搜索。": "Lancez l’OCR pour rechercher du texte dans les images numérisées.",
+  "拆分PDF": "diviser PDF fractionner",
+  "换个关键词，或清空搜索框查看全部设置。": "Essayez un autre mot-clé ou effacez la recherche pour afficher tous les paramètres.",
+  "无文字层": "Sans texte",
+  "未找到": "Aucun résultat",
+  "识别扫描文字，生成可搜索的 PDF 副本": "Reconnaître le texte numérisé et créer une copie PDF avec recherche de texte",
+  "转图片 长图": "convertir en images image longue",
+  "骑缝章 印章": "tampon à cheval sceau",
+  "默认打开 窗口 继续阅读 界面大小": "ouverture fenêtre reprendre lecture taille interface",
+  "默认打开 默认程序 右键菜单 更新 下载": "application par défaut ouvrir avec menu contextuel mise à jour téléchargement"
 }

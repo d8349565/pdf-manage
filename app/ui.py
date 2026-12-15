@@ -781,7 +781,7 @@ QStatusBar {
 }
 QStatusBar::item { border: none; }
 QFrame#exportNotice { background: transparent; border: none; }
-QFrame#exportNotice QLabel, QPushButton#exportOpenFolder {
+QFrame#exportNotice QLabel, QPushButton#exportOpenFolder, QPushButton#undoDelete, QPushButton#openExport {
     font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
     font-size: 12px; font-weight: 400;
 }
@@ -790,10 +790,13 @@ QPushButton#exportOpenFolder, QPushButton#undoDelete, QPushButton#openExport, QT
     background: transparent; border: 1px solid transparent;
     border-radius: 4px; min-height: 0; min-width: 0; padding: 0;
 }
-QPushButton#exportOpenFolder { color: #0F766E; font-size: 12px; padding: 0 5px; }
-QPushButton#exportOpenFolder:hover, QToolButton#exportCloseNotice:hover { background: #E6F1EB; }
-QPushButton#exportOpenFolder:pressed, QToolButton#exportCloseNotice:pressed { background: #E4F2ED; }
-QPushButton#exportOpenFolder:focus, QToolButton#exportCloseNotice:focus { border-color: #0F766E; }
+QPushButton#exportOpenFolder, QPushButton#undoDelete, QPushButton#openExport { color: #0F766E; padding: 0 5px; }
+QPushButton#exportOpenFolder:hover, QPushButton#undoDelete:hover, QPushButton#openExport:hover,
+QToolButton#exportCloseNotice:hover { background: #E6F1EB; }
+QPushButton#exportOpenFolder:pressed, QPushButton#undoDelete:pressed, QPushButton#openExport:pressed,
+QToolButton#exportCloseNotice:pressed { background: #E4F2ED; }
+QPushButton#exportOpenFolder:focus, QPushButton#undoDelete:focus, QPushButton#openExport:focus,
+QToolButton#exportCloseNotice:focus { border-color: #0F766E; }
 QSplitter::handle { background: transparent; }
 QSplitter::handle:hover { background: #D1FAE5; }
 QWidget#titleBar {
@@ -3316,6 +3319,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._export_notice)
         self.undo_delete = QPushButton(tr('撤销删除'))
         self.undo_delete.setObjectName('undoDelete')
+        self.undo_delete.setCursor(Qt.CursorShape.PointingHandCursor)
         self.undo_delete.setFixedHeight(24)
         self.undo_delete.clicked.connect(self.undo_action_trigger)
         self.statusBar().addPermanentWidget(self.undo_delete)
@@ -3376,7 +3380,8 @@ class MainWindow(QMainWindow):
         self.paste_pages_action = self._act(tr('粘贴为页面'), self.paste_pages)
         self.paste_pages_action.setStatusTip(tr('将复制的 PDF、图片文件或截图粘贴为新页面；可先点击缩略图或页面间隙。'))
         edit.addAction(self.paste_pages_action)
-        edit.addAction(self._act(tr('全选'), self._select_all_in_focus))
+        self.select_all_action = self._act(tr('全选'), self._select_all_in_focus)
+        edit.addAction(self.select_all_action)
         edit.addAction(self.find_action)
         edit.addSection(tr('审阅与框选处理'))
         edit.addAction(self._act(tr('审阅与文字修正…'), self.open_annotation_tools))
@@ -3426,6 +3431,7 @@ class MainWindow(QMainWindow):
         self.deskew_action = self._act(tr('扫描纠偏…'), self.open_deskew)
         self.color_cleanup_action = self._act(tr('去除彩色笔迹…'), self.open_color_cleanup)
         self.ocr_action = self._act(tr('文字识别（OCR）…'), self.open_ocr)
+        self.ocr_action.enabledChanged.connect(self.search_bar.update_feedback)
         tools.addActions([self.whiten_action, self.deskew_action, self.color_cleanup_action, self.ocr_action])
         tools.addSection(tr('印记与核对'))
         self.watermark_action = self._act(tr('水印…'), self.open_watermarks)
@@ -3455,7 +3461,8 @@ class MainWindow(QMainWindow):
         self.image_export_action = self._act(tr('PDF 转图片…'), self.pdf_to_images)
         self.raster_action = self._act(tr('PDF 转图片版…'), self.rasterize_document)
         convert.addAction(self.convert_action)
-        convert.addAction(self._act(tr('PDF 转 TXT…'), self.export_text))
+        self.text_export_action = self._act(tr('PDF 转 TXT…'), self.export_text)
+        convert.addAction(self.text_export_action)
         convert.addAction(self.image_export_action)
         convert.addAction(self.raster_action)
         convert.addSection(tr('独立图片工具'))
@@ -4015,6 +4022,8 @@ class MainWindow(QMainWindow):
     def _sync_controls(self) -> None:
         count = len(self.ws.pages)
         self.attachments_action.setEnabled(bool(count))
+        self.outline_action.setEnabled(bool(count))
+        self.select_all_action.setEnabled(bool(count))
         for mode, action in self.reading_layout_actions.items():
             action.setChecked(mode == self._reading_layout)
         for mode, action in self.reading_zoom_actions.items():
@@ -4035,9 +4044,11 @@ class MainWindow(QMainWindow):
             action.setEnabled(bool(count) and not save_reason)
         self.close_file_action.setEnabled(bool(count) or bool(self.ws.path) or self.ws.dirty)
         self.compress_action.setEnabled(bool(count) and not read_only and not copy_reason)
-        self.ocr_action.setEnabled(bool(count) and not read_only and not copy_reason)
+        can_edit_content = bool(count) and not self.store.operation_reason(self.ws.pages, 'content_edit')
+        self.ocr_action.setEnabled(can_edit_content and not copy_reason)
         self.watermark_action.setEnabled(bool(count) and not self.store.operation_reason(self.ws.pages, "annotate"))
         self.image_export_action.setEnabled(bool(count) and not copy_reason)
+        self.text_export_action.setEnabled(bool(count) and not copy_reason)
         can_capture = bool(count) and not copy_reason
         for action in (self.capture_menu.menuAction(), self.capture_action, self.capture_copy_action):
             action.setEnabled(can_capture)
@@ -4093,7 +4104,7 @@ class MainWindow(QMainWindow):
         self.split_action.setEnabled(bool(count) and not read_only and not copy_reason)
         can_split_page = len(self.ws.target_indices()) == 1 and not read_only and not copy_reason
         self.split_page_action.setEnabled(can_split_page)
-        self.page_size_action.setEnabled(bool(count) and not self.store.operation_reason(self.ws.pages, 'content_edit'))
+        self.page_size_action.setEnabled(can_edit_content)
         self.seam_stamp_action.setEnabled(self.page_size_action.isEnabled())
         self.deskew_action.setEnabled(self.page_size_action.isEnabled())
         self.whiten_action.setEnabled(self.page_size_action.isEnabled() and not copy_reason)
@@ -5340,6 +5351,8 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, 'reading_history'):
             self.reading_history.refresh()
+            if getattr(self, 'recent_files', None) is not None:
+                self.recent_files.sync_resume()
         if event.type() == QEvent.Type.WindowStateChange:
             if hasattr(self, '_zoom_animation') and self._zoom_animation_running():
                 self._zoom_animation.stop()
@@ -7142,9 +7155,11 @@ class MainWindow(QMainWindow):
             return False
         return self.insert_pages_from_workspace(source_ws, sources, at_index=len(self.ws.pages))
 
-    def append_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, tr('合并 PDF / 图片'), "",
-            tr('PDF / OFD / 图片 (*.pdf *.ofd *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)'))
+    def append_files(self, *, initial_paths=None) -> None:
+        paths = initial_paths
+        if paths is None:
+            paths, _ = QFileDialog.getOpenFileNames(self, tr('合并 PDF / 图片'), "",
+                tr('PDF / OFD / 图片 (*.pdf *.ofd *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)'))
         if paths:
             pdfs_only = all(path.lower().endswith('.pdf') for path in paths)
             if not self.ws.pages and len(paths) > 1 and all(_is_image_path(path) for path in paths):
@@ -7911,6 +7926,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self._export_label)
         self._open_export = QPushButton(tr('打开文件'))
         self._open_export.setObjectName('openExport')
+        self._open_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self._open_export.setFixedHeight(24)
         self._open_export.clicked.connect(self._open_exported_file)
         row.addWidget(self._open_export)

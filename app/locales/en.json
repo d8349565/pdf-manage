@@ -2792,5 +2792,21 @@
   "页码格式": "Number format",
   "页脚右侧": "Footer right",
   "页脚居中": "Footer center",
-  "页脚左侧": "Footer left"
+  "页脚左侧": "Footer left",
+  "API Key 翻译 模型": "API key translation model",
+  "OCR 扫描识别": "OCR scan recognize text",
+  "保存位置 输出目录 缓存 OCR": "save location output folder cache OCR",
+  "保存方式 保存位置 另存 备份": "save mode location save as backup",
+  "去水印 删除水印 加水印": "remove watermark delete watermark add watermark",
+  "快捷键 按键": "shortcuts keys hotkeys",
+  "扫描图片需要 OCR 才能搜索。": "Run OCR to search scanned images.",
+  "拆分PDF": "split PDF",
+  "换个关键词，或清空搜索框查看全部设置。": "Try a different keyword or clear the search to see all settings.",
+  "无文字层": "No text layer",
+  "未找到": "No matches",
+  "识别扫描文字，生成可搜索的 PDF 副本": "Recognize scanned text and create a searchable PDF copy",
+  "转图片 长图": "export images long image",
+  "骑缝章 印章": "cross-page stamp seal",
+  "默认打开 窗口 继续阅读 界面大小": "open window resume reading interface size",
+  "默认打开 默认程序 右键菜单 更新 下载": "default app open with context menu update download"
 }

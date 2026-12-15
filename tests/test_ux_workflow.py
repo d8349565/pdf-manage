@@ -1,7 +1,9 @@
 """Cross-tool selection, keyboard access and recoverable operations on generated pages."""
+from pathlib import Path
+
 import pytest
 import pymupdf
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, QMimeData, QSettings, QThreadPool, QUrl, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
@@ -64,6 +66,8 @@ def test_scope_follows_explicit_selection(arranged, source, monkeypatch, tmp_pat
     marks = WatermarkDialog(w)
     try:
         assert images.indices() == marks.indices() == ocr.indices() == [1, 3]
+        marks.tile.toggle()
+        assert marks.apply_button.text() == '为 2 页添加水印'
         assert ocr.component_panel.isHidden()
         ocr.manage.click()
         assert not ocr.component_panel.isHidden()
@@ -174,6 +178,88 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     assert tasks['more'].text() == tasks['more'].accessibleName()
 
 
+def test_empty_document_commands_and_ocr_permissions(window, source):
+    from dataclasses import replace
+
+    window.show_command_search()
+    dialog = window.command_search
+    for term, key in (('TXT', 'convert.pdf_text'), ('大纲', 'view.outline'), ('全选', 'edit.select_all')):
+        dialog.query.setText(term)
+        row = next(dialog.list.item(i) for i in range(dialog.list.count())
+                   if dialog.list.item(i).data(Qt.ItemDataRole.UserRole) == key)
+        assert not row.flags() & Qt.ItemFlag.ItemIsEnabled
+        assert not window._shortcut_actions[key].isEnabled()
+    dialog.reject()
+    assert window.open_files_in_tabs([str(source)])
+    window._finish_document_checks(window.ws.pages)
+    assert window.outline_action.isEnabled() and window.select_all_action.isEnabled()
+    bar = window.search_bar
+    bar.open_search()
+    bar.input.setText('invoice')
+    bar.timer.stop()
+    bar.receive(bar.token, ([], 5, 5, 0, 0, True, False))
+    assert bar.recognize.isVisible()
+    original = window.store._source(window.ws.pages[0].source_id)
+    for permissions, text_enabled in ((pymupdf.PDF_PERM_ASSEMBLE | pymupdf.PDF_PERM_COPY, True),
+                                      (pymupdf.PDF_PERM_MODIFY, False)):
+        original.safety = replace(original.safety, owner_authenticated=False, permissions=permissions)
+        window._sync_controls()
+        assert window.text_export_action.isEnabled() == text_enabled
+        assert not window.ocr_action.isEnabled() and bar.recognize.isHidden()
+    original.safety = replace(original.safety, owner_authenticated=True)
+    window._sync_controls()
+    assert window.ocr_action.isEnabled() and bar.recognize.isVisible()
+
+
+def test_home_merge_accepts_same_files_as_picker(window, source, tmp_path, monkeypatch):
+    from PyQt6.QtGui import QDragEnterEvent, QDropEvent
+
+    task = next(b for b in window.findChildren(HomeTask) if b.task == 'merge')
+    paths = [source.as_posix(), (tmp_path / 'scan.OFD').as_posix(), (tmp_path / 'photo.png').as_posix()]
+    calls = []
+    monkeypatch.setattr(window, 'insert_dropped_files', lambda files, **kw: calls.append((files, kw)))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args: (paths, ''))
+    task.click()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
+    args = (Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    event = QDragEnterEvent(task.rect().center(), *args)
+    task.dragEnterEvent(event)
+    assert event.isAccepted()
+    task.dropEvent(QDropEvent(task.rect().center().toPointF(), *args))
+    QApplication.processEvents()
+    assert calls == [(paths, {'signed_merge': False})] * 2
+    mime.setUrls(mime.urls() + [QUrl.fromLocalFile(str(tmp_path / 'invalid.txt'))])
+    event = QDragEnterEvent(task.rect().center(), *args)
+    task.dragEnterEvent(event)
+    assert not event.isAccepted()
+
+
+def test_recent_resume_and_open_gestures(window, source, monkeypatch):
+    window.reading_history.touch(str(source))
+    recent = window.recent_files
+    settings = window._window_settings
+    other = QSettings(settings.fileName(), settings.format())
+    other.setValue('reading/resumeLast', True)
+    other.sync()
+    toggles = []
+    recent.resume.toggled.connect(toggles.append)
+    monkeypatch.setattr(window, 'isActiveWindow', lambda: True)
+    window.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert recent.resume.isChecked() and not toggles
+    calls = []
+    monkeypatch.setattr(window, 'open_recent_file', calls.append)
+    view = recent.files
+    view.setFocus()
+    QApplication.processEvents()
+    point = view.visualItemRect(view.item(0)).center()
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert calls == [str(source)]
+    QTest.keyClick(view, Qt.Key.Key_Return)
+    assert calls == [str(source)] * 2
+
+
 def test_pin_does_not_change_resume_order(window, source, tmp_path):
     h = window.reading_history
     h.touch(str(source))
@@ -198,6 +284,8 @@ def test_empty_search_offers_ocr_and_preserves_query(arranged, monkeypatch):
     bar.timer.stop()
     bar.receive(bar.token, ([], 5, 5, 0, 0, True, False))
     assert bar.recognize.isVisible()
+    QApplication.processEvents()
+    assert len({(b.y(), b.height()) for b in (bar.input, bar.recognize, bar.close_button)}) == 1
     bar.recognize.click()
     assert calls == [{'query': 'invoice'}]
     bar.receive(bar.token, ([], 5, 5, 1, 0, True, False))
@@ -205,8 +293,18 @@ def test_empty_search_offers_ocr_and_preserves_query(arranged, monkeypatch):
     bar.close_search()
 
 
-def test_image_preview_tracks_order(window, tmp_path):
-    from PyQt6.QtGui import QImage, QColor
+def test_image_preview_tracks_order(window, tmp_path, monkeypatch):
+    from PyQt6.QtGui import QImage, QImageReader, QColor
+    from app import exportdialogs, fileorderui
+
+    reads = []
+    class Reader(QImageReader):
+        def read(self):
+            reads.append(str(Path(self.fileName())))
+            return super().read()
+
+    monkeypatch.setattr(fileorderui, 'QImageReader', Reader)
+    monkeypatch.setattr(exportdialogs, 'QImageReader', Reader)
     dialog = ImageImportDialog(window)
     try:
         images = []
@@ -220,9 +318,13 @@ def test_image_preview_tracks_order(window, tmp_path):
         dialog.show()
         for _ in range(100):
             QTest.qWait(15)
-            if not dialog.files.item(1).icon().isNull():
+            if not dialog.files.item(1).icon().isNull() and dialog.page_image.toolTip() == images[0]:
                 break
         assert all(not dialog.files.item(i).icon().isNull() for i in (0, 1))
+        assert sorted(reads) == sorted([*images, images[0]])
+        dialog.files.view_button.click()
+        QApplication.processEvents()
+        assert len(reads) == 3
         assert [dialog.files.item(i).data(Qt.ItemDataRole.UserRole) for i in range(2)] == images
         dialog.files.setCurrentRow(1)
         dialog.move(-1)
@@ -237,11 +339,54 @@ def test_image_preview_tracks_order(window, tmp_path):
         dialog.deleteLater()
 
 
+def test_close_while_thumbnail_is_decoding(window, tmp_path, monkeypatch):
+    from threading import Event
+    from PyQt6.QtGui import QImage
+    from app import fileorderui
+
+    started, finish = Event(), Event()
+    def wait_for_close(path, width, cancelled):
+        started.set()
+        finish.wait(5)
+        return QImage()
+
+    monkeypatch.setattr(fileorderui, '_read_image', wait_for_close)
+    path = tmp_path / 'page.png'
+    image = QImage(40, 50, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.blue)
+    assert image.save(str(path))
+    dialog = ImageImportDialog(window)
+    dialog.add_paths([str(path)])
+    view = dialog.files
+    dialog.show()
+    try:
+        QApplication.processEvents()
+        assert started.wait(3)
+        dialog.reject()
+        assert view.closed and view._rendering.is_set()
+        dialog.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    finally:
+        finish.set()
+    assert QThreadPool.globalInstance().waitForDone(5000)
+    QApplication.processEvents()
+    assert not view.images
+
+
 def test_settings_search_finds_storage_and_can_restore_all_sections(window):
     from app.settingsui import SettingsCenterDialog
     dialog = SettingsCenterDialog(window)
     try:
+        dialog.show()
+        dialog.activateWindow()
+        dialog.search.setFocus()
+        QApplication.processEvents()
+        dialog.search.setText('no-such-setting')
+        QTest.keyClick(dialog.search, Qt.Key.Key_Return)
+        assert dialog.no_match.isVisible() and dialog.search.hasFocus()
+        assert not dialog.details.isVisible()
         dialog.search.setText('缓存')
+        assert dialog.details.isVisible() and not dialog.no_match.isVisible()
         assert dialog.nav.currentItem().data(Qt.ItemDataRole.UserRole) == 'storage'
         dialog.search.clear()
         assert all(not dialog.nav.item(i).isHidden() for i in range(dialog.nav.count()))

@@ -150,7 +150,9 @@ class PackageTransfer(QObject):
             self.begin_request('checksums', asset_url(self.asset.tag, mirror.CHECKSUMS_NAME, self.source))
 
     def begin_file(self, url):
-        stream = output_named_temp(self.folder, prefix='.download-', suffix='.part', delete=False)
+        # A retry can start during the same clock tick as the discarded attempt.
+        prefix = '.download-retry-' if self.first_error else '.download-'
+        stream = output_named_temp(self.folder, prefix=prefix, suffix='.part', delete=False)
         self.stream, self.partial = stream, Path(stream.name)
         self.begin_request('package', url)
 

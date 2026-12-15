@@ -2792,5 +2792,21 @@
   "页码格式": "Zahlenformat",
   "页脚右侧": "Fußzeile rechts",
   "页脚居中": "Fußzeile mittig",
-  "页脚左侧": "Fußzeile links"
+  "页脚左侧": "Fußzeile links",
+  "API Key 翻译 模型": "API-Schlüssel Übersetzung Modell",
+  "OCR 扫描识别": "OCR Scan Texterkennung",
+  "保存位置 输出目录 缓存 OCR": "Speicherort Ausgabeordner Cache OCR",
+  "保存方式 保存位置 另存 备份": "Speichermodus Speicherort speichern unter Sicherung",
+  "去水印 删除水印 加水印": "Wasserzeichen entfernen löschen hinzufügen",
+  "快捷键 按键": "Tastenkürzel Tasten Tastenkombinationen",
+  "扫描图片需要 OCR 才能搜索。": "Gescannte Bilder benötigen für die Suche eine Texterkennung (OCR).",
+  "拆分PDF": "PDF teilen aufteilen",
+  "换个关键词，或清空搜索框查看全部设置。": "Probieren Sie ein anderes Stichwort oder leeren Sie die Suche, um alle Einstellungen zu sehen.",
+  "无文字层": "Ohne Text",
+  "未找到": "Kein Treffer",
+  "识别扫描文字，生成可搜索的 PDF 副本": "Text in Scans erkennen und eine durchsuchbare PDF-Kopie erstellen",
+  "转图片 长图": "Bilder exportieren langes Bild",
+  "骑缝章 印章": "Seitenübergreifender Stempel Siegel",
+  "默认打开 窗口 继续阅读 界面大小": "Öffnen Fenster Weiterlesen Anzeigegröße",
+  "默认打开 默认程序 右键菜单 更新 下载": "Standardprogramm Öffnen mit Kontextmenü Update Download"
 }

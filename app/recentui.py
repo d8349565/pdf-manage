@@ -2,8 +2,8 @@
 from app.i18n import tr
 import os
 
-from PyQt6.QtCore import QRect, QRectF, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PyQt6.QtCore import QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QShortcut
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QDialog, QFileDialog, QFrame, QHBoxLayout,
@@ -245,10 +245,14 @@ class HomeTask(QPushButton):
         self.update()
 
     def dragEnterEvent(self, event):
-        from app.ui import _is_image_path
+        from app.ui import _document_paths_from_mime, _is_image_path
         paths = [u.toLocalFile() for u in event.mimeData().urls()]
-        valid = (all(_is_image_path(p) for p in paths) if self.task == 'images'
-                 else all(p.lower().endswith('.pdf') for p in paths))
+        if self.task == 'merge':
+            valid = paths == _document_paths_from_mime(event.mimeData())
+        elif self.task == 'images':
+            valid = all(_is_image_path(p) for p in paths)
+        else:
+            valid = all(p.lower().endswith('.pdf') for p in paths)
         if paths and valid and (len(paths) == 1 or self.task in ('images', 'merge')):
             self.highlight(True)
             event.setDropAction(Qt.DropAction.CopyAction)
@@ -277,10 +281,7 @@ class HomeTask(QPushButton):
             host.images_to_pdf(initial_paths=paths)
             return
         if self.task == 'merge':
-            if paths:
-                host.open_shell_files(paths, 'merge')
-            else:
-                host.append_files()
+            host.append_files(initial_paths=paths or None)
             return
         if not paths:
             path, _ = QFileDialog.getOpenFileName(host, self.accessibleName(), '', 'PDF (*.pdf)')
@@ -493,7 +494,10 @@ class RecentFiles(QFrame):
         self.files.setAccessibleName(tr('最近阅读，单击打开，最多显示 10 条'))
         self.files.setMinimumHeight(78)
         self.files.itemClicked.connect(self.open_item)
-        self.files.itemActivated.connect(self.open_item)
+        # itemActivated can follow itemClicked on the same mouse gesture.
+        for key in ('Return', 'Enter'):
+            shortcut = QShortcut(key, self.files, self.open_current, context=Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
         layout.addWidget(self.files, 1)
         line = QFrame()
         line.setObjectName('homeFooterLine')
@@ -502,7 +506,6 @@ class RecentFiles(QFrame):
         footer = QHBoxLayout()
         self.resume = SettingSwitch(tr('启动时继续上次阅读'))
         self.resume.setObjectName('homeResume')
-        self.resume.setChecked(host._window_settings.value('reading/resumeLast', False, type=bool))
         self.resume.toggled.connect(lambda enabled: host._window_settings.setValue('reading/resumeLast', enabled))
         footer.addWidget(self.resume)
         footer.addStretch()
@@ -533,6 +536,11 @@ class RecentFiles(QFrame):
         menu.exec(self.pin.mapToGlobal(self.pin.rect().bottomLeft()))
         menu.deleteLater()
 
+    def open_current(self):
+        item = self.files.currentItem()
+        if item is not None:
+            self.open_item(item)
+
     def open_item(self, item):
         self.host.open_recent_file(item.data(Qt.ItemDataRole.UserRole))
 
@@ -540,7 +548,12 @@ class RecentFiles(QFrame):
         if self.isVisible() or not self.host.reading_history.enabled:
             self.refresh()
 
+    def sync_resume(self):
+        with QSignalBlocker(self.resume):
+            self.resume.setChecked(self.host._window_settings.value('reading/resumeLast', False, type=bool))
+
     def refresh(self):
+        self.sync_resume()
         entries = sorted(self.host.reading_history.entries, key=lambda e: not e.get('pinned'))[:10]
         self.pin.setVisible(bool(entries))
         fill_recent_list(self.files, entries, row_height=64)

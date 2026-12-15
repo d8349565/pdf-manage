@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event
 
 from PyQt6.QtCore import QEvent, QModelIndex, QPoint, QRect, QRectF, QSize, QThreadPool, QTimer, Qt
-from PyQt6.QtGui import QColor, QImageReader, QPainter, QPen
+from PyQt6.QtGui import QColor, QIcon, QImageReader, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QCheckBox, QListWidget, QStyle, QStyledItemDelegate, QStyleOptionButton
 
 from app.i18n import tr
@@ -19,6 +19,16 @@ def _read_image(path, width, cancel):
     if size.isValid() and max(size.width(), size.height()) > width:
         reader.setScaledSize(size.scaled(width, width, Qt.AspectRatioMode.KeepAspectRatio))
     return reader.read()
+
+
+class _ImageNames(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        if index.data(Qt.ItemDataRole.DecorationRole) is None:
+            self.parent().thumbnail(index.data(Qt.ItemDataRole.UserRole), index.row())
+        super().paint(painter, option, index)
+
+    def sizeHint(self, option, index):
+        return super().sizeHint(option, index).expandedTo(self.parent().iconSize())
 
 
 class _Thumbnails(QStyledItemDelegate):
@@ -78,7 +88,7 @@ class _Thumbnails(QStyledItemDelegate):
         painter.drawText(label, Qt.AlignmentFlag.AlignCenter, option.fontMetrics.elidedText(
             Path(title).name, Qt.TextElideMode.ElideMiddle, label.width()))
         key = index.data(Qt.ItemDataRole.UserRole)
-        image = view.thumbnail(key) if enabled else None
+        image = view.thumbnail(key, index.row()) if enabled else None
         if image is not None and not image.isNull():
             draw_fitted_page(painter, QRectF(area), image)
         else:
@@ -88,14 +98,19 @@ class _Thumbnails(QStyledItemDelegate):
 
 
 class FileOrderList(QListWidget):
-    def __init__(self, *, store=None, covers=None, list_delegate=None, compact=False):
+    def __init__(self, *, store=None, covers=None, list_delegate=None, compact=False, image_icons=False):
         super().__init__()
         self.store, self.covers = store, covers
         self.compact = compact
         self.images = OrderedDict()
+        self.closed = False
+        self._icon_item = None
         self._rendering = None
+        # The worker still emits its completion signal after cancellation.
         self.signals = PreviewSignals()
         self.signals.ready.connect(self._rendered)
+        if image_icons:
+            list_delegate = _ImageNames
         self._list = list_delegate(self) if list_delegate else self.itemDelegate()
         self._tiles = _Thumbnails(self)
         self._press = self._drag_pos = self._ghost = None
@@ -156,9 +171,19 @@ class FileOrderList(QListWidget):
             for row in range(first, last + 1):
                 self.images.pop(self.item(row).data(Qt.ItemDataRole.UserRole), None)
 
-    def thumbnail(self, key):
+    def shutdown(self):
+        self.closed = True
+        self._scroll.stop()
+        if self._rendering is not None:
+            self._rendering.set()
+        self._icon_item = None
+        self.images.clear()
+
+    def thumbnail(self, key, row=None):
         # Request only a painted item. Completion repaints the current viewport,
         # so fast scrolling never leaves a queue of offscreen decodes.
+        if self.closed:
+            return None
         if key in self.images:
             self.images.move_to_end(key)
         elif self._rendering is None:
@@ -170,14 +195,23 @@ class FileOrderList(QListWidget):
                     return None
                 w, h = self.store.page_size(ref)
                 width, decode = max(1, round(min(320, 320 * w / max(h, 1)))), None
+            if isinstance(self._list, _ImageNames) and row is not None:
+                self._icon_item = self.item(row)
             self._rendering = Event()
             QThreadPool.globalInstance().start(
                 PreviewRender(self.store, ref, width, (key,), self.signals, self._rendering, decode))
         return self.images.get(key)
 
     def _rendered(self, key, image, error):
+        if self.closed:
+            return
+        item, self._icon_item = self._icon_item, None
         if not self._rendering.is_set():
             self.images[key[0]] = image
+            if item is not None and image is not None and not image.isNull():
+                thumb = image.scaled(self.iconSize() * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+                item.setIcon(QIcon(QPixmap.fromImage(thumb)))
         self._rendering = None
         # On large screens the cache must cover every visible tile, otherwise
         # repainting would keep evicting and requesting the same thumbnails.

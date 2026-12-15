@@ -69,6 +69,7 @@ class ImageQuickDialog(QDialog):
             self.filename.setText(tr('已选择 {p0} 张图片，按以下顺序合并：', p0=f'{len(self.paths)}'))
             from app.fileorderui import FileOrderList
             self.order_list = FileOrderList()
+            self.finished.connect(self.order_list.shutdown)
             header.addWidget(self.order_list.view_button)
             self.order_list.setAccessibleName(tr('合并图片顺序'))
             for path in self.paths:

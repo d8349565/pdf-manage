@@ -69,6 +69,7 @@ class SearchBar(QFrame):
                 border-bottom: 1px solid #91B7A9;
             }
             QFrame#searchBar QLabel { color: #526B63; font-size: 12px; }
+            QFrame#searchBar QPushButton { min-height: 0; padding: 0 8px; border-radius: 5px; }
             QFrame#searchBar QToolButton {
                 min-width: 28px; min-height: 28px; padding: 0;
                 border: 1px solid transparent; border-radius: 5px; background: transparent;
@@ -127,14 +128,16 @@ class SearchBar(QFrame):
         self.feedback.setMaximumWidth(130)
         layout.addWidget(self.feedback)
         self.recognize = QPushButton(tr('识别文字'))
-        self.recognize.setToolTip(tr('打开并继续查找'))
+        self.recognize.setFixedHeight(self.input.height())
+        self.recognize.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.recognize.setToolTip(tr('识别扫描文字，生成可搜索的 PDF 副本'))
         self.recognize.clicked.connect(self.recognize_document)
         layout.addWidget(self.recognize)
         self.previous = host._icon_btn("chevron-left", tr('上一处匹配 (Shift+Enter / Shift+F3)'), lambda: self.step(-1))
         self.next = host._icon_btn("chevron-right", tr('下一处匹配 (Enter / F3)'), lambda: self.step(1))
         self.close_button = host._icon_btn("x", tr('关闭搜索 (Esc)'), self.close_search)
         for button in (self.previous, self.next, self.close_button):
-            button.setFixedSize(28, 28)
+            button.setFixedSize(self.input.height(), self.input.height())
             button.setIconSize(QSize(16, 16))
             button.setIcon(toolbar_icon("x" if button is self.close_button else
                                        "chevron-left" if button is self.previous else "chevron-right", "#536F65", 16))
@@ -264,8 +267,8 @@ class SearchBar(QFrame):
             text = self.host.shortcut_manager.label('search.open') or '输入关键词'
             detail = "输入关键词搜索全文"
         elif not count:
-            text = "未找到" if self.text_pages or self.failures else "无文字层"
-            detail = "未找到匹配" if self.text_pages or self.failures else "没有可搜索的文字层；扫描图片需要 OCR 才能搜索"
+            text = tr('未找到') if self.text_pages or self.failures else tr('无文字层')
+            detail = tr('未找到匹配') if self.text_pages or self.failures else tr('扫描图片需要 OCR 才能搜索。')
         else:
             text = position
             detail = f"第 {self.current+1} 处，共 {count} 处" if self.current >= 0 else f"共 {count} 处"
@@ -279,7 +282,8 @@ class SearchBar(QFrame):
         self.feedback.setToolTip(detail)
         self.feedback.setAccessibleDescription(detail)
         offer_ocr = bool(self.input.text().strip() and not self.busy and self.scanned
-                         and not self.text_pages and not count and not self.failures)
+                         and not self.text_pages and not count and not self.failures
+                         and self.host.ocr_action.isEnabled())
         self.recognize.setVisible(offer_ocr)
         for button in (self.previous, self.next):
             button.setVisible(not offer_ocr)

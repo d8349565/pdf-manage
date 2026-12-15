@@ -20,7 +20,7 @@ INSTALLER = b'MZ' + b'official fixture bytes only'
 SHA256 = hashlib.sha256(INSTALLER).hexdigest()
 
 
-@pytest.fixture(scope='module')
+@pytest.fixture(scope='session')
 def qapp():
     return QApplication.instance() or QApplication([])
 
@@ -233,7 +233,11 @@ def start_transfer(tmp_path, asset, kind=transfer.InstallerTransfer):
 
 @pytest.mark.parametrize('source', updates.UPDATE_APIS)
 @pytest.mark.parametrize('problem', ['partial', 'checksum unavailable'])
-def test_download_switches_sources_for_the_same_tag(qapp, tmp_path, installed_version, source, problem):
+def test_download_switches_sources_for_the_same_tag(qapp, tmp_path, installed_version, source, problem, monkeypatch):
+    from types import SimpleNamespace
+
+    # On Windows both attempts can see exactly the same system time.
+    monkeypatch.setattr('app.output.time', SimpleNamespace(time_ns=lambda: 12340000))
     other = next(name for name in updates.UPDATE_APIS if name != source)
     checksum = '' if problem == 'checksum unavailable' else SHA256
     asset = updates.InstallerAsset(LATEST, mirror.INSTALLER_NAME, len(INSTALLER), checksum, source)
@@ -243,6 +247,7 @@ def test_download_switches_sources_for_the_same_tag(qapp, tmp_path, installed_ve
         partial = task.partial
         network.replies[0].abort()
         assert not partial.exists()
+        assert task.partial != partial and task.partial.is_file()
         assert network.urls == [transfer.asset_url(LATEST, asset.name, origin).toString() for origin in (source, other)]
     else:
         network.replies[0].respond(status=503)

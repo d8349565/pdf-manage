@@ -18,6 +18,7 @@ class CommandSearch(QDialog):
             QLineEdit QToolButton { min-width: 16px; min-height: 16px; padding: 0; border: none; }
             QListWidget#commandResults { background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 8px; padding: 4px; }
             QListWidget#commandResults::item:selected { background: #CCFBF1; color: #134E4A; border-radius: 5px; }
+            QListWidget#commandResults::item:disabled { color: #84958F; }
         """)
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.resize(560, 440)
@@ -32,7 +33,7 @@ class CommandSearch(QDialog):
         self.list = QListWidget()
         self.list.setObjectName('commandResults')
         self.list.setAccessibleName(tr('全部命令'))
-        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setUniformItemSizes(True)
         layout.addWidget(self.list)
@@ -73,9 +74,9 @@ class CommandSearch(QDialog):
     def rebuild(self):
         self.list.clear()
         query = self.query.text().casefold().split()
-        aliases = {'document.watermark': '去水印 删除水印 加水印', 'scan.ocr': 'OCR 扫描识别',
-                   'convert.pdf_images': '转图片 长图', 'pages.resize': '纸张大小',
-                   'document.seam_stamp': '骑缝章 印章', 'pages.split': '拆分PDF'}
+        aliases = {'document.watermark': tr('去水印 删除水印 加水印'), 'scan.ocr': tr('OCR 扫描识别'),
+                   'convert.pdf_images': tr('转图片 长图'), 'pages.resize': tr('纸张大小'),
+                   'document.seam_stamp': tr('骑缝章 印章'), 'pages.split': tr('拆分PDF')}
         records = []
         for key, action in self.host._shortcut_actions.items():
             command = COMMANDS[key]
