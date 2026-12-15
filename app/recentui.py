@@ -18,17 +18,22 @@ from app import APP_NAME
 
 HOME_STYLE = '''
 QWidget#readingHome { background: #F3F6F5; }
-QWidget#homeContent, QWidget#homeShortcuts { background: transparent; }
+QWidget#homeContent, QWidget#homeShortcuts, QWidget#homeActions { background: transparent; }
 QFrame#homeContent[empty="true"] {
     background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 16px;
 }
-QPushButton[homeTask="true"] {
-    background: #FFFFFF; color: #134E4A; border: 1px solid #D7E8E4;
-    border-radius: 8px; min-height: 44px; padding: 0 6px; font-weight: 500;
+QPushButton[homeTask="true"], QPushButton#homeFind {
+    background: #F8FAFA; color: #134E4A; border: 1px solid #D7E8E4;
+    border-radius: 8px; min-height: 42px; padding: 0 8px; font-weight: 500;
 }
-QPushButton[homeTask="true"]:hover, QPushButton[homeTask="true"]:focus, QPushButton[homeTask="true"][drop="true"] {
+QPushButton#homeFind {
+    background: #FFFFFF; border-color: #99B2AC;
+}
+QPushButton[homeTask="true"]:hover, QPushButton[homeTask="true"]:focus, QPushButton[homeTask="true"][drop="true"],
+QPushButton#homeFind:hover, QPushButton#homeFind:focus {
     background: #F0FDFA; border-color: #0F766E;
 }
+QPushButton[homeTask="true"]:pressed, QPushButton#homeFind:pressed { background: #CCFBF1; }
 QPushButton[homeLink="true"] { border: 1px solid transparent; background: transparent; padding: 2px 6px; color: #4D6B67; }
 QPushButton[homeLink="true"]:hover, QPushButton[homeLink="true"]:focus { border-color: #0F766E; }
 QLabel#homeTitle { font-size: 26px; font-weight: 600; color: #134E4A; }
@@ -149,7 +154,7 @@ class _PaperFolder(QWidget):
     """A scale-independent document illustration using the active theme."""
     def __init__(self):
         super().__init__()
-        self.setFixedSize(212, 132)
+        self.setFixedSize(180, 112)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def paintEvent(self, event):
@@ -193,15 +198,23 @@ def _history_watcher(parent, history):
 
 
 class HomeTask(QPushButton):
+    # Reserve the same horizontal space for the icon, padding and border in every column.
+    LABEL_INSET = 44
+
     def __init__(self, host, task, icon, title):
         super().__init__(title)
         self.host, self.task, self.symbol = host, task, icon
-        self.setProperty('homeTask', True)
         self.setAccessibleName(title)
-        self.setToolTip(title)
+        if task == 'more':
+            self.setObjectName('homeFind')
+            host.shortcut_manager.watch_hint('app.find_command', self, title)
+            host.shortcut_manager.changed.connect(self.update_title)
+        else:
+            self.setProperty('homeTask', True)
+            self.setToolTip(title)
         self.setAcceptDrops(task not in ('more', 'print'))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(48)
+        self.setFixedHeight(44)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setIconSize(QSize(18, 18))
         self.refresh_icon()
@@ -213,8 +226,17 @@ class HomeTask(QPushButton):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.setText(self.fontMetrics().elidedText(self.accessibleName(), Qt.TextElideMode.ElideRight,
-                                                   max(1, self.width() - 44)))
+        self.update_title()
+
+    def update_title(self):
+        title = self.accessibleName()
+        available = max(1, self.width() - self.LABEL_INSET)
+        if self.task == 'more':
+            shortcut = self.host.shortcut_manager.label('app.find_command')
+            with_key = f'{title}   {shortcut}'
+            if shortcut and self.fontMetrics().horizontalAdvance(with_key) <= available:
+                title = with_key
+        self.setText(self.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, available))
 
     def highlight(self, active):
         self.setProperty('drop', active)
@@ -309,35 +331,49 @@ class ReadingHome(QWidget):
         self.open_button.setAccessibleName(tr('打开 PDF、OFD 或图片'))
         host.shortcut_manager.watch_hint('file.open', self.open_button, '打开 PDF、OFD 或图片，也可直接拖入窗口')
         self.open_button.clicked.connect(host.open_files)
-        header.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.find_button = HomeTask(host, 'more', 'document-search', tr('查找功能'))
+        actions_row = QWidget()
+        actions_row.setObjectName('homeActions')
+        actions = QHBoxLayout(actions_row)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(12)
+        actions.addWidget(self.open_button)
+        actions.addWidget(self.find_button)
+        header.addWidget(actions_row, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addLayout(header)
+        self.tool_divider = QFrame()
+        self.tool_divider.setObjectName('homeFooterLine')
+        self.tool_divider.setFixedHeight(1)
+        layout.addWidget(self.tool_divider)
         self.shortcuts = QWidget()
         self.shortcuts.setObjectName('homeShortcuts')
         self.task_rows = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.shortcuts)
         self.task_rows.setContentsMargins(0, 0, 0, 0)
-        self.task_rows.setSpacing(8)
+        self.task_rows.setSpacing(12)
         self.tasks = []
         for group in (
             (('merge', 'merge-files', tr('合并文件')), ('split', 'split-file', tr('拆分文件')),
-             ('images', 'image', tr('图片转 PDF')), ('print', 'print', tr('批量打印'))),
-            (('compress', 'fit-width', tr('压缩 PDF')), ('ocr', 'document-search', tr('文字识别')),
-             ('more', 'more-horizontal', tr('查找功能'))),
+             ('compress', 'compress-pdf', tr('压缩 PDF'))),
+            (('images', 'image', tr('图片转 PDF')), ('ocr', 'scan-text', tr('文字识别')),
+             ('print', 'print', tr('批量打印'))),
         ):
             row = QHBoxLayout()
-            row.setSpacing(8)
+            row.setSpacing(self.task_rows.spacing())
             for task, icon, title in group:
                 button = HomeTask(host, task, icon, title)
                 self.tasks.append(button)
                 row.addWidget(button, 1)
-            self.task_rows.addLayout(row, len(group))
+            self.task_rows.addLayout(row, 1)
         layout.addWidget(self.shortcuts)
         self.recent = RecentFiles(host)
         layout.addWidget(self.recent, 1)
         links = QHBoxLayout()
+        links.setSpacing(16)
         links.addStretch()
         for action in (host.quick_start_action, host.feature_overview_action, host.contribution_action):
             button = QPushButton(action.text())
             button.setProperty('homeLink', True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(action.trigger)
             links.addWidget(button)
         links.addStretch()
@@ -347,6 +383,7 @@ class ReadingHome(QWidget):
         outer.addStretch()
         host.reading_history.enabled_changed.connect(self.sync_home)
         host.reading_history.changed.connect(self.sync_home)
+        theme_manager().changed.connect(self._fit_actions)
         self._watcher = _history_watcher(self, host.reading_history)
         self.sync_home()
 
@@ -359,25 +396,47 @@ class ReadingHome(QWidget):
         content.setProperty('empty', empty)
         content.style().unpolish(content)
         content.style().polish(content)
-        content.setMaximumWidth(640 if empty else 920)
         self.layout().setAlignment(content, Qt.AlignmentFlag.AlignVCenter if empty else Qt.AlignmentFlag(0))
         margins = (24, 32, 24, 16) if empty else (0, 0, 0, 0)
         content.layout().setContentsMargins(*margins)
         content.layout().setSpacing(16 if empty else 22)
         self.header.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
         self.header.setSpacing(22 if empty else 24)
-        self.header.setAlignment(self.open_button, Qt.AlignmentFlag.AlignCenter)
-        self.open_button.setMinimumWidth(168 if empty else 0)
         self.open_button.setIcon(toolbar_icon('document-open' if empty else 'folder-open', '#FFFFFF', 18))
         for label in (self.title, self.subtitle):
             label.setAlignment(Qt.AlignmentFlag.AlignCenter if empty else Qt.AlignmentFlag.AlignLeft)
         self.picture.setVisible(empty)
-        self.task_rows.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
+        self.tool_divider.setVisible(empty)
+        self._fit_actions()
         self.recent.setVisible(not empty)
+
+    def _fit_actions(self):
+        empty = self.content.property('empty')
+        find_width = self.find_button.fontMetrics().horizontalAdvance(self.find_button.accessibleName())
+        width = max(168, self.open_button.sizeHint().width(), find_width + HomeTask.LABEL_INSET)
+        self.open_button.setFixedWidth(width)
+        self.find_button.setFixedWidth(width)
+        cell = max(b.fontMetrics().horizontalAdvance(b.accessibleName()) for b in self.tasks) + HomeTask.LABEL_INSET
+        gap = self.task_rows.spacing()
+        margins = self.content.layout().contentsMargins()
+        grid_width = 3 * cell + 2 * gap + margins.left() + margins.right() + 2 * self.content.frameWidth()
+        self.content.setMaximumWidth(min(920, max(640, grid_width)) if empty else 920)
+        outer = self.layout().contentsMargins()
+        usable = min(self.content.maximumWidth(), self.width() - outer.left() - outer.right())
+        two_rows = empty or 6 * cell + 5 * gap > usable
+        self.task_rows.setDirection(QBoxLayout.Direction.TopToBottom if two_rows else QBoxLayout.Direction.LeftToRight)
+        for button in self.tasks + [self.find_button]:
+            button.update_title()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.content.property('empty') and event.size().width() != event.oldSize().width():
+            self._fit_actions()
 
     def showEvent(self, event):
         self.host.reading_history.refresh()
         self.sync_home()
+        self._fit_actions()
         self._watcher.start()
         super().showEvent(event)
 

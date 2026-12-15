@@ -473,13 +473,13 @@
     "app/progress.py:48"
   ],
   "{p0}  ·  第 {p1} 页": [
-    "app/recentui.py:393"
+    "app/recentui.py:452"
   ],
   "{p0} - 纸序 PDF": [
     "app/imagequick.py:49"
   ],
   "{p0} / {p1} 条记录": [
-    "app/recentui.py:608"
+    "app/recentui.py:667"
   ],
   "{p0} PDF 路径": [
     "app/pdfcompareui.py:295",
@@ -1521,13 +1521,13 @@
     "app/ocrui.py:172"
   ],
   "全部最近阅读记录": [
-    "app/recentui.py:531"
+    "app/recentui.py:590"
   ],
   "全部类型": [
     "app/colorcleanupui.py:471"
   ],
   "全部记录": [
-    "app/recentui.py:421"
+    "app/recentui.py:480"
   ],
   "全部页": [
     "app/printing.py:1746"
@@ -1595,7 +1595,7 @@
     "app/editingui.py:118",
     "app/outputui.py:363",
     "app/rasterui.py:182",
-    "app/recentui.py:570",
+    "app/recentui.py:629",
     "app/regioncapture.py:342",
     "app/settingsui.py:344",
     "app/signatureui.py:71",
@@ -2086,7 +2086,7 @@
   ],
   "压缩 PDF": [
     "app/compression.py:85",
-    "app/recentui.py:323",
+    "app/recentui.py:356",
     "app/ui.py:4690",
     "app/shortcutcommands.py:document.compress",
     "app/shortcutcommands.py:document.compress"
@@ -2338,7 +2338,7 @@
     "app/settingsui.py:611"
   ],
   "双击文件，或选中后按 Enter，回到上次阅读的位置。": [
-    "app/recentui.py:519"
+    "app/recentui.py:578"
   ],
   "双击第二列可单独指定保存位置 · 选中按 Delete 移除": [
     "app/wordui.py:260"
@@ -2553,7 +2553,7 @@
     "app/shortcutcommands.py:cleanup.region"
   ],
   "只清空本机阅读记录，原文件保留。是否继续？": [
-    "app/recentui.py:634"
+    "app/recentui.py:693"
   ],
   "只读": [
     "app/ui.py:4142"
@@ -2709,7 +2709,7 @@
     "app/mergeopenui.py:424"
   ],
   "合并文件": [
-    "app/recentui.py:321",
+    "app/recentui.py:355",
     "app/shortcutcommands.py:pages.append",
     "app/shortcutcommands.py:pages.append"
   ],
@@ -2771,7 +2771,7 @@
     "app/shortcutcommands.py:pages.rotate_left"
   ],
   "启动时继续上次阅读": [
-    "app/recentui.py:444",
+    "app/recentui.py:503",
     "app/settingsui.py:646"
   ],
   "启用": [
@@ -2812,7 +2812,7 @@
     "app/translation/ui.py:1241"
   ],
   "固定文件": [
-    "app/recentui.py:417"
+    "app/recentui.py:476"
   ],
   "固定还是自动收起，由你选择": [
     "app/quickstartui.py:81"
@@ -2924,7 +2924,7 @@
   ],
   "图片转 PDF": [
     "app/exportdialogs.py:206",
-    "app/recentui.py:322",
+    "app/recentui.py:357",
     "app/ui.py:4697",
     "app/ui.py:7563",
     "app/shortcutcommands.py:convert.images_pdf",
@@ -4784,7 +4784,7 @@
   ],
   "打开": [
     "app/attachmentui.py:134",
-    "app/recentui.py:573",
+    "app/recentui.py:632",
     "app/storageui.py:231",
     "app/shortcutcommands.py:history.open",
     "app/shortcutcommands.py:storage.previous"
@@ -4814,7 +4814,7 @@
     "app/ui.py:7854"
   ],
   "打开 PDF、OFD 或图片": [
-    "app/recentui.py:309"
+    "app/recentui.py:331"
   ],
   "打开OCR 组件目录": [
     "app/shortcutcommands.py:storage.ocr_open"
@@ -4826,7 +4826,7 @@
     "app/ui.py:3341"
   ],
   "打开一份文档，下次可以从这里继续。": [
-    "app/recentui.py:548"
+    "app/recentui.py:607"
   ],
   "打开任务缓存目录": [
     "app/shortcutcommands.py:storage.cache_open"
@@ -4857,7 +4857,7 @@
     "app/shortcutcommands.py:app.shortcuts"
   ],
   "打开或拖入 PDF、OFD 和图片": [
-    "app/recentui.py:301"
+    "app/recentui.py:323"
   ],
   "打开所选旧组件目录": [
     "app/shortcutcommands.py:storage.previous"
@@ -4866,7 +4866,7 @@
     "app/quickstartui.py:86"
   ],
   "打开文件": [
-    "app/recentui.py:305",
+    "app/recentui.py:327",
     "app/settingsui.py:581",
     "app/ui.py:7883"
   ],
@@ -5046,7 +5046,7 @@
   "批量打印": [
     "app/printing.py:1478",
     "app/printing.py:1179",
-    "app/recentui.py:322",
+    "app/recentui.py:358",
     "app/ui.py:8108",
     "app/ui.py:3357",
     "app/shortcutcommands.py:file.batch_print",
@@ -5133,7 +5133,7 @@
     "app/ui.py:8292"
   ],
   "拆分文件": [
-    "app/recentui.py:321",
+    "app/recentui.py:355",
     "app/ui.py:3864",
     "app/ui.py:4677",
     "app/ui.py:3943",
@@ -5660,7 +5660,7 @@
     "app/ui.py:7546"
   ],
   "文字识别": [
-    "app/recentui.py:323"
+    "app/recentui.py:357"
   ],
   "文字识别窗口": [
     "app/shortcutcommands.py:ocr.install",
@@ -5845,8 +5845,8 @@
     "app/scanwhiteui.py:607"
   ],
   "无法同步设置，请稍后重试。": [
-    "app/recentui.py:630",
-    "app/recentui.py:638",
+    "app/recentui.py:689",
+    "app/recentui.py:697",
     "app/runtime.py:226"
   ],
   "无法增强扫描件": [
@@ -6173,7 +6173,7 @@
     "app/shortcutcommands.py:reader.last"
   ],
   "最多固定 9 份文件": [
-    "app/recentui.py:462"
+    "app/recentui.py:521"
   ],
   "最大": [
     "app/settingsui.py:565"
@@ -6189,10 +6189,10 @@
     "app/ui.py:2405"
   ],
   "最近阅读": [
-    "app/recentui.py:413"
+    "app/recentui.py:472"
   ],
   "最近阅读记录": [
-    "app/recentui.py:501",
+    "app/recentui.py:560",
     "app/shortcutcommands.py:file.recent",
     "app/shortcutcommands.py:file.recent"
   ],
@@ -6208,7 +6208,7 @@
     "app/shortcutcommands.py:history.clear"
   ],
   "最近阅读，单击打开，最多显示 10 条": [
-    "app/recentui.py:434"
+    "app/recentui.py:493"
   ],
   "有冲突": [
     "app/shortcutui.py:145"
@@ -6389,7 +6389,7 @@
     "app/ui.py:4165"
   ],
   "本机处理文件，在线翻译会发送待译文字": [
-    "app/recentui.py:450"
+    "app/recentui.py:509"
   ],
   "本机接口": [
     "app/translation/ui.py:2421"
@@ -6470,7 +6470,7 @@
   "查找功能": [
     "app/commandui.py:16",
     "app/commandui.py:29",
-    "app/recentui.py:324",
+    "app/recentui.py:334",
     "app/ui.py:3527",
     "app/shortcutcommands.py:app.find_command"
   ],
@@ -6487,7 +6487,7 @@
     "app/deskewui.py:60"
   ],
   "查看和管理最近 50 条记录": [
-    "app/recentui.py:423"
+    "app/recentui.py:482"
   ],
   "查看常用快捷键与自定义状态，进入完整按键管理": [
     "app/settingsui.py:42"
@@ -7282,7 +7282,7 @@
     "app/shortcutcommands.py:cleanup.blue"
   ],
   "清理记录后仍可打开原文件。": [
-    "app/recentui.py:580"
+    "app/recentui.py:639"
   ],
   "清空": [
     "app/exportdialogs.py:298",
@@ -7306,12 +7306,12 @@
     "app/shortcutcommands.py:cleanup.clear_manual"
   ],
   "清空记录": [
-    "app/recentui.py:564",
+    "app/recentui.py:623",
     "app/shortcutcommands.py:history.clear",
     "app/shortcutcommands.py:history.clear"
   ],
   "清空阅读记录": [
-    "app/recentui.py:634"
+    "app/recentui.py:693"
   ],
   "清除已存密钥": [
     "app/translation/ui.py:744"
@@ -7677,7 +7677,7 @@
     "app/shortcutcommands.py:import_images.remove"
   ],
   "移除所选": [
-    "app/recentui.py:562",
+    "app/recentui.py:621",
     "app/wordui.py:246",
     "app/shortcutcommands.py:history.remove"
   ],
@@ -7750,7 +7750,7 @@
     "app/pagepreviewlist.py:83",
     "app/pdfcontentcompareui.py:292",
     "app/pdfcontentcompareui.py:384",
-    "app/recentui.py:126"
+    "app/recentui.py:131"
   ],
   "第 {p0} 页 / 表格 {p1}：{p2}": [
     "app/ui.py:8495"
@@ -7978,7 +7978,7 @@
     "app/shortcutcommands.py:storage.usage"
   ],
   "继续阅读": [
-    "app/recentui.py:512"
+    "app/recentui.py:571"
   ],
   "绿色": [
     "app/arrowstyleui.py:102"
@@ -9012,7 +9012,7 @@
     "app/stampimagesui.py:85"
   ],
   "还没有阅读记录": [
-    "app/recentui.py:546"
+    "app/recentui.py:605"
   ],
   "这个位置没有写入权限，请换一个位置保存": [
     "app/output.py:24"

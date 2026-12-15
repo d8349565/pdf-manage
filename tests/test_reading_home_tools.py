@@ -114,7 +114,13 @@ def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
         home = window.preview_empty
         assert home.open_button.isVisible() and home.recent.isHidden()
         assert home.picture.isVisible() and home.shortcuts.isVisible()
-        assert len({button.height() for button in home.tasks}) == 1
+        assert home.open_button.size() == home.find_button.size()
+        assert home.open_button.y() == home.find_button.y()
+        assert len(home.tasks) == 6
+        assert all(button.height() == home.open_button.height() for button in home.tasks)
+        for top, bottom in zip(home.tasks[:3], home.tasks[3:]):
+            assert (top.x(), top.width()) == (bottom.x(), bottom.width())
+            assert top.geometry().bottom() < bottom.y()
         for button in home.tasks:
             assert button.isVisible() and button.accessibleName() == button.toolTip()
             if button.task not in ('merge', 'split', 'images', 'print'):
@@ -128,6 +134,8 @@ def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
         window.reading_history.clear()
         assert home.shortcuts.isVisible() and home.recent.isHidden()
         assert home.recent.files.count() == 0
+        app.processEvents()
+        assert home.tasks[0].y() < home.tasks[3].y()
     finally:
         dispose(window)
 

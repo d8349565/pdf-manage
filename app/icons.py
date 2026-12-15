@@ -248,6 +248,14 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<circle cx="9.75" cy="9.75" r="7"/>'
         '<path d="M14.7 14.7l6.55 6.55"/>'
     ),
+    "compress-pdf": (
+        '<path d="m3 3 6.5 6.5M4 9.5h5.5V4M21 21l-6.5-6.5M20 14.5h-5.5V20"/>'
+        '<path d="m21 3-6.5 6.5M20 9.5h-5.5V4M3 21l6.5-6.5M4 14.5h5.5V20"/>'
+    ),
+    "scan-text": (
+        '<path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3'
+        'M8 21H5a2 2 0 0 1-2-2v-3M8 8h8m-4 0v8m-2 0h4"/>'
+    ),
     "reader-zoom-out": (
         '<circle cx="9.75" cy="9.75" r="7"/>'
         '<path d="M14.7 14.7l6.55 6.55"/>'

@@ -162,6 +162,17 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     qapp.processEvents()
     assert calls == ['压缩 PDF'] and not palette.isVisible()
 
+    bindings = window.shortcut_manager.values()
+    bindings['app.find_command'] = ['F7']
+    assert not window.shortcut_manager.apply(bindings)
+    assert 'F7' in tasks['more'].text() and 'F7' in tasks['more'].toolTip()
+    tasks['more'].click()
+    assert palette.isVisible()
+    palette.reject()
+    bindings['app.find_command'] = []
+    assert not window.shortcut_manager.apply(bindings)
+    assert tasks['more'].text() == tasks['more'].accessibleName()
+
 
 def test_pin_does_not_change_resume_order(window, source, tmp_path):
     h = window.reading_history
