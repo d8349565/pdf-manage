@@ -10,9 +10,9 @@ from PyQt6.QtCore import (QEvent, QObject, QSettings, QSignalBlocker, Qt, QTimer
                           QSize, QThreadPool, QPersistentModelIndex)
 from PyQt6.QtGui import QIcon, QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QVBoxLayout, QWidget,
+    QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from app.imaging import IMAGE_FILTER, IMAGE_SUFFIXES, plan_long_image, require_saved_image_pages
@@ -200,6 +200,7 @@ class ImageImportDialog(QDialog):
     preview_ready = pyqtSignal(object, QImage, int, bool)
 
     def __init__(self, parent=None):
+        from app.fileorderui import FileOrderList
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setWindowTitle(tr('图片转 PDF'))
@@ -230,6 +231,8 @@ class ImageImportDialog(QDialog):
         set_theme_style(self.count_label, "color: #4D6B67;")
         self.count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         files_header.addWidget(self.count_label)
+        self.files = FileOrderList()
+        files_header.addWidget(self.files.view_button)
 
         add = QPushButton(tr('添加图片…'))
         add.setProperty("compact", True)
@@ -250,18 +253,13 @@ class ImageImportDialog(QDialog):
         set_theme_style(self.placeholder, "color: #4D6B67; background: transparent; font-size: 14px;")
         list_area.addWidget(self.placeholder, 1)
 
-        self.files = QListWidget()
-        self.files.setFrameShape(QListWidget.Shape.NoFrame)
+        self.files.setFrameShape(QFrame.Shape.NoFrame)
         # 不能关掉 viewport 的 acceptDrops：InternalMove 靠它完成列表内拖动重排。
         # 文件拖放经 eventFilter 转交给对话框统一处理，两者互不影响。
         self.files.installEventFilter(self)
         self.files.viewport().installEventFilter(self)
         self.files.setAccessibleName(tr('图片页序，可拖动或使用上移下移按钮'))
-        self.files.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.files.setUniformItemSizes(True)
         self.files.setIconSize(QSize(40, 48))
-        self.files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.files.hide()
         previews = QHBoxLayout()
         previews.addWidget(self.files, 1)
@@ -313,6 +311,7 @@ class ImageImportDialog(QDialog):
         self.reorder_row = reorder_row
 
         self.files.currentRowChanged.connect(lambda _: self._update_button_states())
+        self.files.model().rowsMoved.connect(self._update_button_states)
 
         layout.addWidget(files_card, 1)
 
@@ -338,7 +337,7 @@ class ImageImportDialog(QDialog):
         for row in [current, *range(first, limit)]:
             item = self.files.item(row)
             large = row == current
-            if item is None or (self._shown_file == item.text() if large else item.data(Qt.ItemDataRole.UserRole)):
+            if item is None or (self._shown_file == item.text() if large else item.data(Qt.ItemDataRole.UserRole + 1)):
                 continue
             self._pending_image = True
             index = QPersistentModelIndex(model.index(row, 0))
@@ -366,7 +365,7 @@ class ImageImportDialog(QDialog):
         self._pending_image = False
         if index.isValid():
             item = self.files.item(index.row())
-            item.setData(Qt.ItemDataRole.UserRole, True)
+            item.setData(Qt.ItemDataRole.UserRole + 1, True)
             if not image.isNull():
                 thumb = image.scaled(80, 96, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 item.setIcon(QIcon(QPixmap.fromImage(thumb)))
@@ -402,7 +401,7 @@ class ImageImportDialog(QDialog):
                 continue
             seen.add(resolved.casefold())
             item = QListWidgetItem(resolved)
-            item.setSizeHint(QSize(0, 62))
+            item.setData(Qt.ItemDataRole.UserRole, resolved)
             item.setToolTip(resolved)
             self.files.addItem(item)
             added += 1
@@ -410,13 +409,8 @@ class ImageImportDialog(QDialog):
         self._refresh_state(added=added)
 
     def move(self, delta):
-        row = self.files.currentRow()
-        target = row + delta
-        if row >= 0 and 0 <= target < self.files.count():
-            item = self.files.takeItem(row)
-            self.files.insertItem(target, item)
-            self.files.setCurrentRow(target)
-            self._refresh_state()
+        self.files.move_selected(delta)
+        self._refresh_state()
 
     def remove_selected(self):
         row = self.files.currentRow()
@@ -528,6 +522,8 @@ class ImageImportDialog(QDialog):
         if watched is self.files and event.type() == QEvent.Type.KeyPress:
             from app.shortcuts import manager_for
             if manager_for(self).matches('import_images.remove', event):
+                if self.files.dragging():
+                    return True
                 if self.files.currentRow() >= 0:
                     self.remove_selected()
                     return True

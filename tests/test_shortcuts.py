@@ -277,6 +277,34 @@ def test_review_shortcut_works_without_manually_opening_tool(window, qapp, tmp_p
     assert window.annotation_tools.tool.currentData() == 'highlight'
 
 
+def test_inline_note_shortcuts_save_and_delete_the_annotation(window, qapp, tmp_path):
+    from PyQt6.QtCore import QPointF
+
+    load_generated(window, qapp, tmp_path)
+    bindings = window.shortcut_manager.values()
+    bindings['review.note'] = ['F7']
+    assert not window.shortcut_manager.apply(bindings)
+    view = window.preview_view
+    QTest.keyClick(view, Qt.Key.Key_F7)
+    tools = window.annotation_tools
+    assert tools.tool.currentData() == 'note' and tools.ensure_snapshot()
+    tools.finish('note', [view.page_rects[0].topLeft() + QPointF(150, 220)])
+    note = tools._inline_note
+    note.editor.setPlainText('Generated note')
+    QTest.keyClick(note.editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert tools._inline_note is None
+    saved = window.ws.pages[0].edits[-1]
+    assert saved.kind == 'note' and saved.text == 'Generated note'
+    qapp.processEvents()
+    assert tools.ensure_annotation_summary(0)
+    annot = next(a for a in tools.snapshot['annotations'] if a['id'] == saved.annotation_id)
+    tools.select_annotation(annot, 0)
+    QTest.keyClick(view, Qt.Key.Key_Delete)
+    deleted = window.ws.pages[0].edits[-1]
+    assert deleted.kind == 'delete' and deleted.annotation_id == saved.annotation_id
+    assert len(window.ws.pages) == 4
+
+
 def test_textbox_save_uses_new_binding_and_exact_modifiers(window, qapp, tmp_path, monkeypatch):
     from PyQt6.QtCore import QPointF
     load_generated(window, qapp, tmp_path)
@@ -470,7 +498,6 @@ def test_print_window_scopes_and_old_button_binding_removed(window, qapp, tmp_pa
     ('scanwhiteui', 'WhiteningDialog', 'host'),
     ('storageui', 'StorageDialog', 'host'),
     ('watermarkui', 'WatermarkDialog', 'host'),
-    ('editingui', 'NoteViewerDialog', 'note'),
     ('pagesplitui', 'PageSplitDialog', 'image'),
     ('pagetoolsui', 'PageSizeDialog', 'image'),
     ('seamstampui', 'SeamStampDialog', 'seam'),
@@ -482,8 +509,6 @@ def test_tool_catalog_selectors_bind_real_controls(window, qapp, tmp_path, modul
     factory = getattr(importlib.import_module('app.' + module), name)
     if arguments == 'range':
         dialog = factory(window.store, tuple(window.ws.pages), 0, [0], window)
-    elif arguments == 'note':
-        dialog = factory(window, 'Generated note')
     elif arguments == 'image':
         image = QImage(200, 280, QImage.Format.Format_RGB32)
         image.fill(Qt.GlobalColor.white)

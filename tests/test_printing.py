@@ -679,6 +679,7 @@ def test_print_dialog_excludes_microsoft_pdf_printer(qapp, tmp_path, monkeypatch
             assert not dlg._printing
     finally:
         dlg.close()
+        dlg.deleteLater()
         store.close_all()
 
 

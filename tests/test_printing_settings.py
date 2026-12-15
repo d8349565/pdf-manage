@@ -68,8 +68,9 @@ def test_print_page_subset_uses_document_numbers(printing_case, scope, subset, e
     workspace.set_selection({1, 2}, 1)
     dialog = PrintDialog(None, workspace, store)
     try:
-        if scope == "selected":
-            dialog.radio_sel.setChecked(True)
+        assert dialog.radio_sel.isChecked()
+        if scope == "all":
+            dialog.radio_all.setChecked(True)
         elif scope == "custom":
             dialog.radio_custom.setChecked(True)
             dialog.edit_range.setText("2-3")
@@ -283,6 +284,67 @@ def test_batch_print_paper_popup_has_opaque_surface(qapp, monkeypatch, theme, fr
             owner.deleteLater()
         qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         theme_manager().apply(previous_theme)
+
+
+@pytest.mark.parametrize("size", [(880, 600), (1120, 760)])
+def test_single_print_keeps_properties_visible_and_passes_full_name(printing_case, qapp, monkeypatch, size):
+    workspace, store, *_ = printing_case
+    name = "Kyocera TASKalfa MZ2300 GX - Network Office Printer " * 2
+    opened = []
+    monkeypatch.setattr(QPrinterInfo, "availablePrinterNames", lambda: [name])
+    monkeypatch.setattr("app.printing.winprint.is_supported", lambda: True)
+    monkeypatch.setattr("app.printing.winprint.open_printer_properties", lambda device, **kw: opened.append(device))
+    dialog = PrintDialog(None, workspace, store)
+    dialog.combo_paper.addItem("Custom extra long paper name " * 4)
+    dialog.resize(*size)
+    dialog.show()
+    try:
+        for expanded in (False, True):
+            dialog.advanced_toggle.setChecked(expanded)
+            qapp.processEvents()
+            view = dialog.sidebar_scroll
+            button = dialog.btn_printer_props
+            combo = dialog.combo_printer
+            assert view.widget().width() <= view.viewport().width()
+            assert button.visibleRegion().contains(button.rect())
+            assert (button.y(), button.height()) == (combo.y(), combo.height())
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert opened == [name, name]
+    finally:
+        dialog.close()
+
+
+def test_long_translated_print_options_wrap_before_clipping_properties(printing_case, qapp, monkeypatch):
+    from app import i18n
+    from app.themes import current_font_scale, current_theme, theme_manager
+
+    workspace, store, *_ = printing_case
+    workspace.pages = workspace.pages[:1] * 1000
+    workspace.select_every_page()
+    previous = current_font_scale()
+    theme = current_theme().key
+    theme_manager().apply(theme, font_scale=120)
+    try:
+        for language in ('es', 'de', 'fr', 'ja'):
+            monkeypatch.setattr(i18n, '_language', language)
+            monkeypatch.setattr(i18n, '_catalogue', i18n._load(language))
+            dialog = PrintDialog(None, workspace, store)
+            try:
+                dialog.resize(880, 600)
+                dialog.advanced_toggle.setChecked(True)
+                dialog.show()
+                for mode in ('normal', 'booklet'):
+                    dialog.combo_layout.setCurrentIndex(dialog.combo_layout.findData(mode))
+                    qapp.processEvents()
+                    sidebar = dialog.sidebar_scroll
+                    assert sidebar.widget().width() <= sidebar.viewport().width(), (language, mode)
+                    props = dialog.btn_printer_props
+                    assert props.visibleRegion().boundingRect() == props.rect(), (language, mode)
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+    finally:
+        theme_manager().apply(theme, font_scale=previous)
 
 
 def test_batch_print_printer_row_stays_aligned_and_full_name_is_available(qapp, monkeypatch):

@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import sys
 from uuid import uuid4
 
 from PyQt6.QtCore import QObject, QSettings, QThreadPool, Qt, pyqtSignal
@@ -9,6 +10,7 @@ from PyQt6.QtCore import QObject, QSettings, QThreadPool, Qt, pyqtSignal
 from app.runtime import settings_lock
 
 HISTORY_KEY = 'reading/history'
+HISTORY_ENABLED_KEY = 'reading/historyEnabled'
 
 
 def path_key(path):
@@ -17,6 +19,7 @@ def path_key(path):
 
 class ReadingHistory(QObject):
     changed = pyqtSignal()
+    enabled_changed = pyqtSignal(bool)
     checked = pyqtSignal(list)
     LIMIT = 50
     PIN_LIMIT = 9
@@ -25,11 +28,27 @@ class ReadingHistory(QObject):
         super().__init__(parent)
         self.settings = settings
         self.entries = self._read_entries()
+        self.enabled = self._is_enabled()
         self._checking = False
         self.checked.connect(self._remove_missing, Qt.ConnectionType.QueuedConnection)
 
+    def _is_enabled(self):
+        return self.settings.value(HISTORY_ENABLED_KEY, True, type=bool)
+
+    def sync_enabled(self):
+        # Native Windows settings read the registry directly. File-backed
+        # settings need a sync to observe changes from a different process.
+        if sys.platform != 'win32' or self.settings.format() != QSettings.Format.NativeFormat:
+            self.settings.sync()
+        enabled = self._is_enabled()
+        if enabled != self.enabled:
+            self._set_entries(self._read_entries() if enabled else [])
+        return self.enabled
+
     def _read_entries(self):
         self.settings.sync()
+        if not self._is_enabled():
+            return []
         try:
             saved = json.loads(self.settings.value(HISTORY_KEY, '[]', type=str))
         except (ValueError, TypeError):
@@ -58,8 +77,13 @@ class ReadingHistory(QObject):
         return entries
 
     def _set_entries(self, entries):
-        if entries != self.entries:
-            self.entries = entries
+        enabled = self._is_enabled()
+        changed = entries != self.entries
+        self.entries = entries
+        if enabled != self.enabled:
+            self.enabled = enabled
+            self.enabled_changed.emit(enabled)
+        if changed:
             self.changed.emit()
 
     def refresh(self):
@@ -132,7 +156,8 @@ class ReadingHistory(QObject):
                 previous = self._read_entries()
                 if self.settings.status() != QSettings.Status.NoError:
                     return False
-                entries = edit(previous)
+                # A different window may have turned history off since the last refresh.
+                entries = edit(previous) if self._is_enabled() else previous
                 if entries != previous:
                     self.settings.setValue(HISTORY_KEY, json.dumps(entries, ensure_ascii=False))
                     self.settings.sync()

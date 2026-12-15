@@ -92,7 +92,8 @@ class CommandSearch(QDialog):
                 enabled = False
             records.append((not enabled, not all(word in label.casefold() for word in query),
                             key, path, binding))
-        for disabled, _, key, path, binding in sorted(records, key=lambda row: row[:2]):
+        records.sort(key=lambda row: row[:2])
+        for disabled, _, key, path, binding in records:
             text = path + ('    ·    ' + binding if binding else '')
             item = QListWidgetItem(text)
             item.setToolTip(text)

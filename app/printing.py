@@ -1055,18 +1055,27 @@ class SheetPreview(QWidget):
         self.update()
 
 
-class _BatchPrintCombo(ClearComboBox):
+class _PrintCombo(ClearComboBox):
     def __init__(self):
         super().__init__()
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
 
     def initStyleOption(self, option):  # noqa: N802 - Qt 回调
         super().initStyleOption(option)
+        option.currentText = self._elided(option, option.currentText)
+
+    def _elided(self, option, text):
         text_rect = self.style().subControlRect(
             QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self)
-        text = " ".join(option.currentText.splitlines())
-        option.currentText = option.fontMetrics.elidedText(
-            text, Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
+        return option.fontMetrics.elidedText(
+            " ".join(text.splitlines()), Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt 回调
+        super().resizeEvent(event)
+        if not self.count() and self.placeholderText() and self.toolTip():
+            option = QStyleOptionComboBox()
+            super().initStyleOption(option)
+            self.setPlaceholderText(self._elided(option, self.toolTip()))
 
     def event(self, event):
         if event.type() == QEvent.Type.ToolTip and (value := self.currentText()):
@@ -1642,7 +1651,8 @@ class PrintDialog(QDialog):
 
     def _build_sidebar(self) -> QWidget:
         batch = self.ws is None
-        combo_type = _BatchPrintCombo if batch else ClearComboBox
+        # Every field shares the scroll area's minimum width, including paper names.
+        combo_type = _PrintCombo
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(312 if batch else 356)
@@ -1679,6 +1689,7 @@ class PrintDialog(QDialog):
                 self.combo_printer.setCurrentText(default_name)
         else:
             self.combo_printer.setPlaceholderText(tr('未找到可用打印机'))
+            self.combo_printer.setToolTip(self.combo_printer.placeholderText())
             self.combo_printer.setEnabled(False)
         self.combo_printer.currentIndexChanged.connect(self._on_printer_changed)
         self.btn_printer_props = QPushButton(tr('属性…'))
@@ -1687,11 +1698,9 @@ class PrintDialog(QDialog):
         self.btn_printer_props.setToolTip(tr('打开系统打印机属性/首选项（纸盒、纸张介质、打印质量等）'))
         self.btn_printer_props.setEnabled(bool(printers) and winprint.is_supported())
         self.btn_printer_props.clicked.connect(self._open_printer_properties)
-        if batch:
-            for control in (self.combo_printer, self.btn_printer_props):
-                policy = control.sizePolicy()
-                policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)
-                control.setSizePolicy(policy)
+        # Even a translated "no printer" placeholder must fit beside Properties.
+        self.combo_printer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.btn_printer_props.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         printer_box = QWidget()
         printer_row = QHBoxLayout(printer_box)
         printer_row.setContentsMargins(0, 0, 0, 0)
@@ -1743,7 +1752,7 @@ class PrintDialog(QDialog):
         self.combo_page_subset.currentIndexChanged.connect(self._refresh)
         lay.addWidget(self._field(tr('打印范围'), scope))
         self.label_range_error = QLabel("")
-        self.label_range_error.setWordWrap(batch)
+        self.label_range_error.setWordWrap(True)
         set_theme_style(self.label_range_error, "color: #DC2626; font-size: 11px;")
         self.label_range_error.hide()
         lay.addWidget(self.label_range_error)
@@ -1854,6 +1863,10 @@ class PrintDialog(QDialog):
             self.btn_duplex_group.addButton(radio)
             sides_layout.addWidget(radio)
         sides_layout.addStretch()
+        self._choice_rows = ((scope_row, self.radio_all, self.radio_sel),
+                             (sides_layout, self.radio_single, self.radio_double))
+        self._sidebar_viewport = self.sidebar_scroll.viewport()
+        self._sidebar_viewport.installEventFilter(self)
         self.sides_field = self._field(self.label_sides, sides)
         lay.addWidget(self.sides_field)
 
@@ -1954,9 +1967,19 @@ class PrintDialog(QDialog):
 
     # ---- 交互 ----
 
+    def _fit_choice_rows(self):
+        margins = self.sidebar_scroll.widget().layout().contentsMargins()
+        available = self._sidebar_viewport.width() - margins.left() - margins.right()
+        for row, first, second in self._choice_rows:
+            width = first.sizeHint().width() + second.sizeHint().width() + row.spacing()
+            row.setDirection(QHBoxLayout.Direction.TopToBottom if width > available
+                             else QHBoxLayout.Direction.LeftToRight)
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt 回调
         if event.type() == QEvent.Type.Resize:
-            if obj is getattr(self, "label_preview_file", None):
+            if obj is getattr(self, "_sidebar_viewport", None):
+                self._fit_choice_rows()
+            elif obj is getattr(self, "label_preview_file", None):
                 self._update_batch_preview_title()
             elif isinstance(self.scroll, QScrollArea) and obj is self.scroll.viewport():
                 if self.isVisible() and self._auto_fit:
@@ -1976,6 +1999,7 @@ class PrintDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt 回调
         super().showEvent(event)
+        self._fit_choice_rows()
         if self._batch_read_on_show:
             self._batch_read_on_show = False
             self._read_batch_files(range(len(self._batch_files)))
@@ -2362,11 +2386,8 @@ class PrintDialog(QDialog):
                        self.radio_double, self.combo_duplex_mode):
             widget.setVisible(not options.booklet)
         reverse_hint = tr('按相反纸张顺序打印') if options.booklet else tr('按相反页序打印')
-        if self.ws is None:
-            self.check_reverse.setText(tr('反转纸序') if options.booklet else tr('反转页序'))
-            self.check_reverse.setToolTip(reverse_hint)
-        else:
-            self.check_reverse.setText(reverse_hint)
+        self.check_reverse.setText(tr('反转纸序') if options.booklet else tr('反转页序'))
+        self.check_reverse.setToolTip(reverse_hint)
 
         geometries = self._geometries(options)
         sheets = build_sheets(self.pages, options, self.store)

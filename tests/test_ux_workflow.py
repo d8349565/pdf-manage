@@ -117,9 +117,36 @@ def test_change_overwrite_to_copy_does_not_record_skip(arranged, source, monkeyp
         assert [page.rotation for page in doc] == [0, 90, 0, 90, 0]
 
 
+def test_overwrite_hint_tracks_remaining_sources(window, source, tmp_path):
+    second = tmp_path / 'second.pdf'
+    second.write_bytes(source.read_bytes())
+    window._window_settings.setValue(MODE_KEY, 'overwrite')
+    window.ws.merge_pages(window.store.load(str(source)) + window.store.load(str(second)))
+    window.refresh()
+    assert window.save_state.fullText() == '请选择要覆盖的源文件'
+    window.ws.set_selection(list(range(4, 10)), 4)
+    window.delete_pages()
+    window.refresh()
+    assert window.save_state.fullText() == '覆盖源文件 · ' + source.name
+    assert str(source) in window.save_state.toolTip()
+
+
+def test_required_copy_rejects_reselecting_source(arranged, source, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    before = source.read_bytes()
+    arranged.ws.rotate(90)
+    arranged._window_settings.setValue(SKIP_CONFIRMATION_KEY, True)
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kw: (str(source), ''))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda _, title, text: warnings.append(title))
+    assert not arranged.save(True, require_copy=True)
+    assert warnings == ['不能覆盖原件'] and source.read_bytes() == before
+
+
 def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     tasks = {b.task: b for b in window.findChildren(HomeTask)}
-    assert len(tasks) == 6
+    assert set(tasks) == {'merge', 'split', 'images', 'print', 'compress', 'ocr', 'more'}
     assert not window.workbench_bar.isVisible()
     calls = []
     monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: calls.append(a[1]) or ('', ''))
@@ -127,6 +154,9 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     qapp.processEvents()
     palette = window.command_search
     assert palette.isVisible()
+    palette.query.setText('打印')
+    assert palette.list.currentRow() == 0
+    assert '批量打印' in palette.list.currentItem().text()
     palette.query.setText('压缩 PDF')
     QTest.keyClick(palette.query, Qt.Key.Key_Return)
     qapp.processEvents()
@@ -182,6 +212,7 @@ def test_image_preview_tracks_order(window, tmp_path):
             if not dialog.files.item(1).icon().isNull():
                 break
         assert all(not dialog.files.item(i).icon().isNull() for i in (0, 1))
+        assert [dialog.files.item(i).data(Qt.ItemDataRole.UserRole) for i in range(2)] == images
         dialog.files.setCurrentRow(1)
         dialog.move(-1)
         for _ in range(100):

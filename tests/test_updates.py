@@ -220,6 +220,56 @@ def test_about_dialog_routes_github_link_through_edge(checker, qapp):
         qapp.processEvents()
 
 
+def test_store_package_uses_store_updates_even_with_cached_release(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QLabel, QPushButton
+    from app.aboutui import AboutDialog
+    from app.settingsui import SettingsCenterDialog
+    from app.ui import MainWindow
+    from app.updateui import UpdateDialog, show_update_dialog
+
+    settings = QSettings(str(tmp_path / "store.ini"), QSettings.Format.IniFormat)
+    settings.setValue("updates/latestTag", "v99999.0.0")
+    settings.setValue(updates.AUTOMATIC_UPDATES_KEY, True)
+    settings.setValue(updates.UPDATE_REMINDERS_KEY, True)
+    monkeypatch.setattr(updates, "is_msix", lambda: True)
+    monkeypatch.setattr("app.ui.preferences", lambda *_args: settings)
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("A Store package entered the standalone update flow")
+
+    monkeypatch.setattr(updates.UpdateChecker, "_start_request", unexpected)
+    monkeypatch.setattr(updates, "installed_directory", unexpected)
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", unexpected)
+    monkeypatch.setattr(UpdateDialog, "exec", unexpected)
+
+    window = MainWindow(resume_last=False)
+    checker = window.updates
+    about = AboutDialog(window, checker)
+    center = SettingsCenterDialog(window, initial_tab="system")
+    try:
+        checker.start()
+        checker.check_if_due()
+        checker.check()
+        show_update_dialog(window, checker, check_now=True)
+        window.install_update(SimpleNamespace(launch=unexpected))
+        assert not checker.open_release_page()
+        assert not checker.can_self_update
+        assert not checker.update_available
+        assert not checker._startup_timer.isActive()
+        assert not checker._automatic_timer.isActive()
+        assert not settings.contains("updates/lastAttempt")
+        assert not settings.contains("updates/seenEver")
+        assert window.update_notice_button.isHidden()
+        assert about.findChild(QPushButton, "aboutCheckUpdates") is None
+        assert center._update_source is None
+        assert any("Microsoft Store" in label.text() for label in about.findChildren(QLabel))
+        assert "Microsoft Store" in center.page_subtitle.text()
+    finally:
+        about.close()
+        center.close()
+        window.close()
+
+
 def test_edge_period_flags_deduplicate_without_any_device_id(tmp_path, monkeypatch):
     from datetime import datetime
     from urllib.parse import parse_qs, urlparse

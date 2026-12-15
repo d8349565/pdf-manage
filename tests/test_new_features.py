@@ -892,6 +892,88 @@ def test_word_converter_delete_key_removes_selected_row(qapp, tmp_path, monkeypa
     window.close()
 
 
+def test_drag_image_cover_reorders_the_output_and_survives_view_switch(qapp, tmp_path):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from app.exportdialogs import ImageImportDialog
+    from app.imaging import images_to_pdf
+    paths = []
+    for i, color in enumerate(('red', 'green', 'blue')):
+        image = QImage(80, 100, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor[color])
+        path = str(tmp_path / f'wx_{9 - i}.png')
+        assert image.save(path)
+        paths.append(path)
+    dialog = ImageImportDialog()
+    dialog.add_paths(paths)
+    dialog.show()
+    store = PdfStore()
+    try:
+        view = dialog.files
+        for _ in range(100):
+            QTest.qWait(10)
+            if len(view.images) == 3:
+                break
+        assert all(not view.images[path].isNull() for path in paths)
+        first = view.visualItemRect(view.item(0)).center()
+        last = view.visualItemRect(view.item(2)).center() + QPoint(25, 0)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
+        QTest.mouseMove(view.viewport(), last)
+        QTest.keyClick(view, Qt.Key.Key_Delete)
+        assert view.count() == 3
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=last)
+        view.view_button.click()
+        assert dialog.paths() == paths[1:] + paths[:1]
+        assert dialog.btn_move_up.isEnabled() and not dialog.btn_move_down.isEnabled()
+        view.view_button.click()
+        target = str(tmp_path / 'out.pdf')
+        images_to_pdf(dialog.paths(), target, store, None, None)
+        with p.open(target) as doc:
+            assert [page.get_pixmap().pixel(5, 5) for page in doc] == [(0, 255, 0), (0, 0, 255), (255, 0, 0)]
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        store.close_all()
+
+
+@pytest.mark.parametrize('clear', [False, True])
+def test_image_readded_after_removal_ignores_late_thumbnail(qapp, tmp_path, clear):
+    from PyQt6.QtCore import Qt, QThreadPool
+    from PyQt6.QtTest import QTest
+    from app.exportdialogs import ImageImportDialog
+
+    path = str(tmp_path / 'replaced.png')
+    image = QImage(64, 64, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.red)
+    assert image.save(path)
+    dialog = ImageImportDialog()
+    try:
+        dialog.add_paths([path])
+        view = dialog.files
+        view.setCurrentRow(0)
+        view.thumbnail(path)
+        # Finish the decode while its delivery to the UI thread is still queued.
+        assert QThreadPool.globalInstance().waitForDone(5000)
+        if clear:
+            dialog.clear_files()
+        else:
+            dialog.remove_selected()
+        image.fill(Qt.GlobalColor.blue)
+        assert image.save(path)
+        dialog.add_paths([path])
+        dialog.show()
+        for _ in range(100):
+            QTest.qWait(10)
+            if path in view.images:
+                break
+        assert view.images[path].pixelColor(2, 2).blue() == 255
+        dialog.clear_files()
+        assert path not in view.images
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_image_import_dialog_delete_key_removes_selected_item(qapp, tmp_path):
     from app.exportdialogs import ImageImportDialog
     from PyQt6.QtCore import Qt, QEvent

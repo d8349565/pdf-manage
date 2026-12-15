@@ -316,7 +316,7 @@ def open_ocr(host, *, query=''):
         save = box.addButton(tr('另存副本并继续'), QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
-        if box.clickedButton() is not save or not host.save(True):
+        if box.clickedButton() is not save or not host.save(True, require_copy=True):
             return
     if not host._allow_operation('content_edit') or not host._allow_operation('copy'):
         return

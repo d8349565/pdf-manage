@@ -2,12 +2,13 @@
 from app.i18n import tr
 import os
 
-from PyQt6.QtCore import QRect, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPen
+from PyQt6.QtCore import QRect, QRectF, QSize, QTimer, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QDialog, QFrame, QHBoxLayout,
+    QAbstractItemView, QBoxLayout, QDialog, QFileDialog, QFrame, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy,
-    QStyle, QStyledItemDelegate, QVBoxLayout, QWidget, QMenu, QFileDialog,
+    QStyle, QStyledItemDelegate, QVBoxLayout, QWidget, QMenu,
 )
 from app.icons import toolbar_icon
 from app.settingwidgets import SettingSwitch
@@ -17,7 +18,10 @@ from app import APP_NAME
 
 HOME_STYLE = '''
 QWidget#readingHome { background: #F3F6F5; }
-QWidget#homeContent { background: transparent; }
+QWidget#homeContent, QWidget#homeShortcuts { background: transparent; }
+QFrame#homeContent[empty="true"] {
+    background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 16px;
+}
 QPushButton[homeTask="true"] {
     background: #FFFFFF; color: #134E4A; border: 1px solid #D7E8E4;
     border-radius: 8px; min-height: 44px; padding: 0 6px; font-weight: 500;
@@ -51,9 +55,6 @@ QListWidget#homeRecentList {
     background: transparent; border: none; border-radius: 0; padding: 0;
 }
 QListWidget#homeRecentList::item { padding: 0; border: none; height: 64px; }
-QWidget#homeEmpty { background: transparent; }
-QLabel#homeEmptyTitle { font-size: 16px; font-weight: 600; color: #134E4A; }
-QLabel#homeEmptyHint { font-size: 13px; color: #4D6B67; }
 QFrame#homeFooterLine { border: none; background: #D7E8E4; }
 QLabel#homePrivacy { font-size: 12px; color: #4D6B67; }
 '''
@@ -144,6 +145,53 @@ class RecentFileDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _PaperFolder(QWidget):
+    """A scale-independent document illustration using the active theme."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(212, 132)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        accent, tint, line = (ui_color(role) for role in ('accent', 'selected', 'strong_border'))
+        cover = 'M43 110 29 66Q27 59 34 59H88L100 69H175Q182 69 180 76L168 111Q166 117 159 117H53Q45 117 43 110Z'
+        svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 132">
+          <defs>
+            <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="{tint}" stop-opacity=".3"/>
+              <stop offset="1" stop-color="{tint}" stop-opacity=".05"/>
+            </linearGradient>
+          </defs>
+          <ellipse cx="105" cy="118" rx="78" ry="6" fill="{accent}" opacity=".09"/>
+          <path d="M42 107 33 44Q32 36 40 36H78L89 46H169Q177 46 176 54L169 109Z" fill="{accent}"/>
+          <g transform="rotate(-12 90 75)">
+            <rect x="54" y="22" width="76" height="86" rx="5" fill="{tint}" stroke="{line}"/>
+            <rect x="63" y="34" width="48" height="30" rx="3" fill="{accent}" opacity=".18"/>
+            <path d="M63 62 77 47 86 56 95 50 111 64H63Z" fill="{accent}" opacity=".6"/>
+            <circle cx="89" cy="42" r="4" fill="{accent}"/>
+          </g>
+          <g transform="rotate(10 124 65)">
+            <path d="M91 11H143L159 27V99H86V16Q86 11 91 11Z" fill="{ui_color('surface')}" stroke="{line}"/>
+            <path d="M143 11V23Q143 27 147 27H159" fill="{tint}" stroke="{line}"/>
+            <path d="M98 27H121" stroke="{accent}" stroke-width="5" stroke-linecap="round"/>
+            <path d="M98 39H145M98 47H145M98 55H128" stroke="{line}" stroke-width="3" stroke-linecap="round"/>
+          </g>
+          <path d="{cover}" fill="{accent}"/>
+          <path d="{cover}" fill="url(#cover)"/>
+          <path d="M92 91H117M96 98H113" stroke="{ui_color('on_accent')}" stroke-width="3.5" stroke-linecap="round"/>
+        </svg>'''
+        QSvgRenderer(svg.encode()).render(QPainter(self))
+
+
+def _history_watcher(parent, history):
+    # Independent reader processes share the same preference, even when the
+    # window showing the list never gets focus back.
+    timer = QTimer(parent)
+    timer.setInterval(600)
+    timer.timeout.connect(history.sync_enabled)
+    return timer
+
+
 class HomeTask(QPushButton):
     def __init__(self, host, task, icon, title):
         super().__init__(title)
@@ -151,7 +199,7 @@ class HomeTask(QPushButton):
         self.setProperty('homeTask', True)
         self.setAccessibleName(title)
         self.setToolTip(title)
-        self.setAcceptDrops(task != 'more')
+        self.setAcceptDrops(task not in ('more', 'print'))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(48)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -197,11 +245,14 @@ class HomeTask(QPushButton):
 
     def run(self, paths):
         host = self.host
+        if self.task == 'print':
+            host.batch_print_documents()
+            return
         if self.task == 'more':
             host.show_command_search()
             return
         if self.task == 'images':
-            host.images_to_pdf(paths)
+            host.images_to_pdf(initial_paths=paths)
             return
         if self.task == 'merge':
             if paths:
@@ -229,45 +280,57 @@ class ReadingHome(QWidget):
         self.setObjectName('readingHome')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         set_theme_style(self, HOME_STYLE)
+        self.host = host
         outer = QHBoxLayout(self)
         outer.setContentsMargins(32, 28, 32, 24)
-        content = QWidget()
+        content = QFrame()
         content.setObjectName('homeContent')
-        content.setMaximumWidth(920)
+        self.content = content
         content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(22)
-        header = QHBoxLayout()
-        header.setSpacing(24)
+        self.picture = _PaperFolder()
+        layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignHCenter)
+        header = self.header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         headings = QVBoxLayout()
         headings.setSpacing(7)
-        title = QLabel(APP_NAME)
+        title = self.title = QLabel(APP_NAME)
         title.setObjectName('homeTitle')
         headings.addWidget(title)
-        subtitle = QLabel(tr('打开或拖入 PDF、OFD 和图片'))
+        subtitle = self.subtitle = QLabel(tr('打开或拖入 PDF、OFD 和图片'))
         subtitle.setObjectName('homeSubtitle')
         headings.addWidget(subtitle)
-        header.addLayout(headings)
-        header.addStretch()
+        header.addLayout(headings, 1)
         self.open_button = QPushButton(tr('打开文件'))
         self.open_button.setObjectName('homeOpen')
-        self.open_button.setIcon(toolbar_icon('folder-open', '#FFFFFF', 18))
+        self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.setIconSize(QSize(18, 18))
         self.open_button.setAccessibleName(tr('打开 PDF、OFD 或图片'))
         host.shortcut_manager.watch_hint('file.open', self.open_button, '打开 PDF、OFD 或图片，也可直接拖入窗口')
         self.open_button.clicked.connect(host.open_files)
         header.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
-        tasks = QHBoxLayout()
-        tasks.setSpacing(10)
-        for task, icon, title in (
-            ('merge', 'merge-files', tr('合并文件')), ('split', 'split-file', tr('拆分文件')),
-            ('compress', 'fit-width', tr('压缩 PDF')), ('images', 'image', tr('图片转 PDF')),
-            ('ocr', 'document-search', tr('文字识别')), ('more', 'more-horizontal', tr('查找功能')),
+        self.shortcuts = QWidget()
+        self.shortcuts.setObjectName('homeShortcuts')
+        self.task_rows = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.shortcuts)
+        self.task_rows.setContentsMargins(0, 0, 0, 0)
+        self.task_rows.setSpacing(8)
+        self.tasks = []
+        for group in (
+            (('merge', 'merge-files', tr('合并文件')), ('split', 'split-file', tr('拆分文件')),
+             ('images', 'image', tr('图片转 PDF')), ('print', 'print', tr('批量打印'))),
+            (('compress', 'fit-width', tr('压缩 PDF')), ('ocr', 'document-search', tr('文字识别')),
+             ('more', 'more-horizontal', tr('查找功能'))),
         ):
-            tasks.addWidget(HomeTask(host, task, icon, title), 1)
-        layout.addLayout(tasks)
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for task, icon, title in group:
+                button = HomeTask(host, task, icon, title)
+                self.tasks.append(button)
+                row.addWidget(button, 1)
+            self.task_rows.addLayout(row, len(group))
+        layout.addWidget(self.shortcuts)
         self.recent = RecentFiles(host)
         layout.addWidget(self.recent, 1)
         links = QHBoxLayout()
@@ -282,6 +345,45 @@ class ReadingHome(QWidget):
         outer.addStretch()
         outer.addWidget(content, 1)
         outer.addStretch()
+        host.reading_history.enabled_changed.connect(self.sync_home)
+        host.reading_history.changed.connect(self.sync_home)
+        self._watcher = _history_watcher(self, host.reading_history)
+        self.sync_home()
+
+    def sync_home(self):
+        history = self.host.reading_history
+        empty = not (history.enabled and history.entries)
+        content = self.content
+        if content.property('empty') == empty:
+            return
+        content.setProperty('empty', empty)
+        content.style().unpolish(content)
+        content.style().polish(content)
+        content.setMaximumWidth(640 if empty else 920)
+        self.layout().setAlignment(content, Qt.AlignmentFlag.AlignVCenter if empty else Qt.AlignmentFlag(0))
+        margins = (24, 32, 24, 16) if empty else (0, 0, 0, 0)
+        content.layout().setContentsMargins(*margins)
+        content.layout().setSpacing(16 if empty else 22)
+        self.header.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
+        self.header.setSpacing(22 if empty else 24)
+        self.header.setAlignment(self.open_button, Qt.AlignmentFlag.AlignCenter)
+        self.open_button.setMinimumWidth(168 if empty else 0)
+        self.open_button.setIcon(toolbar_icon('document-open' if empty else 'folder-open', '#FFFFFF', 18))
+        for label in (self.title, self.subtitle):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter if empty else Qt.AlignmentFlag.AlignLeft)
+        self.picture.setVisible(empty)
+        self.task_rows.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
+        self.recent.setVisible(not empty)
+
+    def showEvent(self, event):
+        self.host.reading_history.refresh()
+        self.sync_home()
+        self._watcher.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self._watcher.stop()
+        super().hideEvent(event)
 
 
 def fill_recent_list(widget, entries, *, row_height):
@@ -334,27 +436,12 @@ class RecentFiles(QFrame):
         self.files.itemClicked.connect(self.open_item)
         self.files.itemActivated.connect(self.open_item)
         layout.addWidget(self.files, 1)
-        self.empty = QWidget()
-        self.empty.setObjectName('homeEmpty')
-        empty_layout = QVBoxLayout(self.empty)
-        empty_layout.setSpacing(10)
-        empty_layout.addStretch()
-        empty_title = QLabel(tr('还没有阅读记录'))
-        empty_title.setObjectName('homeEmptyTitle')
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_title)
-        empty_hint = QLabel(tr('打开一份文档，下次可以从这里继续。'))
-        empty_hint.setObjectName('homeEmptyHint')
-        empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_hint)
-        empty_layout.addStretch()
-        layout.addWidget(self.empty, 1)
         line = QFrame()
         line.setObjectName('homeFooterLine')
         line.setFixedHeight(1)
         layout.addWidget(line)
         footer = QHBoxLayout()
-        self.resume = SettingSwitch('启动时继续上次阅读')
+        self.resume = SettingSwitch(tr('启动时继续上次阅读'))
         self.resume.setObjectName('homeResume')
         self.resume.setChecked(host._window_settings.value('reading/resumeLast', False, type=bool))
         self.resume.toggled.connect(lambda enabled: host._window_settings.setValue('reading/resumeLast', enabled))
@@ -391,7 +478,7 @@ class RecentFiles(QFrame):
         self.host.open_recent_file(item.data(Qt.ItemDataRole.UserRole))
 
     def refresh_if_visible(self):
-        if self.isVisible():
+        if self.isVisible() or not self.host.reading_history.enabled:
             self.refresh()
 
     def refresh(self):
@@ -399,7 +486,6 @@ class RecentFiles(QFrame):
         self.pin.setVisible(bool(entries))
         fill_recent_list(self.files, entries, row_height=64)
         self.files.setVisible(bool(entries))
-        self.empty.setVisible(not entries)
         self.manage.setEnabled(bool(entries))
 
     def showEvent(self, event):
@@ -500,10 +586,19 @@ class ReadingHistoryDialog(QDialog):
         self.files.itemSelectionChanged.connect(self.sync_buttons)
         host.reading_history.refresh()
         host.reading_history.changed.connect(self.refresh)
+        host.reading_history.enabled_changed.connect(self._on_history_enabled)
+        self._watcher = _history_watcher(self, host.reading_history)
+        self._watcher.start()
+        self.finished.connect(self._watcher.stop)
         self.refresh()
         if self.files.count():
             self.files.setCurrentRow(0)
             self.files.setFocus()
+
+    def _on_history_enabled(self, enabled):
+        if not enabled:
+            self.files.clear()
+            self.reject()
 
     def refresh(self):
         history = self.host.reading_history

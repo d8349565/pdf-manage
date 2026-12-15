@@ -684,12 +684,9 @@ class TranslationSettingsWidget(QWidget):
         p_lay = QVBoxLayout(self.privacy_box)
         p_lay.setContentsMargins(12, 10, 12, 10)
         p_lay.setSpacing(6)
-        p_text = QLabel(
-            tr('API Key 仅通过 HTTPS 发给上方服务商用于认证。在线翻译会将待译文字发给此服务商。开启自动翻译后，划词或翻页也会发送对应文字。'),
-            self.privacy_box,
-        )
-        p_text.setWordWrap(True)
-        p_lay.addWidget(p_text)
+        self.privacy_hint = QLabel(self.privacy_box)
+        self.privacy_hint.setWordWrap(True)
+        p_lay.addWidget(self.privacy_hint)
         self.privacy_check = QCheckBox(tr('我同意将待译文字发送至上述服务商'), self.privacy_box)
         self.privacy_check.setChecked(config.privacy_accepted)
         p_lay.addWidget(self.privacy_check)
@@ -726,7 +723,7 @@ class TranslationSettingsWidget(QWidget):
         test_row.addWidget(self.feedback, 1)
         layout.addLayout(test_row)
 
-        layout.addStretch()
+        layout.addStretch(1)
 
         preferences = QWidget()
         pref_layout = QVBoxLayout(preferences)
@@ -772,9 +769,13 @@ class TranslationSettingsWidget(QWidget):
         self.model_edit.textChanged.connect(self._invalidate_connection_test)
         self.deepseek_model_combo.currentTextChanged.connect(self._invalidate_connection_test)
         self.key_edit.textChanged.connect(self._invalidate_connection_test)
+        self.key_edit.textChanged.connect(self._renew_http_consent)
         self.lang_combo.currentIndexChanged.connect(self._invalidate_connection_test)
         self.privacy_check.toggled.connect(self._invalidate_connection_test)
+        self._restore_http_consent = config.privacy_accepted
+        self._last_http_key = config.api_key.strip()
         self._apply_preset_meta(self.provider_combo.currentData(), update_fields=False)
+        self.privacy_check.toggled.connect(self._on_consent_toggled)
         if config.key_read_failed:
             self._set_feedback(tr('暂时无法读取已保存的 API Key，请重试。'), 'error')
         self._initial_service_form = self._draft_config()
@@ -796,6 +797,8 @@ class TranslationSettingsWidget(QWidget):
         self.key_edit.setText(config.api_key)
         self.remember_key_check.setChecked(not config.session_only_key)
         self.privacy_check.setChecked(config.privacy_accepted)
+        self._restore_http_consent = config.privacy_accepted
+        self._last_http_key = config.api_key.strip()
         self.context_check.setChecked(config.online_selection_context and config.privacy_accepted)
         self.lang_combo.setCurrentIndex(self.lang_combo.findData(config.target_language))
         self._initial_service_form = self._draft_config()
@@ -861,16 +864,43 @@ class TranslationSettingsWidget(QWidget):
             self._reset_credentials()
         try:
             _, is_local = validate_endpoint(raw, provider=self.provider_combo.currentData())
+            self._lan_http = not is_local and origin is not None and origin[0] == 'http'
         except ValueError:
             is_local = False
+            self._lan_http = False
+        # Invalid HTTP URLs show the generic notice, which cannot authorize plaintext.
+        self.privacy_check.setEnabled(not origin or origin[0] != 'http' or self._lan_http or is_local)
+        self._renew_http_consent(self.key_edit.text())
+        self.privacy_hint.setText(
+            tr('局域网 HTTP 不加密。待译文字和填写的 API Key 会以明文发送。开启自动翻译后，划词或翻页也会发送对应文字。建议使用 HTTPS。')
+            if self._lan_http else
+            tr('API Key 仅通过 HTTPS 发给上方服务商用于认证。在线翻译会将待译文字发给此服务商。开启自动翻译后，划词或翻页也会发送对应文字。'))
+        self.privacy_check.setText(tr('我同意明文发送待译文字和填写的密钥') if self._lan_http else
+                                   tr('我同意将待译文字发送至上述服务商'))
         self.privacy_box.setVisible(not is_local)
         self.local_box.setVisible(is_local)
         self.key_label.setText(tr('API Key（本机模型通常可留空）') if is_local else 'API Key')
         self.key_edit.setPlaceholderText(tr('仅在本机服务开启身份验证时填写') if is_local else tr('粘贴从服务商获取的 API Key'))
         self._invalidate_connection_test()
 
+    def _on_consent_toggled(self, checked: bool) -> None:
+        if not checked or self.key_edit.text().strip() == self._initial.api_key.strip():
+            self._restore_http_consent = checked and self._lan_http
+
+    def _renew_http_consent(self, key: str) -> None:
+        key = key.strip()
+        if not self._lan_http or key == self._last_http_key:
+            return
+        self._last_http_key = key
+        # Automatic unchecking must not revoke consent for the original key.
+        restore = self._restore_http_consent
+        self.privacy_check.setChecked(restore and key == self._initial.api_key.strip())
+        self._restore_http_consent = restore
+
     def _reset_credentials(self) -> None:
         self._clear_key_requested = False
+        self._restore_http_consent = False
+        self._last_http_key = ''
         self.key_edit.clear()
         self.remember_key_check.setChecked(False)
         self.privacy_check.setChecked(False)
@@ -882,8 +912,7 @@ class TranslationSettingsWidget(QWidget):
             QDesktopServices.openUrl(QUrl(preset.console_url))
 
     def _clear_key(self) -> None:
-        self.key_edit.clear()
-        self.remember_key_check.setChecked(False)
+        self._reset_credentials()
         self._clear_key_requested = True
         self._set_feedback(tr('已清空密钥输入框，保存后生效。'), 'ok')
         self.draft_changed.emit()
@@ -976,7 +1005,10 @@ class TranslationSettingsWidget(QWidget):
                 and (self.tabs.currentIndex() == 1 or reading_preferences)):
             return replace(self._initial, **reading_preferences), True, reading_preferences
         clearing_key = self._clear_key_requested and not draft.api_key
+        # Editing a LAN key unchecks consent automatically. That is a new
+        # credential awaiting confirmation, not a request to disable the service.
         withdrawing_consent = (self._initial.privacy_accepted and not draft.privacy_accepted
+                               and not (self._lan_http and draft.api_key != self._initial.api_key.strip())
                                and self._initial.credential_recipient == draft.credential_recipient)
         error = self._validate_draft(draft, disabling=clearing_key or withdrawing_consent)
         if error:
@@ -2390,7 +2422,7 @@ class TranslationPanel(QFrame):
         self._provider_short = route + ' · ' + tr('设置') if configured else tr('设置')
         self._provider_text = (route + ' · ' + tr(config.provider_label) + ' · ' + tr('设置')
                                if configured else tr('翻译设置'))
-        self.engine_pill.setToolTip(tr('翻译设置') + ' · ' + self._provider_text)
+        self.engine_pill.setToolTip(self._provider_text)
         self._fit_controls()
         self.engine_pill.setAccessibleName(self.engine_pill.toolTip())
         self.lang_combo.blockSignals(True)

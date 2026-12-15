@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
 
 from PyQt6.QtCore import QSettings, QSignalBlocker, QSize, Qt
 from PyQt6.QtWidgets import (
@@ -15,7 +16,8 @@ from app.exportdialogs import CARD_QSS, hint
 from app.i18n import LANGUAGE_KEY, LANGUAGES, mark_text, tr
 from app.icons import brand_icon, toolbar_icon
 from app.instance import WINDOW_OPEN_MODE_KEY, window_open_mode
-from app.runtime import portable_root, preferences
+from app.readinghistory import HISTORY_ENABLED_KEY
+from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
     MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, save_preferences,
     skips_overwrite_confirmation,
@@ -214,6 +216,12 @@ class SettingsCenterDialog(QDialog):
         super().__init__(parent or host)
         self.host = host
         self.settings = getattr(host, '_window_settings', None) or preferences(QSettings)
+        self._sections = SETTINGS_SECTIONS
+        if self.host.updates.managed_by_store:
+            system_section = ('system', mark_text('系统集成'),
+                              mark_text('应用更新由 Microsoft Store 提供。'), 'document-open')
+            self._sections = tuple(system_section if section[0] == 'system' else section
+                                   for section in SETTINGS_SECTIONS)
         self._saved: dict[str, str | bool | int] = {}
         self._pending: dict[str, str | bool | int] = {}
         self._page_widgets: dict[str, QWidget] = {}
@@ -275,7 +283,7 @@ class SettingsCenterDialog(QDialog):
         self.nav.setAccessibleName(tr('设置分类'))
         self.nav.setIconSize(QSize(16, 16))
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        for key, label, _subtitle, icon_name in SETTINGS_SECTIONS:
+        for key, label, _subtitle, icon_name in self._sections:
             item = QListWidgetItem(toolbar_icon(icon_name, '#134E4A', 16), tr(label))
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.nav.addItem(item)
@@ -357,7 +365,7 @@ class SettingsCenterDialog(QDialog):
                    '默认打开 默认程序 右键菜单 更新 下载')
         query = text.casefold().split()
         matches = []
-        for row, (_, label, detail, _) in enumerate(SETTINGS_SECTIONS):
+        for row, (_, label, detail, _) in enumerate(self._sections):
             haystack = ' '.join((tr(label), tr(detail), aliases[row])).casefold()
             match = all(term in haystack for term in query)
             self.nav.item(row).setHidden(not match)
@@ -426,8 +434,15 @@ class SettingsCenterDialog(QDialog):
                 return False
 
         if changes:
-            self.settings.sync()
-            if not save_preferences(self.settings, changes):
+            # Serialize disabling history with any in-flight history edit in another window.
+            lock = settings_lock(self.settings, 'reading-history') if HISTORY_ENABLED_KEY in changes else nullcontext()
+            try:
+                with lock:
+                    self.settings.sync()
+                    saved = save_preferences(self.settings, changes)
+            except OSError:
+                saved = False
+            if not saved:
                 message = (tr('翻译设置已保存。其他设置写入失败，请检查写入权限后重试。') if translation_message
                            else tr('无法保存设置，请检查当前用户的写入权限。'))
                 self._set_status(message)
@@ -441,6 +456,8 @@ class SettingsCenterDialog(QDialog):
                 )
             if WINDOW_OPEN_MODE_KEY in changes and hasattr(self.host, 'sync_window_open_mode'):
                 self.host.sync_window_open_mode()
+            if HISTORY_ENABLED_KEY in changes:
+                self.host.reading_history.refresh()
             if RESUME_LAST_KEY in changes:
                 recent = getattr(self.host, 'recent_files', None)
                 if recent is not None:
@@ -460,9 +477,9 @@ class SettingsCenterDialog(QDialog):
         return True
 
     def _on_nav_changed(self, row: int) -> None:
-        if not 0 <= row < len(SETTINGS_SECTIONS):
+        if not 0 <= row < len(self._sections):
             return
-        key, label, subtitle, _icon = SETTINGS_SECTIONS[row]
+        key, label, subtitle, _icon = self._sections[row]
         self.page_title.setText(tr(label))
         self.page_subtitle.setText(tr(subtitle))
         if key not in self._page_widgets:
@@ -485,7 +502,7 @@ class SettingsCenterDialog(QDialog):
                 bind_window(self, panel=self._context_panel, command_owner='ContextMenuDialog')
 
     def _on_theme_changed(self, *_args) -> None:
-        for idx, (_key, _label, _subtitle, icon_name) in enumerate(SETTINGS_SECTIONS):
+        for idx, (_key, _label, _subtitle, icon_name) in enumerate(self._sections):
             item = self.nav.item(idx)
             if item is not None:
                 item.setIcon(toolbar_icon(icon_name, '#134E4A', 16))
@@ -616,12 +633,23 @@ class SettingsCenterDialog(QDialog):
         win_layout.addWidget(win_desc)
         hint(win_layout, tr('无论默认方式如何，随时可用“文件 → 新建窗口”或右键标签页打开独立窗口。'))
 
+        self.history_switch = SettingSwitch(
+            tr('显示并记录最近阅读'),
+            tr('关闭后隐藏已有记录，暂停记录阅读位置和启动续读。重新开启可恢复原记录。'),
+            win_card,
+        )
+        self.history_switch.setChecked(self.settings.value(HISTORY_ENABLED_KEY, True, type=bool))
+        self._saved[HISTORY_ENABLED_KEY] = self.history_switch.isChecked()
+        self.history_switch.toggled.connect(lambda enabled: self._stage_preference(HISTORY_ENABLED_KEY, enabled))
+        win_layout.addWidget(self.history_switch)
         self.resume_last_switch = SettingSwitch(
             tr('启动时继续上次阅读'),
             tr('直接打开程序且未指定文件时，自动打开上次最后阅读的文档。'),
             win_card,
         )
         self.resume_last_switch.setChecked(self.settings.value(RESUME_LAST_KEY, False, type=bool))
+        self.resume_last_switch.setEnabled(self.history_switch.isChecked())
+        self.history_switch.toggled.connect(self.resume_last_switch.setEnabled)
         self._saved[RESUME_LAST_KEY] = self.resume_last_switch.isChecked()
         self.resume_last_switch.toggled.connect(lambda enabled: self._stage_preference(RESUME_LAST_KEY, enabled))
         win_layout.addWidget(self.resume_last_switch)
@@ -872,8 +900,37 @@ class SettingsCenterDialog(QDialog):
         layout.setContentsMargins(0, 4, 6, 8)
         layout.setSpacing(12)
 
-        # Updates card
-        upd_card, upd_layout = _card(content, tr('更新设置'))
+        if not self.host.updates.managed_by_store:
+            layout.addWidget(self._build_update_card(content))
+
+        if sys.platform == 'win32':
+            # Default PDF application card
+            default_card, def_layout = _card(content, tr('默认 PDF 应用'))
+            hint(def_layout, tr('在 Windows 系统设置中将纸序 PDF 设为 .pdf 文件的默认打开程序。'))
+            def_row = QHBoxLayout()
+            self.default_pdf_btn = QPushButton(tr('设为默认 PDF 应用…'), default_card)
+            self.default_pdf_btn.setAutoDefault(False)
+            self.default_pdf_btn.clicked.connect(self.host.choose_default_application)
+            def_row.addWidget(self.default_pdf_btn)
+            def_row.addStretch(1)
+            def_layout.addLayout(def_row)
+            layout.addWidget(default_card)
+
+            # Portable context menus card
+            if getattr(self.host, '_portable_menu_enabled', portable_root() is not None):
+                from app.contextmenuui import ContextMenuWidget
+
+                ctx_card, ctx_layout = _card(content, tr('右键快捷工具'))
+                self._context_panel = ContextMenuWidget(ctx_card, show_heading=False, show_close=False)
+                ctx_layout.addWidget(self._context_panel)
+                layout.addWidget(ctx_card)
+
+        self._refresh_update_controls()
+        layout.addStretch(1)
+        return _scrollable_page(content)
+
+    def _build_update_card(self, parent) -> QFrame:
+        upd_card, upd_layout = _card(parent, tr('更新设置'))
         updates = self.host.updates
         source_label = tr('默认更新来源')
         self._update_source = QComboBox(upd_card)
@@ -911,33 +968,7 @@ class SettingsCenterDialog(QDialog):
         upd_layout.addLayout(upd_btn_row)
         hint(upd_layout, update_check_disclosure())
         updates.changed.connect(self._refresh_update_controls)
-        layout.addWidget(upd_card)
-
-        if sys.platform == 'win32':
-            # Default PDF application card
-            default_card, def_layout = _card(content, tr('默认 PDF 应用'))
-            hint(def_layout, tr('在 Windows 系统设置中将纸序 PDF 设为 .pdf 文件的默认打开程序。'))
-            def_row = QHBoxLayout()
-            self.default_pdf_btn = QPushButton(tr('设为默认 PDF 应用…'), default_card)
-            self.default_pdf_btn.setAutoDefault(False)
-            self.default_pdf_btn.clicked.connect(self.host.choose_default_application)
-            def_row.addWidget(self.default_pdf_btn)
-            def_row.addStretch(1)
-            def_layout.addLayout(def_row)
-            layout.addWidget(default_card)
-
-            # Portable context menus card
-            if getattr(self.host, '_portable_menu_enabled', portable_root() is not None):
-                from app.contextmenuui import ContextMenuWidget
-
-                ctx_card, ctx_layout = _card(content, tr('右键快捷工具'))
-                self._context_panel = ContextMenuWidget(ctx_card, show_heading=False, show_close=False)
-                ctx_layout.addWidget(self._context_panel)
-                layout.addWidget(ctx_card)
-
-        self._refresh_update_controls()
-        layout.addStretch(1)
-        return _scrollable_page(content)
+        return upd_card
 
     def _refresh_update_controls(self) -> None:
         if self._update_source is None:

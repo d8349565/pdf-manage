@@ -51,6 +51,8 @@ def release_entries(notes: str) -> list[tuple[str, str]]:
 
 
 def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False, check_now=False) -> None:
+    if updates.managed_by_store:
+        return
     dialog = UpdateDialog(updates, parent)
     if confirm and updates.update_available:
         dialog.confirmed_tag = updates.latest_tag
