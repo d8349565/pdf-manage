@@ -3396,7 +3396,10 @@ class AnnotationTools(QWidget):
                 if not reader_image:
                     metadata = store.cached_annotations(candidate)
                     reader_image = metadata is not None and not metadata['note_rects']
-                self.host._cache_page_image(candidate.render_key, image, reader=reader_image)
+                # The next stroke evicts this revision. Keep its full-resolution
+                # frame in memory without writing a temporary PNG on every stroke.
+                self.host._cache_page_image(candidate.render_key, image, reader=reader_image,
+                                            persist=edit.kind != 'mosaic')
                 self.host.rendering.diagnostics.record("annotation_cache",
                     duration_ms=round((perf_counter() - cached) * 1000, 2))
             applied = perf_counter()
@@ -3415,6 +3418,8 @@ class AnnotationTools(QWidget):
                 self._use_snapshot(candidate, index, summary)
             else:
                 self.snapshot_key = None
+                # edit_page queued this same refresh on the undo stack.
+                self.host._undo_refresh_timer.stop()
                 self.host.refresh()
                 if edit.kind == "ink":
                     if index != self.host.ws.preview_index():

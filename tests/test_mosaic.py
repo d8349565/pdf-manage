@@ -151,6 +151,34 @@ def test_worker_roundtrip_and_multiple_overlapping_mosaics():
         assert pix.pixel(110, 80) == (26, 128, 51)
 
 
+def test_incremental_scan_matches_full_replay_after_zoom_and_branch(tmp_path):
+    path = tmp_path / 'scan.pdf'
+    data = io.BytesIO()
+    picture().resize((600, 400)).save(data, 'PNG')
+    with p.open() as doc:
+        page = doc.new_page(width=288, height=192)
+        page.insert_image(page.rect, stream=data.getvalue())
+        doc.save(path)
+    store = PdfStore()
+    try:
+        source = store.load(str(path))[0]
+        first = source.edited(mosaic_edit((20, 20, 110, 80)))
+        second = first.edited(mosaic_edit((70, 40, 235, 160), style='blur', shape='ellipse'))
+        branch = first.edited(mosaic_edit((130, 60, 220, 100), style='solid'))
+        original = store.render_qimage(first, 310)
+        preview = store.render_qimage(second, 310)
+        store._clear_edit_caches()
+        assert store.render_qimage(second, 310) == preview
+        assert store.render_qimage(first, 310) == original
+        with pytest.raises(ValueError):
+            store.render_qimage(first.edited(mosaic_edit((0, 0, 1, 1))), 310)
+        assert store.render_qimage(first, 310) == original
+        assert store.render_qimage(branch, 310) != preview
+        assert store.render_qimage(second, 310) == preview
+    finally:
+        store.close_all()
+
+
 def test_mosaic_requires_modification_permission(qapp, tmp_path):
     source = tmp_path / "restricted.pdf"
     with p.open() as doc:

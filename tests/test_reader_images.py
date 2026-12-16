@@ -173,6 +173,101 @@ def test_review_image_menu_places_clipboard_bitmap_on_current_page(reader_window
     assert tuple(win.ws.pages) == before and tools.pending is None
 
 
+def test_mosaic_strokes_then_image_do_not_replay_previous_masks(reader_window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+    from app import mosaic
+
+    win = reader_window
+    win.open_annotation_tools()
+    win._set_zoom(.8)
+    tools = win.annotation_tools
+    tools.tool.setCurrentIndex(tools.tool.findData('mosaic'))
+    view = win.preview_view
+    QTest.qWait(250)
+    view.verticalScrollBar().setValue(0)
+    path = tmp_path / 'insert.png'
+    path.write_bytes(base64.b64decode(image_data()))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+    applied = []
+    original = mosaic.apply_mosaic
+
+    def track(page, edit):
+        applied.append(edit.points)
+        return original(page, edit)
+
+    monkeypatch.setattr(mosaic, 'apply_mosaic', track)
+    for y in (50, 65, 220):
+        start = view.page_rects[0].topLeft() + QPointF(20, y)
+        end = view.mapFromScene(start + QPointF(170, 30))
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=view.mapFromScene(start))
+        QTest.mouseMove(view.viewport(), end)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        QApplication.processEvents()
+    masks = win.ws.pages[0].edits
+    assert [e.kind for e in masks] == ['mosaic'] * 3
+    before = win._preview_image
+    tools.insert_image_action.trigger()
+    image = win.image_tools
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.mapFromScene(image.overlay.pos()))
+    assert win.ws.pages[0].edits[-1].kind == 'image'
+    assert image.backdrop.pixmap().toImage() == before
+    placed = win.ws.pages[0]
+    # Re-selecting without a cached backdrop must hide just the stamp
+    # and leave the active draft available for the next edit.
+    _, backdrop = win.store.image_editor_preview(placed, image.identifier, win._preview_render_width())
+    assert backdrop == before
+    assert applied == [e.points for e in masks]
+    image.clear()
+    stamped = win.store.render_qimage(placed, 240)
+    assert stamped.pixelColor(120, 240).getRgb()[:3] == (240, 40, 30)
+    mask = mosaic.mosaic_edit((90, 200, 150, 270), style='solid')
+    assert tools.commit(mask)
+    covered = win.ws.pages[0]
+    assert applied == [e.points for e in masks] + [mask.points]
+    assert win.store.render_qimage(covered, 240).pixelColor(120, 240).value() == 0
+    win.ws.undo_stack.undo()
+    assert win.store.render_qimage(win.ws.pages[0], 240) == stamped
+    win.ws.undo_stack.redo()
+    assert win.ws.pages[0] is covered
+    target = tmp_path / 'covered.pdf'
+    win.store.write(win.ws.pages, str(target))
+    with p.open(target) as doc:
+        assert doc[0].get_pixmap().pixel(120, 240) == (0, 0, 0)
+        assert not list(doc[0].annots())
+        assert not doc[0].get_text().strip()
+        assert all(p.Pixmap(doc, xref).samples != bytes((240, 40, 30)) * (24 * 16)
+                   for xref in image_xrefs(doc))
+
+
+def test_mosaic_displays_one_frame_and_keeps_detail_for_non_native_zoom(reader_window, monkeypatch):
+    from app.mosaic import mosaic_edit
+
+    win = reader_window
+    win.open_annotation_tools()
+    win._set_zoom(1.25)
+    view = win.preview_view
+    view.verticalScrollBar().setValue(0)
+    QTest.qWait(250)
+    frames = []
+    show = view.set_photo
+
+    def record(pix, *args):
+        frames.append(pix.width())
+        show(pix, *args)
+
+    monkeypatch.setattr(view, 'set_photo', record)
+    assert win.annotation_tools.commit(mosaic_edit((20, 45, 190, 75)))
+    assert frames == [win._preview_render_width()]
+    win._request_detail(cached_only=True)
+    assert not win._detail_timer.isActive()
+
+    # A lower density preview still needs the pending sharp render.
+    win._preview_image = win._preview_image.scaledToWidth(frames[0] // 2)
+    win._detail_timer.start()
+    win._request_detail(cached_only=True)
+    assert win._detail_timer.isActive()
+
+
 def test_fit_modes_show_whole_page_and_preserve_manual_scale(reader_window, reader_app):
     win = reader_window
     for number in (1, 2):

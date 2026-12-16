@@ -352,7 +352,7 @@ class ImageTools(QObject):
                 QMessageBox.information(self.host, tr('图片未插入'), str(exc))
             return False
 
-    def select_image(self, index, item):
+    def select_image(self, index, item, *, background=None):
         if not self.host._allow_operation('content_edit'):
             return False
         self.clear()
@@ -360,8 +360,9 @@ class ImageTools(QObject):
             self.host.go_to_page(index + 1, reveal=False)
         ref = self.host.ws.pages[index]
         try:
+            width = self.host._preview_render_width()
             image, background = run_operation(self.host, '准备图片编辑', lambda progress:
-                self.host.store.image_editor_preview(ref, item['id'], self.host._preview_render_width()))
+                self.host.store.image_editor_preview(ref, item['id'], width, background=background))
             if index >= len(self.host.ws.pages) or self.host.ws.pages[index] is not ref:
                 raise ValueError('页面已改变，请重新选择图片。')
             self.index, self.ref, self.identifier = index, ref, item['id']
@@ -436,23 +437,29 @@ class ImageTools(QObject):
         candidate = ref.edited(edit)
         self.committing = True
         try:
+            width = self.host._preview_render_width()
+            # For a new stamp the previous frame is exactly the image-free page.
+            # Never reuse a thumbnail, a different zoom or a stale revision.
+            background = None
+            if was_pending and ref.render_key in self.host._reader_image_keys:
+                background = self.host._page_images.get(ref.render_key)
             image = run_operation(self.host, '应用图片修改', lambda progress:
-                self.host.store.render_qimage(candidate, self.host._preview_render_width(), reader=True))
+                self.host.store.render_qimage(candidate, width, reader=True))
             if index >= len(self.host.ws.pages) or self.host.ws.pages[index] is not ref:
                 raise ValueError('页面已改变，图片修改未应用。')
-            self.host._cache_page_image(candidate.render_key, image)
+            self.host._cache_page_image(candidate.render_key, image, persist=False)
             self.host.ws.edit_page(index, edit, '删除图片' if delete else '插入图片' if was_pending else '调整图片',
                                    prepared=candidate)
             self.ref = candidate
             self.pending = None
+            self.host._undo_refresh_timer.stop()
             self.host.refresh()
             if delete:
                 self.clear()
             elif was_pending:
-                # Selection prepares its image-free backdrop only once, never during dragging.
                 item = dict(id=identifier, image_settings=dict(self.settings))
                 self.committing = False
-                self.select_image(index, item)
+                self.select_image(index, item, background=background)
             self.host.statusBar().showMessage(self.host.shortcut_manager.describe(mark_text('图片修改已应用；Ctrl+Z 撤销，Ctrl+S 保存。')), 5000)
             return True
         except (ValueError, PdfError, OperationCancelled) as exc:

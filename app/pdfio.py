@@ -152,8 +152,8 @@ def _to_qimage(pix: pymupdf.Pixmap) -> QImage:
         QImage.Format.Format_RGB32)
 
 
-def _display_without_note_icons(page, xrefs):
-    # Build a separate read-only display list so we can replace only note artwork.
+def _display_without_annotations(page, xrefs):
+    # Keep the draft intact while Qt draws the selected artwork separately.
     import pymupdf as p
     m = p.mupdf
     display = p.DisplayList(m.fz_bound_page(page.this))
@@ -1035,13 +1035,16 @@ class PdfStore:
             )
         return image
 
-    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False) -> QImage:
+    @staticmethod
+    def _page_matrix(page, rotation, width):
         import pymupdf
+        base = page.rect.height if rotation % 180 else page.rect.width
+        zoom = max(int(width), 1) / (base or 1)
+        return pymupdf.Matrix(zoom, zoom).prerotate(rotation)
+
+    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False) -> QImage:
         with self._render_page(ref) as page:
-            rect = page.rect
-            base = rect.height if ref.rotation % 180 else rect.width
-            zoom = max(int(width), 1) / (base or 1)
-            matrix = pymupdf.Matrix(zoom, zoom).prerotate(ref.rotation)
+            matrix = self._page_matrix(page, ref.rotation, width)
             display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
             pix = display.get_pixmap(matrix=matrix, alpha=False)
             try:
@@ -1087,7 +1090,7 @@ class PdfStore:
                     if not rect.is_empty:
                         xrefs.add(annot.xref)
                         notes.append((tuple(rect * matrix), color))
-        display = _display_without_note_icons(page, xrefs) if xrefs else self._display_for_page(ref, page)
+        display = _display_without_annotations(page, xrefs) if xrefs else self._display_for_page(ref, page)
         if notes:
             with self._annotation_lock:
                 self._cache_note_markers(ref.render_key, tuple(notes))
@@ -1190,13 +1193,12 @@ class PdfStore:
                 self._annotation_cache.move_to_end(ref.render_key)
             return hit
 
-    def image_editor_preview(self, ref, identifier, width):
+    def image_editor_preview(self, ref, identifier, width, *, background=None):
         """Prepare a bounded source preview and a backdrop once per selection."""
         import pymupdf as p
         from PyQt6.QtCore import Qt
         from app.pdfedits import identified_annotations
         from app.pdfimages import IMAGE_SOURCE, MAX_IMAGE_PIXELS, image_settings
-        from app.workspace import PageEdit
         self.require_operation([ref], 'content_edit')
         with self._render_page(ref) as page:
             annot = next((a for token, a in identified_annotations(page) if token == identifier), None)
@@ -1218,8 +1220,10 @@ class PdfStore:
             fmt = QImage.Format.Format_RGBA8888_Premultiplied if pix.alpha else QImage.Format.Format_RGB888
             image = QImage(pix.samples_mv, pix.width, pix.height, pix.stride, fmt).scaled(
                 1024, 1024, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation).copy()
-        hidden = ref.edited(PageEdit('image_delete', annotation_id=identifier))
-        background = self.render_qimage(hidden, width)
+            if background is None or background.width() != width:
+                display = _display_without_annotations(page, {annot.xref})
+                background = _to_qimage(display.get_pixmap(
+                    matrix=self._page_matrix(page, ref.rotation, width), alpha=False))
         return image, background
 
     def annotation_move_preview(self, ref, identifier, region, scale):
@@ -1326,9 +1330,27 @@ class PdfStore:
         from app.pdfattachments import embedded_pdf_links
         from app.pdfedits import apply_edits
         from app.pdfstructure import _destination, page_pdf_matrix
-        key = (ref.source_id, ref.source_page, ref.page_id, ref.revision)
+        key = (ref.source_id, ref.source_page, ref.page_id, ref.revision, ref.edits)
         with cancellable_lock(self._draft_lock, cancel):
-            if key != self._draft_key:
+            # Only extend the exact private draft. Undo, a different branch or
+            # another page must start from the source, even at the same depth.
+            if (key != self._draft_key and self._draft_key is not None and key[:3] == self._draft_key[:3]
+                    and ref.edits[-1].kind in ('mosaic', 'image', 'image_update', 'image_delete')
+                    and ref.edits[:-1] == self._draft_key[4]):
+                try:
+                    if ref.edits[-1].kind == 'mosaic':
+                        # Don't let a downsampled reader image change the next
+                        # patch's pixels compared with a fresh export replay.
+                        pymupdf.mupdf.pdf_empty_store(pymupdf._as_pdf_document(self._draft))
+                    apply_edits(self._draft[0], ref.edits[-1:])
+                    self._draft_key = key
+                except Exception as exc:
+                    # A failed native mutation may have changed part of the page.
+                    self._clear_edit_caches()
+                    if isinstance(exc, (ValueError, PdfError)):
+                        raise
+                    raise PdfError(f"无法应用页面修改：{exc}") from exc
+            elif key != self._draft_key:
                 if self._draft is not None:
                     self._draft.close()
                 self._draft = self._draft_key = None

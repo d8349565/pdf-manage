@@ -5676,9 +5676,7 @@ class MainWindow(QMainWindow):
             )
         except Exception:
             self.details.setText(tr('工作区第 {p0} 页', p0=f'{idx + 1}'))
-        self._request_preview(page)
-        if (layout_changed or changed) and self._preview_image is not None:
-            self._show_preview_image()
+        self._request_preview(page, redisplay=layout_changed or changed)
         if changed and not self._scroll_navigation:
             self._apply_view_zoom()
             if anchor is not None and self._zoom_mode != 'page':
@@ -5996,7 +5994,7 @@ class MainWindow(QMainWindow):
             if detail and detail[:3] == before and index not in self._other_detail_pending:
                 self._other_detail_keys[index] = (*after, *detail[3:])
 
-    def _request_preview(self, page) -> None:
+    def _request_preview(self, page, *, redisplay=False) -> None:
         self.store._active_render_key = page.render_key
         if self._in_arrange():
             self._preview_busy = False
@@ -6034,8 +6032,12 @@ class MainWindow(QMainWindow):
             self._preview_key = (*key[:3], cached.width())
             self._preview_image = cached
             self._preview_busy = False
-            self._show_preview_image()
+            redisplay = True
             self.rendering.diagnostics.record("cache", hit=True, draft=self._scrolling)
+        # A cached edit can also change the layout revision. Show the frame
+        # once for both reasons; showing it already applies the view zoom.
+        if redisplay and self._preview_image is not None:
+            self._show_preview_image()
         if self._preview_image is not None and self._preview_key is not None and key[:3] == self._preview_key[:3]:
             rendered = self._preview_image.width()
             if width > rendered:
@@ -6050,7 +6052,8 @@ class MainWindow(QMainWindow):
             if enough:
                 self._preview_key = (*key[:3], rendered)
                 self._preview_busy = False
-                self._apply_view_zoom()
+                if not redisplay:
+                    self._apply_view_zoom()
                 self._update_render_progress()
                 return
         if key == self._preview_key and self._preview_busy:
@@ -6141,6 +6144,10 @@ class MainWindow(QMainWindow):
                 view.clear_detail(page_index)
                 if primary:
                     self._detail_key, self._detail_busy = None, False
+                    # The cache pass has already checked the entire visible
+                    # area. No sharper render is due for this settled frame.
+                    if cached_only and len(visible_pages) == 1 and not self._preview_busy and not self._scrolling:
+                        self._detail_timer.stop()
                 else:
                     self._other_detail_keys.pop(page_index, None)
                     self._other_detail_pending.discard(page_index)
