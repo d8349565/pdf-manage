@@ -220,6 +220,43 @@ def crop_paper(image, quad=FULL_PAGE):
         [row[8] for row in matrix],Image.Resampling.BICUBIC,fillcolor='white')
 
 
+def _fade_show_through(gray, strength, cancel):
+    """Lighten diffuse marks while protecting ink and connected fine strokes."""
+    def ramp(image, start, end):
+        return image.point(lambda v:max(0,min(255,round(255*(v-start)/(end-start)))))
+
+    # At print resolution a stroke spans more pixels, so its contrast against
+    # its immediate neighbours is lower than in the downsampled preview.
+    scale=max(0,min(1,(max(gray.size)-500)/1500))
+    edge=ImageChops.subtract(gray.filter(ImageFilter.BoxBlur(1)),gray)
+    sharp=ramp(edge,12-3*scale,18-5*scale)
+    # Require roughly four sharp pixels in a 5x5 area, not a lone dark fleck.
+    support=ramp(sharp.filter(ImageFilter.BoxBlur(2)),34,51)
+    keep=ImageChops.lighter(ramp(gray,184,154),ImageChops.multiply(sharp,support))
+    check_cancel(cancel)
+
+    # Even weaker edges count when aligned along a short ruling or dash.
+    weak=ramp(edge,10,12)
+    runs=ImageChops.lighter(weak.filter(ImageFilter.BoxBlur((2,0))),
+                            weak.filter(ImageFilter.BoxBlur((0,2))))
+    keep=ImageChops.lighter(keep,ramp(runs,204,235))
+    del edge,sharp,support,weak,runs
+    check_cancel(cancel)
+
+    # A faint one-pixel line crosses about 7 of 49 pixels, at any angle.
+    # Check that this density persists over neighbouring windows too.
+    ink=ramp(gray,253,246)
+    density=ink.filter(ImageFilter.BoxBlur(3))
+    thin=ImageChops.multiply(ink,density.point(lambda v:max(0,255-abs(v-36)*16)))
+    line=ramp(thin.filter(ImageFilter.BoxBlur(3)),23,31)
+    keep=ImageChops.lighter(keep,ImageChops.multiply(thin,line))
+
+    # Spread protection over anti-aliased edges, without drawing across gaps.
+    amount=.92*(strength-60)/40
+    fade=keep.filter(ImageFilter.BoxBlur(2)).point(lambda v:round(255*amount*max(0,1-v/10)))
+    return ImageChops.screen(gray,fade)
+
+
 def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten=False, cancel=None):
     if mode not in ('color','bw') or not 0<=strength<=100:
         raise ValueError('增强模式或强度无效。')
@@ -241,6 +278,9 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
     if mode=='bw':
         # Keep gray pencil strokes instead of turning paper texture into binary ink blobs.
         result=ImageOps.grayscale(result)
+        if strength>60:
+            check_cancel(cancel)
+            result=_fade_show_through(result,strength,cancel)
     if straighten:
         from app.scanstraighten import straighten_photo
         result=straighten_photo(result,cancel)

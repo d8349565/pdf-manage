@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from time import monotonic
 
-from PIL import Image, ImageDraw, ImageStat
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
 import pymupdf as p
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QUrl, QMimeData, QThreadPool
@@ -47,6 +47,34 @@ def test_local_background_removal_preserves_pencil_and_strokes(mode):
         assert result.mode=='L'
     else:
         r,g,b=result.getpixel((65,235)); assert r>g+50 and r>b+30
+
+
+@pytest.mark.parametrize('scale',[1,3])
+def test_strong_bw_fades_show_through_but_keeps_faint_strokes(scale):
+    # The reverse print and sharp pencil strokes have the same ink level.
+    page=Image.new('L',(480*scale,680*scale),245)
+    ImageDraw.Draw(page).text((50*scale,90*scale),'AB = CD    12.35    ABCD',205,font_size=18*scale)
+    page=ImageOps.mirror(page).filter(ImageFilter.GaussianBlur(.6*scale))
+    draw=ImageDraw.Draw(page)
+    draw.text((50*scale,55*scale),'14.  x + 0.25 = 3',45,font_size=12*scale)
+    draw.line((60*scale,200*scale,160*scale,150*scale),205,width=scale)
+    # A faint one-pixel diagonal can lack both dark anchors and horizontal runs.
+    draw.line((60*scale,280*scale,140*scale,320*scale),215,width=1)
+    for x in range(60,240,12):
+        draw.line((x*scale,235*scale,(x+6)*scale,235*scale),205,width=scale)
+    def ink(result,box):
+        region=result.crop(tuple(v*scale for v in box))
+        return sum((255-i)*n for i,n in enumerate(region.histogram()))
+    low,medium,high=[whiten_image(page,mode='bw',strength=k) for k in (45,80,100)]
+    reverse=(30,85,450,120)
+    assert ink(low,reverse)>ink(medium,reverse)>ink(high,reverse)
+    assert ink(high,reverse)<ink(low,reverse)*.12
+    assert ink(high,(45,50,175,75))>ink(low,(45,50,175,75))*.9
+    assert sum(high.getpixel((x*scale,(230-x//2)*scale))<238 for x in range(64,158,2))>=43
+    assert all(high.getpixel((x*scale,(250+x//2)*scale))<245 for x in range(66,136,2))
+    for x in range(60,240,12):
+        assert high.getpixel(((x+3)*scale,235*scale))<238
+        assert high.getpixel(((x+9)*scale,235*scale))==255
 
 
 @pytest.mark.parametrize('offset',[0,20,45])
