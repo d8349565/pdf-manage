@@ -403,7 +403,14 @@ class PdfStore:
                 from app.imaging import IMAGE_SUFFIXES, image_pdf_data
                 is_image = path.lower().endswith(IMAGE_SUFFIXES)
                 if is_image:
-                    data = image_pdf_data([path], progress_callback, cancel)
+                    try:
+                        data = image_pdf_data([path], progress_callback, cancel)
+                    except (OperationCancelled, PdfError):
+                        raise
+                    except Exception as exc:
+                        # Qt slots must receive a handled import error, not an
+                        # uncaught exception from the image/PDF encoder.
+                        raise PdfError(f"无法导入图片 {os.path.basename(path)}：{exc}") from exc
                 else:
                     with open(path, "rb") as fh:
                         data = fh.read()

@@ -627,6 +627,26 @@ def test_outline_and_annotation_mouse_flow(qapp, tmp_path, monkeypatch):
         qapp.processEvents()
 
 
+def test_page_number_font_list_skips_invisible_names(qapp, monkeypatch):
+    from types import SimpleNamespace
+    from app import outputui
+
+    families = ["", " \t\u3000", "\u200b\ufeff", "@宋体", "Bitmap", "Arial Black", "宋体"]
+    monkeypatch.setattr(outputui, "QFontDatabase", SimpleNamespace(
+        families=lambda: families, isScalable=lambda family: family != "Bitmap"))
+    dialog = outputui.PageNumbersDialog(None)
+    try:
+        combo = dialog.font_family
+        assert [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())] == [
+            (outputui.tr("自动"), ""), ("Arial Black", "Arial Black"), ("宋体", "宋体")]
+        assert dialog.options().font_family == ""
+        combo.setCurrentIndex(1)
+        assert dialog.options().font_family == "Arial Black"
+    finally:
+        dialog.timer.stop()
+        dialog.reject()
+
+
 def test_page_number_dialog_preview_modes(qapp, tmp_path):
     from PyQt6.QtCore import QThreadPool
     from PyQt6.QtGui import QColor

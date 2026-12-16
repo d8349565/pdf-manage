@@ -2628,8 +2628,7 @@ class _TabPill(QFrame):
                 event.ignore()
             return
         pdf_paths = _document_paths_from_mime(mime)
-        if pdf_paths:
-            self._bar._host.open_files_in_tabs(pdf_paths)
+        if pdf_paths and self._bar._host.open_files_in_tabs(pdf_paths):
             event.acceptProposedAction()
             return
         event.ignore()
@@ -2703,8 +2702,7 @@ class DocumentTabBar(QFrame):
 
     def dropEvent(self, event) -> None:
         pdf_paths = _document_paths_from_mime(event.mimeData())
-        if pdf_paths:
-            self._host.open_files_in_tabs(pdf_paths)
+        if pdf_paths and self._host.open_files_in_tabs(pdf_paths):
             event.acceptProposedAction()
             return
         event.ignore()
@@ -6939,18 +6937,24 @@ class MainWindow(QMainWindow):
                 self._release_unused_docs()
                 return False
             incoming.extend(pages)
-        if self.ws.pages or self.ws.dirty or self.ws.path:
-            ws = Workspace()
+        # Prepare the new document before switching. A pending text edit can
+        # veto activation, in which case the current workspace must stay intact.
+        ws = Workspace() if self.ws.pages or self.ws.dirty or self.ws.path else self.ws
+        ws.insert_pages(incoming, at_index=0)
+        ws.select_index(0)
+        layout, zoom = self._default_reading_view()
+        if ws is self.ws:
+            self._reading_layout, self._zoom_mode = layout, zoom
+            self.refresh()
+        else:
             self._register_workspace(ws)
-            layout, zoom = self._default_reading_view()
             tab = _DocumentTab(ws=ws, reading_layout=layout, zoom_mode=zoom)
             self._tabs.append(tab)
-            self._activate_tab(tab.tab_id)
-        self._reading_layout, self._zoom_mode = self._default_reading_view()
-        self.ws.insert_pages(incoming, at_index=0)
-        self.ws.select_index(0)
-        self.refresh()
-        self._sync_tab_bar()
+            if not self._activate_tab(tab.tab_id):
+                self._tabs.remove(tab)
+                self.undo_group.removeStack(ws.undo_stack)
+                self._release_unused_docs()
+                return False
         self.statusBar().showMessage(tr('图片已作为页面加入；可继续拖入 PDF 或图片，保存时另存 PDF。'), 6500)
         return True
 
