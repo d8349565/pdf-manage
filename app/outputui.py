@@ -357,7 +357,9 @@ class PageNumbersDialog(QDialog):
         self.font_family = _NumberCombo()
         self.font_family.addItem(tr('自动'), "")
         for family in QFontDatabase.families():
-            if not family.startswith("@") and QFontDatabase.isScalable(family):
+            if family.startswith("@") or not any(c.isprintable() and not c.isspace() for c in family):
+                continue
+            if QFontDatabase.isScalable(family):
                 self.font_family.addItem(family, family)
         form.addRow(tr('字体'), self.font_family)
         self.style_row = QHBoxLayout()

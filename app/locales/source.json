@@ -608,7 +608,7 @@
     "app/pdfcontentcompareui.py:87"
   ],
   "{p0}对齐方式": [
-    "app/outputui.py:470"
+    "app/outputui.py:472"
   ],
   "{p0}已完成；Ctrl+Z 撤销，Ctrl+S 保存。": [
     "app/watermarkui.py:882"
@@ -1611,7 +1611,7 @@
     "app/contextmenuui.py:62",
     "app/contributionui.py:85",
     "app/editingui.py:118",
-    "app/outputui.py:439",
+    "app/outputui.py:441",
     "app/rasterui.py:182",
     "app/recentui.py:642",
     "app/regioncapture.py:342",
@@ -2641,7 +2641,7 @@
     "app/printing.py:1841"
   ],
   "右对齐": [
-    "app/outputui.py:471",
+    "app/outputui.py:473",
     "app/watermarkui.py:185"
   ],
   "右转": [
@@ -3234,7 +3234,7 @@
     "app/aboutui.py:171"
   ],
   "字体": [
-    "app/outputui.py:362"
+    "app/outputui.py:364"
   ],
   "字体不支持部分文字，请更换字体或修改文字。": [
     "app/pagenumbers.py:118"
@@ -3243,7 +3243,7 @@
     "app/pdfcontentcompareui.py:274"
   ],
   "字号与颜色": [
-    "app/outputui.py:375"
+    "app/outputui.py:377"
   ],
   "字号预览": [
     "app/settingsui.py:596"
@@ -3302,7 +3302,7 @@
     "app/shortcutcommands.py:storage.output_open"
   ],
   "存在同名源文件，请分批处理。": [
-    "app/outputui.py:574"
+    "app/outputui.py:576"
   ],
   "存在多个候选位置，尚未确认唯一对应关系。请切换候选页核对。": [
     "app/pdfcontentcompareui.py:284"
@@ -3438,7 +3438,7 @@
   ],
   "实时效果预览": [
     "app/arrowstyleui.py:47",
-    "app/outputui.py:402"
+    "app/outputui.py:404"
   ],
   "实线": [
     "app/arrowstyleui.py:154"
@@ -3656,7 +3656,7 @@
     "app/translation/ui.py:875"
   ],
   "居中": [
-    "app/outputui.py:471",
+    "app/outputui.py:473",
     "app/seamstampui.py:569",
     "app/watermarkui.py:185"
   ],
@@ -3768,7 +3768,7 @@
     "app/pagesplitui.py:29"
   ],
   "左对齐": [
-    "app/outputui.py:471",
+    "app/outputui.py:473",
     "app/watermarkui.py:185"
   ],
   "左转": [
@@ -4121,7 +4121,7 @@
     "app/ui.py:7282"
   ],
   "已输出：": [
-    "app/outputui.py:560"
+    "app/outputui.py:562"
   ],
   "已选 {count} 条书签": [
     "app/editingui.py:770"
@@ -4334,7 +4334,7 @@
     "app/shortcutcommands.py:numbers.export"
   ],
   "当前文档另存…": [
-    "app/outputui.py:427"
+    "app/outputui.py:429"
   ],
   "当前文档含有受保护的内容或只能另存的修改，请另存副本。": [
     "app/annotcrop.py:58"
@@ -4440,10 +4440,10 @@
     "app/textselection.py:192"
   ],
   "当前页跳过编号": [
-    "app/outputui.py:538"
+    "app/outputui.py:540"
   ],
   "当前页阅读器标签：": [
-    "app/outputui.py:538"
+    "app/outputui.py:540"
   ],
   "当前页面批注": [
     "app/editingui.py:1319"
@@ -4604,7 +4604,7 @@
     "app/ui.py:8418"
   ],
   "总数为实际参与编号的页数。奇偶页按输出文件的物理页序判断。": [
-    "app/outputui.py:422"
+    "app/outputui.py:424"
   ],
   "恢复OCR 组件默认位置": [
     "app/shortcutcommands.py:storage.ocr_reset"
@@ -5092,10 +5092,10 @@
     "app/shortcutcommands.py:numbers.batch"
   ],
   "批量文件…": [
-    "app/outputui.py:433"
+    "app/outputui.py:435"
   ],
   "批量添加页码": [
-    "app/outputui.py:565"
+    "app/outputui.py:567"
   ],
   "找不到此附件。": [
     "app/pdfattachments.py:193",
@@ -5725,9 +5725,9 @@
   ],
   "文字颜色": [
     "app/editingui.py:3047",
-    "app/outputui.py:369",
-    "app/outputui.py:370",
-    "app/outputui.py:481",
+    "app/outputui.py:371",
+    "app/outputui.py:372",
+    "app/outputui.py:483",
     "app/readingcolors.py:233",
     "app/textboxui.py:228"
   ],
@@ -6607,7 +6607,7 @@
     "app/watermarkui.py:190"
   ],
   "标签格式": [
-    "app/outputui.py:386"
+    "app/outputui.py:388"
   ],
   "标题 {p0}": [
     "app/translation/extractor.py:302"
@@ -6960,7 +6960,7 @@
     "app/translation/ui.py:3295"
   ],
   "正在预览当前页…": [
-    "app/outputui.py:411"
+    "app/outputui.py:413"
   ],
   "正式版更新": [
     "app/updateui.py:278"
@@ -8648,10 +8648,10 @@
     "app/rasterui.py:138"
   ],
   "请先打开 PDF，或使用批量文件按钮。": [
-    "app/outputui.py:552"
+    "app/outputui.py:554"
   ],
   "请先打开 PDF；也可直接批量选择文件。": [
-    "app/outputui.py:529"
+    "app/outputui.py:531"
   ],
   "请先打开加密 PDF。": [
     "app/ui.py:4064"
@@ -8711,7 +8711,7 @@
     "app/translation/ui.py:956"
   ],
   "请填写页眉或页脚，或选择页码格式。": [
-    "app/outputui.py:522",
+    "app/outputui.py:524",
     "app/pagenumbers.py:44"
   ],
   "请处理或移除不可打印的文件。": [
@@ -8884,7 +8884,7 @@
     "app/scanwhiteui.py:258"
   ],
   "距页边": [
-    "app/outputui.py:380"
+    "app/outputui.py:382"
   ],
   "跟随系统 / System default": [
     "app/i18n.py:LANGUAGES"
@@ -9192,7 +9192,7 @@
     "app/editingui.py:3310"
   ],
   "选填": [
-    "app/outputui.py:464"
+    "app/outputui.py:466"
   ],
   "选择 PDF": [
     "app/pdfcompareui.py:386",
@@ -9370,7 +9370,7 @@
     "app/exportdialogs.py:72"
   ],
   "选择输出目录": [
-    "app/outputui.py:568",
+    "app/outputui.py:570",
     "app/ui.py:8310",
     "app/shortcutcommands.py:word.choose_output",
     "app/shortcutcommands.py:markdown.output"
@@ -9651,7 +9651,7 @@
     "app/translation/ui.py:3407"
   ],
   "页眉": [
-    "app/outputui.py:381",
+    "app/outputui.py:383",
     "app/translation/extractor.py:304"
   ],
   "页眉右侧": [
@@ -9672,7 +9672,7 @@
     "app/outputui.py:354"
   ],
   "页码另存副本": [
-    "app/outputui.py:554"
+    "app/outputui.py:556"
   ],
   "页码处理": [
     "app/shortcutcommands.py:document.numbers",
@@ -9700,7 +9700,7 @@
     "app/ui.py:8386"
   ],
   "页脚": [
-    "app/outputui.py:382",
+    "app/outputui.py:384",
     "app/translation/extractor.py:306"
   ],
   "页脚右侧": [
