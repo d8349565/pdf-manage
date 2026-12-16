@@ -87,27 +87,10 @@ def color_mask(image, settings, cancel=None):
         ImageChops.multiply(ImageChops.multiply(value, chroma), readable))
 
 
-def _row_regions(seed, margin, cancel):
-    mask = Image.new('L', seed.size)
-    if not seed.getbbox():
-        return mask
-    bands, start, last = [], None, 0
-    for y, occupied in enumerate(seed.getprojection()[1]):
-        if occupied:
-            if start is None:
-                start = y
-            elif y - last > 2 * margin:
-                bands.append((start, last + 1))
-                start = y
-            last = y
-    bands.append((start, last + 1))
-    draw = ImageDraw.Draw(mask)
-    for y0, y1 in bands:
-        check_cancel(cancel)
-        box = seed.crop((0, y0, seed.width, y1)).getbbox()
-        draw.rectangle((max(0, box[0] - margin), max(0, y0 - margin),
-            min(seed.width - 1, box[2] + margin), min(seed.height - 1, y1 + margin)), fill=255)
-    return mask
+def _near_ink(seed, margin):
+    # A nonzero box average expands a binary mask locally, without joining
+    # unrelated marks on opposite sides of the sheet into a single rectangle.
+    return seed.filter(ImageFilter.BoxBlur(margin)).point(lambda v: 255 if v else 0)
 
 
 def _fringe_regions(image, settings, allowed, cancel):
@@ -132,11 +115,6 @@ def _fringe_regions(image, settings, allowed, cancel):
     if not seed.getbbox():
         return seed, seed, seed
     check_cancel(cancel)
-    # Include the paper between strokes so low-chroma gray/green ringing cannot
-    # retain the outline of an otherwise removed word. No PDF content is removed.
-    # ponytail: row bands suit worksheets; photos need another cleanup method.
-    margin = 8
-    mask = _row_regions(seed, margin, cancel)
     other_colors = ImageChops.multiply(hue.point([255 if d > radius + 20 else 0 for d in distances]),
         saturation.point([255 if i >= 80 else 0 for i in range(256)]))
     other_colors = ImageChops.multiply(other_colors, ImageChops.multiply(
@@ -144,8 +122,19 @@ def _fringe_regions(image, settings, allowed, cancel):
         chroma.point([255 if i >= 40 else 0 for i in range(256)])))
     # Chroma subsampling can give a blue letter a reddish fringe. Its whole
     # footprint must remain protected when the user selected red ink.
-    other_colors = _row_regions(other_colors, margin, cancel)
-    mask = ImageChops.subtract(mask, other_colors)
+    other_colors = _near_ink(other_colors, 8)
+    seed = ImageChops.subtract(seed, other_colors)
+    if not seed.getbbox():
+        return seed, seed, seed
+    check_cancel(cancel)
+    # Eliminate false seeds before expanding, and keep the expansion out of
+    # protected colors even where genuine red and blue strokes are close.
+    mask = ImageChops.subtract(_near_ink(seed, 8), other_colors)
+    # Photographed black lines often pick up a weak tint from adjacent ink.
+    # Keep their original pixels even when there is no perfectly neutral core.
+    dark_print = ImageChops.multiply(gray.point(lambda v: 255 if v < 160 else 0),
+                                    chroma.point(lambda v: 255 if v < 20 else 0))
+    mask = ImageChops.subtract(mask, dark_print)
     if allowed is not None:
         mask = ImageChops.multiply(mask, allowed)
 
