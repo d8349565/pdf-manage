@@ -124,3 +124,19 @@ def test_authorized_real_sample_has_no_visible_answer_marks(tmp_path):
     finally:
         store.close_all()
     assert source.read_bytes() == original
+
+
+def test_colored_page_edges_do_not_protect_the_answer_between_them():
+    image = Image.new('RGB', (320, 180), (218, 215, 216))
+    draw = ImageDraw.Draw(image)
+    for x in (0, 310):
+        draw.rectangle((x, 0, x + 9, 179), fill=(60, 156, 198))
+    draw.line((50, 88, 270, 88), fill=(72, 56, 59), width=2)
+    draw.line((104, 61, 127, 113), fill=(175, 92, 108), width=3)
+    draw.line((193, 61, 216, 113), fill=(185, 75, 100), width=3)
+    draw.rectangle((155, 65, 173, 78), fill=(162, 163, 161))
+    result, mask = clean_image(image, CleanupSettings(remove_fringe=True))
+    for x in (104, 193):
+        assert mask.getpixel((x, 61)) and result.getpixel((x, 61)) == (218, 215, 216)
+    for box in ((0, 0, 10, 180), (310, 0, 320, 180), (155, 65, 174, 79), (100, 88, 112, 90)):
+        assert result.crop(box).tobytes() == image.crop(box).tobytes()
