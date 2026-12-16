@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from PyQt6.QtGui import QImage
 
+from app.i18n import tr
 from app.workspace import PageRef
 from app.output import (
     OperationCancelled, OutputPermissionError, cancellable_lock, check_cancel, commit_file,
@@ -410,7 +411,7 @@ class PdfStore:
                     except Exception as exc:
                         # Qt slots must receive a handled import error, not an
                         # uncaught exception from the image/PDF encoder.
-                        raise PdfError(f"无法导入图片 {os.path.basename(path)}：{exc}") from exc
+                        raise PdfError(tr('无法导入图片 {name}：{error}', name=os.path.basename(path), error=str(exc))) from exc
                 else:
                     with open(path, "rb") as fh:
                         data = fh.read()
@@ -1356,7 +1357,7 @@ class PdfStore:
                     self._clear_edit_caches()
                     if isinstance(exc, (ValueError, PdfError)):
                         raise
-                    raise PdfError(f"无法应用页面修改：{exc}") from exc
+                    raise PdfError(tr('无法应用页面修改：{error}', error=str(exc))) from exc
             elif key != self._draft_key:
                 if self._draft is not None:
                     self._draft.close()
@@ -1406,7 +1407,7 @@ class PdfStore:
                     draft.close()
                     if isinstance(exc, (ValueError, PdfError)):
                         raise
-                    raise PdfError(f"无法应用页面修改：{exc}") from exc
+                    raise PdfError(tr('无法应用页面修改：{error}', error=str(exc))) from exc
             yield self._draft[0]
 
     def cached_text_snapshot(self, ref, *, include_tables=True, infer_aligned_tables=False):

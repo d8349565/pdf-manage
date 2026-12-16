@@ -1582,6 +1582,8 @@
   "无法处理盖章": "Stempel kann nicht verarbeitet werden",
   "无法处理骑缝章": "Seitenübergreifender Stempel kann nicht verarbeitet werden",
   "无法定位原文": "Originaltext kann nicht lokalisiert werden",
+  "无法导入图片 {name}：{error}": "Das Bild „{name}“ konnte nicht importiert werden. {error}",
+  "无法应用页面修改：{error}": "Die Seitenänderungen konnten nicht übernommen werden. {error}",
   "无法打开": "Öffnen nicht möglich",
   "无法打开功能全览。请检查安装文件和默认浏览器设置。": "Die Funktionsübersicht konnte nicht geöffnet werden. Prüfen Sie die Installationsdateien und Ihren Standardbrowser.",
   "无法打开右键入口": "Kontextmenübefehl kann nicht geöffnet werden",

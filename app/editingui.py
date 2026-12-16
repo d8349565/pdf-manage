@@ -9,6 +9,7 @@ import math
 import uuid
 from time import perf_counter
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
 from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QIcon, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (
@@ -2366,7 +2367,8 @@ class AnnotationTools(QWidget):
         return True
 
     def eventFilter(self, watched, event):
-        if getattr(self, "view", None) is None:
+        # Inline editor controls may receive deferred events during window teardown.
+        if getattr(self, "view", None) is None or sip.isdeleted(self.view):
             return False
         preparing = self._drag_preparation
         if preparing is not None and watched in (self.view, self.view.viewport()):
@@ -2779,6 +2781,9 @@ class AnnotationTools(QWidget):
     def _close_inline_replace(self):
         replace_state = getattr(self, "_inline_replace", None)
         if replace_state:
+            for control in replace_state["filtered_controls"]:
+                if not sip.isdeleted(control):
+                    control.removeEventFilter(self)
             for widget in (replace_state["widget"], replace_state["actions"]):
                 widget.hide()
                 widget.deleteLater()
@@ -2951,7 +2956,6 @@ class AnnotationTools(QWidget):
         edit_input = ReplacementInput(original, container)
         edit_input.setAccessibleName(tr('原处文字修改'))
         edit_input.setToolTip(tr('Enter 应用修改 · Esc 取消'))
-        edit_input.installEventFilter(self)
         layout.addWidget(edit_input, 1)
 
         actions = QFrame(self.view.viewport())
@@ -3156,7 +3160,10 @@ class AnnotationTools(QWidget):
         italic_choice.toggled.connect(lambda value: update_style('italic', value))
         color_choice.clicked.connect(choose_text_color)
         reset_choice.clicked.connect(reset_style)
-        for control in (font_choice, font_choice.lineEdit(), size_choice, size_choice.lineEdit(), bold_choice, italic_choice, color_choice, reset_choice, apply_btn, cancel_btn):
+        state["filtered_controls"] = (edit_input, font_choice, font_choice.lineEdit(), size_choice,
+                                      size_choice.lineEdit(), bold_choice, italic_choice, color_choice,
+                                      reset_choice, apply_btn, cancel_btn)
+        for control in state["filtered_controls"]:
             control.installEventFilter(self)
         self._position_inline_replace()
         edit_input.setFocus()

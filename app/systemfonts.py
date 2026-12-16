@@ -14,6 +14,11 @@ _ALIASES = {
 }
 
 
+def visible_font_family(name):
+    """Skip vertical aliases and empty labels without changing the stored name."""
+    return not name.startswith('@') and any(c.isprintable() and not c.isspace() for c in name)
+
+
 def _key(name):
     return re.sub(r'[\s_,\-]', '', name).casefold()
 

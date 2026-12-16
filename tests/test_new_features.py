@@ -647,6 +647,28 @@ def test_page_number_font_list_skips_invisible_names(qapp, monkeypatch):
         dialog.reject()
 
 
+def test_replacement_font_list_skips_invisible_names(qapp, monkeypatch):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from app import replacementui
+
+    families = ["", " \t\u3000", "\u200b\ufeff", "@宋体", "Bitmap", "Arial Black", "宋体"]
+    monkeypatch.setattr(replacementui, "QFontDatabase", SimpleNamespace(families=lambda: families))
+    combo = replacementui.FontChoice()
+    try:
+        assert [combo.itemText(i) for i in range(combo.count())] == ["Bitmap", "Arial Black", "宋体"]
+        combo.show()
+        combo.setCurrentText("宋体")
+        combo.showPopup()
+        assert combo.currentIndex() == 0
+        QTest.keyClick(combo.view(), Qt.Key.Key_Return)
+        assert combo.currentIndex() == 2 and combo.currentText() == "宋体"
+    finally:
+        combo.close()
+        combo.deleteLater()
+
+
 def test_page_number_dialog_preview_modes(qapp, tmp_path):
     from PyQt6.QtCore import QThreadPool
     from PyQt6.QtGui import QColor
@@ -1628,23 +1650,34 @@ def test_elided_title_label_adapts_to_window_shrink(qapp):
     assert "..." in shrunk_rendered or "…" in shrunk_rendered
 
 
-def test_note_viewer_dialog_and_interaction(qapp):
-    from app.editingui import NoteViewerDialog
-    content = "这是一条重要的测试便签备注内容"
-    dialog = NoteViewerDialog(None, content, can_edit=True)
-    assert dialog.editor.toPlainText() == content
-    assert dialog.editor.isReadOnly() is False
+def test_inline_note_edit_and_delete(qapp, tmp_path):
+    from app.ui import MainWindow
 
-    # 模拟修改
-    dialog.editor.setPlainText("修改后的便签内容")
-    dialog._on_save()
-    assert dialog.action == "save"
-    assert dialog.new_text == "修改后的便签内容"
-
-    # 模拟删除
-    dialog2 = NoteViewerDialog(None, content, can_edit=True)
-    dialog2._on_delete()
-    assert dialog2.action == "delete"
+    source = tmp_path / "note.pdf"
+    make_pdf(source, count=1)
+    win = MainWindow()
+    try:
+        assert win.open_files_in_tabs([str(source)])
+        win.show()
+        win.open_annotation_tools()
+        qapp.processEvents()
+        tools = win.annotation_tools
+        assert tools.commit(PageEdit("note", ((160, 150),), text="原便签", annotation_id="note"))
+        tools.open_note_editor("note", page_index=0)
+        note = tools._inline_note
+        assert note.editor.toPlainText() == "原便签" and not note.editor.isReadOnly()
+        note.editor.setPlainText("修改后的便签内容")
+        note.save_btn.click()
+        assert tools._inline_note is None and tools.ensure_annotation_summary(0)
+        annot = next(a for a in tools.snapshot["annotations"] if a["id"] == "note")
+        assert annot["content"] == "修改后的便签内容"
+        tools.select_annotation(annot, 0)
+        tools.selected_operation("delete")
+        assert tools.ensure_annotation_summary(0) and not tools.snapshot["annotations"]
+    finally:
+        win.ws.reset()
+        win.close()
+        qapp.processEvents()
 
 
 def test_page_number_spinbox_compact_sizing(qapp, tmp_path):

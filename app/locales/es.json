@@ -1582,6 +1582,8 @@
   "无法处理盖章": "No se puede procesar el sello",
   "无法处理骑缝章": "No se puede procesar el sello entre páginas",
   "无法定位原文": "No se puede localizar el texto original",
+  "无法导入图片 {name}：{error}": "No se pudo importar la imagen «{name}». {error}",
+  "无法应用页面修改：{error}": "No se pudieron aplicar los cambios en la página. {error}",
   "无法打开": "No se puede abrir",
   "无法打开功能全览。请检查安装文件和默认浏览器设置。": "No se pudo abrir el resumen de funciones. Comprueba los archivos de instalación y el navegador predeterminado.",
   "无法打开右键入口": "No se puede abrir el comando contextual",

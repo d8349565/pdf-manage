@@ -1582,6 +1582,8 @@
   "无法处理盖章": "Impossible de traiter le tampon",
   "无法处理骑缝章": "Impossible de traiter le tampon interpages",
   "无法定位原文": "Impossible de localiser le texte source",
+  "无法导入图片 {name}：{error}": "Impossible d’importer l’image « {name} ». {error}",
+  "无法应用页面修改：{error}": "Impossible d’appliquer les modifications à la page. {error}",
   "无法打开": "Impossible d’ouvrir",
   "无法打开功能全览。请检查安装文件和默认浏览器设置。": "Impossible d’ouvrir la présentation des fonctionnalités. Vérifiez les fichiers d’installation et le navigateur par défaut.",
   "无法打开右键入口": "Impossible d’ouvrir la commande du menu contextuel",

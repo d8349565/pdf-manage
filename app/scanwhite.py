@@ -11,6 +11,7 @@ from app.output import check_cancel, cancellable_lock
 from app.workspace import PageRef
 
 FULL_PAGE = ((0., 0.), (1., 0.), (1., 1.), (0., 1.))
+SHOW_THROUGH_THRESHOLD = 60
 
 
 @dataclass(frozen=True)
@@ -252,7 +253,7 @@ def _fade_show_through(gray, strength, cancel):
     keep=ImageChops.lighter(keep,ImageChops.multiply(thin,line))
 
     # Spread protection over anti-aliased edges, without drawing across gaps.
-    amount=.92*(strength-60)/40
+    amount=.92*(strength-SHOW_THROUGH_THRESHOLD)/(100-SHOW_THROUGH_THRESHOLD)
     fade=keep.filter(ImageFilter.BoxBlur(2)).point(lambda v:round(255*amount*max(0,1-v/10)))
     return ImageChops.screen(gray,fade)
 
@@ -278,7 +279,7 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
     if mode=='bw':
         # Keep gray pencil strokes instead of turning paper texture into binary ink blobs.
         result=ImageOps.grayscale(result)
-        if strength>60:
+        if strength>SHOW_THROUGH_THRESHOLD:
             check_cancel(cancel)
             result=_fade_show_through(result,strength,cancel)
     if straighten:

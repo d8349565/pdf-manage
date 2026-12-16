@@ -140,3 +140,63 @@ def test_colored_page_edges_do_not_protect_the_answer_between_them():
         assert mask.getpixel((x, 61)) and result.getpixel((x, 61)) == (218, 215, 216)
     for box in ((0, 0, 10, 180), (310, 0, 320, 180), (155, 65, 174, 79), (100, 88, 112, 90)):
         assert result.crop(box).tobytes() == image.crop(box).tobytes()
+
+
+@pytest.mark.parametrize('tolerance,faint', [(30, 45), (100, 94)])
+def test_muted_handwriting_on_gray_paper_keeps_rules_and_equals_sign(tolerance, faint):
+    paper = (185, 183, 184)
+    image = Image.new('RGB', (420, 210), paper)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((25, 28, 390, 155), outline=(72, 56, 59), width=2)
+    draw.line((45, 88, 58, 88), fill=(57, 48, 51), width=2)
+    draw.line((45, 94, 58, 94), fill=(57, 48, 51), width=2)
+    draw.text((60, 72), '13', (114, 102, 106), font_size=38)
+    draw.text((191, 72), '5', (85, 72, 76), font_size=38)
+    draw.line((285, 93, 370, 93), fill=(74, 63, 67), width=2)
+    allowed, _ = zone_masks(image.size, CleanupZones(protected=((.65, .3, .9, .65),)))
+    result, _ = clean_image(image, CleanupSettings(tolerance=tolerance, faint=faint, remove_fringe=True),
+                            allowed=allowed)
+    for box in ((62, 70, 114, 120), (186, 70, 223, 120)):
+        assert result.crop(box).getextrema() == tuple((v, v) for v in paper)
+    for box in ((44, 85, 60, 99), (25, 28, 391, 30), (285, 90, 371, 98)):
+        assert result.crop(box) == image.crop(box)
+
+
+@pytest.mark.parametrize('scale', [1, 3])
+@pytest.mark.parametrize('compressed', [False, True])
+@pytest.mark.parametrize('paper,selected,muted,other', [
+    ((234, 220, 207), (25, 70, 205), (86, 91, 112), (184, 35, 26)),
+    ((188, 203, 212), (206, 32, 54), (122, 94, 96), (38, 68, 186)),
+    ((238, 238, 238), (35, 166, 80), (89, 114, 95), (162, 44, 145)),
+])
+def test_cleanup_adapts_to_paper_cast_resolution_and_target_hue(scale, compressed, paper, selected, muted, other):
+    def box(*coords):
+        return tuple(c * scale for c in coords)
+
+    def encode(image):
+        if not compressed:
+            return image
+        stream = BytesIO()
+        image.save(stream, 'JPEG', quality=80)
+        return Image.open(BytesIO(stream.getvalue())).convert('RGB')
+
+    image = Image.new('RGB', box(360, 245), paper)
+    draw = ImageDraw.Draw(image)
+    draw.text(box(20, 15), 'Print  2 x 6 =', (38,)*3, font_size=21*scale)
+    draw.line(box(16, 64, 338, 64), (66,)*3, width=scale)
+    draw.line(box(16, 64, 16, 226), (66,)*3, width=scale)
+    draw.text(box(59, 183), 'Keep', other, font_size=24*scale)
+    blank = encode(image.copy())
+    ink = tuple(round(c * p / paper[1]) for c, p in zip(muted, paper))
+    draw.text(box(65, 98), 'Check', ink, font_size=31*scale)
+    original = encode(image)
+    cleaned, _ = clean_image(original, CleanupSettings(color=selected, remove_fringe=True))
+    region = box(45, 88, 184, 144)
+
+    def error(im):
+        return sum(ImageChops.difference(im.crop(region), blank.crop(region)).convert('L').get_flattened_data())
+
+    assert error(cleaned) < error(original) * .2
+    for area in (box(12, 8, 232, 73), box(10, 60, 24, 226), box(40, 173, 176, 233)):
+        diff = ImageChops.difference(cleaned.crop(area), original.crop(area))
+        assert diff.convert('L').getextrema()[1] < 25

@@ -1582,6 +1582,8 @@
   "无法处理盖章": "Cannot process stamp",
   "无法处理骑缝章": "Cannot process cross-page stamp",
   "无法定位原文": "Cannot locate source text",
+  "无法导入图片 {name}：{error}": "Could not import image {name}. {error}",
+  "无法应用页面修改：{error}": "Could not apply page changes. {error}",
   "无法打开": "Cannot open",
   "无法打开功能全览。请检查安装文件和默认浏览器设置。": "Could not open the feature overview. Check the installation files and your default browser settings.",
   "无法打开右键入口": "Cannot open context menu command",

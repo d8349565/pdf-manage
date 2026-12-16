@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QCompleter, QDoubleSpinBox,
 
 from app.themes import set_theme_style, ui_color
 from app.icons import toolbar_icon
+from app.systemfonts import visible_font_family
 
 
 class _FontMenuStyle(QProxyStyle):
@@ -28,7 +29,7 @@ class FontChoice(QComboBox):
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(12)
         self.setMaxVisibleItems(8)
-        self.addItems([family for family in QFontDatabase.families() if not family.startswith('@')])
+        self.addItems([family for family in QFontDatabase.families() if visible_font_family(family)])
         for index in range(self.count()):
             self.setItemData(index, QSize(0, 28), Qt.ItemDataRole.SizeHintRole)
         self.lineEdit().setPlaceholderText(tr('搜索字体'))
@@ -53,6 +54,14 @@ class FontChoice(QComboBox):
                 'QAbstractItemView::item { height: 28px; padding: 0 8px; border: none; } '
                 'QAbstractItemView::item:hover { background: #F0FDFA; } '
                 'QAbstractItemView::item:selected { background: #CCFBF1; color: #134E4A; }')
+
+    def showPopup(self):
+        # Editable combos keep the previous index while the user types.
+        # Move only the highlight so Escape still cancels the selection.
+        row = self.findText(self.currentText().strip(), Qt.MatchFlag.MatchFixedString)
+        super().showPopup()
+        if row >= 0:
+            self.view().setCurrentIndex(self.model().index(row, self.modelColumn()))
 
     def paintEvent(self, event):
         super().paintEvent(event)

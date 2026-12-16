@@ -425,6 +425,39 @@ def test_switching_tabs_restores_panned_reading_position(window, tmp_path, qapp)
     assert (view.mapFromScene(anchor) - center).manhattanLength() <= 2
 
 
+def test_rejected_pdf_tab_drop_keeps_current_selection_and_history(window, qapp, tmp_path, monkeypatch):
+    current, incoming = tmp_path / 'current.pdf', tmp_path / 'other.pdf'
+    _make_pdf(current, 3, 'Current')
+    _make_pdf(incoming, 3, 'Incoming')
+    assert window.open_files_in_tabs([str(current)])
+    window.open_annotation_tools()
+    window.ws.set_selection([0, 1], current=0)
+    window.refresh()
+    window.reading_history.touch(str(incoming))
+    window.reading_history.remember(str(incoming), 2, .25)
+    window.reading_history.touch(str(current))
+    qapp.processEvents()
+    history = window.reading_history.entries.copy()
+    old, sources = window.ws, set(window.store._sources)
+    bar = window.tab_bar
+    plus = bar.new_tab_button
+    pos = plus.mapTo(bar, plus.rect().center())
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(incoming))])
+    args = Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    qapp.sendEvent(bar, QDragEnterEvent(pos, *args))
+    drop = QDropEvent(QPointF(pos), *args)
+    with monkeypatch.context() as blocked:
+        blocked.setattr(window.annotation_tools, 'finish_text_box', lambda: False)
+        qapp.sendEvent(bar, drop)
+    qapp.processEvents()
+    assert not drop.isAccepted()
+    assert window.ws is old and old.selected == {0, 1} and old.preview_index() == 0
+    assert len(window._tabs) == len(window.undo_group.stacks()) == 1
+    assert set(window.store._sources) == sources
+    assert window.reading_history.entries == history
+
+
 @pytest.mark.parametrize('failure', [None, 'encoder', 'second_image', 'activation'])
 def test_drop_image_on_tab_plus_preserves_current_document(window, qapp, tmp_path, monkeypatch, failure):
     from PyQt6.QtGui import QImage

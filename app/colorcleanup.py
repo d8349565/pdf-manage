@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 import math
 import re
+from statistics import median
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 import pymupdf as p
@@ -93,25 +94,113 @@ def _near_ink(seed, margin):
     return seed.filter(ImageFilter.BoxBlur(margin)).point(lambda v: 255 if v else 0)
 
 
+def _paper_and_stroke(image, gray):
+    """Estimate paper tint and stroke width without depending on page DPI or orientation."""
+    w, h = image.size
+    sample = image.resize((min(w, 192), min(h, 192)), Image.Resampling.NEAREST)
+    paper = ImageStat.Stat(sample).median
+    # Sample dark runs on both axes. Ignore long runs through a margin or
+    # a shaded block so they don't set the scale of the text.
+    threshold = round(.7 * median(paper))
+    widths = []
+    rows = gray.resize((w, min(h, 96)), Image.Resampling.NEAREST)
+    columns = gray.resize((min(w, 96), h), Image.Resampling.NEAREST)
+    for strip in (rows, columns.transpose(Image.Transpose.TRANSPOSE)):
+        ink = strip.point(lambda v: 255 if v < threshold else 0)
+        widths.extend(m.end() - m.start() for m in re.finditer(b'\xff+', ink.tobytes())
+                      if m.end() - m.start() < strip.width / 10)
+    stroke = max(1, round(median(widths))) if widths else max(1, round(min(w, h) / 400))
+    return paper, stroke
+
+
+def _print_and_pen(gray, chroma, seed, paper, stroke, cancel):
+    """Separate tinted print from muted handwriting on unevenly lit paper."""
+    # Ink compressed into a phone photo can have less than 20 levels of
+    # chroma even in the middle of a stroke. Look for local agreement with
+    # the selected hue instead of classifying all such pixels as print.
+    radius = min(8, max(2, stroke))
+    support = seed.filter(ImageFilter.BoxBlur(radius)).point(lambda v: 255 if v >= 255 / (2 * radius + 2) else 0)
+    pen = _near_ink(support, min(8, radius + 2))
+    del support
+
+    # Some codecs preserve a constant paper tint even in near-black text.
+    # Allow for that cast when looking for printed strokes.
+    print_chroma = max(20, min(36, max(paper) - min(paper) + 4))
+    weak = chroma.point(lambda v: 255 if v < print_chroma else 0)
+    brightness = median(paper)
+    neutral = chroma.point(lambda v: 255 if v <= 6 else 0)
+    # Keep the existing illumination between strokes, particularly where
+    # a photo's shadow changes appreciably across one fill tile.
+    paper_tone = ImageChops.multiply(chroma.point(lambda v: 255 if v <= 2 else 0),
+                                     gray.point(lambda v: 255 if v >= brightness * .75 else 0))
+    paper_tone = ImageChops.subtract(paper_tone, _near_ink(seed, 1))
+    pen = ImageChops.subtract(pen, paper_tone)
+    del paper_tone
+    # Adapt the black point to the paper's brightness. In low light, pen
+    # strokes also look darker and must not all be treated as print.
+    core = ImageChops.lighter(
+        ImageChops.multiply(weak, gray.point(lambda v: 255 if v < brightness * .3 else 0)),
+        ImageChops.multiply(neutral, gray.point(lambda v: 255 if v < brightness * .4 else 0)))
+    # A single dark sample in colored handwriting is often a compression
+    # artifact. Require adjacent dark pixels unless the ink is nearly black.
+    core = ImageChops.multiply(core, core.filter(ImageFilter.BoxBlur(1)).point(lambda v: 255 if v >= 84 else 0))
+    tinted = chroma.point(lambda v: 255 if v < max(32, print_chroma) else 0)
+    core = ImageChops.lighter(core, ImageChops.multiply(tinted, gray.point(lambda v: 255 if v < brightness * .18 else 0)))
+    check_cancel(cancel)
+    # Allow gaps at colored crossings. Extend along the rule to protect
+    # its ends without extending across the neighboring answers.
+    dark = ImageChops.multiply(weak, gray.point(lambda v: 255 if v < brightness * .6 else 0))
+
+    def along(axis):
+        blur = ImageFilter.BoxBlur(axis)
+        runs = dark.filter(blur).point(lambda v: 255 if v >= 210 else 0)
+        return runs.filter(blur).point(lambda v: 255 if v else 0)
+
+    span = max(8 * stroke, round(min(gray.size) / 36))
+    rules = ImageChops.multiply(dark, ImageChops.lighter(along((span, 0)), along((0, span))))
+    structure = ImageChops.multiply(_near_ink(ImageChops.lighter(core, rules), max(3, radius // 2)), tinted)
+    del core, tinted, dark, rules, neutral
+    # Keep the luminance in dark halftone cells. Filling them with the
+    # surrounding paper color would punch light holes through the texture.
+    shade = ImageChops.add(gray, chroma).filter(ImageFilter.BoxBlur(5 * radius)).point(
+        lambda v: 255 if v < brightness * .6 else 0)
+    pen = ImageChops.subtract(pen, structure)
+    printed = ImageChops.multiply(weak, gray.point(lambda v: 255 if v < 160 else 0))
+    preserve = ImageChops.subtract(ImageChops.subtract(printed, pen), shade)
+    return preserve, pen, ImageChops.lighter(structure, shade)
+
+
 def _fringe_regions(image, settings, allowed, cancel):
     """White-paper cleanup: include codec fringes, retain connected printed ink.
 
     This is an explicit stronger mode, not text reconstruction. An opaque color
     stroke can already have destroyed a black line in the supplied image.
     """
-    hue, saturation, _ = image.convert('HSV').split()
+    gray = image.convert('L')
+    paper, stroke = _paper_and_stroke(image, gray)
+    # Estimate hue relative to the paper under warm/cool lighting. Only
+    # balance lightly tinted paper, and only for detection, never for output.
+    if min(paper) >= 100 and 3 < max(paper) - min(paper) < 45:
+        image = image.point([min(255, round(v * max(paper) / base)) for base in paper for v in range(256)])
+    hue, saturation, maximum = image.convert('HSV').split()
     r, g, b = image.split()
-    maximum = ImageChops.lighter(ImageChops.lighter(r, g), b)
     minimum = ImageChops.darker(ImageChops.darker(r, g), b)
     chroma = ImageChops.subtract(maximum, minimum)
-    gray = image.convert('L')
+    del minimum, r, g, b, image
     target = colorsys.rgb_to_hsv(*(c / 255 for c in settings.color))[0] * 255
     radius = 5 + settings.tolerance * .45
     distances = [min(abs(i - target), 255 - abs(i - target)) for i in range(256)]
-    seed = ImageChops.multiply(hue.point([255 if d <= radius else 0 for d in distances]),
-        chroma.point([255 if i >= max(3, 15 - settings.faint * .11) else 0 for i in range(256)]))
+    matching = hue.point([255 if d <= radius else 0 for d in distances])
     if allowed is not None:
-        seed = ImageChops.multiply(seed, allowed)
+        matching = ImageChops.multiply(matching, allowed)
+    threshold = 15 - settings.faint * .11
+    seed = ImageChops.multiply(matching, chroma.point(lambda v: 255 if v >= threshold else 0))
+    # JPEG subsampling can dilute the hue of thin strokes. Accept weak
+    # evidence only when nearby pixels agree on the selected color.
+    muted = ImageChops.multiply(matching, chroma.point(lambda v: 255 if v >= max(5, threshold / 2) else 0))
+    supported = muted.filter(ImageFilter.BoxBlur(2)).point(lambda v: 255 if v >= 80 else 0)
+    seed = ImageChops.lighter(seed, ImageChops.multiply(muted, supported))
+    del matching, muted, supported
     if not seed.getbbox():
         return seed, seed, seed
     check_cancel(cancel)
@@ -130,13 +219,13 @@ def _fringe_regions(image, settings, allowed, cancel):
     # Eliminate false seeds before expanding, and keep the expansion out of
     # protected colors even where genuine red and blue strokes are close.
     mask = ImageChops.subtract(_near_ink(seed, 8), other_colors)
-    # Photographed black lines often pick up a weak tint from adjacent ink.
-    # Keep their original pixels even when there is no perfectly neutral core.
-    dark_print = ImageChops.multiply(gray.point(lambda v: 255 if v < 160 else 0),
-                                    chroma.point(lambda v: 255 if v < 20 else 0))
+    del hue, saturation, other_colors
+    dark_print, pen, structure = _print_and_pen(gray, chroma, seed, paper, stroke, cancel)
     mask = ImageChops.subtract(mask, dark_print)
+    del dark_print
     if allowed is not None:
         mask = ImageChops.multiply(mask, allowed)
+    check_cancel(cancel)
 
     # Preserve neutral black and its connected anti-aliased strokes. Near-black
     # pen tips can be indistinguishable from printed dots / CJK radicals; these
@@ -145,10 +234,13 @@ def _fringe_regions(image, settings, allowed, cancel):
     anchors = ImageChops.multiply(neutral, gray.point([255 if i < 200 else 0 for i in range(256)]))
     candidate = ImageChops.lighter(maximum.point([255 if i < 100 else 0 for i in range(256)]),
         ImageChops.multiply(neutral, gray.point([255 if i < 245 else 0 for i in range(256)])))
+    anchors = ImageChops.subtract(anchors, pen)
+    candidate = ImageChops.subtract(candidate, pen)
+    del pen, maximum, gray, neutral
     front = ImageChops.subtract(ImageChops.multiply(anchors.filter(ImageFilter.MaxFilter(3)), candidate), anchors)
     queue = deque(match.start() for match in re.finditer(b'\xff', front.tobytes()))
     kept, available = bytearray(anchors.tobytes()), candidate.tobytes()
-    width, length = image.width, image.width * image.height
+    width, length = mask.width, len(available)
     for pos in queue:
         kept[pos] = 255
     steps = 0
@@ -162,7 +254,10 @@ def _fringe_regions(image, settings, allowed, cancel):
                 kept[next_pos] = 255
                 queue.append(next_pos)
         steps += 1
-    return mask, Image.frombytes('L', image.size, bytes(kept)), seed
+    foreground = ImageChops.lighter(Image.frombytes('L', mask.size, bytes(kept)), structure)
+    # Avoid tint shifts in nearly neutral paper and type outside the strokes.
+    mask = ImageChops.subtract(mask, ImageChops.multiply(foreground, chroma.point(lambda v: 255 if v <= 2 else 0)))
+    return mask, foreground, seed
 
 
 def _region_mask(size, rectangles=(), ellipses=(), strokes=(), transform=None, display_size=None):

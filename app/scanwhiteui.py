@@ -17,7 +17,8 @@ from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import ClearComboBox, PageScope
 from app.pdfio import PdfError
 from app.progress import run_operation
-from app.scanwhite import FULL_PAGE, inset_region, prepare_whitening, recommend_paper, render_scan, valid_quad, whiten_image
+from app.scanwhite import (FULL_PAGE, SHOW_THROUGH_THRESHOLD, inset_region, prepare_whitening,
+                           recommend_paper, render_scan, valid_quad, whiten_image)
 
 
 def _pil(image):
@@ -36,8 +37,9 @@ class _Signals(QObject):
 
 
 class _Clean(QRunnable):
-    def __init__(self,token,row,image,quad,mode,strength,straighten,signals,cancel):
+    def __init__(self,token,row,image,quad,mode,strength,straighten,signals,cancel,store,ref):
         super().__init__()
+        self.store,self.ref=store,ref
         self.token,self.row,self.image,self.quad=token,row,image,quad
         self.mode,self.strength,self.signals,self.cancel=mode,strength,signals,cancel
         self.straighten=straighten
@@ -47,9 +49,18 @@ class _Clean(QRunnable):
         try:
             image=_pil(self.image)
             proposal=recommend_paper(image,self.cancel.is_set) if self.quad is None else None
-            result=_qimage(whiten_image(image,mode=self.mode,strength=self.strength,
+            # A thin pencil stroke can disappear if it is downsampled before
+            # classification. Use the export pixels for this mode only.
+            preview_size=None
+            if self.mode=='bw' and self.strength>SHOW_THROUGH_THRESHOLD:
+                preview_size=image.size
+                image,_=render_scan(self.store,self.ref,self.cancel.is_set)
+            cleaned=whiten_image(image,mode=self.mode,strength=self.strength,
                 quad=self.quad if self.quad is not None else proposal.quad,
-                straighten=self.straighten,cancel=self.cancel.is_set))
+                straighten=self.straighten,cancel=self.cancel.is_set)
+            if preview_size:
+                cleaned.thumbnail(preview_size,Image.Resampling.LANCZOS)
+            result=_qimage(cleaned)
         except OperationCancelled:
             pass
         except Exception as exc:
@@ -518,7 +529,8 @@ class WhiteningDialog(QDialog):
             self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
             quad=self.manual.get(row,self.proposals[row].quad if row in self.proposals else None)
             QThreadPool.globalInstance().start(_Clean(self.generation,row,image.copy(),quad,
-                self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel))
+                self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel,
+                self.host.store,self.pages[row]))
             return
 
     def finished_preview(self,token,row,proposal,image,error):

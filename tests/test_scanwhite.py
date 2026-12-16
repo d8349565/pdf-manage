@@ -281,6 +281,40 @@ def test_whitening_preview_adjustment_mode_scroll_and_cancel(host,qapp,tmp_path)
     dialog.deleteLater()
 
 
+def test_strong_bw_preview_filters_the_same_pixels_as_export(host, qapp, tmp_path):
+    from app.scanwhite import render_scan
+    from app.scanwhiteui import _pil
+
+    window, warnings = host
+    path = tmp_path / 'faint.pdf'
+    paper = Image.new('RGB', (1600, 2000), (245,)*3)
+    ImageDraw.Draw(paper).line((160, 625, 1300, 625), fill=(205,)*3, width=3)
+    paper.save(tmp_path / 'faint.png')
+    with p.open() as doc:
+        page = doc.new_page(width=384, height=480)
+        page.insert_image(page.rect, filename=str(tmp_path / 'faint.png'))
+        doc.save(path)
+    assert window.open_files_in_tabs([str(path)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.strength.setValue(100)
+        dialog.straighten.setChecked(False)
+        dialog.region_changed(0, FULL_PAGE)
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        preview = _pil(dialog.results[0])
+        source, _ = render_scan(window.store, window.ws.pages[0])
+        expected = whiten_image(source, mode='bw', strength=100)
+        expected.thumbnail(_pil(dialog.original.images[dialog.original.image_key(0)]).size,
+                           Image.Resampling.LANCZOS)
+        assert preview.width < source.width and expected.getextrema()[0] < 245
+        assert preview.size == expected.size and preview == expected.convert('RGB')
+        assert not warnings
+    finally:
+        dialog.reject()
+
+
 @pytest.mark.parametrize('kind',['png','pdf'])
 def test_real_apply_button_is_atomic_and_undoable(host,qapp,tmp_path,monkeypatch,kind):
     import app.scanwhiteui as module

@@ -6642,6 +6642,18 @@ class MainWindow(QMainWindow):
         self.undo_group.addStack(ws.undo_stack)
         ws.undo_stack.indexChanged.connect(self._schedule_undo_refresh)
 
+    def _open_prepared_tab(self, ws, layout, zoom):
+        """A pending text edit can veto activation. Roll back the whole new tab."""
+        self._register_workspace(ws)
+        tab = _DocumentTab(ws=ws, reading_layout=layout, zoom_mode=zoom)
+        self._tabs.append(tab)
+        if self._activate_tab(tab.tab_id):
+            return True
+        self._tabs.remove(tab)
+        self.undo_group.removeStack(ws.undo_stack)
+        self._release_unused_docs()
+        return False
+
     @pyqtSlot()
     def _schedule_undo_refresh(self):
         if not self._closing:
@@ -6910,12 +6922,9 @@ class MainWindow(QMainWindow):
                 opened_any = True
             else:
                 ws = Workspace()
-                self._register_workspace(ws)
                 ws.open_replace(pages, path)
-                layout, zoom = self._default_reading_view()
-                new_tab = _DocumentTab(ws=ws, reading_layout=layout, zoom_mode=zoom)
-                self._tabs.append(new_tab)
-                self._activate_tab(new_tab.tab_id)
+                if not self._open_prepared_tab(ws, *self._default_reading_view()):
+                    break
                 opened_any = True
             if temporary is None:
                 self.reading_history.touch(path)
@@ -6946,15 +6955,8 @@ class MainWindow(QMainWindow):
         if ws is self.ws:
             self._reading_layout, self._zoom_mode = layout, zoom
             self.refresh()
-        else:
-            self._register_workspace(ws)
-            tab = _DocumentTab(ws=ws, reading_layout=layout, zoom_mode=zoom)
-            self._tabs.append(tab)
-            if not self._activate_tab(tab.tab_id):
-                self._tabs.remove(tab)
-                self.undo_group.removeStack(ws.undo_stack)
-                self._release_unused_docs()
-                return False
+        elif not self._open_prepared_tab(ws, layout, zoom):
+            return False
         self.statusBar().showMessage(tr('图片已作为页面加入；可继续拖入 PDF 或图片，保存时另存 PDF。'), 6500)
         return True
 
