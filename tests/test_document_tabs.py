@@ -425,6 +425,70 @@ def test_switching_tabs_restores_panned_reading_position(window, tmp_path, qapp)
     assert (view.mapFromScene(anchor) - center).manhattanLength() <= 2
 
 
+@pytest.mark.parametrize('failure', [None, 'encoder', 'second_image', 'activation'])
+def test_drop_image_on_tab_plus_preserves_current_document(window, qapp, tmp_path, monkeypatch, failure):
+    from PyQt6.QtGui import QImage
+    from app import imaging
+    from app.workspace import PageEdit
+
+    source = tmp_path / 'current.pdf'
+    _make_pdf(source, 2, 'Original')
+    assert window.open_files_in_tabs([str(source)])
+    old = window.ws
+    old.edit_page(0, PageEdit('rect', (20, 30, 80, 90), annotation_id='unsaved'))
+    window.refresh()
+    qapp.processEvents()
+    before = tuple(old.pages)
+    sources = set(window.store._sources)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda parent, title, text: warnings.append(text))
+    image = QImage(80, 120, QImage.Format.Format_RGB32)
+    image.fill(0xFF77AABB)
+    paths = [str(tmp_path / 'first.png')]
+    if failure == 'second_image':
+        paths.append(str(tmp_path / 'second.png'))
+    for path in paths:
+        assert image.save(path)
+    if failure == 'activation':
+        monkeypatch.setattr(window, '_activate_tab', lambda tab_id: False)
+    elif failure:
+        encode = imaging.image_pdf_data
+
+        def fail_last(files, *args):
+            if files[0] == paths[-1]:
+                raise RuntimeError('image conversion failed')
+            return encode(files, *args)
+
+        monkeypatch.setattr(imaging, 'image_pdf_data', fail_last)
+
+    bar = window.tab_bar
+    plus = bar.new_tab_button
+    pos = plus.mapTo(bar, plus.rect().center())
+    assert bar.childAt(pos) is plus
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
+    args = Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    enter = QDragEnterEvent(pos, *args)
+    qapp.sendEvent(bar, enter)
+    assert enter.isAccepted()
+    drop = QDropEvent(QPointF(pos), *args)
+    qapp.sendEvent(bar, drop)
+    qapp.processEvents()
+    assert tuple(old.pages) == before and old.dirty
+    assert window.isVisible()
+    if failure:
+        assert window.ws is old and len(window._tabs) == 1
+        assert set(window.store._sources) == sources
+        assert len(window.undo_group.stacks()) == 1
+        assert bool(warnings) == (failure != 'activation')
+        assert not drop.isAccepted()
+    else:
+        assert drop.isAccepted() and not warnings
+        assert len(window._tabs) == 2 and window.ws is not old
+        assert [page.source_path for page in window.ws.pages] == paths
+        assert not window.store.render_qimage(window.ws.pages[0], 120).isNull()
+
+
 def test_zone_aware_external_pdf_drop(window, tmp_path, qapp):
     doc_a = tmp_path / "A.pdf"
     doc_b = tmp_path / "B.pdf"
