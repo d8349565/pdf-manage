@@ -122,6 +122,7 @@ def release_payload(source, tag=LATEST, *, include_checksums=True):
 def checker(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(updates, 'APP_VERSION_PARTS', (1, 3, 0))
     monkeypatch.setattr(updates, 'portable_root', lambda: None)
+    monkeypatch.setattr(updates, 'period_store_path', lambda: tmp_path / 'shared-periods.json')
     settings = QSettings(str(tmp_path / 'preferences.ini'), QSettings.Format.IniFormat)
     instance = updates.UpdateChecker(settings)
     network = instance._manager = Network()

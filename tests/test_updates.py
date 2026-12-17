@@ -17,7 +17,8 @@ def qapp():
 
 
 @pytest.fixture
-def checker(qapp, tmp_path):
+def checker(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(updates, "period_store_path", lambda: tmp_path / "shared-periods.json")
     settings = QSettings(str(tmp_path / "updates.ini"), QSettings.Format.IniFormat)
     instance = updates.UpdateChecker(settings)
     yield instance
@@ -274,6 +275,8 @@ def test_edge_period_flags_deduplicate_without_any_device_id(tmp_path, monkeypat
     from datetime import datetime
     from urllib.parse import parse_qs, urlparse
 
+    shared_file = tmp_path / "shared-periods.json"
+    monkeypatch.setattr(updates, "period_store_path", lambda: shared_file)
     settings = QSettings(str(tmp_path / "periods.ini"), QSettings.Format.IniFormat)
     monkeypatch.setattr(updates, "is_msix", lambda: False)
     monkeypatch.setattr(updates, "portable_root", lambda: None)
@@ -289,8 +292,7 @@ def test_edge_period_flags_deduplicate_without_any_device_id(tmp_path, monkeypat
     url1_retry, _ = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day1)
     assert params(url1_retry) == params(url1)
 
-    for k, v in pending1.items():
-        settings.setValue(k, v)
+    updates.save_period_marks(settings, pending1)
 
     # Same day repeat sends only mode, never double-counting DAU/WAU/MAU/new.
     url1_again, pending1_again = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day1)
@@ -300,20 +302,88 @@ def test_edge_period_flags_deduplicate_without_any_device_id(tmp_path, monkeypat
     day2 = datetime(2026, 12, 8, 9, 0, tzinfo=updates.STATS_TZ)
     url2, pending2 = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=day2)
     assert params(url2) == {"mode": ["setup"], "d": ["1"]}
-    for k, v in pending2.items():
-        settings.setValue(k, v)
+    updates.save_period_marks(settings, pending2)
 
     # Next week in the same month sends d=1 and w=1.
     next_week = datetime(2026, 12, 14, 9, 0, tzinfo=updates.STATS_TZ)
     url3, pending3 = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=next_week)
     assert params(url3) == {"mode": ["setup"], "d": ["1"], "w": ["1"]}
-    for k, v in pending3.items():
-        settings.setValue(k, v)
+    updates.save_period_marks(settings, pending3)
 
     # Next month sends d=1, w=1, m=1, and never n=1 again.
     next_month = datetime(2027, 1, 4, 9, 0, tzinfo=updates.STATS_TZ)
     url4, _ = updates.edge_check_url(updates.GITHUB_SOURCE, settings, now=next_month)
     assert params(url4) == {"mode": ["setup"], "d": ["1"], "w": ["1"], "m": ["1"]}
+
+
+def test_portable_new_folder_reuses_shared_periods_without_double_counting(tmp_path, monkeypatch):
+    from datetime import datetime
+    from urllib.parse import parse_qs, urlparse
+
+    shared_file = tmp_path / "localappdata" / "update-periods.json"
+    monkeypatch.setattr(updates, "period_store_path", lambda: shared_file)
+    monkeypatch.setattr(updates, "is_msix", lambda: False)
+    monkeypatch.setattr(updates, "portable_root", lambda: tmp_path / "portable-v1")
+    monkeypatch.setattr(updates, "installed_directory", lambda: None)
+
+    def params(url):
+        return parse_qs(urlparse(url).query)
+
+    day1 = datetime(2026, 12, 17, 10, 0, tzinfo=updates.STATS_TZ)
+    folder_a = QSettings(str(tmp_path / "portable-v1" / "preferences.ini"), QSettings.Format.IniFormat)
+    url_a, pending_a = updates.edge_check_url(updates.GITHUB_SOURCE, folder_a, now=day1)
+    assert params(url_a) == {"mode": ["portable"], "n": ["1"], "d": ["1"], "w": ["1"], "m": ["1"]}
+    updates.save_period_marks(folder_a, pending_a)
+    saved = json.loads(shared_file.read_text(encoding="utf-8"))
+    assert set(saved) == {"seenEver", "seenDay", "seenWeek", "seenMonth"}
+
+    # User unzips a new portable release into a brand-new folder with empty preferences.ini.
+    folder_b = QSettings(str(tmp_path / "portable-v2" / "preferences.ini"), QSettings.Format.IniFormat)
+    url_b_same_day, pending_b_same_day = updates.edge_check_url(updates.GITHUB_SOURCE, folder_b, now=day1)
+    assert params(url_b_same_day) == {"mode": ["portable"]} and pending_b_same_day == {}
+
+    # Next day in the new folder counts DAU once, but never re-counts new/WAU/MAU.
+    day2 = datetime(2026, 12, 18, 9, 0, tzinfo=updates.STATS_TZ)
+    url_b_day2, _ = updates.edge_check_url(updates.GITHUB_SOURCE, folder_b, now=day2)
+    assert params(url_b_day2) == {"mode": ["portable"], "d": ["1"]}
+
+
+def test_legacy_upgrade_does_not_inflate_new_installs_and_unwritable_shared_path_falls_back(tmp_path, monkeypatch):
+    from datetime import datetime
+    from urllib.parse import parse_qs, urlparse
+
+    day1 = datetime(2026, 12, 17, 10, 0, tzinfo=updates.STATS_TZ)
+    monkeypatch.setattr(updates, "is_msix", lambda: False)
+    monkeypatch.setattr(updates, "portable_root", lambda: None)
+    monkeypatch.setattr(updates, "installed_directory", lambda: tmp_path)
+
+    # Legacy pre-tracking profile already has updates/latestTag -> must NOT emit n=1.
+    shared_file = tmp_path / "shared-legacy.json"
+    monkeypatch.setattr(updates, "period_store_path", lambda: shared_file)
+    legacy = QSettings(str(tmp_path / "legacy.ini"), QSettings.Format.IniFormat)
+    legacy.setValue("updates/latestTag", "v1.3.3")
+    url_legacy, pending_legacy = updates.edge_check_url(updates.GITHUB_SOURCE, legacy, now=day1)
+    assert parse_qs(urlparse(url_legacy).query) == {"mode": ["setup"], "d": ["1"], "w": ["1"], "m": ["1"]}
+    assert pending_legacy["updates/seenEver"] is True
+
+    # Brand-new profile with only onboarding/UI keys still emits n=1.
+    monkeypatch.setattr(updates, "period_store_path", lambda: tmp_path / "shared-fresh.json")
+    fresh = QSettings(str(tmp_path / "fresh.ini"), QSettings.Format.IniFormat)
+    fresh.setValue("onboarding/quickStartSeen", True)
+    url_fresh, _ = updates.edge_check_url(updates.GITHUB_SOURCE, fresh, now=day1)
+    assert parse_qs(urlparse(url_fresh).query) == {"mode": ["setup"], "n": ["1"], "d": ["1"], "w": ["1"], "m": ["1"]}
+
+    # Unwritable shared path (parent is a regular file) must fail silently and fall back to QSettings.
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(updates, "period_store_path", lambda: blocker / "update-periods.json")
+    fallback = QSettings(str(tmp_path / "fallback.ini"), QSettings.Format.IniFormat)
+    url_fb, pending_fb = updates.edge_check_url(updates.GITHUB_SOURCE, fallback, now=day1)
+    assert parse_qs(urlparse(url_fb).query)["n"] == ["1"]
+    updates.save_period_marks(fallback, pending_fb)
+    assert fallback.value("updates/seenEver", False, type=bool) is True
+    url_fb_again, _ = updates.edge_check_url(updates.GITHUB_SOURCE, fallback, now=day1)
+    assert parse_qs(urlparse(url_fb_again).query) == {"mode": ["setup"]}
 
 
 def test_edge_period_flags_commit_only_when_worker_was_reached(checker):

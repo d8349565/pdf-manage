@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 import re
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -15,7 +18,7 @@ from PyQt6.QtGui import QDesktopServices
 from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_PROJECT_URL, APP_SLUG, APP_VERSION_PARTS, __version__
 from app import release_mirror as mirror
 from app.i18n import tr
-from app.runtime import installed_directory, is_msix, portable_root
+from app.runtime import installed_directory, is_msix, portable_root, settings_fallback_directory
 
 RELEASES_URL = f"{APP_PROJECT_URL}/releases"
 LATEST_RELEASE_URL = f"{RELEASES_URL}/latest"
@@ -37,6 +40,87 @@ CHECK_INTERVAL = 24 * 60 * 60
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_NOTES_CHARS = 64 * 1024
 STATS_TZ = timezone(timedelta(hours=8))
+SHARED_PERIODS_FILE = "update-periods.json"
+_SHARED_PERIOD_FIELDS = (
+    ("updates/seenEver", "seenEver"),
+    ("updates/seenDay", "seenDay"),
+    ("updates/seenWeek", "seenWeek"),
+    ("updates/seenMonth", "seenMonth"),
+)
+
+
+def period_store_path() -> Path:
+    return settings_fallback_directory() / SHARED_PERIODS_FILE
+
+
+def _read_shared_periods(store_path: Path | None = None) -> dict[str, str | bool]:
+    path = period_store_path() if store_path is None else store_path
+    try:
+        if not path.is_file() or path.stat().st_size > 4096:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    result: dict[str, str | bool] = {}
+    if data.get("seenEver") is True:
+        result["updates/seenEver"] = True
+    for key, field in _SHARED_PERIOD_FIELDS[1:]:
+        value = data.get(field)
+        if isinstance(value, str) and 0 < len(value) <= 16:
+            result[key] = value
+    return result
+
+
+def _write_shared_periods(snapshot: dict[str, str | bool], store_path: Path | None = None) -> None:
+    path = period_store_path() if store_path is None else store_path
+    merged = _read_shared_periods(path)
+    if snapshot.get("updates/seenEver") is True:
+        merged["updates/seenEver"] = True
+    for key, _field in _SHARED_PERIOD_FIELDS[1:]:
+        value = snapshot.get(key)
+        if isinstance(value, str) and value:
+            merged[key] = value
+    payload = {}
+    if merged.get("updates/seenEver") is True:
+        payload["seenEver"] = True
+    for key, field in _SHARED_PERIOD_FIELDS[1:]:
+        value = merged.get(key)
+        if isinstance(value, str) and value:
+            payload[field] = value
+    if not payload:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".periods-", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=True, separators=(",", ":"))
+            os.replace(temp_name, path)
+        except OSError:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def save_period_marks(settings, pending: dict[str, str | bool], store_path: Path | None = None) -> None:
+    if pending:
+        for key, value in pending.items():
+            settings.setValue(key, value)
+        settings.sync()
+    snapshot: dict[str, str | bool] = {}
+    if settings.value("updates/seenEver", False, type=bool) or pending.get("updates/seenEver") is True:
+        snapshot["updates/seenEver"] = True
+    for key, _field in _SHARED_PERIOD_FIELDS[1:]:
+        value = pending.get(key) or str(settings.value(key, ""))
+        if isinstance(value, str) and value:
+            snapshot[key] = value
+    if snapshot:
+        _write_shared_periods(snapshot, store_path)
 
 
 def update_check_disclosure() -> str:
@@ -54,25 +138,36 @@ def distribution_mode() -> str:
     return "other" if getattr(sys, "frozen", False) else "dev"
 
 
-def edge_check_url(source: str, settings, *, now: datetime | None = None) -> tuple[str, dict[str, str | bool]]:
+def edge_check_url(source: str, settings, *, now: datetime | None = None,
+                   store_path: Path | None = None) -> tuple[str, dict[str, str | bool]]:
     """Build the anonymous edge check URL with client-side period dedup flags."""
     current = (now or datetime.now(STATS_TZ)).astimezone(STATS_TZ)
     day = current.strftime("%Y-%m-%d")
     iso = current.isocalendar()
     week = f"{iso.year}-W{iso.week:02d}"
     month = current.strftime("%Y-%m")
+    shared = _read_shared_periods(store_path)
+    seen_ever = (
+        bool(settings.value("updates/seenEver", False, type=bool))
+        or bool(shared.get("updates/seenEver", False))
+    )
+    upgraded_legacy = not seen_ever and bool(str(settings.value("updates/latestTag", "")).strip())
+    seen_day = day in (str(settings.value("updates/seenDay", "")), str(shared.get("updates/seenDay", "")))
+    seen_week = week in (str(settings.value("updates/seenWeek", "")), str(shared.get("updates/seenWeek", "")))
+    seen_month = month in (str(settings.value("updates/seenMonth", "")), str(shared.get("updates/seenMonth", "")))
     params = [("mode", distribution_mode())]
     pending: dict[str, str | bool] = {}
-    if not settings.value("updates/seenEver", False, type=bool):
-        params.append(("n", "1"))
+    if not seen_ever:
         pending["updates/seenEver"] = True
-    if str(settings.value("updates/seenDay", "")) != day:
+        if not upgraded_legacy:
+            params.append(("n", "1"))
+    if not seen_day:
         params.append(("d", "1"))
         pending["updates/seenDay"] = day
-    if str(settings.value("updates/seenWeek", "")) != week:
+    if not seen_week:
         params.append(("w", "1"))
         pending["updates/seenWeek"] = week
-    if str(settings.value("updates/seenMonth", "")) != month:
+    if not seen_month:
         params.append(("m", "1"))
         pending["updates/seenMonth"] = month
     return f"{EDGE_UPDATE_APIS[source]}?{urlencode(params)}", pending
@@ -351,6 +446,7 @@ class UpdateChecker(QObject):
     def check(self) -> None:
         if self.managed_by_store or self.busy or self.downloading:
             return
+        self.settings.sync()
         self.settings.setValue("updates/lastAttempt", time.time())
         self.settings.sync()
         self.busy = True
@@ -413,11 +509,9 @@ class UpdateChecker(QObject):
             self._pending_periods = {}
             self.busy = False
             return
-        if self._using_edge and self._pending_periods:
+        if self._using_edge:
             if not self._failure and status is not None:
-                for key, value in self._pending_periods.items():
-                    self.settings.setValue(key, value)
-                self.settings.sync()
+                save_period_marks(self.settings, self._pending_periods)
             self._pending_periods = {}
         source = self._checking_source
         if (not self._failure and not self._fallback and not self._using_edge
