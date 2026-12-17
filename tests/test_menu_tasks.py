@@ -150,7 +150,9 @@ def test_extract_and_delete_cannot_remove_the_last_page(arranged_pages, monkeypa
     window, buttons = arranged_pages
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *_: pytest.fail('should not ask for a file'))
     window.select_all_pages()
+    assert window.arrange_preview.selection_bar.isVisible()
     assert buttons['提取所选页'].isEnabled()
+    assert not buttons['删除页面'].isEnabled()
     assert not buttons['提取并删除页面'].isEnabled()
     window.extract_and_delete_selected()
     assert len(window.ws.pages) == 4 and not window.ws.dirty
@@ -199,6 +201,40 @@ def test_arrange_bar_follows_clicked_page_and_dismisses_on_whitespace(arranged_p
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=blank)
     qapp.processEvents()
     assert not bar.isVisible() and not window.ws.target_indices()
+
+
+@pytest.mark.parametrize('first', [2, 3])
+def test_arrange_bar_follows_box_selection(arranged_pages, qapp, first):
+    window, buttons = arranged_pages
+    view = window.arrange_view
+    bar = window.arrange_preview.selection_bar
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(window.model.index(3)).center())
+    start = view.visualRect(window.model.index(3)).topRight() + QPoint(6, -6)
+    end = view.visualRect(window.model.index(first)).center()
+    assert not view.indexAt(start).isValid()
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view.viewport(), end)
+    qapp.processEvents()
+    assert bar.isVisible()
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    qapp.processEvents()
+    assert window.ws.target_indices() == list(range(first, 4))
+    assert bar.isVisible() and view.viewport().rect().contains(bar.geometry())
+    assert bar.geometry().contains(end.x(), bar.geometry().center().y())
+    QTest.mouseClick(buttons['向右旋转 90°'], Qt.MouseButton.LeftButton)
+    assert [page.rotation for page in window.ws.pages] == [0] * first + [90] * (4 - first)
+
+
+def test_arrange_bar_appears_on_select_all_without_a_prior_selection(arranged_pages, qapp):
+    window, _ = arranged_pages
+    view = window.arrange_view
+    bar = window.arrange_preview.selection_bar
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    assert not bar.isVisible() and not window.ws.selected
+    QTest.keyClick(view, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.ws.select_all
+    assert bar.isVisible() and view.viewport().rect().contains(bar.geometry())
 
 
 def test_arrange_bar_rotates_selection_and_deletes_clicked_page(arranged_pages, qapp):

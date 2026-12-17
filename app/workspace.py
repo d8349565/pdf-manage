@@ -441,15 +441,15 @@ class Workspace:
     def move_page(self, src: int, dst: int) -> None:
         self.move_pages([src], dst)
 
-    def move_pages(self, sources: list[int], dst: int) -> None:
-        """整组选区按原顺序移动；向前落在目标之前，向后落在目标之后。"""
+    def move_pages(self, sources: list[int], dst: int, *, at_gap: bool = False) -> None:
+        """拖到页间时 dst 已是插入位置。拖到页面时，向前放在该页前，向后放在该页后。"""
         n = len(self.pages)
         rows = sorted(set(sources))
         if not rows or any(row < 0 or row >= n for row in rows):
             return
-        if 0 <= dst < n and dst in rows:
+        if not at_gap and dst in rows:
             return
-        boundary = n if dst < 0 or dst >= n else dst + (dst > rows[0])
+        boundary = n if dst < 0 or dst >= n else dst + (not at_gap and dst > rows[0])
         start = boundary - sum(row < boundary for row in rows)
         chosen = set(rows)
         moving = [self.pages[row] for row in rows]

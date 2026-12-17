@@ -9,7 +9,7 @@ from app.rendering import RenderSignals
 
 
 class ArrangeSelectionBar(QFrame):
-    """One toolbar follows the last clicked page, even when rotation reflows the grid."""
+    """One toolbar follows the active selected page, even when rotation reflows the grid."""
 
     def __init__(self, host, view):
         super().__init__(view.viewport())
@@ -73,7 +73,8 @@ class ArrangeSelectionBar(QFrame):
         self.relayout.setSingleShot(True)
         self.relayout.timeout.connect(self.reposition)
         self.reveal = False
-        view.clicked.connect(self.show_for)
+        view.clicked.connect(self.show_for_selection)
+        view.box_selection_updated.connect(self.show_for_selection)
         view.model().modelReset.connect(self.grid_changed)
         view.model().layoutChanged.connect(self.grid_changed)
         view.selectionModel().selectionChanged.connect(self.schedule)
@@ -87,14 +88,19 @@ class ArrangeSelectionBar(QFrame):
         self.reveal = False
         self.hide()
 
-    def show_for(self, _index):
+    def show_for_selection(self):
         ws = self.host.ws
         row = ws.selected_index
         if row not in ws.selected:
             self.dismiss()
             return
-        self.page_id = ws.pages[row].page_id
-        self.reveal = True
+        # 框选时跟随当前页，松手后再滚动，避免拖动中的选区移位。
+        dragging = self.view.state() == self.view.State.DragSelectingState
+        page_id = ws.pages[row].page_id
+        if dragging and page_id == self.page_id:
+            return
+        self.page_id = page_id
+        self.reveal = not dragging
         self.reposition()
 
     def grid_changed(self, *_):

@@ -934,12 +934,14 @@ def test_drop_row_matches_the_slot_under_the_pointer(window, tmp_path, qapp):
         rect = view.visualRect(window.model.index(row, 0))
         if rect.isEmpty():
             continue
-        assert view._drop_row_at(rect.center()) == row
+        view._preview_drop(rect.center())
+        assert view._drop_row == row
         seen += 1
     assert seen == count, "网格里每一格都要能算回自己"
 
     blank = QPoint(view.viewport().width() - 2, view.viewport().height() - 2)
-    assert view._drop_row_at(blank) == count - 1, "拖到空白处按落到末尾算"
+    view._preview_drop(blank)
+    assert view._drop_row == count - 1 and view._drop_after, "拖到空白处按落到末尾算"
 
 
 def test_drag_events_track_and_clear_the_landing_slot(window, tmp_path, qapp):
@@ -1038,10 +1040,12 @@ def test_drag_marker_matches_insertion_side(window, tmp_path, qapp, arrange, sou
     move = QDragMoveEvent(point, actions, mime, Qt.MouseButton.LeftButton, modifiers)
     view.dragMoveEvent(move)
     assert move.isAccepted()
-    QTest.qWait(180)
     marked = view.viewport().grab().toImage()
     if arrange:
-        marker = QPoint(rect.right() - 4 if after else rect.left() + 4, rect.center().y())
+        half_gap = view.spacing() // 2
+        marker = QPoint(rect.right() + 1 + half_gap if after else rect.left() - half_gap, rect.center().y())
+        footer_y = rect.bottom() - view.itemDelegate().footer_height // 2
+        assert marked.pixelColor(marker.x(), footer_y) != QColor(ui_color("#0D9488"))
     else:
         marker = QPoint(rect.center().x(), rect.bottom() - 4 if after else rect.top() + 4)
     assert marked.pixelColor(marker) == QColor(ui_color("#0D9488")), "插入标记必须与松手后的前后位置一致"
@@ -1057,7 +1061,36 @@ def test_drag_marker_matches_insertion_side(window, tmp_path, qapp, arrange, sou
         assert window.ws.pages[anchor - len(sources):anchor] == incoming
 
 
-def test_drag_motion_does_not_reset_or_relayout_pages(window, tmp_path, qapp):
+@pytest.mark.parametrize("sources, modifiers, expected", [
+    ([0], Qt.KeyboardModifier.NoModifier, [1, 0, 2, 3]),
+    ([3], Qt.KeyboardModifier.NoModifier, [0, 1, 3, 2]),
+    ([1, 3], Qt.KeyboardModifier.NoModifier, [0, 1, 3, 2]),
+    ([0], Qt.KeyboardModifier.ControlModifier, [0, 1, 0, 2, 3]),
+])
+def test_drag_between_thumbnails_previews_and_uses_that_gap(window, tmp_path, qapp, sources, modifiers, expected):
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QDropEvent
+
+    _enter_arrange(window, tmp_path)
+    qapp.processEvents()
+    view = window.arrange_view
+    left, right = (view.visualRect(window.model.index(i)) for i in (1, 2))
+    point = QPoint((left.right() + right.left()) // 2, left.center().y())
+    assert not view.indexAt(point).isValid()
+    window.ws.set_selection(sources, sources[-1])
+    window._sync_selection()
+    mime = window.model.mimeData([window.model.index(row) for row in sources])
+    actions = Qt.DropAction.MoveAction | Qt.DropAction.CopyAction
+    move = QDragMoveEvent(point, actions, mime, Qt.MouseButton.LeftButton, modifiers)
+    view.dragMoveEvent(move)
+    assert move.isAccepted() and view._drop_row + int(view._drop_after) == 2
+    drop = QDropEvent(QPointF(point), actions, mime, Qt.MouseButton.LeftButton, modifiers)
+    view.dropEvent(drop)
+    assert drop.isAccepted()
+    assert [page.source_page for page in window.ws.pages] == expected
+
+
+def test_drag_highlight_tracks_card_immediately_without_relayout(window, tmp_path, qapp):
     from PyQt6.QtTest import QTest
     from PyQt6.QtCore import QAbstractAnimation, QRectF
     _enter_arrange(window, tmp_path)
@@ -1066,15 +1099,16 @@ def test_drag_motion_does_not_reset_or_relayout_pages(window, tmp_path, qapp):
     resets = []
     window.model.modelReset.connect(lambda: resets.append('reset'))
     window.model.layoutChanged.connect(lambda: resets.append('layout'))
-    view._set_drop_row(0)
-    view._set_drop_row(1)
-    QTest.qWait(180)
-    assert view._highlight_rect == QRectF(view.visualRect(window.model.index(1)))
-    assert view._drop_motion.state() == QAbstractAnimation.State.Stopped
+    for row in (0, 2, 1):
+        view._set_drop_row(row)
+        slot = view.visualRect(window.model.index(row))
+        card = QRectF(slot.adjusted(3, 3, -3, -3 - view.itemDelegate().footer_height))
+        assert view._highlight_rect == card
     assert resets == []
     view._set_drop_row(None)
     assert view._highlight_rect.isEmpty()
     view._show_landing(1)
+    assert view._highlight_rect == card
     QTest.qWait(280)
     assert view._highlight_rect.isEmpty()
     assert view._drop_fade.state() == QAbstractAnimation.State.Stopped

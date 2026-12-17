@@ -928,12 +928,17 @@ def _document_paths_from_mime(mime: QMimeData) -> list[str]:
 class PageThumbDelegate(QStyledItemDelegate):
     """选中：主题色描边和角标；文档缩略图保持原色。"""
     footer_height = 0
+    inset = 3
+
+    def card_rect(self, slot):
+        pad = self.inset
+        return slot.adjusted(pad, pad, -pad, -pad - self.footer_height)
 
     def paint(self, painter, option, index) -> None:
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
-        rect = option.rect.adjusted(3, 3, -3, -3 - self.footer_height)
+        rect = self.card_rect(option.rect)
         if rect.width() < 8 or rect.height() < 8:
             return
         painter.save()
@@ -1029,6 +1034,7 @@ class PageThumbDelegate(QStyledItemDelegate):
 
 class PageListView(QListView):
     zoom_steps = pyqtSignal(int)
+    box_selection_updated = pyqtSignal()
 
     def __init__(self, arrange: bool, parent=None) -> None:
         super().__init__(parent)
@@ -1041,10 +1047,6 @@ class PageListView(QListView):
         self._pending_paste_gap = None
         self._highlight_rect = QRectF()
         self._highlight_opacity = 1.0
-        self._drop_motion = QVariantAnimation(self)
-        self._drop_motion.setDuration(140)
-        self._drop_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._drop_motion.valueChanged.connect(self._move_highlight)
         self._drop_fade = QVariantAnimation(self)
         self._drop_fade.setDuration(240)
         self._drop_fade.valueChanged.connect(self._fade_highlight)
@@ -1081,10 +1083,24 @@ class PageListView(QListView):
             return QModelIndex()
         return index
 
-    def _drop_row_at(self, pos) -> int:
-        """落点格：拖到空白处按「落到末尾」算，与 drop_target 的口径一致。"""
+    def _drop_target(self, pos) -> tuple[int, bool]:
+        """返回目标页索引或插入位置，以及是否直接指向页间空隙。"""
         hit = self.indexAt(pos)
-        return hit.row() if hit.isValid() else self.model().rowCount() - 1
+        if hit.isValid():
+            return hit.row(), False
+        if self._arrange:
+            # 只吸附同一行相邻两页之间的窄缝，其余空白仍表示文档末尾。
+            offset = QPoint(self.spacing(), 0)
+            left, right = self.indexAt(pos - offset), self.indexAt(pos + offset)
+            if left.isValid() and right.row() == left.row() + 1:
+                return right.row(), True
+        return self.model().rowCount(), True
+
+    def _preview_drop(self, pos, moving_from=None):
+        row, at_gap = self._drop_target(pos)
+        # 向后移动标在前一页右侧，向前移动或复制标在后一页左侧。
+        after = (moving_from is not None and row > moving_from) or row == self.model().rowCount()
+        self._set_drop_row(row - 1 if at_gap and after else row, after=after)
 
     def paste_gap(self):
         if self._paste_anchor is not None and self.model() is not None:
@@ -1143,11 +1159,16 @@ class PageListView(QListView):
             if (event.position().toPoint()-self._pending_paste_gap[0]).manhattanLength()>QApplication.startDragDistance():
                 self._pending_paste_gap=None
         super().mouseMoveEvent(event)
+        if self.state() == self.State.DragSelectingState:
+            self.box_selection_updated.emit()
 
     def mouseReleaseEvent(self,event):
         pending=self._pending_paste_gap
         self._pending_paste_gap=None
+        box_selecting = self.state() == self.State.DragSelectingState
         super().mouseReleaseEvent(event)
+        if box_selecting:
+            self.box_selection_updated.emit()
         if (pending is not None and event.button()==Qt.MouseButton.LeftButton
                 and (event.position().toPoint()-pending[0]).manhattanLength()<=QApplication.startDragDistance()):
             self._select_paste_gap(pending[1])
@@ -1202,42 +1223,43 @@ class PageListView(QListView):
             return
         self._drop_row = row
         self._drop_after = after
-        self._drop_motion.stop()
         self._drop_fade.stop()
         self._highlight_opacity = 1.0
         if row is None or row < 0 or self.model() is None or row >= self.model().rowCount():
             self._clear_highlight()
             return
-        target = QRectF(self.visualRect(self.model().index(row, 0)))
-        start = self._highlight_rect if not self._highlight_rect.isEmpty() else target.adjusted(5, 5, -5, -5)
-        self._drop_motion.setStartValue(start)
-        self._drop_motion.setEndValue(target)
-        self._drop_motion.start()
-        self.viewport().update()
+        self._move_highlight(self.model().index(row, 0))
 
-    def _move_highlight(self, rect) -> None:
+    def _drag_rect(self, index):
+        rect = self.visualRect(index)
+        return self.itemDelegate().card_rect(rect) if self._arrange else rect
+
+    def _update_highlight(self):
+        if not self._highlight_rect.isEmpty() and self.isVisible():
+            # 两侧包含页间的插入线。
+            pad = self.spacing() // 2 + PageThumbDelegate.inset + 3
+            self.viewport().update(self._highlight_rect.adjusted(-pad, -3, pad, 3).toAlignedRect())
+
+    def _move_highlight(self, index) -> None:
         if not self.isVisible():
             return
-        dirty = self._highlight_rect.united(rect).adjusted(-5, -5, 5, 5)
-        self._highlight_rect = QRectF(rect)
-        self.viewport().update(dirty.toAlignedRect())
+        self._update_highlight()
+        self._highlight_rect = QRectF(self._drag_rect(index))
+        self._update_highlight()
 
     def _fade_highlight(self, opacity) -> None:
         if not self.isVisible():
             return
         self._highlight_opacity = float(opacity)
-        self.viewport().update(self._highlight_rect.adjusted(-5, -5, 5, 5).toAlignedRect())
+        self._update_highlight()
 
     def _clear_highlight(self) -> None:
-        old = self._highlight_rect
+        self._update_highlight()
         self._highlight_rect = QRectF()
-        if self.isVisible():
-            self.viewport().update(old.adjusted(-5, -5, 5, 5).toAlignedRect())
 
     def _relocate_highlight(self) -> None:
         if self._drop_row is not None and self.model() is not None and 0 <= self._drop_row < self.model().rowCount():
-            self._drop_motion.stop()
-            self._move_highlight(QRectF(self.visualRect(self.model().index(self._drop_row, 0))))
+            self._move_highlight(self.model().index(self._drop_row, 0))
 
     def _show_landing(self, row) -> None:
         if sip.isdeleted(self) or not self.isVisible():
@@ -1246,7 +1268,7 @@ class PageListView(QListView):
         if not index.isValid():
             return
         self.scrollTo(index)
-        self._move_highlight(QRectF(self.visualRect(index)))
+        self._move_highlight(index)
         self._drop_fade.setStartValue(1.0)
         self._drop_fade.setEndValue(0.0)
         self._drop_fade.start()
@@ -1259,7 +1281,7 @@ class PageListView(QListView):
         if index not in indexes:
             index = indexes[0]
         # 抓取已显示的缩略图，不为拖动重新解析或渲染 PDF。
-        rect = self.visualRect(index).intersected(self.viewport().rect())
+        rect = self._drag_rect(index).intersected(self.viewport().rect())
         if rect.isEmpty():
             return
         pix = self.viewport().grab(rect)
@@ -1292,11 +1314,7 @@ class PageListView(QListView):
             self._set_drop_row(None)
             event.ignore()
             return
-        pos = event.position().toPoint()
-        row = self._drop_row_at(pos)
-        # 与 move_pages 一致：向后移动放在目标后，向前移动和复制放在目标前。
-        after = not self.indexAt(pos).isValid() or (not copy and row > min(sources))
-        self._set_drop_row(row, after=after)
+        self._preview_drop(event.position().toPoint(), None if copy else min(sources))
         event.setDropAction(Qt.DropAction.CopyAction if copy else Qt.DropAction.MoveAction)
         event.accept()
 
@@ -1307,8 +1325,7 @@ class PageListView(QListView):
         if _document_paths_from_mime(event.mimeData()):
             model = self.model()
             if model is not None and not model.store.operation_reason(model.ws.pages, "modify"):
-                pos = event.position().toPoint()
-                self._set_drop_row(self._drop_row_at(pos), after=not self.indexAt(pos).isValid())
+                self._preview_drop(event.position().toPoint())
                 event.acceptProposedAction()
                 return
         event.ignore()
@@ -1320,8 +1337,7 @@ class PageListView(QListView):
         if _document_paths_from_mime(event.mimeData()):
             model = self.model()
             if model is not None and not model.store.operation_reason(model.ws.pages, "modify"):
-                pos = event.position().toPoint()
-                self._set_drop_row(self._drop_row_at(pos), after=not self.indexAt(pos).isValid())
+                self._preview_drop(event.position().toPoint())
                 event.acceptProposedAction()
                 return
         event.ignore()
@@ -1334,9 +1350,7 @@ class PageListView(QListView):
         model = self.model()
         pdf_paths = _document_paths_from_mime(event.mimeData())
         if pdf_paths:
-            pos = event.position().toPoint()
-            hit = self.indexAt(pos)
-            at_index = hit.row() if hit.isValid() else (model.rowCount() if model is not None else 0)
+            at_index, _ = self._drop_target(event.position().toPoint())
             self._set_drop_row(None)
             host = self._host or self.window()
             if hasattr(host, "insert_dropped_files") and host.insert_dropped_files(
@@ -1359,37 +1373,24 @@ class PageListView(QListView):
             self._set_drop_row(None)
             event.ignore()
             return
-        pos = event.position().toPoint()
-        hit = self.indexAt(pos)
-        dest = hit.row() if hit.isValid() else -1
-        count = model.rowCount()
         self._set_drop_row(None)
         source_ws = getattr(model, "drag_source_ws", None) or model.ws
         model.drag_source_ws = None
-        if source_ws is not model.ws:
-            at_index = hit.row() if hit.isValid() else count
+        if not sources or any(row < 0 or row >= len(source_ws.pages) for row in sources):
+            event.ignore()
+            return
+        dest, at_gap = self._drop_target(event.position().toPoint())
+        if source_ws is not model.ws or event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             host = self._host or self.window()
             if hasattr(host, "insert_pages_from_workspace") and host.insert_pages_from_workspace(
-                source_ws, sources, at_index=at_index, target_view=self
+                source_ws, sources, at_index=dest, target_view=self
             ):
-                event.setDropAction(Qt.DropAction.CopyAction)
-                event.accept()
-                return
-            event.ignore()
-            return
-        if not sources or any(row < 0 or row >= count for row in sources):
-            event.ignore()
-            return
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            host = self._host or self.window()
-            at_index = hit.row() if hit.isValid() else count
-            if host.insert_pages_from_workspace(model.ws, sources, at_index=at_index, target_view=self):
                 event.setDropAction(Qt.DropAction.CopyAction)
                 event.accept()
             else:
                 event.ignore()
             return
-        model.ws.move_pages(sources, dest)
+        model.ws.move_pages(sources, dest, at_gap=at_gap)
         event.setDropAction(Qt.DropAction.MoveAction)
         event.accept()
         model.reordered.emit()
@@ -1408,14 +1409,18 @@ class PageListView(QListView):
         painter.setOpacity(self._highlight_opacity)
         painter.setPen(QPen(QColor(ui_color("#0D9488")), 2))
         landing = QColor(ui_color("accent"))
-        landing.setAlpha(56)
+        landing.setAlpha(22 if self._arrange else 56)
         painter.setBrush(landing)
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
+        if self._arrange:
+            painter.drawRoundedRect(rect, 10, 10)
+        else:
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
         if self._drop_row is not None:
             painter.setPen(QPen(QColor(ui_color("#0D9488")), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             if self._arrange:
-                x = rect.right() - 4 if self._drop_after else rect.left() + 4
-                start, end = QPointF(x, rect.top() + 12), QPointF(x, rect.bottom() - 12)
+                offset = self.spacing() / 2 + PageThumbDelegate.inset
+                x = rect.right() + offset if self._drop_after else rect.left() - offset
+                start, end = QPointF(x, rect.top() + 5), QPointF(x, rect.bottom() - 5)
             else:
                 y = rect.bottom() - 4 if self._drop_after else rect.top() + 4
                 start, end = QPointF(rect.left() + 12, y), QPointF(rect.right() - 12, y)
@@ -5050,6 +5055,8 @@ class MainWindow(QMainWindow):
         self.ws.select_every_page()
         self._sync_selection()
         self._update_preview()
+        if self._in_arrange() and self.arrange_preview is not None:
+            self.arrange_preview.selection_bar.show_for_selection()
 
     def eventFilter(self, obj, event) -> bool:
         kind = event.type()
@@ -6736,7 +6743,6 @@ class MainWindow(QMainWindow):
         self._view_zoom_timer.stop()
         self._zoom_animation.stop()
         self._detail_timer.stop()
-        self.arrange_view._drop_motion.stop()
         self.arrange_view._drop_fade.stop()
         self._neighbor_pending.clear()
         self._invalidate_detail_requests()
@@ -6821,7 +6827,6 @@ class MainWindow(QMainWindow):
             self._view_zoom_timer.stop()
             self._zoom_animation.stop()
             self._detail_timer.stop()
-            self.arrange_view._drop_motion.stop()
             self.arrange_view._drop_fade.stop()
             if hasattr(self, "annotation_tools"):
                 self.annotation_tools.deactivate()
@@ -8642,7 +8647,6 @@ class MainWindow(QMainWindow):
             self._render_show_timer.stop()
             self._render_hide_timer.stop()
             if hasattr(self, "arrange_view"):
-                self.arrange_view._drop_motion.stop()
                 self.arrange_view._drop_fade.stop()
             self._neighbor_pending.clear()
             self._preview_key = None
