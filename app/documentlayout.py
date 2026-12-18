@@ -1029,6 +1029,11 @@ def layout_text(layout, rectangle=None):
 def selection_text(raw, rectangle, tables):
     import pymupdf as p
     area = p.Rect(rectangle)
+    # Aligned prose can also look like a borderless table. For an already
+    # isolated column, do not rebuild every inferred cell on each mouse move.
+    if ('flow_text' in raw and raw.get('selection_area') == tuple(area)
+            and all(table.detection_strategy in ('alignment_grid', 'text') for table in tables)):
+        return raw['flow_text']
     blocks = []
     for block in raw.get('blocks', ()):
         if block.get('bbox') is not None and not area.intersects(p.Rect(block['bbox'])):

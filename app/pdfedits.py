@@ -6,6 +6,8 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from itertools import groupby
 import math
+import re
+from statistics import median
 
 from app.i18n import tr
 from app.workspace import PageEdit
@@ -164,9 +166,13 @@ def _order_selection_entries(entries):
     rows = []
     for item in items:
         box = item[0]['bbox']
+        horiz = _is_horizontal(item)
+        if rows and horiz and rows[-1]['horiz'] and rows[-1]['band'] == (box[1], box[3]):
+            # PDF producers frequently emit one run per word on an exact baseline.
+            rows[-1]['items'].append(item)
+            continue
         item_h = max(0.0, box[3] - box[1])
         item_mid = (box[1] + box[3]) / 2
-        horiz = _is_horizontal(item)
         if rows and horiz and rows[-1]['horiz']:
             ry0, ry1 = rows[-1]['band']
             row_h = max(0.0, ry1 - ry0)
@@ -230,6 +236,12 @@ def _selection_line_at(entries, row_for_line, point):
     return min((i for i in range(len(entries)) if in_column(i)), key=row_distance)
 
 
+def _char_bounds(chars):
+    boxes = [char['bbox'] for char, _ in chars]
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
 def _selected_text_geometry(raw, entries):
     import pymupdf as p
     lines, area = [], p.Rect()
@@ -238,10 +250,10 @@ def _selected_text_geometry(raw, entries):
         for _, pairs in groupby(chars, key=lambda item: id(item[1])):
             group = list(pairs)
             spans.append(dict(group[0][1], chars=[char for char, _ in group]))
-        lines.append(dict(line, spans=spans))
-        for char, _ in chars:
-            area |= p.Rect(char['bbox'])
-    return dict(raw, blocks=[dict(type=0, lines=lines)]), area
+        bounds = _char_bounds(chars)
+        lines.append(dict(line, spans=spans, bbox=bounds))
+        area |= p.Rect(bounds)
+    return dict(raw, blocks=[dict(type=0, lines=lines)], selection_area=tuple(area)), area
 
 
 def selection_word(raw, point):
@@ -285,7 +297,185 @@ def selection_word(raw, point):
     return _selected_text_geometry(raw, ((line, word),))
 
 
-def selection_range(raw, start, end, tables=()):
+def _selection_parts(line, chars):
+    """A PDF line can contain several columns, even within a single span."""
+    dx, dy = line.get('dir', (1, 0))
+    if dx <= 0 or abs(dy) > .1 or 'inline_id' in line or len(chars) < 2:
+        yield line, chars
+        return
+    height = line['bbox'][3] - line['bbox'][1]
+    first = 0
+    previous = None
+    for i, (char, _) in enumerate(chars):
+        if char['c'].isspace():
+            continue
+        if previous is not None and char['bbox'][0] - chars[previous][0]['bbox'][2] > height * .8:
+            group = chars[first:previous + 1]
+            yield dict(line, bbox=_char_bounds(group)), group
+            first = i
+        previous = i
+    if first:
+        chars = chars[first:]
+        line = dict(line, bbox=_char_bounds(chars))
+    yield line, chars
+
+
+def _mark_labelled_rows(rows, height, width):
+    """Keep list markers and right-aligned contents page numbers with their titles."""
+    candidates = []
+    for row, parts in rows:
+        if len(parts) < 2 or not row['horiz']:
+            continue
+        (label, title), (number, digits) = parts[0], parts[-1]
+        if len(title) <= 8:
+            prefix = ''.join(c['c'] for c, _ in title).strip()
+            if re.fullmatch(r'\[\w+\]|\d+[.)、]|[•·▪]', prefix):
+                row['marker'] = True
+        if len(digits) > 6 or number['bbox'][2] - label['bbox'][0] < width * .35:
+            continue
+        value = ''.join(c['c'] for c, _ in digits).strip()
+        if not value.isdecimal():
+            continue
+        # A separate dotted leader and an optional section number can be
+        # individual PDF runs. Ordinary adjacent numeric fields stay separate.
+        labels = parts[:-1]
+        if len(labels) > 1 and all(c['c'] in '.·… ' for c, _ in labels[-1][1]):
+            labels = labels[:-1]
+        if row.get('marker'):
+            labels = labels[1:]
+        if len(labels) != 1:
+            continue
+        last, chars = labels[-1]
+        if number['bbox'][0] - last['bbox'][2] >= 2 * height and any(c['c'].isalpha() for c, _ in chars):
+            candidates.append((number['bbox'][2], int(value), row))
+    if len(candidates) < 3:
+        return
+    margin = median(x for x, _, _ in candidates)
+    aligned = [(page, row) for x, page, row in candidates if abs(x - margin) <= height * .5]
+    if len(aligned) >= 3 and aligned[0][0] < aligned[-1][0] and all(a[0] <= b[0] for a, b in zip(aligned, aligned[1:])):
+        for _, row in aligned:
+            row['contents'] = True
+
+
+def _selection_boxes(rows, height):
+    """Group nearby OCR words for gutter detection only. Keep original hit boxes."""
+    for row, parts in rows:
+        box = parts[0][0]['bbox']
+        # A cluster of short words can have wider spaces than a narrow
+        # newspaper gutter. Never join full lines solely by their spacing.
+        fragmented = len(parts) >= 4 and sum(
+            line['bbox'][2] - line['bbox'][0] <= 4 * height for line, _ in parts
+        ) > len(parts) / 2
+        for i, (line, _) in enumerate(parts[1:], 1):
+            other = line['bbox']
+            gap = other[0] - box[2]
+            if row.get('contents') or (i == 1 and row.get('marker')) or (fragmented and gap < height * 1.6):
+                box = (box[0], min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3]))
+            else:
+                yield box
+                box = other
+        yield box
+
+
+def _gutter_runs(boxes, edge, height):
+    """A spanning line or a large vertical gap separates local sections."""
+    run = []
+    bottom = -float('inf')
+    for box in boxes:
+        crosses = box[0] < edge and box[2] > edge - height * .8
+        if crosses or box[1] > bottom + 3 * height:
+            if len(run) >= 3:
+                yield run
+            run = []
+            bottom = -float('inf')
+        if not crosses:
+            run.append(box)
+            bottom = max(bottom, box[3])
+    if len(run) >= 3:
+        yield run
+
+
+def _selection_gutters(boxes, height):
+    """Find uninterrupted local gaps. Unlike export, even a sparse neighbour matters."""
+    if len(boxes) < 3:
+        return
+    # OCR margins jitter by fractions of a point. Scan each band of nearby
+    # leading edges once, then measure the actual gap inside each local run.
+    first = min(b[2] for b in boxes) + height * .8
+    next_edge = first
+    for edge in sorted({b[0] for b in boxes if b[0] >= first}):
+        if edge < next_edge:
+            continue
+        next_edge = edge + height * .5
+        for run in _gutter_runs(boxes, edge, height):
+            left = [b for b in run if b[0] < edge]
+            right = [b for b in run if b[0] >= edge]
+            if not left or not right:
+                continue
+            margin = min(b[0] for b in right)
+            if margin >= next_edge:
+                continue
+            # A lone deeply indented line is only a neighbour if it shares
+            # vertical space with another line. Longer columns may be staggered.
+            sparse, other = sorted((left, right), key=len)
+            top, bottom = min(b[1] for b in sparse), max(b[3] for b in sparse)
+            if any(min(bottom, b[3]) - max(top, b[1]) > height * .2 for b in other):
+                yield max(b[2] for b in left), min(b[1] for b in run), margin, max(b[3] for b in run)
+
+
+class SelectionLayout:
+    """Prepare the page once so mouse moves only resolve the current range."""
+    def __init__(self, raw):
+        self.page = _order_selection_entries(
+            (line, [(char, span) for span in line.get('spans', ()) for char in span.get('chars', ())])
+            for block in raw.get('blocks', ()) for line in block.get('lines', ()))
+        rows = [(row, [part for line, chars in row['items'] for part in _selection_parts(line, chars)])
+                for row in {id(row): row for row in self.page[1]}.values()]
+        self.parts = [part for _, parts in rows for part in parts]
+        self.bands = [row['band'] for row, _ in rows]
+        height = median(b - t for t, b in self.bands) if rows else 0
+        _mark_labelled_rows(rows, height, raw.get('width', 0))
+        boxes = list(_selection_boxes(rows, height))
+        self.gutters = tuple(_selection_gutters(boxes, height)) if height > 0 else ()
+        self.columns = {}
+
+    def between(self, start, end):
+        if not self.gutters:
+            return self.page
+
+        def row_y(point):
+            # In the margin above or below a line, keep using its section.
+            band = min(self.bands, key=lambda band: max(band[0] - point.y, 0, point.y - band[1]))
+            return min(band[1], max(band[0], point.y))
+
+        first_y, last_y = sorted((row_y(start), row_y(end)))
+        left, right = -float('inf'), float('inf')
+        top, bottom = -float('inf'), float('inf')
+        for x0, y0, x1, y1 in self.gutters:
+            if not y0 <= first_y <= last_y <= y1:
+                continue
+            # Whitespace belongs to the starting column until the pointer
+            # actually reaches the other column. Allow starting in the gap too.
+            if min(start.x, end.x) <= x0 and max(start.x, end.x) >= x1:
+                return self.page
+            anchor = end.x if x0 < start.x < x1 else start.x
+            if anchor < (x0 + x1) / 2:
+                right = min(right, x0)
+            else:
+                left = max(left, x1)
+            top, bottom = max(top, y0), min(bottom, y1)
+        if top == -float('inf'):
+            return self.page
+        bounds = left, top, right, bottom
+        if bounds not in self.columns:
+            entries = [(line, chars) for line, chars in self.parts
+                       if left <= line['bbox'][0] and line['bbox'][2] <= right
+                       and top <= (line['bbox'][1] + line['bbox'][3]) / 2 <= bottom]
+            self.columns[bounds] = _order_selection_entries(entries) if entries else self.page
+        return self.columns[bounds]
+
+
+def selection_range(raw, start, end, tables=(), *, layout=None):
     """Keep characters between two carets, including complete intermediate lines."""
     import pymupdf as p
     start, end = p.Point(start), p.Point(end)
@@ -294,10 +484,10 @@ def selection_range(raw, start, end, tables=()):
     if cell is not None:
         entries = [(dict(line, bbox=tuple(cell & p.Rect(line['bbox']))), chars)
                    for line, chars in selected_lines(raw, cell)]
+        entries, row_for_line = _order_selection_entries(entries)
     else:
-        entries = [(line, [(char, span) for span in line.get('spans', ()) for char in span.get('chars', ())])
-                   for block in raw.get('blocks', ()) for line in block.get('lines', ())]
-    entries, row_for_line = _order_selection_entries(entries)
+        layout = layout or SelectionLayout(raw)
+        entries, row_for_line = layout.between(start, end)
     if not entries:
         return dict(raw, blocks=[]), p.Rect()
 
@@ -312,9 +502,8 @@ def selection_range(raw, start, end, tables=()):
         dx, dy = line.get('dir', (1, 0))
         offset = 0
         for char, _ in chars:
-            box = p.Rect(char['bbox'])
-            center = (box.tl + box.br) / 2
-            offset += (center.x - point.x) * dx + (center.y - point.y) * dy < 0
+            x0, y0, x1, y1 = char['bbox']
+            offset += (x0 + x1 - 2 * point.x) * dx + (y0 + y1 - 2 * point.y) * dy < 0
         return index, offset
 
     first, last = sorted((caret(start), caret(end)))
@@ -324,36 +513,49 @@ def selection_range(raw, start, end, tables=()):
         enclosed = p.Rect(start, end).normalize()
         if all(enclosed.contains(p.Rect(entries[i][0]['bbox'])) for i in (first[0], last[0])):
             first, last = (first[0], 0), (last[0], len(entries[last[0]][1]))
-    # A plain text snapshot has no table grid. A neighboring field on the
-    # same baseline still establishes a gutter between two wrapped columns.
-    left_limit, right_limit = -float('inf'), float('inf')
-    if cell is None and first[0] != last[0]:
-        a, b = (p.Rect(entries[i][0]['bbox']) for i in (first[0], last[0]))
-        height = max(a.height, b.height)
-        if abs(a.x0 - b.x0) <= height * 1.5 and max(a.x0, b.x0) < min(a.x1, b.x1):
-            left, right = min(a.x0, b.x0), max(a.x1, b.x1)
-            for line, _ in entries:
-                box = p.Rect(line['bbox'])
-                if any(min(box.y1, edge.y1) - max(box.y0, edge.y0) >= min(box.height, edge.height) / 2
-                       for edge in (a, b)):
-                    if box.x1 + height < left:
-                        left_limit = max(left_limit, (box.x1 + left) / 2)
-                    elif box.x0 - height > right:
-                        right_limit = min(right_limit, (box.x0 + right) / 2)
-    selected = []
+    selected, rows = [], []
     for index in range(first[0], last[0] + 1):
         line, chars = entries[index]
-        if line['bbox'][2] <= left_limit or line['bbox'][0] >= right_limit:
-            continue
         chars = chars[first[1] if index == first[0] else 0:last[1] if index == last[0] else len(chars)]
         if chars:
             selected.append((line, chars))
-    return _selected_text_geometry(raw, selected)
+            rows.append(row_for_line[index])
+    result, area = _selected_text_geometry(raw, selected)
+    if (cell is None and rows and not raw.get('inline_view')
+            and (entries is not layout.page[0] or any(row.get('contents') or row.get('marker') for row in rows))
+            and all(row['horiz'] for row in rows)):
+        # This range already has a reading order. Re-inferring columns from a
+        # clipped subset can separate words or put all page numbers at the end.
+        result['flow_text'] = _selection_flow_text(result['blocks'][0]['lines'], rows)
+    return result, area
+
+
+def _selection_flow_text(lines, rows):
+    pieces = []
+    previous = None
+    for line, row in zip(lines, rows):
+        if previous is not None:
+            if previous is not row:
+                pieces.append('\n')
+            else:
+                gap = line['bbox'][0] - right
+                size = line['spans'][0].get('size', 11)
+                if gap > size * .2:
+                    pieces.append('\t' if gap > size * 2 else ' ')
+        pieces.append(''.join(c['c'] for s in line['spans'] for c in s['chars']))
+        previous, right = row, line['bbox'][2]
+    return ''.join(pieces)
 
 
 def selection_quads(raw, rectangle):
     import pymupdf as p
     quads = []
+    if not raw.get('inline_view') and raw.get('selection_area') == tuple(rectangle):
+        # Drag ranges already contain only the chosen glyphs with tight bounds.
+        lines = raw['blocks'][0]['lines']
+        if all(line.get('dir') == (1, 0) and len(line['spans']) == 1 for line in lines):
+            return tuple(((x0, y0), (x1, y0), (x0, y1), (x1, y1))
+                         for line in lines for x0, y0, x1, y1 in (line['bbox'],))
     for line, chars in selected_lines(raw, rectangle):
         if raw.get('inline_view'):
             quads.extend(tuple(tuple(pt) for pt in p.Rect(char['bbox']).quad) for char, _ in chars)

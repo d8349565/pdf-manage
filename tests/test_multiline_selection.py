@@ -46,6 +46,192 @@ def position(window, snapshot, x, y):
     return window.preview_view.mapFromScene(window.preview_view.page_rects[0].topLeft() + QPointF(*mapped))
 
 
+@pytest.mark.parametrize('columns, target', [(2, 0), (2, 1), (3, 1)])
+def test_drag_and_copy_stay_in_the_start_column(qapp, tmp_path, columns, target):
+    source = tmp_path / 'columns.pdf'
+    x = 30 + target * 175
+    with p.open() as doc:
+        page = doc.new_page(width=columns * 175 + 30, height=230)
+        page.insert_text((30, 32), 'A heading spanning the columns below', fontsize=18)
+        for col in range(columns):
+            left = 30 + col * 175
+            if col == target:
+                lines = [(80, 'SKIP Start here'), (105, 'All of this line'),
+                         (130, 'Short'), (155, 'Another full line'), (180, 'End STOP')]
+            elif col < target:
+                lines = [(101, 'West one'), (138, 'West two')]
+            else:
+                lines = [(95, 'East one'), (124, 'East two'), (153, 'East three')]
+            for y, text in lines:
+                page.insert_text((left + (36 if y == 80 else 0), y), text, fontname='cour', fontsize=12)
+        doc.save(source)
+
+    window = MainWindow()
+    try:
+        window.resize(1100, 800)
+        window.show()
+        assert window.open_files_in_tabs([str(source)])
+        snapshot = window.store.text_snapshot(window.ws.pages[0], include_tables=False)
+        view = window.preview_view
+        for _ in range(300):
+            if not view.photo().isNull() and not window.rendering.active and not window.rendering.pending:
+                break
+            QTest.qWait(10)
+        first = position(window, snapshot, x + 72, 76)
+        last = position(window, snapshot, x + 22, 176)
+        expected = 'Start here All of this line Short Another full line End'
+        for start, end in ((first, last), (last, first)):
+            QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(view.viewport(), end)
+            selection = window.text_selection
+            assert ' '.join(selection.text.split()) == expected
+            path = selection.overlay.path()
+            # Check each painted character, including both partial rows and all neighbours.
+            chars = (char for block in snapshot['raw']['blocks'] for line in block.get('lines', ())
+                     for span in line['spans'] for char in span['chars'])
+            for char in chars:
+                box = p.Rect(char['bbox'])
+                pt = (box.tl + box.br) / 2
+                want = (x <= pt.x < x + 175 and 60 < pt.y < 190
+                        and (pt.y > 90 or pt.x > x + 72)
+                        and (pt.y < 165 or pt.x < x + 22))
+                assert path.contains(view.mapToScene(position(window, snapshot, *pt))) == want
+            QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+            preview = selection.text
+            assert ' '.join(preview.split()) == expected
+            QTest.keyClick(view, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+            assert qapp.clipboard().text() == preview
+            assert selection.overlay.path() == path
+    finally:
+        window.ws.reset()
+        window.close()
+        qapp.processEvents()
+
+
+def test_merged_lines_keep_gutter_drags_local_but_allow_cross_column_selection():
+    from app.documentlayout import selection_text
+    from app.pdfedits import selection_quads, selection_range
+
+    with p.open() as doc:
+        page = doc.new_page()
+        for row, word in enumerate(('Alpha', 'Bravo', 'Delta')):
+            page.insert_text((40, 80 + row * 24), f'{word}          Other{row}', fontname='cour', fontsize=10)
+        raw = page.get_text('rawdict')
+    assert len([line for block in raw['blocks'] for line in block['lines']]) == 3
+    for start, end, expected, left, right in (
+            ((46, 76), (125, 124), 'lpha Bravo Delta', 40, 70),
+            ((46, 76), (125, 135), 'lpha Bravo Delta', 40, 70),
+            ((154, 124), (77, 76), 'Other0 Other1 Othe', 130, 166)):
+        selected, area = selection_range(raw, start, end)
+        assert ' '.join(selection_text(selected, area, ()).split()) == expected
+        quads = selection_quads(selected, area)
+        assert len(quads) == 3
+        assert all(left - .1 <= x <= right + .1 for quad in quads for x, _ in quad)
+    selected, area = selection_range(raw, (40, 76), (166, 76))
+    assert ' '.join(selection_text(selected, area, ()).split()) == 'Alpha Other0'
+
+
+def test_deep_indent_between_short_lines_does_not_create_another_column():
+    from app.documentlayout import selection_text
+    from app.pdfedits import selection_range
+
+    with p.open() as doc:
+        page = doc.new_page()
+        for x, y, word in ((40, 80, 'Start'), (96, 104, 'Indented line'), (40, 128, 'Stop')):
+            page.insert_text((x, y), word, fontname='cour', fontsize=12)
+        raw = page.get_text('rawdict')
+    selected, area = selection_range(raw, (40, 76), (70, 124))
+    assert ' '.join(selection_text(selected, area, ()).split()) == 'Start Indented line Stop'
+
+
+def test_fragmented_words_use_column_margins_once_and_copy_in_row_order(monkeypatch):
+    from app import pdfedits
+    from app.documentlayout import selection_text
+    from app.pdf2excel.models import TableModel
+
+    with p.open() as doc:
+        page = doc.new_page(width=660, height=620)
+        shape = page.new_shape()
+        for col, prefix in enumerate('LMR'):
+            for row in range(40):
+                x = 24 + 212 * col + row * .02
+                for word in (f'{prefix}{row:03}', 'blue', 'bird', 'flew', 'east'):
+                    shape.insert_text((x, 40 + row * 14), word, fontsize=8, fontname='cour')
+                    x += 31  # 19.2 pt of text and 11.8 pt of whitespace
+        shape.commit()
+        raw = page.get_text('rawdict')
+
+    scans = []
+    original = pdfedits._gutter_runs
+
+    def record_scan(boxes, edge, height):
+        scans.append(edge)
+        return original(boxes, edge, height)
+
+    monkeypatch.setattr(pdfedits, '_gutter_runs', record_scan)
+    layout = pdfedits.SelectionLayout(raw)
+    # Small variations in horizontal position must not cause a scan per word.
+    assert len(scans) <= 4
+    first, last = (241, 37), (375, 583)
+    expected = [f'M{i:03} blue bird flew east' for i in range(40)]
+    expected[0], expected[-1] = expected[0][1:], expected[-1][:-1]
+    inferred = TableModel(1, (0, 0, 660, 620), 40, 3, [], [], [], detection_strategy='alignment_grid')
+
+    def unexpected_layout(*args, **kwargs):
+        pytest.fail('Already ordered words should not trigger another layout pass')
+
+    monkeypatch.setattr('app.documentlayout.layout_from_raw', unexpected_layout)
+    for a, b in ((first, last), (last, first)):
+        selected, area = pdfedits.selection_range(raw, a, b, layout=layout)
+        assert selection_text(selected, area, ()) == '\n'.join(expected)
+        assert selection_text(selected, area, [inferred]) == '\n'.join(expected)
+        quads = pdfedits.selection_quads(selected, area)
+        assert len(quads) == 200
+        assert all(236 <= x < 400 for quad in quads for x, _ in quad)
+    assert len(scans) <= 4
+
+
+@pytest.mark.parametrize('leaders', [False, True])
+def test_contents_keeps_page_numbers_in_place_until_the_last_partial_title(leaders):
+    from app.documentlayout import selection_text
+    from app.pdfedits import selection_quads, selection_range
+
+    with p.open() as doc:
+        page = doc.new_page(width=480, height=280)
+        for i, number in enumerate(('8', '12', '105', '120')):
+            y = 60 + i * 26
+            page.insert_text((40, y), f'Section {i} name', fontsize=10, fontname='cour')
+            if leaders:
+                page.insert_text((160, y), '.' * 35, fontsize=10, fontname='cour')
+            page.insert_text((440 - 6 * len(number), y), number, fontsize=10, fontname='cour')
+        raw = page.get_text('rawdict')
+    first, last = (88, 56), (82, 134)
+    for a, b in ((first, last), (last, first)):
+        selected, area = selection_range(raw, a, b)
+        copied = selection_text(selected, area, ()).replace('.' * 35, '')
+        assert ' '.join(copied.split()) == '0 name 8 Section 1 name 12 Section 2 name 105 Section'
+        pages = [q for q in selection_quads(selected, area) if q[0][0] > 410]
+        assert len(pages) == 3
+
+
+def test_tightly_spaced_columns_and_nearby_numeric_fields_are_not_joined():
+    from app.documentlayout import selection_text
+    from app.pdfedits import selection_range
+
+    with p.open() as doc:
+        page = doc.new_page(width=620, height=400)
+        for i in range(4):
+            for x, col in zip((30, 165, 300), 'LMR'):
+                page.insert_text((x, 80 + 22 * i), f'{col} row {i} facing north', fontsize=10, fontname='cour')
+            page.insert_text((30, 250 + 22 * i), f'Item {i}', fontsize=10, fontname='cour')
+            page.insert_text((160, 250 + 22 * i), str(100 + i), fontsize=10, fontname='cour')
+        raw = page.get_text('rawdict')
+    for a, b, template in (((165, 76), (284, 142), 'M row {} facing north'),
+                           ((30, 246), (68, 312), 'Item {}')):
+        selected, area = selection_range(raw, a, b)
+        assert selection_text(selected, area, ()).splitlines() == [template.format(i) for i in range(4)]
+
+
 @pytest.mark.parametrize('backwards', [False, True])
 @pytest.mark.parametrize('end_x, expected', [
     (146, 'START1 END1 HEAD2 MIDDLE2 END2 HEAD3 STOP3'),

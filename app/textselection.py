@@ -5,7 +5,7 @@ from time import perf_counter
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, Qt
-from PyQt6.QtGui import QColor, QPainterPath, QPen, QShortcut
+from PyQt6.QtGui import QColor, QPainterPath, QPen, QShortcut, QTransform
 from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QMenu
 
 from app.rendering import RenderSignals
@@ -24,7 +24,8 @@ class TextSelection(QObject):
         self.selecting_translation = False
         self.text = ''
         self.area = None
-        self.endpoints = None
+        self._layout = None
+        self._selected_raw = None
         self.overlay = None
         self._pending = None
         self._selection_serial = 0
@@ -59,7 +60,8 @@ class TextSelection(QObject):
             scene = overlay.scene()
             if scene is not None:
                 scene.removeItem(overlay)
-        self.text, self.start, self.area, self.endpoints = '', None, None, None
+        self.text, self.start, self.area = '', None, None
+        self._layout = self._selected_raw = None
         self._dragging = False
         self.selecting_translation = False
         self.snapshot, self.page_index, self.key = None, None, None
@@ -201,6 +203,7 @@ class TextSelection(QObject):
 
     def _finish(self):
         self.start = None
+        self._layout = None
         if not self.text:
             self.clear()
             return
@@ -223,7 +226,7 @@ class TextSelection(QObject):
 
     def _update_selection(self, point, *, word):
         import pymupdf as p
-        from app.pdfedits import selected_lines, selection_range, selection_quads, selection_word
+        from app.pdfedits import SelectionLayout, selected_lines, selection_range, selection_quads, selection_word
         if not self._dragging:
             if not word:
                 distance = (self.view.mapFromScene(point) - self.view.mapFromScene(self.start)).manhattanLength()
@@ -247,8 +250,10 @@ class TextSelection(QObject):
             raw, self.area = selection_word(self.snapshot['raw'], end)
         else:
             start = p.Point(self.start.x() - bounds.left(), self.start.y() - bounds.top()) * ~matrix
-            self.endpoints = (start, end)
-            raw, self.area = selection_range(self.snapshot['raw'], *self.endpoints, tables)
+            if self._layout is None:
+                self._layout = SelectionLayout(self.snapshot['raw'])
+            raw, self.area = selection_range(self.snapshot['raw'], start, end, tables, layout=self._layout)
+            self._selected_raw = raw
         from app.documentlayout import selection_text
         # Partial overlap with an inferred table must not reorder surrounding prose.
         tables = [table for table in tables if p.Rect(table.bbox).contains(self.area)]
@@ -265,13 +270,16 @@ class TextSelection(QObject):
             quads = (p.Rect(char['bbox']).quad
                      for _, chars in selected_lines(raw, self.area) for char, _ in chars)
         for quad in quads:
-            points = [p.Point(quad[i]) * matrix for i in (0, 1, 3, 2)]
-            if not all(isfinite(point.x) and isfinite(point.y) for point in points):
+            if not all(isfinite(x) and isfinite(y) for x, y in quad):
                 continue
-            path.moveTo(bounds.topLeft() + QPointF(*points[0]))
-            for mapped in points[1:]:
-                path.lineTo(bounds.topLeft() + QPointF(*mapped))
+            path.moveTo(*quad[0])
+            for i in (1, 3, 2):
+                path.lineTo(*quad[i])
             path.closeSubpath()
+        # Transform the entire selection in Qt, once, even for hundreds of
+        # separate OCR word boxes. PDF and Qt use the same affine convention.
+        transform = QTransform(matrix.a, matrix.b, matrix.c, matrix.d,
+                               matrix.e + bounds.left(), matrix.f + bounds.top())
         if self.overlay is None or sip.isdeleted(self.overlay):
             self.overlay = QGraphicsPathItem()
             self.overlay.setZValue(6)
@@ -280,7 +288,7 @@ class TextSelection(QObject):
             self.overlay.setBrush(QColor(20, 149, 135, 70))
         if self.overlay.scene() is None:
             self.view.scene().addItem(self.overlay)
-        self.overlay.setPath(path)
+        self.overlay.setPath(transform.map(path))
         self.shortcut.setEnabled(bool(self.text))
         self.translate_shortcut.setEnabled(bool(self.text) and not self.selecting_translation)
 
@@ -291,8 +299,11 @@ class TextSelection(QObject):
         if not self.host._allow_operation('copy'):
             return
         plain_fallback = False
-        if self.endpoints is not None and ('tables' not in self.snapshot or
-                (not self.snapshot['tables'] and self.snapshot.get('aligned_tables_checked') is False)):
+        # A resolved column or contents list already has its final reading
+        # order. Only unresolved ranges need the deferred table analysis.
+        if (self._selected_raw is not None and 'flow_text' not in self._selected_raw
+                and ('tables' not in self.snapshot or
+                     (not self.snapshot['tables'] and self.snapshot.get('aligned_tables_checked') is False))):
             from app.progress import run_operation
             ref = self.host.ws.pages[self.page_index]
             try:
@@ -305,12 +316,12 @@ class TextSelection(QObject):
                 if not self.text or self.page_index is None:
                     return
                 from app.documentlayout import selection_text
-                from app.pdfedits import selection_range
                 import pymupdf as p
                 self.snapshot = snapshot
-                raw, self.area = selection_range(snapshot['raw'], *self.endpoints, snapshot.get('tables', ()))
+                # Late table detection may add tabs, never change the highlighted glyphs.
                 tables = [table for table in snapshot.get('tables', ()) if p.Rect(table.bbox).contains(self.area)]
-                self.text = selection_text(raw, self.area, tables)
+                if tables:
+                    self.text = selection_text(self._selected_raw, self.area, tables)
         self.sync()
         if not self.text or self.page_index is None:
             return
