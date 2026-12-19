@@ -29,12 +29,12 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Sync the Release and verify public downloads
+      - name: Sync release, verify downloads and apply retention
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           GITHUB_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
-          python packaging/sync_gitee.py --tag $env:RELEASE_TAG
+          python packaging/sync_gitee.py --tag $env:RELEASE_TAG --prune-old-releases
           exit $LASTEXITCODE

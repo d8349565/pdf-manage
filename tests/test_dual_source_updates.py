@@ -529,3 +529,132 @@ def test_publisher_rejects_a_wrong_ocr_attachment_on_the_current_release(publish
     monkeypatch.setattr(publisher, 'verify_gitee_file', wrong_bytes)
     with pytest.raises(publisher.ReleaseError, match='wrong checksum'):
         publisher.existing_ocr(ocr, [current])
+
+
+def test_publisher_reuses_ocr_only_from_a_release_that_will_be_kept(publisher, monkeypatch):
+    from dataclasses import replace
+
+    ocr = mirror.ReleaseFile('v1.5.4', mirror.OCR_NAME, len(INSTALLER), SHA256)
+    retiring = replace(ocr, tag='v1.4.0')
+    compatibility = replace(ocr, tag=publisher.OCR_COMPATIBILITY_TAG)
+
+    def release(file):
+        return dict(tag_name=file.tag, prerelease=False, assets=[
+            dict(name=file.name, browser_download_url=mirror.gitee_file_url(file)),
+        ])
+
+    requests = []
+
+    def fetch(url, *args, **kwargs):
+        requests.append(url)
+        return ocr.size, ocr.sha256, b''
+
+    monkeypatch.setattr(publisher, 'fetch', fetch)
+    assert publisher.existing_ocr(ocr, [release(retiring)]) == ocr
+    assert requests == []
+    assert publisher.existing_ocr(ocr, [release(retiring), release(compatibility)]) == compatibility
+    assert requests == [mirror.gitee_file_url(compatibility)]
+
+
+def test_publisher_notes_render_as_plain_update_entries(publisher):
+    from types import SimpleNamespace
+    from app.updateui import release_entries
+
+    candidate = SimpleNamespace(tag='v1.5.4', notes='- 新增：优化发布流程。\n',
+                                ocr=SimpleNamespace(tag=publisher.OCR_COMPATIBILITY_TAG))
+    notes = publisher.gitee_release_notes(candidate)
+    assert release_entries(notes) == [
+        ('新增', '优化发布流程。'),
+        ('说明', f'兼容的离线 OCR 增强包可从 Gitee 的 {publisher.OCR_COMPATIBILITY_TAG} 发行版下载。'),
+    ]
+    candidate.ocr.tag = candidate.tag
+    assert publisher.gitee_release_notes(candidate) == candidate.notes.rstrip()
+
+
+@pytest.mark.parametrize('verified', [True, False])
+def test_publisher_only_prunes_after_verifying_the_new_release(publisher, monkeypatch, verified):
+    latest = 'v1.5.4'
+    package = mirror.ReleaseFile(latest, mirror.INSTALLER_NAME, len(INSTALLER), SHA256)
+    candidate = mirror.StableRelease(latest, package, package, package, package, mirror.OCR_COMPATIBILITY)
+    monkeypatch.setattr(publisher, 'github_originals', lambda *_: candidate)
+    monkeypatch.setattr(publisher, 'api', lambda *_: (
+        dict(full_name=mirror.GITEE_REPOSITORY, public=True), None,
+    ))
+    monkeypatch.setattr(publisher, 'require_matching_tag', lambda _: 'candidate-commit')
+    monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: [
+        dict(tag_name=publisher.OCR_COMPATIBILITY_TAG, prerelease=False),
+    ])
+    monkeypatch.setattr(publisher, 'existing_ocr', lambda original, _: original)
+    monkeypatch.setattr(publisher, 'public_gitee_release', lambda *_, **__: None)
+    calls = []
+    monkeypatch.setattr(publisher, 'stage_release', lambda *_: calls.append('staged'))
+
+    def verify(_):
+        calls.append('verified')
+        if not verified:
+            raise publisher.ReleaseError('incomplete download')
+        return 123
+
+    def prune(tag, verified_id, token):
+        assert (tag, verified_id, token) == (latest, 123, 'test-token')
+        calls.append('pruned')
+
+    monkeypatch.setattr(publisher, 'verify_staged', verify)
+    monkeypatch.setattr(publisher, 'prune_old_releases', prune)
+    if verified:
+        publisher.sync(latest, gitee_token='test-token', prune=True)
+        assert calls == ['staged', 'verified', 'pruned']
+    else:
+        with pytest.raises(publisher.ReleaseError, match='incomplete download'):
+            publisher.sync(latest, gitee_token='test-token', prune=True)
+        assert calls == ['staged', 'verified']
+
+
+def test_gitee_pruning_preserves_the_verified_release_and_legacy_ocr(publisher, monkeypatch):
+    tag = 'v1.5.4'
+    compatibility = publisher.OCR_COMPATIBILITY_TAG
+    rows = [dict(tag_name=name, id=identifier, prerelease=preview) for name, identifier, preview in (
+        (compatibility, 3, False), ('v1.5.2', 4, False), (tag, 5, False), ('v1.5.5-preview', 6, True),
+    )]
+    uploads = [dict(name=name, id=identifier) for name, identifier in (
+        (mirror.OCR_NAME, 11), (mirror.INSTALLER_NAME, 12), (mirror.portable_name(compatibility), 13),
+    )]
+    monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: rows.copy())
+    deleted = []
+
+    def api(url, *, method='GET', **kwargs):
+        path = url.split('?', 1)[0]
+        if method == 'GET':
+            assert path.endswith('/releases/3/attach_files')
+            return uploads.copy(), None
+        assert method == 'DELETE'
+        endpoint = path.split('/releases/', 1)[1]
+        deleted.append(endpoint)
+        if endpoint == '4':
+            rows[:] = [row for row in rows if row['id'] != 4]
+        else:
+            uploads[:] = [file for file in uploads if file['id'] != int(endpoint.rsplit('/', 1)[-1])]
+        return None, None
+
+    monkeypatch.setattr(publisher, 'api', api)
+    publisher.prune_old_releases(tag, 5, 'test-token')
+    assert deleted == ['4', '3/attach_files/12', '3/attach_files/13']
+    assert {row['tag_name'] for row in rows} == {tag, compatibility, 'v1.5.5-preview'}
+    assert uploads == [dict(name=mirror.OCR_NAME, id=11)]
+    publisher.prune_old_releases(tag, 5, 'test-token')
+    assert deleted == ['4', '3/attach_files/12', '3/attach_files/13']
+
+
+def test_gitee_pruning_refuses_a_stale_target(publisher, monkeypatch):
+    monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: [
+        dict(tag_name=publisher.OCR_COMPATIBILITY_TAG, id=3, prerelease=False),
+        dict(tag_name='v1.5.3', id=4, prerelease=False),
+        dict(tag_name='v1.5.4', id=5, prerelease=False),
+    ])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('A stale release must not write to Gitee.')
+
+    monkeypatch.setattr(publisher, 'api', forbidden)
+    with pytest.raises(publisher.ReleaseError, match='newer Gitee'):
+        publisher.prune_old_releases('v1.5.3', 4, 'test-token')

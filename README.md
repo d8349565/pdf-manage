@@ -18,7 +18,7 @@ For Windows x64. Neither the installer nor the portable edition requires a separ
 
 Use the home page to merge, split or compress PDFs, convert images to PDF, or run OCR. Press **Ctrl+K** to find a tool by name or shortcut. When you select multiple pages, image export, OCR, new watermarks and printing use that selection by default. You can switch to all pages before starting.
 
-In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Updates & System**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, choose the manual Lanzou Cloud download. Older installations need one manual upgrade to a version with this feature.
+In the installed edition, open the update notice and choose **Update now** to download the installer. In **File → App settings → Updates & System**, choose GitHub or Gitee as the preferred source. The app tries the other source if needed, verifies the installer, and asks before installing. If both sources fail, retry or download the latest package from the [Gitee release page](https://gitee.com/ldzfy/pdf-manage/releases). Older installations need one manual upgrade to a version with this feature.
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
@@ -99,7 +99,7 @@ Documents are processed on your computer. Update checks require an internet conn
 
 - **The portable edition will not start:** Extract the entire archive and keep `_internal` beside the EXE. Do not copy only `ZhiXuPDF.exe` or run it directly inside the ZIP.
 - **OCR or Word is missing.** Import the separate offline recognition components to recognize scanned text. Word-to-PDF and Word reflow require locally installed Word. Automatic layout and Preserve original layout can generate Word files independently.
-- **Downloads are slow:** The **Lanzou Cloud** link in **About** opens a mirror and copies its access code. Exit the app before installing an update. Extract portable updates into a new folder.
+- **Downloads are slow:** Use the [Gitee release page](https://gitee.com/ldzfy/pdf-manage/releases) to download the latest package. Exit the app before installing an update. Extract portable updates into a new folder.
 
 ## Feedback and Documentation
 

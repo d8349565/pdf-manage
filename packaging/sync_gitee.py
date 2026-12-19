@@ -21,6 +21,8 @@ GITHUB_API = 'https://api.github.com/repos/' + APP_PROJECT_URL.split('github.com
 GITHUB_CDN = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com',
               'github-releases.githubusercontent.com'}
 MAX_API_RESPONSE = 4 * 1024 * 1024
+# Older installed copies use this Gitee release for their fixed OCR download.
+OCR_COMPATIBILITY_TAG = 'v1.3.4'
 
 
 class ReleaseError(Exception):
@@ -208,46 +210,48 @@ def existing_ocr(original, rows):
     if public_asset(current, original):
         verify_gitee_file(original)
         return original
-    for release in rows:
-        try:
-            tag = release.get('tag_name')
-            mirror.version(tag)
-        except ValueError:
-            continue
-        candidate = replace(original, tag=tag)
-        if release.get('prerelease') is not False or not public_asset(release, candidate):
-            continue
+    compatibility = next((row for row in rows if row.get('tag_name') == OCR_COMPATIBILITY_TAG
+                          and row.get('prerelease') is False and not row.get('draft')), None)
+    candidate = replace(original, tag=OCR_COMPATIBILITY_TAG)
+    if public_asset(compatibility, candidate):
         url = mirror.gitee_file_url(candidate)
-        size, digest, _ = fetch(url, f'{tag}/{candidate.name}', mirror.MAX_ASSET_BYTES,
+        size, digest, _ = fetch(url, f'{candidate.tag}/{candidate.name}', mirror.MAX_ASSET_BYTES,
                                 redirect=lambda target: mirror.gitee_redirect_allowed(target, url))
         if (size, digest) == (original.size, original.sha256):
             return candidate
     return original
 
 
-def upload_file(release_id, path, token):
+def release_api_url(release_id):
     if type(release_id) is not int or release_id <= 0:
         raise ReleaseError('Invalid Gitee Release ID.')
+    return f'{mirror.gitee_api_url()}/releases/{release_id}'
+
+
+def upload_file(release_id, path, token):
     boundary = uuid4().hex
     headers = (f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n{token}\r\n'
                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
                'Content-Type: application/octet-stream\r\n\r\n')
     data = headers.encode() + path.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
-    api(f'{mirror.gitee_api_url()}/releases/{release_id}/attach_files', method='POST', data=data,
+    api(f'{release_api_url(release_id)}/attach_files', method='POST', data=data,
         content_type=f'multipart/form-data; boundary={boundary}')
+
+
+def gitee_release_notes(release):
+    notes = release.notes.rstrip()
+    if release.ocr.tag != release.tag:
+        notes += f'\n\n- 说明：兼容的离线 OCR 增强包可从 Gitee 的 {release.ocr.tag} 发行版下载。'
+    return notes
 
 
 def stage_release(release, folder, current, commit, token):
     if not token:
         raise ReleaseError('Pass the local GITEE_TOKEN to the release process environment.')
     if current is None:
-        notes = release.notes
-        if release.ocr.tag != release.tag:
-            notes += f'\n\n[下载本版兼容的 OCR 增强包]({mirror.gitee_file_url(release.ocr)})'
-        notes += f'\n\n[GitHub 正式发布]({APP_PROJECT_URL}/releases/tag/{release.tag})'
         current, _ = api(f'{mirror.gitee_api_url()}/releases', method='POST', fields={
             'access_token': token, 'tag_name': release.tag, 'target_commitish': commit,
-            'name': release.tag, 'body': notes, 'prerelease': 'false',
+            'name': release.tag, 'body': gitee_release_notes(release), 'prerelease': 'false',
         })
         current.setdefault('assets', [])
     for file in (release.installer, release.portable, release.ocr, release.checksums):
@@ -264,9 +268,73 @@ def verify_staged(candidate):
             raise ReleaseError(f'{file.tag}/{file.name}: missing from the public Gitee Release.')
         verify_gitee_file(file)
         print(f'Verified {file.name}: {file.size:,} bytes, SHA-256 {file.sha256}')
+    return rows[candidate.tag]['id']
 
 
-def sync(tag, github_token='', gitee_token=''):
+def retention_releases(target, rows):
+    target_version = mirror.version(target)
+    if target_version <= mirror.version(OCR_COMPATIBILITY_TAG):
+        raise ReleaseError(f'{target}: retention requires a newer software Release than {OCR_COMPATIBILITY_TAG}.')
+    stable = {}
+    for row in rows:
+        if row.get('prerelease') is not False or row.get('draft'):
+            continue
+        tag = row.get('tag_name')
+        try:
+            version = mirror.version(tag)
+        except ValueError:
+            continue
+        if version > target_version:
+            raise ReleaseError(f'{target}: newer Gitee Release {tag} already exists.')
+        if tag in stable:
+            raise ReleaseError(f'{tag}: duplicate Gitee Releases.')
+        stable[tag] = row
+    if OCR_COMPATIBILITY_TAG not in stable:
+        raise ReleaseError(f'{OCR_COMPATIBILITY_TAG}: missing the protected OCR compatibility Release.')
+    return stable
+
+
+def prune_old_releases(tag, verified_id, token):
+    if not token:
+        raise ReleaseError('Pass the local GITEE_TOKEN to the release process environment.')
+    stable = retention_releases(tag, public_gitee_releases())
+    if stable.get(tag, {}).get('id') != verified_id:
+        raise ReleaseError(f'{tag}: the verified Gitee Release changed before cleanup.')
+
+    release_urls = {key: release_api_url(row['id']) for key, row in stable.items()}
+    if len(set(release_urls.values())) != len(release_urls):
+        raise ReleaseError('Duplicate Gitee Release IDs before cleanup.')
+    auth = '?' + urlencode({'access_token': token})
+    compatibility_files = release_urls[OCR_COMPATIBILITY_TAG] + '/attach_files'
+    attachments, _ = api(compatibility_files + auth)
+    old_names = {mirror.INSTALLER_NAME, mirror.portable_name(OCR_COMPATIBILITY_TAG), mirror.CHECKSUMS_NAME}
+    allowed = old_names | {mirror.OCR_NAME}
+    if (not isinstance(attachments, list) or any(
+            not isinstance(file, dict) or file.get('name') not in allowed
+            or type(file.get('id')) is not int or file['id'] <= 0 for file in attachments)
+            or sum(file['name'] == mirror.OCR_NAME for file in attachments) != 1
+            or len({file['id'] for file in attachments}) != len(attachments)):
+        raise ReleaseError(f'{OCR_COMPATIBILITY_TAG}: unexpected attachments; cleanup stopped.')
+
+    for old_tag, url in release_urls.items():
+        if old_tag not in (tag, OCR_COMPATIBILITY_TAG):
+            api(url + auth, method='DELETE', missing=True)
+            print(f'Removed older Gitee Release {old_tag}.')
+    for file in attachments:
+        if file['name'] in old_names:
+            api(f'{compatibility_files}/{file["id"]}{auth}', method='DELETE', missing=True)
+            print(f'Removed obsolete {OCR_COMPATIBILITY_TAG} attachment {file["name"]}.')
+
+    remaining = retention_releases(tag, public_gitee_releases())
+    if set(remaining) != {tag, OCR_COMPATIBILITY_TAG} or remaining[tag]['id'] != verified_id:
+        raise ReleaseError('Gitee release list did not match the retention policy after cleanup.')
+    remaining_files, _ = api(compatibility_files + auth)
+    if [file.get('name') for file in remaining_files] != [mirror.OCR_NAME]:
+        raise ReleaseError(f'{OCR_COMPATIBILITY_TAG}: expected only the protected OCR attachment.')
+    print(f'{tag}: verified Gitee retention, with {OCR_COMPATIBILITY_TAG} reserved for OCR.')
+
+
+def sync(tag, github_token='', gitee_token='', *, prune=False):
     from dataclasses import replace
 
     mirror.version(tag)
@@ -278,19 +346,25 @@ def sync(tag, github_token='', gitee_token=''):
             raise ReleaseError('The configured Gitee project is not publicly accessible.')
         commit = require_matching_tag(tag)
         rows = public_gitee_releases()
+        if prune:
+            retention_releases(tag, rows)
         candidate = replace(candidate, ocr=existing_ocr(candidate.ocr, rows))
         stage_release(candidate, folder, public_gitee_release(tag, missing=True), commit, gitee_token)
-        verify_staged(candidate)
+        verified_id = verify_staged(candidate)
         print(f'{tag}: verified the public Gitee Release attachments.')
+        if prune:
+            prune_old_releases(tag, verified_id, gitee_token)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag', required=True, help='the exact published GitHub tag, e.g. v1.3.1')
     parser.add_argument('--mode', choices=('stage',), help=argparse.SUPPRESS)
+    parser.add_argument('--prune-old-releases', action='store_true',
+                        help='after verification, keep the latest Gitee software release and the OCR compatibility package')
     args = parser.parse_args()
     try:
-        sync(args.tag, os.getenv('GITHUB_TOKEN', ''), os.getenv('GITEE_TOKEN', ''))
+        sync(args.tag, os.getenv('GITHUB_TOKEN', ''), os.getenv('GITEE_TOKEN', ''), prune=args.prune_old_releases)
     except (ReleaseError, ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         # Unexpected exceptions may carry subprocess output, URLs, or form data.
         sys.exit(str(exc) if isinstance(exc, ReleaseError) else 'Release sync failed while reading or verifying release data.')
