@@ -200,8 +200,8 @@ def test_download_cancel_or_network_failure_keeps_dialog_open(qapp, tmp_path, mo
         dialog.github_button.click()
         assert dialog.isVisible() and not dialog.package and not checker.downloaded
         if failure:
-            assert '蓝奏云' in dialog.empty_detail.text() and dialog.lanzou_button.isEnabled()
-            assert dialog.lanzou_button.property('manualFallback')
+            assert 'Gitee' in dialog.empty_detail.text() and dialog.gitee_button.isEnabled()
+            assert dialog.gitee_button.property('manualFallback')
     finally:
         dialog.close()
         host.close()

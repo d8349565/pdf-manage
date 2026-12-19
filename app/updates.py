@@ -677,7 +677,7 @@ class UpdateChecker(QObject):
                 self.changed.emit()
                 return
             details = f'{self._primary_error} {source} · {exc}' if self._primary_error else str(exc)
-            self.message = details + ' ' + tr("可检查网络后重试，或从蓝奏云手动更新。")
+            self.message = details + ' ' + tr("可检查网络后重试。")
             self.error = self.message
         self._buffer.clear()
         self._fallback = False
@@ -685,25 +685,26 @@ class UpdateChecker(QObject):
         self.busy = False
         self.changed.emit()
 
-    def open_release_page(self) -> bool:
+    def open_release_page(self, *, source: str | None = None) -> bool:
         if self.managed_by_store:
             return False
         # Construct from the fixed repository and a validated tag, not html_url.
-        gitee = self.release_source == GITEE_SOURCE
-        if gitee:
+        source = self.release_source if source is None else source
+        tag = self.latest_tag if source == self._latest_tag_source else ""
+        if source == GITEE_SOURCE:
             release_base = mirror.gitee_releases_url()
             url = release_base
-            if self.latest_tag and self.release_source == self._latest_tag_source:
-                url = f"{release_base}/tag/{self.latest_tag}"
+            if tag:
+                url = f"{release_base}/tag/{tag}"
         elif self._github_page_uses_edge:
             url = f"{APP_EDGE_URL}/go/releases"
-            if self.latest_tag and self.release_source == self._latest_tag_source:
-                tag = self.latest_tag if self.latest_tag.startswith("v") else f"v{self.latest_tag}"
+            if tag:
+                tag = tag if tag.startswith("v") else f"v{tag}"
                 url = f"{APP_EDGE_URL}/go/tag/{tag}"
         else:
             url = LATEST_RELEASE_URL
-            if self.latest_tag and self.release_source == self._latest_tag_source:
-                url = f"{RELEASES_URL}/tag/{self.latest_tag}"
+            if tag:
+                url = f"{RELEASES_URL}/tag/{tag}"
         if QDesktopServices.openUrl(QUrl(url)):
             return True
         self.message = f"无法打开浏览器，请手动访问：{url}"

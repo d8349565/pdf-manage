@@ -2871,5 +2871,9 @@
   "请输入页码范围，例如 1-3,5": "Geben Sie einen Seitenbereich ein, zum Beispiel 1-3,5.",
   "无法识别页码「{p0}」": "„{p0}“ ist weder eine gültige Seitenzahl noch ein gültiger Seitenbereich.",
   "页码 {p0}-{p1} 超出当前 1–{p2} 页": "Der Seitenbereich {p0}-{p1} liegt außerhalb der verfügbaren Seiten (1–{p2}).",
-  "页码范围 {p0}-{p1} 无效": "Der Seitenbereich {p0}-{p1} ist ungültig."
+  "页码范围 {p0}-{p1} 无效": "Der Seitenbereich {p0}-{p1} ist ungültig.",
+  "Gitee 手动更新": "Manuell über Gitee aktualisieren",
+  "请重新检查更新，或前往 Gitee 手动更新。": "Suchen Sie erneut nach Updates oder aktualisieren Sie manuell über Gitee.",
+  "可重试，或前往 Gitee 手动更新。": "Versuchen Sie es erneut oder aktualisieren Sie manuell über Gitee.",
+  "可检查网络后重试。": "Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
 }

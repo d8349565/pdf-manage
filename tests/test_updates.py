@@ -531,6 +531,99 @@ def test_release_entries_preserve_unfamiliar_copy_and_continuation_lines():
     assert ("", "其他未分类内容") in entries
 
 
+@pytest.mark.parametrize("source", [updates.GITEE_SOURCE, updates.GITHUB_SOURCE])
+def test_installed_update_dialog_opens_the_gitee_release_for_manual_updates(checker, tmp_path, monkeypatch, source):
+    from PyQt6.QtCore import QObject
+    from app.release_mirror import gitee_releases_url
+    from app.updateui import UpdateDialog
+
+    host = QObject()
+    host.install_update = lambda _: pytest.fail("Manual downloads must not launch an installer.")
+    checker.setParent(host)
+    monkeypatch.setattr(updates, "installed_directory", lambda: tmp_path)
+    checker.release_source = checker._latest_tag_source = source
+    checker.latest_tag = "v99999.0.0"
+    opened = []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    dialog = UpdateDialog(checker)
+    try:
+        assert dialog.gitee_button.text() == "Gitee 手动更新"
+        dialog.gitee_button.click()
+        expected = gitee_releases_url()
+        if source == updates.GITEE_SOURCE:
+            expected += f"/tag/{checker.latest_tag}"
+        assert opened == [expected]
+        assert checker.release_source == source
+    finally:
+        dialog.close()
+        checker.setParent(None)
+
+
+def test_portable_update_dialog_has_distinct_release_sources(checker, monkeypatch):
+    from app.release_mirror import gitee_releases_url
+    from app.updateui import UpdateDialog
+
+    monkeypatch.setattr(updates, "installed_directory", lambda: None)
+    checker.release_source = checker._latest_tag_source = updates.GITEE_SOURCE
+    checker._github_page_uses_edge = False
+    checker.latest_tag = "v99999.0.0"
+    opened = []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    dialog = UpdateDialog(checker)
+    try:
+        assert (dialog.github_button.text(), dialog.gitee_button.text()) == ("GitHub 下载", "Gitee 下载")
+        dialog.github_button.click()
+        dialog.gitee_button.click()
+        assert opened == [updates.LATEST_RELEASE_URL, f"{gitee_releases_url()}/tag/{checker.latest_tag}"]
+    finally:
+        dialog.close()
+
+
+def test_update_dialog_hides_mirror_shortcuts_and_renders_other_links_safely(checker, qapp, monkeypatch):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QLabel
+    from app.release_mirror import OCR_NAME, gitee_download_url
+    from app.updateui import UpdateDialog
+
+    page = f"{APP_PROJECT_URL}/releases/tag/v1.5.3"
+    ocr_url = gitee_download_url("v1.3.4", OCR_NAME)
+    mirror_shortcuts = (
+        f"[下载本版兼容的 OCR 增强包]({ocr_url})\n\n"
+        f"[GitHub 正式发布]({page})\n\n"
+    )
+    checker.release_notes = mirror_shortcuts + (
+        f"[版本迁移指南]({page})\n\n"
+        f"- 新增：<b>正文</b>，[筛选结果]({page}?from=app&series=1) [本地文字](file:///note.txt)\n"
+        f"- 说明：[使用指南]({page})。可以在此查看说明。"
+    )
+    opened = []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    dialog = UpdateDialog(checker)
+    dialog.show()
+    qapp.processEvents()
+    try:
+        entries = dialog.findChildren(QLabel, "releaseEntry")
+        assert all("GitHub 正式发布" not in label.text() and OCR_NAME not in label.text() for label in entries)
+        standalone = next(label for label in entries if "版本迁移指南" in label.text())
+        inline = next(label for label in entries if "筛选结果" in label.text())
+        assert standalone.textFormat() == Qt.TextFormat.RichText and not standalone.openExternalLinks()
+        assert "&lt;b&gt;正文&lt;/b&gt;" in inline.text()
+        assert 'from=app&amp;series=1' in inline.text()
+        assert 'href="file:' not in inline.text() and "[本地文字](file:///note.txt)" in inline.text()
+        assert dialog.precautions_preview.text() == "使用指南。"
+        assert not opened
+        QTest.mouseClick(standalone, Qt.MouseButton.LeftButton, pos=QPoint(4, standalone.height() // 2))
+        assert opened == [page]
+        checker.release_notes = mirror_shortcuts
+        checker.changed.emit()
+        assert dialog.empty.isVisible() and dialog.scroll.isHidden()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
 def test_update_dialog_reads_safe_text_and_recovers_between_states(checker, qapp):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLabel

@@ -1,8 +1,9 @@
-"""In-app release notes; remote text never loads HTML, images or local resources."""
+"""In-app release notes with literal text and user-activated HTTPS links."""
 from __future__ import annotations
 from app.i18n import tr
 
 from datetime import datetime
+from html import escape
 import re
 
 from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
@@ -16,10 +17,12 @@ from app import APP_IS_PRERELEASE, APP_NAME, __version__
 from app.icons import brand_icon, toolbar_icon
 from app.runtime import portable_root
 from app.themes import current_theme, set_theme_style, theme_manager
-from app.updates import UPDATE_APIS, UpdateChecker, update_check_disclosure
+from app.updates import GITEE_SOURCE, GITHUB_SOURCE, UPDATE_APIS, UpdateChecker, update_check_disclosure
 
 LANZOU_URL = "https://leezfy.lanzouq.com/b02qtfd77g"
 LANZOU_PASSWORD = "atxq"
+_NOTE_LINK = re.compile(r'(?<![!\\])\[([^\[\]\r\n]+)\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)')
+_MIRROR_FOOTER_LABELS = {'下载本版兼容的 OCR 增强包', 'GitHub 正式发布'}
 
 
 def open_lanzou_download() -> str:
@@ -46,8 +49,30 @@ def release_entries(notes: str) -> list[tuple[str, str]]:
         if match:
             entries.append((match[1], match[2]))
         else:
-            entries.append(("", re.sub(r"^(?:[-*+]\s+|#{1,6}\s+)", "", block)))
+            text = re.sub(r"^(?:[-*+]\s+|#{1,6}\s+)", "", block)
+            link = _NOTE_LINK.fullmatch(text)
+            if link and link[1] in _MIRROR_FOOTER_LABELS:
+                continue
+            entries.append(("", text))
     return entries
+
+
+def _release_link_url(target: str) -> QUrl | None:
+    url = QUrl(target, QUrl.ParsingMode.StrictMode)
+    if url.isValid() and url.scheme() == 'https' and url.host() and not url.userInfo():
+        return url
+    return None
+
+
+def _note_parts(text: str):
+    start = 0
+    for match in _NOTE_LINK.finditer(text):
+        url = _release_link_url(match[2])
+        if url is not None:
+            yield text[start:match.start()], None
+            yield match[1], url
+            start = match.end()
+    yield text[start:], None
 
 
 def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False, check_now=False) -> None:
@@ -374,18 +399,17 @@ class UpdateDialog(QDialog):
         self.github_button = QPushButton(tr('确定更新') if self.installed else tr('GitHub 下载'))
         self.github_button.setAccessibleName(tr('确定更新') if self.installed else
                                             tr('打开 GitHub 绿色版发布页') if portable else tr('打开 GitHub 安装版发布页'))
-        self.github_button.clicked.connect(self.confirm_update if self.installed else self.updates.open_release_page)
-        self.lanzou_button = QPushButton(tr('蓝奏云下载'))
-        (self.github_button if self.installed else self.lanzou_button).setObjectName("releaseDownload")
-        self.lanzou_button.setToolTip(tr('打开蓝奏云，自动复制密码 {p0}', p0=f'{LANZOU_PASSWORD}'))
-        self.lanzou_button.clicked.connect(self._open_lanzou)
-        for button in ((self.lanzou_button, self.github_button) if self.installed else
-                       (self.github_button, self.lanzou_button)):
+        if self.installed:
+            self.github_button.clicked.connect(self.confirm_update)
+        else:
+            self.github_button.clicked.connect(lambda: self.updates.open_release_page(source=GITHUB_SOURCE))
+        self.gitee_button = QPushButton(tr('Gitee 手动更新') if self.installed else tr('Gitee 下载'))
+        (self.github_button if self.installed else self.gitee_button).setObjectName("releaseDownload")
+        self.gitee_button.clicked.connect(lambda: self.updates.open_release_page(source=GITEE_SOURCE))
+        for button in ((self.gitee_button, self.github_button) if self.installed else
+                       (self.github_button, self.gitee_button)):
             actions.addWidget(button)
         layout.addLayout(actions)
-        self.lanzou_status = self._label("", muted=True)
-        layout.addWidget(self.lanzou_status)
-        self.lanzou_status.hide()
         theme_manager().changed.connect(self._refresh_badge_colors)
         self.updates.changed.connect(self._refresh)
         self._refresh()
@@ -396,8 +420,9 @@ class UpdateDialog(QDialog):
 
     @staticmethod
     def _label(text: str, name: str = "", *, muted=False) -> QLabel:
-        label = QLabel(text)
+        label = QLabel()
         label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setText(text)
         label.setWordWrap(True)
         label.setMinimumWidth(0)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -405,6 +430,28 @@ class UpdateDialog(QDialog):
             label.setObjectName(name)
         if muted:
             label.setProperty("muted", True)
+        return label
+
+    def _entry_label(self, text: str) -> QLabel:
+        parts = list(_note_parts(text))
+        if all(url is None for _, url in parts):
+            return self._label(text, "releaseEntry")
+        label = self._label("", "releaseEntry")
+        label.setTextFormat(Qt.TextFormat.RichText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                      | Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                      | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        label.setOpenExternalLinks(False)
+        label.linkActivated.connect(self._open_note_link)
+        html = []
+        for part, url in parts:
+            escaped = escape(part)
+            if url is None:
+                html.append(escaped.replace('\n', '<br>'))
+            else:
+                href = escape(url.toString(QUrl.ComponentFormattingOption.FullyEncoded))
+                html.append(f'<a href="{href}">{escaped}</a>')
+        label.setText(''.join(html))
         return label
 
     @staticmethod
@@ -425,11 +472,11 @@ class UpdateDialog(QDialog):
         for kind, text in release_entries(notes):
             if kind == "说明":
                 precautions.append(text)
-                self.precautions_layout.addWidget(self._label(text, "releaseEntry"))
+                self.precautions_layout.addWidget(self._entry_label(text))
             elif kind in groups:
                 groups[kind].append(text)
             else:
-                self.entries_layout.addWidget(self._label(text, "releaseEntry"))
+                self.entries_layout.addWidget(self._entry_label(text))
         for kind, texts in groups.items():
             if not texts:
                 continue
@@ -443,14 +490,15 @@ class UpdateDialog(QDialog):
             badge.setMinimumWidth(50)
             row_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
             for text in texts:
-                label = self._label(text, "releaseEntry")
+                label = self._entry_label(text)
                 label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
                 row_layout.addWidget(label)
             self.entries_layout.addWidget(row)
         self._refresh_badge_colors()
         self.precautions.setVisible(bool(precautions))
         if precautions:
-            first_sentence = precautions[0].split("。", 1)[0]
+            plain = ''.join(part for part, _ in _note_parts(precautions[0]))
+            first_sentence = plain.split("。", 1)[0]
             preview = first_sentence[:110] + ("…" if len(first_sentence) > 110 else "。")
             self.precautions_preview.setText(preview)
         self.precautions_button.setChecked(False)
@@ -481,7 +529,10 @@ class UpdateDialog(QDialog):
 
     def _refresh(self) -> None:
         updates = self.updates
-        has_notes = bool(updates.release_notes)
+        if self._rendered_notes != updates.release_notes:
+            self._render_notes(updates.release_notes)
+            self._rendered_notes = updates.release_notes
+        has_notes = bool(self.entries_layout.count() or self.precautions_layout.count())
         if updates.busy:
             state = tr(updates.message)
         elif updates.error:
@@ -508,9 +559,6 @@ class UpdateDialog(QDialog):
         self.refresh_button.setEnabled(not updates.busy)
         self.refresh_button.setText(tr('正在获取…') if updates.busy else
                                     tr('检查更新') if has_notes and not updates.error else tr('重新获取'))
-        if self._rendered_notes != updates.release_notes:
-            self._render_notes(updates.release_notes)
-            self._rendered_notes = updates.release_notes
         self.scroll.setVisible(has_notes)
         self.empty.setVisible(not has_notes)
         if updates.busy:
@@ -529,29 +577,25 @@ class UpdateDialog(QDialog):
                 self.download_error = ''
             self.github_button.setEnabled(self.can_download())
             self.github_button.setVisible(updates.update_available)
-            self.lanzou_button.setText(tr('蓝奏云手动更新'))
             if self.confirmed_tag and not updates.busy:
                 if self.confirmed_tag == updates.latest_tag and self.can_download():
                     QTimer.singleShot(0, self.confirm_update)
                 self.confirmed_tag = None
             fallback = bool(self.download_error or updates.error or
                             (updates.update_available and not updates.busy and not updates.installer))
-            if self.lanzou_button.property('manualFallback') != fallback:
-                self.lanzou_button.setProperty('manualFallback', fallback)
-                self.lanzou_button.style().unpolish(self.lanzou_button)
-                self.lanzou_button.style().polish(self.lanzou_button)
+            if self.gitee_button.property('manualFallback') != fallback:
+                self.gitee_button.setProperty('manualFallback', fallback)
+                self.gitee_button.style().unpolish(self.gitee_button)
+                self.gitee_button.style().polish(self.gitee_button)
             if fallback:
-                message = updates.error or tr('请重新检查更新，或前往蓝奏云手动更新。')
+                message = updates.error or tr('请重新检查更新，或前往 Gitee 手动更新。')
                 if self.download_error:
-                    message = self.download_error + ' ' + tr('可重试，或前往蓝奏云手动更新。')
+                    message = self.download_error + ' ' + tr('可重试，或前往 Gitee 手动更新。')
                 if self.empty.isHidden():
                     self.error_label.setText(message)
                     self.error_label.show()
                 else:
                     self.empty_detail.setText(message)
-        else:
-            self.github_button.setText(tr('Gitee 下载') if updates.release_source == 'Gitee' else tr('GitHub 下载'))
-            self.github_button.setAccessibleName(self.github_button.text())
 
     def can_download(self):
         updates = self.updates
@@ -583,9 +627,11 @@ class UpdateDialog(QDialog):
             updates.downloading = False
             self._refresh()
 
-    def _open_lanzou(self) -> None:
-        self.lanzou_status.setText(open_lanzou_download())
-        self.lanzou_status.show()
+    def _open_note_link(self, target: str) -> None:
+        url = _release_link_url(target)
+        if url is not None and not QDesktopServices.openUrl(url):
+            self.error_label.setText(tr('\n无法打开浏览器，请手动访问：{p0}', p0=url.toString()).lstrip())
+            self.error_label.show()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 62:

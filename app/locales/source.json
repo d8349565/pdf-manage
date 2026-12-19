@@ -13,7 +13,7 @@
     "app/ui.py:8355"
   ],
   "\n当前显示已保存的同版更新说明。": [
-    "app/updateui.py:525"
+    "app/updateui.py:573"
   ],
   "\n所选内容需要另存副本，暂不支持覆盖。": [
     "app/mergeopenui.py:432"
@@ -28,7 +28,8 @@
     "app/signatureui.py:106"
   ],
   "\n无法打开浏览器，请手动访问：{p0}": [
-    "app/updateui.py:33"
+    "app/updateui.py:36",
+    "app/updateui.py:633"
   ],
   "\n无法打开：": [
     "app/ui.py:7275"
@@ -188,17 +189,19 @@
   "GitHub 下载": [
     "app/ocrui.py:135",
     "app/quickstartui.py:106",
-    "app/updateui.py:374",
-    "app/updateui.py:553",
+    "app/updateui.py:399",
     "app/shortcutcommands.py:updates.github"
   ],
   "Gitee 下载": [
     "app/ocrui.py:138",
     "app/quickstartui.py:107",
-    "app/updateui.py:553"
+    "app/updateui.py:406"
   ],
   "Gitee 尚未同步已发现的新版。": [
     "app/updates.py:636"
+  ],
+  "Gitee 手动更新": [
+    "app/updateui.py:406"
   ],
   "Gitee 的正式版下载附件尚未就绪。": [
     "app/updates.py:271"
@@ -508,7 +511,7 @@
     "app/quickstartui.py:60"
   ],
   "{p0} · 版本更新": [
-    "app/updateui.py:182"
+    "app/updateui.py:207"
   ],
   "{p0} × {p1} mm · 保持原图比例": [
     "app/seamstampui.py:607"
@@ -641,7 +644,7 @@
     "app/signatureui.py:107"
   ],
   "{tag} 已下载并通过校验。\n安装完成后，软件会自动重新打开。": [
-    "app/updateui.py:149"
+    "app/updateui.py:174"
   ],
   "–{p0} / {p1} 页": [
     "app/ui.py:4205"
@@ -1156,14 +1159,14 @@
   ],
   "优先从所选来源检查和下载更新，失败时尝试另一来源。": [
     "app/settingsui.py:955",
-    "app/updateui.py:616"
+    "app/updateui.py:662"
   ],
   "优先保留原画质，必要时自动降低图片质量和分辨率。按 1 MB = 1,000,000 字节计算。": [
     "app/compression.py:473"
   ],
   "优化": [
-    "app/updateui.py:464",
-    "app/updateui.py:468"
+    "app/updateui.py:512",
+    "app/updateui.py:516"
   ],
   "会记住上次确认的加密格式，下次无需重新选择。": [
     "app/exportdialogs.py:109"
@@ -1189,7 +1192,7 @@
     "app/translation/config.py:175"
   ],
   "使用前须知": [
-    "app/updateui.py:323"
+    "app/updateui.py:348"
   ],
   "使用已安装的离线 OCR 增强包；未识别页面会明确提示，不能当作无修改。": [
     "app/pdfcontentcompareui.py:100"
@@ -1418,8 +1421,8 @@
     "app/storageui.py:227"
   ],
   "修复": [
-    "app/updateui.py:465",
-    "app/updateui.py:469"
+    "app/updateui.py:513",
+    "app/updateui.py:517"
   ],
   "修复此版本右键菜单": [
     "app/contextmenuui.py:52",
@@ -1630,10 +1633,10 @@
     "app/ui.py:2420",
     "app/ui.py:7964",
     "app/ui.py:7965",
-    "app/updateui.py:142",
-    "app/updateui.py:143",
-    "app/updateui.py:271",
-    "app/updateui.py:635",
+    "app/updateui.py:167",
+    "app/updateui.py:168",
+    "app/updateui.py:296",
+    "app/updateui.py:681",
     "app/watermarkui.py:316"
   ],
   "关闭关于窗口": [
@@ -1674,7 +1677,7 @@
     "app/ui.py:2572"
   ],
   "关闭版本更新窗口": [
-    "app/updateui.py:272"
+    "app/updateui.py:297"
   ],
   "关闭译文详情": [
     "app/translation/ui.py:1185"
@@ -2641,15 +2644,15 @@
   "可放大后检查细节": [
     "app/colorcleanupui.py:964"
   ],
+  "可检查网络后重试。": [
+    "app/updates.py:680"
+  ],
   "可检查网络后重试，也可导入已下载的官方 ZIP。": [
     "app/ocrui.py:63",
     "app/ocrui.py:42"
   ],
-  "可检查网络后重试，或从蓝奏云手动更新。": [
-    "app/updates.py:680"
-  ],
   "可点击“重新获取”，或打开“完整发布说明”查看。": [
-    "app/updateui.py:524"
+    "app/updateui.py:572"
   ],
   "可直接操作，修改将另存为副本。": [
     "app/signatureui.py:98"
@@ -2666,10 +2669,12 @@
   "可调整行数和每行个数；单页最多 200 个，数量多时可能重叠。": [
     "app/watermarkui.py:534"
   ],
+  "可重试，或前往 Gitee 手动更新。": [
+    "app/updateui.py:593"
+  ],
   "可重试，或前往蓝奏云手动更新。": [
     "app/aboutui.py:291",
-    "app/ui.py:8618",
-    "app/updateui.py:546"
+    "app/ui.py:8618"
   ],
   "右侧": [
     "app/seamstampui.py:246"
@@ -3033,7 +3038,7 @@
   ],
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": [
     "app/settingsui.py:972",
-    "app/updateui.py:628"
+    "app/updateui.py:674"
   ],
   "在原图上标记要保留的内容，保护区优先；按住 Alt 可临时取色": [
     "app/colorcleanupui.py:1274"
@@ -3413,8 +3418,8 @@
     "app/ocrui.py:84"
   ],
   "安装更新": [
-    "app/updateui.py:86",
-    "app/updateui.py:134"
+    "app/updateui.py:111",
+    "app/updateui.py:159"
   ],
   "安装本地 OCR 增强包": [
     "app/shortcutcommands.py:ocr.install",
@@ -3428,7 +3433,7 @@
     "app/contextmenuui.py:30"
   ],
   "安装版 · 下载完成后，请关闭软件再运行安装包。": [
-    "app/updateui.py:364"
+    "app/updateui.py:389"
   ],
   "安装识别组件": [
     "app/shortcutcommands.py:word.install_ocr"
@@ -3469,7 +3474,7 @@
     "app/stampimagesui.py:49"
   ],
   "完整发布说明": [
-    "app/updateui.py:297"
+    "app/updateui.py:322"
   ],
   "完整校验后安装到以下位置；原 ZIP 保留，已有组件会保留一份备份。": [
     "app/storageui.py:100"
@@ -3559,7 +3564,7 @@
     "app/seamstampui.py:610"
   ],
   "密码 {p0} 已复制，可在蓝奏云网页中粘贴。": [
-    "app/updateui.py:29"
+    "app/updateui.py:32"
   ],
   "密码仅用于本次输出，不会保存。请妥善保管，本软件无法找回。": [
     "app/exportdialogs.py:77"
@@ -3722,7 +3727,7 @@
     "app/shortcutcommands.py:outline.expand"
   ],
   "展开完整使用说明": [
-    "app/updateui.py:478"
+    "app/updateui.py:526"
   ],
   "展开更多打印设置": [
     "app/printing.py:1878",
@@ -3874,7 +3879,7 @@
     "app/ui.py:7766"
   ],
   "已保存的发布说明": [
-    "app/updateui.py:494"
+    "app/updateui.py:545"
   ],
   "已保存：{p0}": [
     "app/regioncapture.py:374"
@@ -4373,8 +4378,8 @@
     "app/shortcutcommands.py:markdown.convert"
   ],
   "当前 v{p0}": [
-    "app/updateui.py:286",
-    "app/updateui.py:501"
+    "app/updateui.py:311",
+    "app/updateui.py:552"
   ],
   "当前不可用，请检查文档和选择范围。": [
     "app/commandui.py:108"
@@ -4389,7 +4394,7 @@
     "app/ui.py:6632"
   ],
   "当前已是最新版本": [
-    "app/updateui.py:494"
+    "app/updateui.py:545"
   ],
   "当前快捷键": [
     "app/shortcutui.py:180"
@@ -4428,7 +4433,7 @@
     "app/ui.py:4184"
   ],
   "当前显示已保存的更新说明": [
-    "app/updateui.py:488"
+    "app/updateui.py:539"
   ],
   "当前标签页有未保存修改，请先保存后再移至新窗口。": [
     "app/ui.py:3684"
@@ -4891,10 +4896,10 @@
     "app/shortcutcommands.py:storage.previous"
   ],
   "打开 GitHub 安装版发布页": [
-    "app/updateui.py:376"
+    "app/updateui.py:401"
   ],
   "打开 GitHub 绿色版发布页": [
-    "app/updateui.py:376"
+    "app/updateui.py:401"
   ],
   "打开 OFD": [
     "app/ui.py:7407"
@@ -5006,9 +5011,6 @@
   ],
   "打开蓝奏云下载，自动复制密码 {p0}": [
     "app/aboutui.py:258"
-  ],
-  "打开蓝奏云，自动复制密码 {p0}": [
-    "app/updateui.py:380"
   ],
   "打开识别后的 PDF": [
     "app/ocrui.py:289"
@@ -5568,7 +5570,7 @@
     "app/exportdialogs.py:212"
   ],
   "收起使用说明": [
-    "app/updateui.py:478"
+    "app/updateui.py:526"
   ],
   "收起侧栏": [
     "app/immersivereading.py:276"
@@ -5872,8 +5874,8 @@
     "app/annotcropui.py:227"
   ],
   "新增": [
-    "app/updateui.py:463",
-    "app/updateui.py:467"
+    "app/updateui.py:511",
+    "app/updateui.py:515"
   ],
   "新增条款": [
     "app/pdfcontentcompareui.py:29"
@@ -5899,7 +5901,7 @@
     "app/pdfcontentcompareui.py:255"
   ],
   "新版 ": [
-    "app/updateui.py:500"
+    "app/updateui.py:551"
   ],
   "新版内容": [
     "app/pdfcontentcompareui.py:298"
@@ -5922,7 +5924,7 @@
   ],
   "新版本提醒": [
     "app/settingsui.py:972",
-    "app/updateui.py:628"
+    "app/updateui.py:674"
   ],
   "新版页码": [
     "app/pdfcompareui.py:170",
@@ -6236,14 +6238,14 @@
     "app/editingui.py:760"
   ],
   "暂时无法获取更新内容": [
-    "app/updateui.py:520"
+    "app/updateui.py:568"
   ],
   "暂时无法读取已保存的 API Key，请重试。": [
     "app/translation/client.py:246",
     "app/translation/ui.py:780"
   ],
   "暂未获取到更新说明": [
-    "app/updateui.py:523"
+    "app/updateui.py:571"
   ],
   "暖灰底色，陶红点缀": [
     "app/themes.py:terracotta"
@@ -6294,10 +6296,10 @@
     "app/shortcutcommands.py:app.default_pdf"
   ],
   "更新内容": [
-    "app/updateui.py:278"
+    "app/updateui.py:303"
   ],
   "更新内容尚未获取": [
-    "app/updateui.py:488"
+    "app/updateui.py:539"
   ],
   "更新内容窗口": [
     "app/shortcutcommands.py:updates.github",
@@ -6310,7 +6312,7 @@
   ],
   "更新设置": [
     "app/settingsui.py:950",
-    "app/updateui.py:606",
+    "app/updateui.py:652",
     "app/shortcutcommands.py:app.update_settings",
     "app/shortcutcommands.py:app.update_settings"
   ],
@@ -6369,7 +6371,7 @@
     "app/pdfcompareui.py:50"
   ],
   "有新版本可下载": [
-    "app/updateui.py:490"
+    "app/updateui.py:541"
   ],
   "有未保存的设置。": [
     "app/settingsui.py:420"
@@ -6509,7 +6511,7 @@
     "app/editingui.py:2281"
   ],
   "未能复制密码，请手动输入：{p0}。": [
-    "app/updateui.py:31"
+    "app/updateui.py:34"
   ],
   "未能完成合并": [
     "app/mergeopenui.py:574"
@@ -6691,7 +6693,7 @@
     "app/signatureui.py:39"
   ],
   "查看正式版更新": [
-    "app/updateui.py:496"
+    "app/updateui.py:547"
   ],
   "查看清理效果": [
     "app/shortcutcommands.py:cleanup.cleaned"
@@ -6723,8 +6725,8 @@
     "app/ocrui.py:60"
   ],
   "校验通过后，由你确认是否安装。": [
-    "app/updateui.py:362",
-    "app/updateui.py:576"
+    "app/updateui.py:387",
+    "app/updateui.py:620"
   ],
   "样式": [
     "app/editingui.py:1236"
@@ -6815,7 +6817,7 @@
     "app/aboutui.py:246",
     "app/aboutui.py:285",
     "app/settingsui.py:980",
-    "app/updateui.py:510",
+    "app/updateui.py:561",
     "app/shortcutcommands.py:about.check",
     "app/shortcutcommands.py:about.check"
   ],
@@ -7044,10 +7046,10 @@
     "app/translation/ui.py:3592"
   ],
   "正在获取…": [
-    "app/updateui.py:509"
+    "app/updateui.py:560"
   ],
   "正在获取更新内容": [
-    "app/updateui.py:517"
+    "app/updateui.py:565"
   ],
   "正在补识别图片文字 · 第 {p0}/{p1} 页": [
     "app/ocr/word_scan.py:324"
@@ -7063,7 +7065,7 @@
     "app/ocr/word_export.py:775"
   ],
   "正在远程下载更新包": [
-    "app/updateui.py:576"
+    "app/updateui.py:620"
   ],
   "正在连接 {site}…": [
     "app/installerupdate.py:333"
@@ -7076,7 +7078,7 @@
     "app/outputui.py:412"
   ],
   "正式版更新": [
-    "app/updateui.py:278"
+    "app/updateui.py:303"
   ],
   "正数顺时针、负数逆时针，支持 ±10°。右侧滚动查看上下页；不可靠建议需勾选确认。": [
     "app/deskewui.py:48"
@@ -7166,7 +7168,7 @@
   ],
   "每天后台检查一次，连接失败后最多重试一次。": [
     "app/settingsui.py:965",
-    "app/updateui.py:624"
+    "app/updateui.py:670"
   ],
   "每次在新窗口中打开": [
     "app/settingsui.py:632",
@@ -7785,8 +7787,8 @@
   ],
   "确定更新": [
     "app/aboutui.py:287",
-    "app/updateui.py:374",
-    "app/updateui.py:375"
+    "app/updateui.py:399",
+    "app/updateui.py:400"
   ],
   "确认并保存副本": [
     "app/savesettings.py:208"
@@ -7913,8 +7915,8 @@
     "app/storageui.py:219"
   ],
   "稍后再说": [
-    "app/updateui.py:159",
-    "app/updateui.py:369"
+    "app/updateui.py:184",
+    "app/updateui.py:394"
   ],
   "窄边距 5 毫米": [
     "app/printing.py:134"
@@ -7923,7 +7925,7 @@
     "app/settingsui.py:624"
   ],
   "立即安装": [
-    "app/updateui.py:162"
+    "app/updateui.py:187"
   ],
   "笔刷直径，单位十分之一毫米": [
     "app/colorcleanupui.py:980"
@@ -8202,7 +8204,7 @@
     "app/contextmenuui.py:30"
   ],
   "绿色版 · 下载 ZIP，退出软件后解压到新文件夹。": [
-    "app/updateui.py:363"
+    "app/updateui.py:388"
   ],
   "编辑": [
     "app/quickstartui.py:70",
@@ -8413,7 +8415,7 @@
   ],
   "自动检查更新": [
     "app/settingsui.py:965",
-    "app/updateui.py:624"
+    "app/updateui.py:670"
   ],
   "自动识别扫描页文字": [
     "app/pdfcontentcompareui.py:99"
@@ -8494,7 +8496,6 @@
     "app/shortcutcommands.py:about.lanzou"
   ],
   "蓝奏云下载": [
-    "app/updateui.py:378",
     "app/shortcutcommands.py:updates.lanzou"
   ],
   "蓝奏云下载，复制密码并打开网盘": [
@@ -8502,9 +8503,6 @@
   ],
   "蓝奏云密码：{p0}（点击“蓝奏云”自动复制）": [
     "app/aboutui.py:267"
-  ],
-  "蓝奏云手动更新": [
-    "app/updateui.py:532"
   ],
   "蓝色": [
     "app/arrowstyleui.py:102",
@@ -8990,8 +8988,8 @@
     "app/savesettings.py:113",
     "app/ui.py:4176"
   ],
-  "请重新检查更新，或前往蓝奏云手动更新。": [
-    "app/updateui.py:544"
+  "请重新检查更新，或前往 Gitee 手动更新。": [
+    "app/updateui.py:591"
   ],
   "请重新比较来源文件": [
     "app/pdfcontentcompareui.py:372"
@@ -9681,7 +9679,7 @@
     "app/translation/ui.py:2623"
   ],
   "重新获取": [
-    "app/updateui.py:510"
+    "app/updateui.py:561"
   ],
   "重新识别纸边": [
     "app/scanwhiteui.py:271",
@@ -10084,7 +10082,7 @@
     "app/mosaicui.py:176"
   ],
   "预览版：仅检查正式版更新": [
-    "app/updateui.py:492"
+    "app/updateui.py:543"
   ],
   "预览／另存为 PNG": [
     "app/ui.py:3392",
@@ -10230,7 +10228,7 @@
   ],
   "默认更新来源": [
     "app/settingsui.py:952",
-    "app/updateui.py:613"
+    "app/updateui.py:659"
   ],
   "默认目标语言": [
     "app/translation/ui.py:651",
