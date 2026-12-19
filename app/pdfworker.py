@@ -205,6 +205,9 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
                 pages=payload, options=asdict(options), dest=dest,
                 staging=staging, written_stamps=dict(store._written_stamps)), progress_callback, cancel)
             output_stamp = stamp(result["temp"])
+            if (not register_result and options.compression == 'target'
+                    and output_stamp[2] >= options.compression_target_bytes):
+                raise PdfError("压缩结果仍超过大小限制，未导出文件。")
             # A cancelled/killed child can only leave owned temporary files.
             # Build a lightweight preview handle from the child's validated metadata.
             if register_result:

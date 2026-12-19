@@ -1,12 +1,13 @@
 """Choose smaller PDF-standard image encodings, retaining the original on a tie."""
 from io import BytesIO
 import math
+import os
 import re
 import struct
 
 from PIL import Image, ImageFile, features
 
-from app.output import check_cancel
+from app.output import check_cancel, output_tempdir
 
 
 MAX_PIXELS = 20_000_000
@@ -86,9 +87,7 @@ def _lossless_candidates(image, *, allow_jpx):
                    Width=str(image.width), Height=str(image.height)), output.getvalue()
 
 
-def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progress=None, cancel=None):
-    """Optimize ordinary gray/RGB XObjects without flattening pages or changing masks."""
-    import pymupdf
+def _image_resolutions(doc, cancel):
     used = {}
     for page in doc:
         check_cancel(cancel)
@@ -101,6 +100,14 @@ def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progr
                              72 * info['height'] / max(.001, math.hypot(*transform[2:4])))
             # Shared images must remain sharp at their largest displayed size.
             used[xref] = min(used.get(xref, math.inf), resolution)
+    return used
+
+
+def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progress=None, cancel=None,
+                    lossless_checked=False, trial_resolutions=None):
+    """Optimize ordinary gray/RGB XObjects without flattening pages or changing masks."""
+    import pymupdf
+    used = _image_resolutions(doc, cancel) if trial_resolutions is None else trial_resolutions
     changed = 0
     for index, (xref, resolution) in enumerate(used.items()):
         check_cancel(cancel)
@@ -156,8 +163,15 @@ def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progr
             del scaled
         del pixmap
         best = None
-        # Preserve a lossless alternative even when the selected DPI could reduce detail.
-        for source in (image, working) if resize and image is not None else (working,):
+        # A previously optimized input already has its best full-resolution
+        # lossless encoding. Only the downsampled image needs a new comparison.
+        sources = []
+        if trial_resolutions is None:
+            if not lossless_checked and image is not None:
+                sources.append(image)
+            if resize:
+                sources.append(working)
+        for source in sources:
             for candidate in _lossless_candidates(source, allow_jpx=not encoded_lossy and len(raw) >= 64_000):
                 check_cancel(cancel)
                 # Preserve the original ICC profile, including the base of an exact palette.
@@ -173,16 +187,19 @@ def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progr
             old_block = ImageFile.MAXBLOCK
             try:
                 ImageFile.MAXBLOCK = max(old_block, 4 * working.width * working.height + 65536)
-                for progressive in (False, True):
+                variants = (False, True) if trial_resolutions is None else (True,)
+                for progressive in variants:
                     output = BytesIO()
                     working.save(output, 'JPEG', quality=quality, optimize=True, progressive=progressive,
                                  subsampling=0)
                     candidate = (dict(Filter='/DCTDecode', DecodeParms='null', BitsPerComponent='8',
                                       ColorSpace=space, Width=str(working.width), Height=str(working.height)), output.getvalue())
-                    if _cost(candidate) < _cost(best):
+                    if best is None or _cost(candidate) < _cost(best):
                         best = candidate
             finally:
                 ImageFile.MAXBLOCK = old_block
+        if best is None:
+            continue
         old_cost = len(raw) + sum(len(key) + len(keys.get(key, 'null')) + 2 for key in best[0])
         if _cost(best) >= old_cost:
             continue
@@ -191,3 +208,61 @@ def optimize_images(doc, *, dpi=None, quality=92, preserve_lossless=False, progr
             doc.xref_set_key(xref, key, value)
         changed += 1
     return changed
+
+
+# Ordered by increasing detail. Include the existing preset values and a
+# full-resolution range for files that need only a small reduction.
+_SIZE_LEVELS = (
+    (72, 40), (80, 48), (90, 55), (100, 62), (110, 68), (120, 72),
+    (135, 76), (150, 80), (165, 82), (180, 84), (200, 85), (220, 87),
+    (240, 88), (255, 89), (270, 90), (300, 92), (325, 93), (350, 93), (400, 94), (500, 95), (600, 96),
+)
+
+
+def fit_to_size(path, password, limit, progress=None, cancel=None):
+    """Try at most five encodings of the same private snapshot. Measure whole PDFs."""
+    import pymupdf
+
+    best_size = os.path.getsize(path)
+    if best_size < limit:
+        return
+    low, high = 0, len(_SIZE_LEVELS) - 1
+    resolutions = None
+    with output_tempdir(os.path.dirname(path), prefix='.size-', cancel=cancel) as folder:
+        best = None
+        while low <= high:
+            check_cancel(cancel)
+            level = (low + high) // 2
+            dpi, quality = _SIZE_LEVELS[level]
+            trial = os.path.join(folder, f'{level}.pdf')
+            with pymupdf.open(path) as doc:
+                if doc.xref_get_key(-1, 'Encrypt')[0] != 'null' and doc.authenticate(password or '') <= 0:
+                    raise ValueError('无法读取压缩副本的加密信息。')
+                if resolutions is None:
+                    resolutions = _image_resolutions(doc, cancel)
+                    if not resolutions:
+                        return
+                changed = optimize_images(doc, dpi=dpi, quality=quality, trial_resolutions=resolutions,
+                                          progress=progress, cancel=cancel)
+                if not changed:
+                    high = level - 1
+                    continue
+                check_cancel(cancel)
+                doc.save(trial, garbage=4, deflate=True, deflate_images=True, deflate_fonts=True,
+                         use_objstms=1, encryption=pymupdf.PDF_ENCRYPT_KEEP, raise_on_repair=True)
+            size = os.path.getsize(trial)
+            if size < limit or (best_size >= limit and size < best_size):
+                if best:
+                    os.unlink(best)
+                best, best_size = trial, size
+            else:
+                os.unlink(trial)
+            if size < limit:
+                if size >= limit * .95:
+                    break  # Close to the upload cap; avoid another whole-document pass.
+                low = level + 1
+            else:
+                high = level - 1
+        check_cancel(cancel)
+        if best:
+            os.replace(best, path)

@@ -53,7 +53,9 @@ class CompressionPreview(QAbstractScrollArea):
         self.mode, self.current_page = 'page', 0
         self.generation, self.busy, self.closed = 0, False, False
         self.cancel = Event()
-        self.message = tr('点击右上角「开始压缩」，即可在此左右同步对照画质与细节')
+        self.message = tr('正在生成预览…')
+        self._recent_pairs = OrderedDict()
+        self.original = None
         self.drag_position = None
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
@@ -61,9 +63,8 @@ class CompressionPreview(QAbstractScrollArea):
         self.signals.ready.connect(self.rendered)
         self.pump = QTimer(self)
         self.pump.setSingleShot(True)
-        self.pump.setInterval(50)
         self.pump.timeout.connect(self.render_next)
-        self.setMinimumSize(620, 280)
+        self.setMinimumSize(620, 210)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(tr('压缩前后连续对照预览，两侧同步滚动和缩放'))
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -81,6 +82,19 @@ class CompressionPreview(QAbstractScrollArea):
                            'QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }')
 
     def clear(self, message):
+        # Keep just the visible pair for two recent results. Never reuse a
+        # different PDF, page or render size, even after rapid setting changes.
+        if self.pages:
+            key = self.image_key(self.current_page)
+            pair = self.images.get(key)
+            if pair:
+                self.original = pair[0] if pair[0].sizeInBytes() <= 4 * 1024 * 1024 else None
+                if sum(image.sizeInBytes() for image in pair) <= 4 * 1024 * 1024:
+                    self._recent_pairs[self._pair_key(key)] = pair
+                    while len(self._recent_pairs) > 2:
+                        self._recent_pairs.popitem(last=False)
+            else:
+                self.original = None
         self.cancel.set()
         self.cancel = Event()
         self.generation += 1
@@ -91,14 +105,24 @@ class CompressionPreview(QAbstractScrollArea):
         self.message = message
         self.relayout()
 
-    def set_documents(self, store, before, after):
+    def _pair_key(self, key):
+        _, page, width = key
+        return tuple((ref.source_path, ref.render_key) for ref in self.pages[page]), width
+
+    def set_documents(self, store, before, after, *, page=0):
         self.clear(tr('正在准备预览…'))
         self.pages = list(zip(before, after))
         self.passwords = [tuple(store._source(ref.source_id).password for ref in pair) for pair in self.pages]
         self.sizes = [store.page_size(pair[0]) for pair in self.pages]
         self.relayout()
-        self.scroll_to_page(0)
-        self.schedule()
+        self.scroll_to_page(page)
+        if self.pages:
+            key = self.image_key(self.current_page)
+            cached = self._recent_pairs.pop(self._pair_key(key), None)
+            if cached:
+                self.images[key] = cached
+        self._original_page = page
+        self.pump.start(0)
 
     def column_width(self):
         return max(100, (self.viewport().width() - 16) / 2)
@@ -229,7 +253,7 @@ class CompressionPreview(QAbstractScrollArea):
 
     def schedule(self):
         if not self.closed:
-            self.pump.start()
+            self.pump.start(50)
 
     def render_next(self):
         if self.busy or self.closed:
@@ -237,6 +261,9 @@ class CompressionPreview(QAbstractScrollArea):
         visible = self.visible_pages()
         if visible and visible[-1] + 1 < len(self.pages):
             visible.append(visible[-1] + 1)
+        if self.current_page in visible:
+            visible.remove(self.current_page)
+            visible.insert(0, self.current_page)
         for page in visible:
             key = self.image_key(page)
             if key not in self.images and key not in self.errors:
@@ -268,6 +295,8 @@ class CompressionPreview(QAbstractScrollArea):
             if error:
                 self.errors[key] = error
             elif images:
+                if self.original is not None and key[1] == self._original_page:
+                    self.original = None
                 if len(key) > 3 and key[2] == 'tile':
                     self.detail_tiles[key] = (key[4:8], images)
                     self.detail_tiles.move_to_end(key)
@@ -293,10 +322,18 @@ class CompressionPreview(QAbstractScrollArea):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         mid_x = vp.width() / 2.0
         if not self.pages:
-            # Subtle dual-column skeleton guides + centered pill message
             sep_pen = QPen(QColor(ui_color('#D5E2DE')), 1.0, Qt.PenStyle.DashLine)
             painter.setPen(sep_pen)
             painter.drawLine(int(mid_x), 18, int(mid_x), vp.height() - 18)
+            if self.original is not None:
+                # The left side can be reused. Never show a stale result on the right.
+                scale = min((mid_x - 48) / self.original.width(), (vp.height() - 48) / self.original.height())
+                w, h = self.original.width() * scale, self.original.height() * scale
+                painter.drawImage(QRectF((mid_x - w) / 2, (vp.height() - h) / 2, w, h), self.original)
+                painter.setPen(QColor(ui_color('#526B65')))
+                painter.drawText(QRectF(mid_x + 20, 20, mid_x - 40, vp.height() - 40),
+                                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.message)
+                return
             card_h = min(vp.height() - 68, 280)
             card_w = min(mid_x - 72, card_h * 0.72)
             if card_w >= 80 and card_h >= 100:
@@ -357,7 +394,7 @@ class CompressionPreview(QAbstractScrollArea):
                 x = left + (max(14, (column - width * scale) / 2) - self.horizontalScrollBar().value())
                 paper = QRectF(x, top + 29, width * scale, height * scale)
                 painter.setPen(QColor(ui_color('#526B65')))
-                painter.drawText(QRectF(left + 14, top + 6, column - 28, 22), f'第 {page + 1} 页')
+                painter.drawText(QRectF(left + 14, top + 6, column - 28, 22), tr('第 {p0} 页', p0=page + 1))
                 # Soft paper shadow
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(ui_color('#E4EAE7')))
@@ -374,11 +411,13 @@ class CompressionPreview(QAbstractScrollArea):
                             (tv1 - tv0) * paper.height(),
                         )
                         painter.drawImage(tile_rect, detail_pair[side])
+                elif not side and self.original is not None and page == self._original_page:
+                    painter.drawImage(paper, self.original)
                 else:
                     painter.setPen(QColor(PAPER_HINT_COLOR))
                     painter.drawText(paper.adjusted(16, 16, -16, -16),
                                      Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-                                     self.errors.get(key, '正在准备页面…'))
+                                     self.errors.get(key, tr('正在准备页面…')))
                 painter.setPen(QPen(QColor(ui_color('#CAD5CD')), 1))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(paper)

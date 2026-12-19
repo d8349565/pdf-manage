@@ -72,6 +72,8 @@ class WriteOptions:
     page_numbers: "PageNumberOptions | None" = None
     outline: tuple | None = None
     allow_tag_loss: bool = False
+    compression_target_bytes: int = 0
+    compression_lossless_checked: bool = False
 
 
 # Colour/grayscale images only; keep monochrome scans at their original resolution.
@@ -1575,6 +1577,53 @@ class PdfStore:
                 return "annotate"
         return options.operation
 
+    def unchanged_pdf_source(self, pages):
+        """Return an immutable plain PDF snapshot only for an unmodified, complete page sequence."""
+        if not pages:
+            return None
+        sid = pages[0].source_id
+        source = self._source(sid)
+        if (source.path.lower().endswith('.pdf') and source.safety.signature == 'none'
+                and not source.safety.encrypted and not source.requires_copy
+                and not source.needs_encryption_choice and not source.lost_structures
+                and len(source.sizes) == len(pages)
+                and all(p.source_id == sid and p.source_page == i and not p.edits and not p.rotation
+                        for i, p in enumerate(pages))):
+            return source
+        return None
+
+    def export_compression(self, preview: WriteResult, dest: str, *, limit=0, cancel=None):
+        """Copy the validated preview bytes, including its original protection and structure."""
+        dest = os.path.abspath(dest)
+        self.require_operation(preview.pages, 'copy')
+        if self.is_source_destination(dest):
+            raise PdfError(tr('此操作只能另存副本，不能覆盖来源文件。'))
+        source = self._source(preview.pages[0].source_id)
+        with cancellable_lock(source.lock, cancel):
+            data = source.data
+            if source.closed or not data or source.path != preview.path:
+                raise PdfError(tr('请重新生成压缩预览。'))
+        if limit and len(data) >= limit:
+            raise PdfError(tr('压缩结果仍超过大小限制，未导出文件。'))
+        with cancellable_lock(self._native_lock, cancel):
+            expected = self._check_destination(dest)
+        fd, tmp = output_mkstemp(os.path.dirname(dest), prefix='.pdfasm-', suffix='.pdf', cancel=cancel)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                view = memoryview(data)
+                for offset in range(0, len(view), 4 * 1024 * 1024):
+                    check_cancel(cancel)
+                    stream.write(view[offset:offset + 4 * 1024 * 1024])
+            output_stamp = _file_stamp(tmp)
+            if output_stamp[2] != len(data):
+                raise PdfError(tr('请重新生成压缩预览。'))
+            commit_file(tmp, dest, expected, cancel=cancel)
+            tmp = None
+            self._written_stamps[_path_key(dest)] = output_stamp
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
+
     def write(self, pages: list[PageRef], dest: str, *, progress_callback=None,
               options: WriteOptions | None = None, register_result: bool = False, cancel=None,
               _prepare_only=False, _staging_dir=None) -> WriteResult | dict:
@@ -1676,11 +1725,16 @@ class PdfStore:
                 if options.compression_grayscale:
                     out.recolor(1)
                 optimize_images(out, dpi=dpi, quality=quality, preserve_lossless=options.compression == 'high',
+                                lossless_checked=options.compression_lossless_checked,
                                 progress=progress_callback, cancel=cancel)
             elif options.compression == 'quality':
                 from app.pdfcompress import optimize_images
                 optimize_images(out, progress=progress_callback, cancel=cancel)
-            elif options.compression not in ("", "quality"):
+            elif options.compression == 'target':
+                # The dialog supplies its already optimized, lossless snapshot.
+                if options.compression_target_bytes <= 0:
+                    raise PdfError("请输入有效的文件大小。")
+            elif options.compression:
                 raise PdfError("未知压缩档位")
             check_cancel(cancel)
             subset = False
@@ -1730,10 +1784,15 @@ class PdfStore:
                 encryption_args = dict(encryption=setting.algorithm,
                                        user_pw=password, owner_pw=setting.owner_password or password,
                                        permissions=setting.permissions)
+            # A random replacement trailer ID can grow a repeated lossless
+            # export by several bytes even when every page is unchanged.
+            keep_id = (options.compression == 'quality' and options.encryption is None
+                       and options.outline is None and options.page_numbers is None
+                       and recovery_signature is None and self.unchanged_pdf_source(pages) is not None)
             try:
                 out.save(tmp, garbage=4, deflate=True, deflate_images=bool(options.compression),
                          deflate_fonts=bool(options.compression), use_objstms=int(bool(options.compression)),
-                         raise_on_repair=True, **encryption_args)
+                         no_new_id=keep_id, raise_on_repair=True, **encryption_args)
             except Exception as exc:
                 if str(exc) != "Document save did a repair" or not out.is_repaired:
                     raise
@@ -1744,6 +1803,11 @@ class PdfStore:
                 raise _RepairDuringSave(expected) from exc
             out.close()
             out = None
+            if options.compression == 'target':
+                from app.pdfcompress import fit_to_size
+                fit_to_size(tmp, password, options.compression_target_bytes, progress_callback, cancel)
+                if not (_prepare_only or register_result) and os.path.getsize(tmp) >= options.compression_target_bytes:
+                    raise PdfError("压缩结果仍超过大小限制，未导出文件。")
             if progress_callback:
                 progress_callback(0, 0, "正在重新打开并核对待保存文件")
             with open(tmp, "rb") as fh:

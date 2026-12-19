@@ -7,7 +7,7 @@ import pytest
 from PIL import Image, ImageDraw, JpegImagePlugin
 
 from app.output import OperationCancelled
-from app.pdfio import PdfStore, WriteOptions
+from app.pdfio import PdfError, PdfStore, WriteOptions
 
 
 def image_document(path, image, *, jpeg=False, size=(288, 384)):
@@ -242,3 +242,46 @@ def test_cancel_image_optimization_leaves_original_and_existing_destination(tmp_
         assert source.read_bytes() == original and target.read_bytes() == old_target
     finally:
         store.close_all()
+
+
+def test_target_uses_actual_encrypted_pdf_size_and_preserves_content(tmp_path):
+    source, encrypted, output = (tmp_path / name for name in ('image.pdf', 'locked.pdf', 'out.pdf'))
+    image = Image.frombytes('RGB', (900, 1200), random.Random(31).randbytes(900 * 1200 * 3))
+    image_document(source, image, jpeg=True)
+    with p.open(source) as doc:
+        doc.save(encrypted, encryption=p.PDF_ENCRYPT_AES_256, owner_pw='owner', user_pw='open')
+    original = encrypted.read_bytes()
+    limit = 200_000
+    assert len(original) > limit
+    store = PdfStore()
+    try:
+        refs = store.load(str(encrypted), 'owner')
+        store.write(refs, str(output), options=WriteOptions(compression='target', compression_target_bytes=limit))
+        assert encrypted.read_bytes() == original
+        assert output.stat().st_size < limit
+        with p.open(output) as doc:
+            assert doc.is_encrypted and doc.authenticate('open')
+            assert 'Searchable original' in doc[0].get_text()
+            assert doc.get_toc() == [[1, 'Generated page', 1]]
+            assert doc[0].get_links()[0]['uri'] == 'https://example.org'
+    finally:
+        store.close_all()
+
+
+def test_unreachable_target_does_not_replace_destination_or_drop_attachments(tmp_path):
+    source, dest = tmp_path / 'attachment.pdf', tmp_path / 'existing.pdf'
+    payload = random.Random(19).randbytes(70_000)
+    with p.open() as doc:
+        doc.new_page()
+        doc.embfile_add('example.bin', payload)
+        doc.save(source)
+    with p.open() as doc:
+        doc.new_page()
+        doc.save(dest)
+    original = dest.read_bytes()
+    with pytest.raises(PdfError, match='大小限制'):
+        compress(source, dest, 'target', compression_target_bytes=50_000)
+    assert dest.read_bytes() == original
+    with p.open(source) as doc:
+        assert doc.embfile_get('example.bin') == payload
+    assert not list(tmp_path.glob('.size-*'))

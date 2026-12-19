@@ -1,4 +1,5 @@
 """Exercise the real shared viewport, wheel dispatch and asynchronous PDF previews."""
+from pathlib import Path
 from time import monotonic, sleep
 
 import pymupdf
@@ -207,6 +208,139 @@ def test_dialog_controls_work_at_small_desktop_size(qapp, tmp_path):
             dialog.reject()
             wait_for(qapp, lambda: not dialog.folder._temp._finalizer.alive)
             dialog.deleteLater()
+        window.ws.reset()
+        window.store.close_all()
+        window.close()
+
+
+def test_auto_preview_target_export_and_reuse(qapp, tmp_path, monkeypatch):
+    from io import BytesIO
+    import random
+    from PIL import Image
+    from PyQt6.QtWidgets import QMessageBox
+    from app import pdfworker
+    from app.compression import CompressionDialog, target_bytes
+    from app.pdfio import PdfError
+    from app.ui import MainWindow
+
+    assert target_bytes('3') == 3_000_000
+    assert target_bytes('1,25') == target_bytes('1.25') == 1_250_000
+    for invalid in ('', '0', '-1', '3.', '3.001', 'nan', '1e3', '1,000'):
+        assert not target_bytes(invalid)
+    source, target = tmp_path / 'scan.pdf', tmp_path / 'upload.pdf'
+    stream = BytesIO()
+    image = Image.frombytes('RGB', (800, 1000), random.Random(42).randbytes(800 * 1000 * 3))
+    image.save(stream, 'JPEG', quality=90)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=288, height=360)
+        page.insert_image(page.rect, stream=stream.getvalue())
+        page.insert_text((35, 62), 'Generated scan')
+        doc.new_page().insert_text((10, 20), 'Second page')
+        doc.save(source)
+    original = source.read_bytes()
+    window = MainWindow()
+    window.ws.open_replace(window.store.load(str(source)), str(source))
+    calls = []
+    write_pdf = pdfworker.write_pdf
+    def record(*args, **kwargs):
+        calls.append(kwargs['options'].compression)
+        return write_pdf(*args, **kwargs)
+    monkeypatch.setattr(pdfworker, 'write_pdf', record)
+    monkeypatch.setattr('app.compression.new_pdf_path', lambda *args: str(target))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: None)
+    dialog = CompressionDialog(window)
+    try:
+        dialog.show()
+        wait_for(qapp, lambda: bool(dialog.comparison.images))
+        assert dialog.export.isEnabled() and dialog.result is dialog.lossless
+        assert dialog.target_mb.text() == '3'
+        dialog.page.setValue(2)
+        dialog.target_mb.setFocus()
+        dialog.target_mb.selectAll()
+        QTest.keyClicks(dialog.target_mb, '0.15')
+        assert dialog.by_size.isChecked() and not dialog.export.isEnabled()
+        view = dialog.comparison
+        wait_for(qapp, lambda: bool(view.pages and view.image_key(1) in view.images))
+        assert dialog.page.value() == 2
+        assert calls == ['quality', 'target']
+        assert dialog.export.isEnabled()
+        result = dialog.result
+        data = Path(result.path).read_bytes()
+        assert len(data) < 150_000 < len(original)
+        dialog.by_profile.click()
+        assert dialog.result is dialog.lossless
+        dialog.by_size.click()
+        assert dialog.result is result and dialog.comparison.images
+        dialog.save_result()
+        assert target.read_bytes() == data and source.read_bytes() == original
+        assert calls == ['quality', 'target']
+        with pymupdf.open(target) as doc:
+            assert len(doc) == 2 and 'Generated scan' in doc[0].get_text()
+        with pytest.raises(PdfError):
+            window.store.export_compression(result, str(source))
+        with pytest.raises(PdfError):
+            window.store.export_compression(result, str(target), limit=len(data))
+        dialog.target_mb.clear()
+        assert not dialog.export.isEnabled() and not dialog.calculate.isEnabled()
+        dialog.target_mb.setText('0.01')
+        wait_for(qapp, lambda: dialog.result is not None)
+        assert not dialog.export.isEnabled() and '未达标' in dialog.summary.text()
+        dialog.save_result()
+        assert target.read_bytes() == data
+        dialog.reject()
+        wait_for(qapp, lambda: not dialog.isVisible())
+        dialog.deleteLater()
+        dialog = CompressionDialog(window)
+        assert dialog.by_size.isChecked() and not dialog.by_profile.isChecked()
+        assert dialog.target_mb.text() == '0.15'
+    finally:
+        dialog.reject()
+        wait_for(qapp, lambda: not dialog.folder._temp._finalizer.alive)
+        dialog.deleteLater()
+        window.ws.reset()
+        window.store.close_all()
+        window.close()
+
+
+def test_auto_cancel_change_and_close_keep_edited_workspace(qapp, tmp_path):
+    from app.compression import CompressionDialog
+    from app.ui import MainWindow
+    path = tmp_path / 'rotated.pdf'
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((50, 80), 'Original')
+        doc.save(path)
+    window = MainWindow()
+    pages = window.store.load(str(path))
+    window.ws.open_replace(pages, str(path))
+    window.ws.pages = [pages[0].rotated(90)]
+    dialog = CompressionDialog(window)
+    try:
+        dialog.show()
+        wait_for(qapp, lambda: dialog._worker is not None)
+        dialog.cancel.click()
+        wait_for(qapp, lambda: dialog._worker is None)
+        assert '取消' in dialog.summary.text() and not dialog.export.isEnabled()
+        dialog.by_size.click()
+        wait_for(qapp, lambda: dialog.export.isEnabled())
+        with pymupdf.open(dialog.result.path) as doc:
+            assert doc[0].rotation == 90
+        dialog.profile.setCurrentIndex(dialog.profile.findData('balanced'))
+        wait_for(qapp, lambda: dialog._worker is not None)
+        dialog.by_size.click()
+        wait_for(qapp, lambda: dialog.export.isEnabled())
+        assert dialog.by_size.isChecked() and dialog.result in (dialog.baseline, dialog.lossless)
+        dialog.by_profile.click()
+        wait_for(qapp, lambda: dialog._worker is not None)
+        dialog.reject()
+        wait_for(qapp, lambda: not dialog.isVisible())
+        assert not Path(dialog.folder.name).exists()
+        assert window.ws.dirty and window.ws.pages[0].rotation == 90
+        assert set(window.store._sources) == window.ws.live_sources()
+    finally:
+        if dialog.isVisible():
+            dialog.reject()
+            wait_for(qapp, lambda: not dialog.isVisible())
+        dialog.deleteLater()
         window.ws.reset()
         window.store.close_all()
         window.close()
