@@ -732,7 +732,7 @@
   "同时显示原文": "Inclure l’original",
   "同步文本框": "Synchroniser les zones de texte",
   "同页的多个框合并为一个区域，会包含框之间的内容。": "Les cadres d’une même page sont réunis en une zone, avec le contenu situé entre eux.",
-  "后台检查，每天最多一次。": "Vérifie en arrière-plan, au plus une fois par jour.",
+  "每天后台检查一次，连接失败后最多重试一次。": "Vérification quotidienne en arrière-plan. Un seul nouvel essai en cas d’échec de connexion.",
   "向内裁一点": "Rogner légèrement vers l’intérieur",
   "向右旋转 90°": "Pivoter de 90° à droite",
   "向左旋转 90°": "Pivoter de 90° à gauche",

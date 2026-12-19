@@ -732,7 +732,7 @@
   "同时显示原文": "Original einblenden",
   "同步文本框": "Textfelder synchronisieren",
   "同页的多个框合并为一个区域，会包含框之间的内容。": "Mehrere Rahmen derselben Seite werden zu einem Bereich verbunden, einschließlich des Inhalts dazwischen.",
-  "后台检查，每天最多一次。": "Prüft im Hintergrund, höchstens einmal täglich.",
+  "每天后台检查一次，连接失败后最多重试一次。": "Täglich im Hintergrund. Bei Verbindungsfehlern ein weiterer Versuch.",
   "向内裁一点": "Leicht nach innen beschneiden",
   "向右旋转 90°": "90° nach rechts drehen",
   "向左旋转 90°": "90° nach links drehen",

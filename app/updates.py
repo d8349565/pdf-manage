@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QLockFile, QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 
 from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_PROJECT_URL, APP_SLUG, APP_VERSION_PARTS, __version__
@@ -36,11 +36,14 @@ EDGE_UPDATE_APIS = {
     GITHUB_SOURCE: f"{APP_EDGE_URL}/latest.json",
     GITEE_SOURCE: f"{APP_EDGE_URL}/gitee-latest.json",
 }
-CHECK_INTERVAL = 24 * 60 * 60
+CHECK_RETRY_DELAY = 30 * 60
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_NOTES_CHARS = 64 * 1024
 STATS_TZ = timezone(timedelta(hours=8))
 SHARED_PERIODS_FILE = "update-periods.json"
+PORTABLE_LOCAL_PERIODS = "updates/portableLocalPeriods"
+FIRST_PENDING = "updates/firstPending"
+RETRY_AFTER = "updates/retryAfter"
 _SHARED_PERIOD_FIELDS = (
     ("updates/seenEver", "seenEver"),
     ("updates/seenDay", "seenDay"),
@@ -68,29 +71,16 @@ def _read_shared_periods(store_path: Path | None = None) -> dict[str, str | bool
         result["updates/seenEver"] = True
     for key, field in _SHARED_PERIOD_FIELDS[1:]:
         value = data.get(field)
-        if isinstance(value, str) and 0 < len(value) <= 16:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-(?:W[0-9]{2}|[0-9]{2}(?:-[0-9]{2})?)", value):
             result[key] = value
     return result
 
 
-def _write_shared_periods(snapshot: dict[str, str | bool], store_path: Path | None = None) -> None:
+def _write_shared_periods(snapshot: dict[str, str | bool], store_path: Path | None = None) -> bool:
     path = period_store_path() if store_path is None else store_path
-    merged = _read_shared_periods(path)
-    if snapshot.get("updates/seenEver") is True:
-        merged["updates/seenEver"] = True
-    for key, _field in _SHARED_PERIOD_FIELDS[1:]:
-        value = snapshot.get(key)
-        if isinstance(value, str) and value:
-            merged[key] = value
-    payload = {}
-    if merged.get("updates/seenEver") is True:
-        payload["seenEver"] = True
-    for key, field in _SHARED_PERIOD_FIELDS[1:]:
-        value = merged.get(key)
-        if isinstance(value, str) and value:
-            payload[field] = value
+    payload = {field: snapshot[key] for key, field in _SHARED_PERIOD_FIELDS if key in snapshot}
     if not payload:
-        return
+        return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(prefix=".periods-", suffix=".tmp", dir=path.parent)
@@ -98,6 +88,7 @@ def _write_shared_periods(snapshot: dict[str, str | bool], store_path: Path | No
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, ensure_ascii=True, separators=(",", ":"))
             os.replace(temp_name, path)
+            return True
         except OSError:
             try:
                 os.unlink(temp_name)
@@ -105,22 +96,55 @@ def _write_shared_periods(snapshot: dict[str, str | bool], store_path: Path | No
                 pass
     except OSError:
         pass
+    return False
+
+
+def _uses_local_periods(settings) -> bool:
+    # After migration, carrying a portable folder to a different computer must
+    # not carry the old computer's activity or first-use history with it.
+    return portable_root() is not None and settings.value(PORTABLE_LOCAL_PERIODS, False, type=bool)
+
+
+def _legacy_profile(settings) -> bool:
+    # Only a tag cached before first-use tracking is evidence of an upgrade.
+    return (not _uses_local_periods(settings) and not settings.value(FIRST_PENDING, False, type=bool)
+            and bool(str(settings.value("updates/latestTag", "")).strip()))
+
+
+def _period_values(current: datetime) -> tuple[tuple[str, str, str], ...]:
+    iso = current.isocalendar()
+    return (
+        ("updates/seenDay", "d", current.date().isoformat()),
+        ("updates/seenWeek", "w", f"{iso.year}-W{iso.week:02d}"),
+        ("updates/seenMonth", "m", current.strftime("%Y-%m")),
+    )
 
 
 def save_period_marks(settings, pending: dict[str, str | bool], store_path: Path | None = None) -> None:
-    if pending:
-        for key, value in pending.items():
-            settings.setValue(key, value)
-        settings.sync()
-    snapshot: dict[str, str | bool] = {}
-    if settings.value("updates/seenEver", False, type=bool) or pending.get("updates/seenEver") is True:
+    shared = _read_shared_periods(store_path)
+    snapshot = shared.copy()
+    use_profile = not _uses_local_periods(settings)
+    if pending.get("updates/seenEver") or (use_profile and settings.value("updates/seenEver", False, type=bool)):
         snapshot["updates/seenEver"] = True
-    for key, _field in _SHARED_PERIOD_FIELDS[1:]:
-        value = pending.get(key) or str(settings.value(key, ""))
-        if isinstance(value, str) and value:
+    for key, _flag, period in _period_values(datetime.fromtimestamp(time.time(), STATS_TZ)):
+        value = pending.get(key)
+        if value is None and use_profile:
+            value = settings.value(key, "")
+        # Prefer this period even after correcting a clock set in the future.
+        # Otherwise keep the later ISO period across folders and late replies.
+        previous = snapshot.get(key, "")
+        if isinstance(value, str) and (value > previous or (key in pending and value == period)):
             snapshot[key] = value
-    if snapshot:
-        _write_shared_periods(snapshot, store_path)
+    saved = (bool(shared) and shared == snapshot) or _write_shared_periods(snapshot, store_path)
+    portable = portable_root() is not None
+    if portable:
+        settings.setValue(PORTABLE_LOCAL_PERIODS, saved)
+    if not saved or not portable:
+        for key, value in snapshot.items():
+            settings.setValue(key, value)
+    settings.remove(FIRST_PENDING)
+    settings.remove(RETRY_AFTER)
+    settings.sync()
 
 
 def update_check_disclosure() -> str:
@@ -142,34 +166,19 @@ def edge_check_url(source: str, settings, *, now: datetime | None = None,
                    store_path: Path | None = None) -> tuple[str, dict[str, str | bool]]:
     """Build the anonymous edge check URL with client-side period dedup flags."""
     current = (now or datetime.now(STATS_TZ)).astimezone(STATS_TZ)
-    day = current.strftime("%Y-%m-%d")
-    iso = current.isocalendar()
-    week = f"{iso.year}-W{iso.week:02d}"
-    month = current.strftime("%Y-%m")
     shared = _read_shared_periods(store_path)
-    seen_ever = (
-        bool(settings.value("updates/seenEver", False, type=bool))
-        or bool(shared.get("updates/seenEver", False))
-    )
-    upgraded_legacy = not seen_ever and bool(str(settings.value("updates/latestTag", "")).strip())
-    seen_day = day in (str(settings.value("updates/seenDay", "")), str(shared.get("updates/seenDay", "")))
-    seen_week = week in (str(settings.value("updates/seenWeek", "")), str(shared.get("updates/seenWeek", "")))
-    seen_month = month in (str(settings.value("updates/seenMonth", "")), str(shared.get("updates/seenMonth", "")))
+    use_profile = not _uses_local_periods(settings)
+    seen_ever = shared.get("updates/seenEver") or (use_profile and settings.value("updates/seenEver", False, type=bool))
     params = [("mode", distribution_mode())]
     pending: dict[str, str | bool] = {}
     if not seen_ever:
         pending["updates/seenEver"] = True
-        if not upgraded_legacy:
+        if not _legacy_profile(settings):
             params.append(("n", "1"))
-    if not seen_day:
-        params.append(("d", "1"))
-        pending["updates/seenDay"] = day
-    if not seen_week:
-        params.append(("w", "1"))
-        pending["updates/seenWeek"] = week
-    if not seen_month:
-        params.append(("m", "1"))
-        pending["updates/seenMonth"] = month
+    for key, flag, value in _period_values(current):
+        if shared.get(key) != value and not (use_profile and settings.value(key, "") == value):
+            params.append((flag, "1"))
+            pending[key] = value
     return f"{EDGE_UPDATE_APIS[source]}?{urlencode(params)}", pending
 
 
@@ -339,16 +348,17 @@ class UpdateChecker(QObject):
         self._failure = ""
         self._fallback = False
         self._using_edge = False
-        self._pending_periods: dict[str, str | bool] = {}
+        self._period_lock: QLockFile | None = None
+        self._pending_periods: dict[str, str | bool] | None = None
         self._checking_source = self.preferred_source
         self._primary_error = ""
         self._stopping = False
         self._automatic_timer = QTimer(self)
-        self._automatic_timer.setInterval(60 * 60 * 1000)
+        self._automatic_timer.setInterval(5 * 60 * 1000)
         self._automatic_timer.timeout.connect(self.check_if_due)
         self._startup_timer = QTimer(self)
         self._startup_timer.setSingleShot(True)
-        self._startup_timer.setInterval(15000)
+        self._startup_timer.setInterval(1500)
         self._startup_timer.timeout.connect(self.check_if_due)
         self._deadline = QTimer(self)
         self._deadline.setSingleShot(True)
@@ -427,6 +437,22 @@ class UpdateChecker(QObject):
         self._stopping = True
         if self._reply is not None:
             self._reply.abort()
+        self._finish_periods()
+
+    def _attempted_today(self, now: float) -> bool:
+        try:
+            last = float(self.settings.value("updates/lastAttempt", 0))
+            if not 0 < last <= now:
+                return False
+            today = datetime.fromtimestamp(now, STATS_TZ).date()
+            if datetime.fromtimestamp(last, STATS_TZ).date() != today:
+                return False
+        except (TypeError, ValueError, OSError, OverflowError):
+            return False
+        # A completed portable check on another computer cannot cover this one.
+        if _uses_local_periods(self.settings) and not self.settings.contains(RETRY_AFTER):
+            return _read_shared_periods().get("updates/seenDay") == today.isoformat()
+        return True
 
     def check_if_due(self) -> None:
         if self.managed_by_store:
@@ -434,20 +460,76 @@ class UpdateChecker(QObject):
         self.settings.sync()
         if not self.automatic or self.busy:
             return
-        try:
-            last = float(self.settings.value("updates/lastAttempt", 0))
-        except (TypeError, ValueError):
-            last = 0
-        elapsed = time.time() - last
-        if 0 <= elapsed < CHECK_INTERVAL:
-            return
+        now = time.time()
+        if self._attempted_today(now):
+            try:
+                retry = float(self.settings.value(RETRY_AFTER, 0))
+            except (TypeError, ValueError):
+                return
+            if not 0 < retry <= now:
+                return
+            # Another folder may already have completed today's report.
+            _, pending = edge_check_url(self.preferred_source, self.settings, now=datetime.fromtimestamp(now, STATS_TZ))
+            if not pending:
+                self.settings.remove(RETRY_AFTER)
+                self.settings.sync()
+                return
         self.check()
+
+    def _claim_periods(self) -> bool:
+        # The claim must cover reading, the asynchronous request and the save.
+        # Never wait on another window in the UI thread.
+        path = period_store_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return True  # Same profile-only fallback as an unwritable period file.
+        lock = QLockFile(str(path) + ".lock")
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            return lock.error() != QLockFile.LockError.LockFailedError
+        self._period_lock = lock
+        return True
+
+    def _finish_periods(self, *, confirmed: bool = False) -> None:
+        try:
+            if confirmed and self._pending_periods is not None:
+                save_period_marks(self.settings, self._pending_periods)
+        finally:
+            self._pending_periods = None
+            if self._period_lock is not None:
+                self._period_lock.unlock()
+                self._period_lock = None
+
+    def _prepare_edge_check(self) -> str:
+        claimed = self._claim_periods()
+        self.settings.sync()
+        now = time.time()
+        attempted = self._attempted_today(now)
+        url, pending = edge_check_url(self._checking_source, self.settings, now=datetime.fromtimestamp(now, STATS_TZ))
+        if pending.get("updates/seenEver") and not _legacy_profile(self.settings):
+            # Persist before a direct fallback can cache its release tag.
+            self.settings.setValue(FIRST_PENDING, True)
+        if claimed:
+            self._pending_periods = pending
+        else:
+            # A manual check can still fetch its selected release independently.
+            url = f"{EDGE_UPDATE_APIS[self._checking_source]}?{urlencode({'mode': distribution_mode()})}"
+        # Arm once, before dispatch, so a lost connection or shutdown survives
+        # restart. Acknowledgement disarms it. A second attempt consumes it.
+        if claimed or not attempted:
+            self.settings.setValue("updates/lastAttempt", now)
+            if pending:
+                # Zero means today's retry was spent, even after a restart.
+                self.settings.setValue(RETRY_AFTER, 0 if attempted else now + CHECK_RETRY_DELAY)
+            else:
+                self.settings.remove(RETRY_AFTER)
+        self.settings.sync()
+        return url
 
     def check(self) -> None:
         if self.managed_by_store or self.busy or self.downloading:
             return
-        self.settings.sync()
-        self.settings.setValue("updates/lastAttempt", time.time())
         self.settings.sync()
         self.busy = True
         self.message = tr("正在检查更新…")
@@ -458,8 +540,12 @@ class UpdateChecker(QObject):
         self._checking_source = self.preferred_source
         self._primary_error = ""
         self._stopping = False
-        url, self._pending_periods = edge_check_url(self._checking_source, self.settings)
-        self._start_request(url, head=False)
+        try:
+            self._start_request(self._prepare_edge_check(), head=False)
+        except Exception:
+            self._finish_periods()
+            self.busy = False
+            raise
         self.changed.emit()
 
     def _start_request(self, url: str, *, head: bool) -> None:
@@ -505,14 +591,10 @@ class UpdateChecker(QObject):
         self._reply = None
         reply.deleteLater()
         if self._stopping:
+            self._finish_periods()
             self._buffer.clear()
-            self._pending_periods = {}
             self.busy = False
             return
-        if self._using_edge:
-            if not self._failure and status is not None:
-                save_period_marks(self.settings, self._pending_periods)
-            self._pending_periods = {}
         source = self._checking_source
         if (not self._failure and not self._fallback and not self._using_edge
                 and source == GITHUB_SOURCE and status in (403, 429) and self._manager is not None):
@@ -546,6 +628,9 @@ class UpdateChecker(QObject):
                 if reply.error() != QNetworkReply.NetworkError.NoError or status != 200:
                     raise ValueError(tr("无法连接 {p0}，请检查网络后重试，或打开发布页。", p0=source))
                 info = release_info(bytes(self._buffer), source=source)
+                if self._using_edge:
+                    # A 200 from a captive portal is not an acknowledgement.
+                    self._finish_periods(confirmed=True)
                 if (source == GITEE_SOURCE and self.latest_tag
                         and version_parts(info.tag) < version_parts(self.latest_tag)):
                     raise ValueError(tr("Gitee 尚未同步已发现的新版。"))
@@ -573,6 +658,9 @@ class UpdateChecker(QObject):
         except ValueError as exc:
             self.installer = None
             self.last_check_succeeded = False
+            if self._using_edge:
+                # The existing worker logs the hit before returning an upstream 502.
+                self._finish_periods(confirmed=status == 502 and not self._failure)
             if self._using_edge and self._manager is not None:
                 self._using_edge = False
                 self._github_page_uses_edge = False

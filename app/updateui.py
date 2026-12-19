@@ -621,7 +621,7 @@ class UpdateSettingsDialog(QDialog):
         form.addRow(source_label, self.update_source)
         layout.addLayout(form)
 
-        self.auto_updates = SettingSwitch(tr('自动检查更新'), tr('后台检查，每天最多一次。'))
+        self.auto_updates = SettingSwitch(tr('自动检查更新'), tr('每天后台检查一次，连接失败后最多重试一次。'))
         self.auto_updates.setChecked(updates.automatic)
         self.auto_updates.toggled.connect(updates.set_automatic)
         layout.addWidget(self.auto_updates)

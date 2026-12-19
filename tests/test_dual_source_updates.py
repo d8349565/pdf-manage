@@ -2,8 +2,11 @@
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import zipfile
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from PyQt6.QtCore import QObject, QSettings, QUrl, pyqtSignal
@@ -148,6 +151,194 @@ def test_check_starts_at_the_saved_source(checker, source, tag):
     assert instance.update_available == (tag == LATEST)
 
 
+def _flags(network):
+    return set(parse_qs(urlsplit(network.urls[-1]).query))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=datetime(2026, 12, 6, 23, 59, tzinfo=updates.STATS_TZ).timestamp())
+    monkeypatch.setattr(updates, 'time', SimpleNamespace(time=lambda: clock.now))
+    return clock
+
+
+def test_automatic_check_uses_beijing_midnight_and_iso_week(checker, clock):
+    instance, network = checker
+    instance.check_if_due()
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    clock.now += 59
+    instance.check_if_due()
+    assert len(network.urls) == 1
+    clock.now += 1
+    instance.check_if_due()
+    assert _flags(network) == {'mode', 'd', 'w'}
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    clock.now += 3600
+    instance.check_if_due()
+    assert len(network.urls) == 2
+
+
+@pytest.mark.parametrize('status', [None, 403, 429, 503, 200], ids=['offline', 'blocked', 'limited', 'error', 'html'])
+def test_unconfirmed_first_check_survives_direct_success_and_restart(checker, clock, status):
+    instance, network = checker
+    clock.now += 120
+    instance.check_if_due()
+    network.replies[-1].respond(b'<html>Login required</html>', status=status)
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    assert instance.last_check_succeeded
+    assert not instance.settings.value('updates/seenEver', False, type=bool)
+    instance.stop()
+
+    restored = updates.UpdateChecker(QSettings(instance.settings.fileName(), QSettings.Format.IniFormat))
+    restored._manager = network
+    clock.now += updates.CHECK_RETRY_DELAY - 1
+    restored.check_if_due()
+    assert len(network.urls) == 2
+    clock.now += 1
+    restored.check_if_due()
+    assert _flags(network) == {'mode', 'n', 'd', 'w', 'm'}
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    assert not restored.settings.contains(updates.FIRST_PENDING)
+    restored.check()
+    assert _flags(network) == {'mode'}
+    restored.stop()
+
+
+def test_retry_is_bounded_respects_opt_out_and_does_not_lose_first_use(checker, clock):
+    instance, network = checker
+    clock.now += 120
+    instance.check_if_due()
+    network.replies[-1].respond(status=None)
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    instance.set_automatic(False)
+    clock.now += updates.CHECK_RETRY_DELAY
+    instance.check_if_due()
+    assert len(network.urls) == 2
+    instance.set_automatic(True)
+    instance.check_if_due()
+    network.replies[-1].respond(status=None)
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    clock.now += 7200
+    instance.check_if_due()
+    assert len(network.urls) == 4
+    clock.now += 86400
+    instance.check_if_due()
+    assert _flags(network) == {'mode', 'n', 'd', 'w', 'm'}
+
+
+@pytest.mark.parametrize('finish_first', [True, False])
+def test_overlapping_folders_have_one_claim_and_release_it_on_exit(checker, tmp_path, finish_first):
+    first, network = checker
+    second = updates.UpdateChecker(QSettings(str(tmp_path / 'second.ini'), QSettings.Format.IniFormat))
+    second._manager = other = Network()
+    first.check()
+    assert _flags(network) == {'mode', 'n', 'd', 'w', 'm'}
+    second.check()
+    assert _flags(other) == {'mode'}
+    other.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    assert second.last_check_succeeded and not updates.period_store_path().exists()
+    if finish_first:
+        network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    else:
+        first.stop()
+    second.check()
+    assert _flags(other) == ({'mode'} if finish_first else {'mode', 'n', 'd', 'w', 'm'})
+    second.stop()
+
+
+def test_portable_auto_check_stays_with_computer_without_a_tracking_id(checker, clock, tmp_path, monkeypatch):
+    instance, network = checker
+    monkeypatch.setattr(updates, 'portable_root', lambda: tmp_path)
+    portable = json.loads(release_payload(updates.GITHUB_SOURCE))
+    portable['assets'][0]['name'] = f'{updates.APP_SLUG}-Portable-{LATEST}.zip'
+    payload = json.dumps(portable).encode()
+    # Legacy portable flags are imported once on the original computer.
+    instance.settings.setValue('updates/seenEver', True)
+    instance.settings.setValue('updates/latestTag', LATEST)
+    instance.check_if_due()
+    assert _flags(network) == {'mode', 'd', 'w', 'm'}
+    network.replies[-1].respond(payload)
+    assert instance.last_check_succeeded
+    instance.stop()
+    home = updates.period_store_path()
+    assert set(json.loads(home.read_text())) == {'seenEver', 'seenDay', 'seenWeek', 'seenMonth'}
+    away = tmp_path / 'another-computer.json'
+    monkeypatch.setattr(updates, 'period_store_path', lambda: away)
+    moved = updates.UpdateChecker(instance.settings)
+    moved._manager = other = Network()
+    moved.check_if_due()
+    assert _flags(other) == {'mode', 'n', 'd', 'w', 'm'}
+    other.replies[-1].respond(payload)
+    assert moved.last_check_succeeded
+    clock.now += 120
+    moved.check_if_due()
+    assert _flags(other) == {'mode', 'd', 'w'}
+    other.replies[-1].respond(payload)
+    moved.stop()
+    monkeypatch.setattr(updates, 'period_store_path', lambda: home)
+    returned = updates.UpdateChecker(instance.settings)
+    returned._manager = back = Network()
+    returned.check_if_due()
+    assert _flags(back) == {'mode', 'd', 'w'}
+    back.replies[-1].respond(payload)
+    assert returned.last_check_succeeded
+    clock.now += 300
+    returned.check_if_due()
+    assert len(back.urls) == 1
+    returned.stop()
+
+
+def test_portable_clock_correction_does_not_trigger_repeated_checks(checker, clock, tmp_path, monkeypatch):
+    instance, network = checker
+    monkeypatch.setattr(updates, 'portable_root', lambda: tmp_path)
+    instance.check_if_due()
+    network.replies[-1].respond(status=502)
+    instance.stop()
+    clock.now -= 365 * 86400
+    corrected = updates.UpdateChecker(instance.settings)
+    corrected._manager = other = Network()
+    corrected.check_if_due()
+    assert _flags(other) == {'mode', 'd', 'w', 'm'}
+    other.replies[-1].respond(status=502)
+    corrected.stop()
+    restored = updates.UpdateChecker(instance.settings)
+    restored._manager = Network()
+    clock.now += 10
+    restored.check_if_due()
+    assert not restored._manager.urls
+    restored.stop()
+
+
+def test_old_folder_and_delayed_response_cannot_rewind_periods(checker, clock, tmp_path):
+    instance, network = checker
+    old = QSettings(str(tmp_path / 'old.ini'), QSettings.Format.IniFormat)
+    _, stale = updates.edge_check_url(updates.GITHUB_SOURCE, old,
+                                     now=datetime.fromtimestamp(clock.now, updates.STATS_TZ))
+    updates.save_period_marks(old, stale)
+    clock.now += 31 * 86400
+    instance.check()
+    assert _flags(network) == {'mode', 'd', 'w', 'm'}
+    network.replies[-1].respond(release_payload(updates.GITHUB_SOURCE))
+    saved = updates.period_store_path().read_bytes()
+    updates.save_period_marks(old, {})
+    updates.save_period_marks(old, stale)
+    assert updates.period_store_path().read_bytes() == saved
+
+
+def test_dispatch_failure_releases_the_claim(checker, monkeypatch):
+    instance, network = checker
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            raise OSError('unavailable transport')
+
+        patch.setattr(instance, '_start_request', fail)
+        with pytest.raises(OSError):
+            instance.check()
+    assert not instance.busy
+    instance.check()
+    assert _flags(network) == {'mode', 'n', 'd', 'w', 'm'}
+
+
 @pytest.mark.parametrize('source', updates.UPDATE_APIS)
 def test_edge_failure_falls_back_to_direct_source_before_other_source(checker, source, monkeypatch):
     instance, network = checker
@@ -235,8 +426,6 @@ def start_transfer(tmp_path, asset, kind=transfer.InstallerTransfer):
 @pytest.mark.parametrize('source', updates.UPDATE_APIS)
 @pytest.mark.parametrize('problem', ['partial', 'checksum unavailable'])
 def test_download_switches_sources_for_the_same_tag(qapp, tmp_path, installed_version, source, problem, monkeypatch):
-    from types import SimpleNamespace
-
     # On Windows both attempts can see exactly the same system time.
     monkeypatch.setattr('app.output.time', SimpleNamespace(time_ns=lambda: 12340000))
     other = next(name for name in updates.UPDATE_APIS if name != source)

@@ -198,10 +198,10 @@
     "app/updateui.py:553"
   ],
   "Gitee 尚未同步已发现的新版。": [
-    "app/updates.py:551"
+    "app/updates.py:636"
   ],
   "Gitee 的正式版下载附件尚未就绪。": [
-    "app/updates.py:262"
+    "app/updates.py:271"
   ],
   "JPG 使用有损压缩，透明区域会填成白色。": [
     "app/imagequick.py:228"
@@ -544,7 +544,7 @@
     "app/wordui.py:491"
   ],
   "{p0} 暂时限制了请求，请稍后重试或打开发布页。": [
-    "app/updates.py:541"
+    "app/updates.py:623"
   ],
   "{p0} 组页面 · {p1} 组有差异\n{p2} 页未配对": [
     "app/pdfcompareui.py:459"
@@ -2618,7 +2618,7 @@
     "app/ocrui.py:42"
   ],
   "可检查网络后重试，或从蓝奏云手动更新。": [
-    "app/updates.py:592"
+    "app/updates.py:680"
   ],
   "可点击“重新获取”，或打开“完整发布说明”查看。": [
     "app/updateui.py:524"
@@ -2778,10 +2778,6 @@
   ],
   "同页的多个框合并为一个区域，会包含框之间的内容。": [
     "app/annotcropui.py:231"
-  ],
-  "后台检查，每天最多一次。": [
-    "app/settingsui.py:965",
-    "app/updateui.py:624"
   ],
   "向内裁一点": [
     "app/scanwhiteui.py:272",
@@ -6040,7 +6036,7 @@
     "app/pagetoolsui.py:309"
   ],
   "无法连接 {p0}，请检查网络后重试，或打开发布页。": [
-    "app/updates.py:547"
+    "app/updates.py:629"
   ],
   "无法连接本机翻译服务，请检查服务和端口。": [
     "app/translation/client.py:174"
@@ -6892,7 +6888,7 @@
     "app/ocr/word_scan.py:330"
   ],
   "正在检查 {p0} 备用源…": [
-    "app/updates.py:587"
+    "app/updates.py:675"
   ],
   "正在检查…": [
     "app/aboutui.py:285"
@@ -6910,7 +6906,7 @@
     "app/pdf2excel/preflight.py:33"
   ],
   "正在检查更新…": [
-    "app/updates.py:453"
+    "app/updates.py:535"
   ],
   "正在检查长图尺寸…": [
     "app/imaging.py:257"
@@ -7089,6 +7085,10 @@
   ],
   "每几页一个文件": [
     "app/filesplitui.py:20"
+  ],
+  "每天后台检查一次，连接失败后最多重试一次。": [
+    "app/settingsui.py:965",
+    "app/updateui.py:624"
   ],
   "每次在新窗口中打开": [
     "app/settingsui.py:632",
@@ -7452,8 +7452,8 @@
     "app/editingui.py:1604"
   ],
   "点击检查最新正式版。": [
-    "app/updates.py:305",
-    "app/updates.py:403"
+    "app/updates.py:314",
+    "app/updates.py:413"
   ],
   "点击链接跳转；拖动选择文字；": [
     "app/textselection.py:53"
@@ -8287,7 +8287,7 @@
     "app/shortcutcommands.py:deskew.analyze"
   ],
   "自动和手动检查更新优先连接 {p0}，会发送程序版本、安装渠道和首次、日、周、月使用标记。请求不含文档内容、文件路径或设备标识。": [
-    "app/updates.py:127"
+    "app/updates.py:151"
   ],
   "自动拉正": [
     "app/scanwhiteui.py:257"

@@ -732,7 +732,7 @@
   "同时显示原文": "Include original",
   "同步文本框": "Sync text boxes",
   "同页的多个框合并为一个区域，会包含框之间的内容。": "Multiple boxes on the same page are combined into one region, including the content between them.",
-  "后台检查，每天最多一次。": "Checks in the background, at most once a day.",
+  "每天后台检查一次，连接失败后最多重试一次。": "Checks daily in the background. Retries once if the connection fails.",
   "向内裁一点": "Trim inward slightly",
   "向右旋转 90°": "Rotate 90° right",
   "向左旋转 90°": "Rotate left 90°",

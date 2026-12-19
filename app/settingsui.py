@@ -962,7 +962,7 @@ class SettingsCenterDialog(QDialog):
         upd_form.addRow(source_label, self._update_source)
         upd_layout.addLayout(upd_form)
 
-        self._auto_updates = SettingSwitch(tr('自动检查更新'), tr('后台检查，每天最多一次。'), upd_card)
+        self._auto_updates = SettingSwitch(tr('自动检查更新'), tr('每天后台检查一次，连接失败后最多重试一次。'), upd_card)
         self._auto_updates.setChecked(updates.automatic)
         self._saved[AUTOMATIC_UPDATES_KEY] = updates.automatic
         self._auto_updates.toggled.connect(lambda enabled: self._stage_preference(AUTOMATIC_UPDATES_KEY, enabled))
