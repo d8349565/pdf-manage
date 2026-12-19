@@ -1,6 +1,6 @@
 {
   "\n修改仍保留在当前窗口，原件未改动。": [
-    "app/colorcleanupui.py:932",
+    "app/colorcleanupui.py:1674",
     "app/ui.py:8112"
   ],
   "\n原文件、导出结果和当前 OCR 组件保留。": [
@@ -636,6 +636,8 @@
     "app/quickstartui.py:78"
   ],
   "{p0}：{p1}": [
+    "app/colorcleanupui.py:1001",
+    "app/colorcleanupui.py:1002",
     "app/signatureui.py:107"
   ],
   "{tag} 已下载并通过校验。\n安装完成后，软件会自动重新打开。": [
@@ -715,6 +717,7 @@
   "上一页": [
     "app/annotcroppreview.py:338",
     "app/annotcroppreview.py:339",
+    "app/colorcleanupui.py:902",
     "app/compression.py:267",
     "app/compression.py:268",
     "app/mergeopenui.py:277",
@@ -782,6 +785,7 @@
   "下一页": [
     "app/annotcroppreview.py:347",
     "app/annotcroppreview.py:348",
+    "app/colorcleanupui.py:903",
     "app/compression.py:289",
     "app/compression.py:290",
     "app/mergeopenui.py:287",
@@ -802,6 +806,7 @@
     "app/shortcutcommands.py:compare.next"
   ],
   "下划线": [
+    "app/colorcleanupui.py:43",
     "app/shortcutcommands.py:review.underline"
   ],
   "下次启动时生效。跟随系统会自动选择支持的语言，其他语言使用英语。": [
@@ -1133,6 +1138,9 @@
   "从页面取色": [
     "app/shortcutcommands.py:cleanup.pick"
   ],
+  "从页面取色，支持连续添加多种颜色；操作时按住 Alt 可临时取色": [
+    "app/colorcleanupui.py:922"
+  ],
   "以下仅为转换后的 PDF 工作副本信息，不代表 OFD 原件的签名状态。\n": [
     "app/signatureui.py:100"
   ],
@@ -1318,7 +1326,7 @@
     "app/ui.py:7927"
   ],
   "保存已取消，修改仍保留，可继续编辑。": [
-    "app/colorcleanupui.py:923"
+    "app/colorcleanupui.py:1665"
   ],
   "保存并启用": [
     "app/translation/ui.py:758",
@@ -1367,6 +1375,7 @@
     "app/printing.py:1786"
   ],
   "保留内容": [
+    "app/colorcleanupui.py:955",
     "app/shortcutcommands.py:cleanup.keep"
   ],
   "保留原尺寸，副本保存在原图旁边。": [
@@ -1397,10 +1406,10 @@
     "app/shortcutcommands.py:whitening.whole"
   ],
   "保留方式": [
-    "app/colorcleanupui.py:615"
+    "app/colorcleanupui.py:1269"
   ],
   "保留旧识别文字（旧答案可能仍可搜索）": [
-    "app/colorcleanupui.py:492"
+    "app/colorcleanupui.py:1047"
   ],
   "保留混合样式": [
     "app/editingui.py:3091"
@@ -1475,16 +1484,13 @@
     "app/printing.py:1893"
   ],
   "先自动清理，再用橡皮擦补一补": [
-    "app/colorcleanupui.py:363"
+    "app/colorcleanupui.py:899"
   ],
   "先选择“适合页面”或“适合宽度”，再设为默认": [
     "app/readingsettings.py:215"
   ],
   "先选择印章图片，再确认盖章范围。": [
     "app/seamstampui.py:521"
-  ],
-  "先选红色、蓝色或取色，程序会生成清理预览。可对比原图，放大后检查细节。\n\n擦除：画笔可直接涂抹，矩形或圆形拖出范围后填补形状内部；大小按纸面毫米计算。默认涂白，也可匹配纸面。保留内容：在原图上标记不允许改动的内容。保护区始终优先。每一笔可撤销、重做，换页保留修改。手工擦除只作用于当前页，不复制到其他页。\n\n调整效果中可改颜色容差、浅色识别、清除残影和局部范围。原生批注须逐项勾选，链接和表单保留。复杂图片/矢量页可能不支持，转图片须明确选择，会失去处理页的原生正文和矢量，其他页保留。\n\n有旧 OCR 文字时必须选择保留或移除；保留可能仍能搜索旧答案，移除不会自动重做 OCR。近黑笔尾与正文无法可靠区分，可手工补擦。被完全遮挡的内容无法恢复，同色印刷字和印章需保护。\n\n全程本机处理，另存新的 PDF。取消或保存失败时修改仍留在窗口，原件不变。此功能不是安全脱敏工具。": [
-    "app/colorcleanupui.py:889"
   ],
   "免密阅读 · 限制打印与复制": [
     "app/exportdialogs.py:81"
@@ -1542,7 +1548,7 @@
     "app/recentui.py:603"
   ],
   "全部类型": [
-    "app/colorcleanupui.py:471"
+    "app/colorcleanupui.py:1020"
   ],
   "全部记录": [
     "app/recentui.py:481"
@@ -1731,6 +1737,9 @@
   "准备分割预览": [
     "app/ui.py:8261"
   ],
+  "准备清理副本": [
+    "app/colorcleanupui.py:1659"
+  ],
   "准备离线 OCR": [
     "app/ui.py:1949"
   ],
@@ -1887,6 +1896,9 @@
   "删除水印": [
     "app/watermarkui.py:846"
   ],
+  "删除线": [
+    "app/colorcleanupui.py:43"
+  ],
   "删除这组": [
     "app/seamstampui.py:291"
   ],
@@ -1986,13 +1998,14 @@
     "app/ui.py:3410"
   ],
   "勾选筛选结果": [
+    "app/colorcleanupui.py:1023",
     "app/shortcutcommands.py:cleanup.select_annotations"
   ],
   "包含批注": [
     "app/pdfcompareui.py:315"
   ],
   "匹配纸面": [
-    "app/colorcleanupui.py:434"
+    "app/colorcleanupui.py:983"
   ],
   "区域图片未生成": [
     "app/regioncapture.py:554"
@@ -2197,6 +2210,7 @@
     "app/ui.py:7536"
   ],
   "原图": [
+    "app/colorcleanupui.py:928",
     "app/scanwhiteui.py:309"
   ],
   "原图对比": [
@@ -2207,8 +2221,11 @@
   "原处文字修改": [
     "app/editingui.py:2957"
   ],
+  "原工作区已改变，未保存，请重新打开清理工具。": [
+    "app/colorcleanupui.py:1661"
+  ],
   "原工作区已改变，请关闭后重新打开清理工具。": [
-    "app/colorcleanupui.py:897"
+    "app/colorcleanupui.py:1638"
   ],
   "原文": [
     "app/pdfcontentcompareui.py:142",
@@ -2218,7 +2235,7 @@
     "app/regioncapture.py:229"
   ],
   "原文件保留，另存为新的 PDF": [
-    "app/colorcleanupui.py:502"
+    "app/colorcleanupui.py:1057"
   ],
   "原文件已变化": [
     "app/ocrui.py:326"
@@ -2278,12 +2295,12 @@
     "app/translation/ui.py:2568"
   ],
   "去除彩色笔迹": [
-    "app/colorcleanupui.py:362",
+    "app/colorcleanupui.py:898",
     "app/shortcutcommands.py:scan.cleanup",
     "app/shortcutcommands.py:scan.cleanup"
   ],
   "去除彩色笔迹 - 纸序 PDF": [
-    "app/colorcleanupui.py:345"
+    "app/colorcleanupui.py:877"
   ],
   "去除彩色笔迹…": [
     "app/ui.py:3435"
@@ -2430,6 +2447,7 @@
   "取消": [
     "app/annotcropui.py:270",
     "app/arrowstyleui.py:240",
+    "app/colorcleanupui.py:1059",
     "app/deskewui.py:74",
     "app/editingui.py:119",
     "app/editingui.py:3392",
@@ -2487,6 +2505,7 @@
     "app/textboxui.py:161"
   ],
   "取消本页勾选": [
+    "app/colorcleanupui.py:1024",
     "app/shortcutcommands.py:cleanup.clear_annotations"
   ],
   "取消统一目录，并把单独指定过的位置也恢复成与源文件相同文件夹": [
@@ -2499,10 +2518,7 @@
     "app/textselection.py:354"
   ],
   "取色": [
-    "app/colorcleanupui.py:555"
-  ],
-  "取色 #": [
-    "app/colorcleanupui.py:565"
+    "app/colorcleanupui.py:921"
   ],
   "受限": [
     "app/signatureui.py:107"
@@ -2564,7 +2580,9 @@
     "app/ui.py:4070"
   ],
   "另存清理副本": [
-    "app/colorcleanupui.py:901",
+    "app/colorcleanupui.py:1060",
+    "app/colorcleanupui.py:1642",
+    "app/colorcleanupui.py:1663",
     "app/shortcutcommands.py:cleanup.apply"
   ],
   "另存附件": [
@@ -2579,7 +2597,14 @@
   "只显示页面，页面外背景跟随纸面颜色；按 Esc 退出": [
     "app/immersivereading.py:91"
   ],
+  "只清理彩色批注": [
+    "app/colorcleanupui.py:995"
+  ],
+  "只清理扫描图片": [
+    "app/colorcleanupui.py:995"
+  ],
   "只清理框选区域": [
+    "app/colorcleanupui.py:1008",
     "app/shortcutcommands.py:cleanup.region"
   ],
   "只清空本机阅读记录，原文件保留。是否继续？": [
@@ -2597,6 +2622,9 @@
   "可右键选择“翻译所选文字”。": [
     "app/translation/ui.py:3176"
   ],
+  "可同时勾选红色、蓝色并多次取色，连续叠加清除多种彩色笔迹；点选已取颜色标签可单独移除，也可全部取消后仅使用手工擦除。操作时按住 Alt 键可临时取色并显示像素放大镜，松开后直接继续当前操作。\n\n擦除：画笔可直接涂抹，矩形或圆形拖出范围后填补形状内部；大小按纸面毫米计算。默认涂白，也可匹配纸面。保留内容：在原图上标记不允许改动的内容。保护区始终优先。每一笔和颜色调整均可撤销、重做，换页保留修改。手工擦除只作用于当前页，不复制到其他页。\n\n调整效果中可改颜色容差、浅色识别、清除残影和局部范围。原生批注须逐项勾选，链接和表单保留。复杂图片/矢量页可能不支持，转图片须明确选择，会失去处理页的原生正文和矢量，其他页保留。\n\n有旧 OCR 文字时必须选择保留或移除；保留可能仍能搜索旧答案，移除不会自动重做 OCR。近黑笔尾与正文无法可靠区分，可手工补擦。被完全遮挡的内容无法恢复，同色印刷字和印章需保护。\n\n全程本机处理，另存新的 PDF。取消或保存失败时修改仍留在窗口，原件不变。此功能不是安全脱敏工具。": [
+    "app/colorcleanupui.py:1630"
+  ],
   "可在这里下载增强包，或用“导入 OCR 增强包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 增强包…”。": [
     "app/quickstartui.py:84"
   ],
@@ -2611,7 +2639,7 @@
     "app/pagesplitui.py:105"
   ],
   "可放大后检查细节": [
-    "app/colorcleanupui.py:416"
+    "app/colorcleanupui.py:964"
   ],
   "可检查网络后重试，也可导入已下载的官方 ZIP。": [
     "app/ocrui.py:63",
@@ -2982,6 +3010,12 @@
   "图片页序，可拖动或使用上移下移按钮": [
     "app/exportdialogs.py:262"
   ],
+  "圆圈": [
+    "app/colorcleanupui.py:41"
+  ],
+  "圆形": [
+    "app/colorcleanupui.py:974"
+  ],
   "圆形方式": [
     "app/shortcutcommands.py:cleanup.ellipse"
   ],
@@ -3000,6 +3034,9 @@
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": [
     "app/settingsui.py:972",
     "app/updateui.py:628"
+  ],
+  "在原图上标记要保留的内容，保护区优先；按住 Alt 可临时取色": [
+    "app/colorcleanupui.py:1274"
   ],
   "在原文位置显示译文": [
     "app/translation/ui.py:2256"
@@ -3088,12 +3125,15 @@
   "增强页转为图片，文字层不保留；原件保留，可撤销。": [
     "app/scanwhiteui.py:335"
   ],
+  "墨迹": [
+    "app/colorcleanupui.py:44"
+  ],
   "处理中": [
     "app/progress.py:61",
     "app/progress.py:101"
   ],
   "处理内容": [
-    "app/colorcleanupui.py:448"
+    "app/colorcleanupui.py:997"
   ],
   "处理范围": [
     "app/deskewui.py:26",
@@ -3101,13 +3141,14 @@
     "app/scanwhiteui.py:254"
   ],
   "处理说明": [
+    "app/colorcleanupui.py:1013",
     "app/scanwhiteui.py:293",
     "app/shortcutcommands.py:cleanup.help",
     "app/shortcutcommands.py:whitening.help",
     "app/shortcutcommands.py:whitening.help"
   ],
   "处理页码": [
-    "app/colorcleanupui.py:372"
+    "app/colorcleanupui.py:908"
   ],
   "处理页面范围": [
     "app/pagetoolsui.py:118"
@@ -3169,6 +3210,9 @@
   "多行文字行距": [
     "app/watermarkui.py:193"
   ],
+  "多边形": [
+    "app/colorcleanupui.py:42"
+  ],
   "多页填充顺序": [
     "app/printing.py:1891"
   ],
@@ -3191,7 +3235,7 @@
     "app/settingsui.py:582"
   ],
   "大小": [
-    "app/colorcleanupui.py:429",
+    "app/colorcleanupui.py:978",
     "app/watermarkui.py:207"
   ],
   "大纲书签": [
@@ -3452,7 +3496,7 @@
     "app/arrowstyleui.py:154"
   ],
   "实际大小": [
-    "app/colorcleanupui.py:397"
+    "app/colorcleanupui.py:933"
   ],
   "实际大小（100%）": [
     "app/printing.py:1781"
@@ -3707,7 +3751,8 @@
     "app/ui.py:7082"
   ],
   "工作区没有页面": [
-    "app/ui.py:8317"
+    "app/ui.py:8317",
+    "app/workspace.py:108"
   ],
   "工作区没有页面可供打印": [
     "app/ui.py:8161"
@@ -3890,7 +3935,7 @@
     "app/editingui.py:2297"
   ],
   "已取消保存，修改仍保留，可继续编辑。": [
-    "app/colorcleanupui.py:927"
+    "app/colorcleanupui.py:1669"
   ],
   "已取消保存，可以继续调整选区。": [
     "app/annotcropui.py:552"
@@ -3954,6 +3999,9 @@
   ],
   "已取消；请重新比较已变化的来源文件。": [
     "app/pdfcontentcompareui.py:236"
+  ],
+  "已取颜色": [
+    "app/colorcleanupui.py:944"
   ],
   "已另存完整清晰度的 PNG：": [
     "app/scanwhiteui.py:615"
@@ -4092,6 +4140,9 @@
   "已添加 {p0} 张，共 {p1} 张。列表顺序就是页序。": [
     "app/exportdialogs.py:447"
   ],
+  "已添加颜色 {p0}（共 {p1} 种），可继续取色或直接擦除": [
+    "app/colorcleanupui.py:1189"
+  ],
   "已清理 {p0} 项。": [
     "app/storageui.py:367"
   ],
@@ -4215,7 +4266,7 @@
     "app/printing.py:135"
   ],
   "平滑估计邻近背景": [
-    "app/colorcleanupui.py:456"
+    "app/colorcleanupui.py:1005"
   ],
   "应用": [
     "app/deskewui.py:36",
@@ -4466,7 +4517,8 @@
     "app/readingcolors.py:253"
   ],
   "当前页（第 {p0} 页）": [
-    "app/colorcleanupui.py:675"
+    "app/colorcleanupui.py:781",
+    "app/colorcleanupui.py:1362"
   ],
   "形状": [
     "app/editingui.py:1248"
@@ -4639,6 +4691,7 @@
     "app/watermarkui.py:233"
   ],
   "恢复整页清理范围": [
+    "app/colorcleanupui.py:1009",
     "app/shortcutcommands.py:cleanup.whole"
   ],
   "恢复文档原色": [
@@ -4662,6 +4715,7 @@
     "app/storageui.py:175"
   ],
   "恢复默认清理参数": [
+    "app/colorcleanupui.py:1012",
     "app/shortcutcommands.py:cleanup.reset"
   ],
   "恢复默认输出默认位置": [
@@ -4725,7 +4779,7 @@
     "app/watermarkui.py:878"
   ],
   "所选页将转为图片，原生文字和矢量不保留；请核对细线与符号。其他页保持原样。": [
-    "app/colorcleanupui.py:724"
+    "app/colorcleanupui.py:1413"
   ],
   "所选页面": [
     "app/exportdialogs.py:839",
@@ -4760,7 +4814,7 @@
     "app/deskewui.py:181"
   ],
   "手工擦除填充": [
-    "app/colorcleanupui.py:435"
+    "app/colorcleanupui.py:984"
   ],
   "手形拖动": [
     "app/ui.py:4409",
@@ -5141,6 +5195,9 @@
   "折叠全部书签": [
     "app/shortcutcommands.py:outline.collapse"
   ],
+  "折线": [
+    "app/colorcleanupui.py:42"
+  ],
   "抽取": [
     "app/ui.py:8202"
   ],
@@ -5235,6 +5292,9 @@
   "拖动文件或选中后点上移／下移排序。\n包含未保存修改，原文件和原标签保持不变。": [
     "app/mergeopenui.py:216",
     "app/mergeopenui.py:430"
+  ],
+  "拖动查看，Ctrl 加滚轮缩放；按住 Alt 可临时取色": [
+    "app/colorcleanupui.py:1272"
   ],
   "拖动橙色分割线调整位置，也可输入百分比。": [
     "app/pagesplitui.py:94"
@@ -5462,6 +5522,7 @@
     "app/annotcropui.py:222"
   ],
   "撤销": [
+    "app/colorcleanupui.py:960",
     "app/ui.py:3372",
     "app/shortcutcommands.py:edit.undo",
     "app/shortcutcommands.py:edit.undo"
@@ -5490,9 +5551,12 @@
   "操作未完成：": [
     "app/contextmenuui.py:96"
   ],
+  "擦除": [
+    "app/colorcleanupui.py:955"
+  ],
   "擦除方式": [
-    "app/colorcleanupui.py:423",
-    "app/colorcleanupui.py:615"
+    "app/colorcleanupui.py:972",
+    "app/colorcleanupui.py:1269"
   ],
   "擦除笔迹": [
     "app/shortcutcommands.py:cleanup.erase"
@@ -5529,6 +5593,7 @@
   ],
   "放大": [
     "app/annotcroppreview.py:373",
+    "app/colorcleanupui.py:937",
     "app/pdfcontentcompareui.py:133",
     "app/printing.py:1349",
     "app/ui.py:4372",
@@ -5863,6 +5928,9 @@
     "app/pdfcompareui.py:170",
     "app/pdfcompareui.py:194"
   ],
+  "方框": [
+    "app/colorcleanupui.py:41"
+  ],
   "旋转": [
     "app/watermarkui.py:241"
   ],
@@ -6002,6 +6070,9 @@
   ],
   "无法识别此操作，请重新选择拆分或合并。": [
     "app/ui.py:7268"
+  ],
+  "无法识别页码「{p0}」": [
+    "app/workspace.py:121"
   ],
   "无法读取保护信息": [
     "app/signatureui.py:162"
@@ -6147,7 +6218,7 @@
     "app/deskewui.py:58"
   ],
   "显示清除范围（粉色高亮）": [
-    "app/colorcleanupui.py:457"
+    "app/colorcleanupui.py:1006"
   ],
   "显示阅读悬浮球": [
     "app/readingsettings.py:63",
@@ -6351,7 +6422,7 @@
     "app/signatureui.py:80"
   ],
   "未发现所选颜色的笔迹，可手工补擦或直接另存": [
-    "app/colorcleanupui.py:730"
+    "app/colorcleanupui.py:1421"
   ],
   "未发现支持的图片。请拖入 PNG、JPEG、WebP、BMP、TIFF 文件或包含图片的文件夹。": [
     "app/exportdialogs.py:505"
@@ -6453,6 +6524,9 @@
   "未达标": [
     "app/compression.py:705"
   ],
+  "未选择笔迹颜色，可点选颜色、取色或直接手工擦除": [
+    "app/colorcleanupui.py:1420"
+  ],
   "未配置": [
     "app/translation/ui.py:3273",
     "app/translation/ui.py:3446",
@@ -6523,19 +6597,19 @@
     "app/watermarkui.py:827"
   ],
   "本页可删除的彩色批注：勾选后预览": [
-    "app/colorcleanupui.py:470"
+    "app/colorcleanupui.py:1019"
   ],
   "本页可选 {p0} 条批注，已勾选 {p1} 条": [
-    "app/colorcleanupui.py:729"
+    "app/colorcleanupui.py:1418"
   ],
   "本页待删除的彩色批注，默认不勾选": [
-    "app/colorcleanupui.py:479"
+    "app/colorcleanupui.py:1028"
   ],
   "本页译文已按段落重排。": [
     "app/translation/ui.py:2280"
   ],
   "本页预览已更新": [
-    "app/colorcleanupui.py:730"
+    "app/colorcleanupui.py:1419"
   ],
   "来源工作区已改变，请重新选择合并文件。": [
     "app/ui.py:7215"
@@ -6731,6 +6805,9 @@
   "框选翻译…": [
     "app/ui.py:3399"
   ],
+  "框选自动清理范围，其他区域保留；按住 Alt 可临时取色": [
+    "app/colorcleanupui.py:1276"
+  ],
   "检查 Excel 转换页面": [
     "app/ui.py:8414"
   ],
@@ -6746,7 +6823,7 @@
     "app/signatureui.py:139"
   ],
   "检测到旧识别文字；清理后，旧答案仍可能被搜索。": [
-    "app/colorcleanupui.py:488"
+    "app/colorcleanupui.py:1043"
   ],
   "椭圆": [
     "app/mosaic.py:13",
@@ -6875,7 +6952,7 @@
     "app/watermarkui.py:834"
   ],
   "正在更新清理预览…": [
-    "app/colorcleanupui.py:669"
+    "app/colorcleanupui.py:1356"
   ],
   "正在更新预览…": [
     "app/mosaicui.py:137"
@@ -6925,7 +7002,8 @@
     "app/exportdialogs.py:339"
   ],
   "正在生成清理预览…": [
-    "app/colorcleanupui.py:498"
+    "app/colorcleanupui.py:1053",
+    "app/colorcleanupui.py:485"
   ],
   "正在生成第 {p0} 页推荐范围和效果…": [
     "app/scanwhiteui.py:529"
@@ -7252,14 +7330,23 @@
   "法语": [
     "app/translation/config.py:86"
   ],
+  "波浪线": [
+    "app/colorcleanupui.py:43"
+  ],
   "浅绿纸面": [
     "app/readingcolors.py:206"
+  ],
+  "浅色笔迹识别强度": [
+    "app/colorcleanupui.py:999"
   ],
   "测试连接": [
     "app/translation/ui.py:715"
   ],
   "浏览／移动": [
     "app/shortcutcommands.py:review.browse"
+  ],
+  "涂到的内容会被擦除，每笔可撤销；按住 Alt 可临时取色": [
+    "app/colorcleanupui.py:1273"
   ],
   "深色界面，适合暗处使用": [
     "app/themes.py:night"
@@ -7338,7 +7425,7 @@
     "app/rasterui.py:59"
   ],
   "清理与补擦": [
-    "app/colorcleanupui.py:888"
+    "app/colorcleanupui.py:1629"
   ],
   "清理以前组件": [
     "app/shortcutcommands.py:storage.clean_runtime",
@@ -7348,10 +7435,13 @@
     "app/storageui.py:236"
   ],
   "清理副本已保存，原文件与原工作区保留。": [
-    "app/colorcleanupui.py:956"
+    "app/colorcleanupui.py:1702"
   ],
   "清理副本未保存": [
-    "app/colorcleanupui.py:932"
+    "app/colorcleanupui.py:1674"
+  ],
+  "清理后": [
+    "app/colorcleanupui.py:928"
   ],
   "清理已停止，尚未处理的文件保留，可重新统计用量。": [
     "app/storageui.py:370"
@@ -7367,7 +7457,7 @@
     "app/storageui.py:207"
   ],
   "清理画布，可移动、擦除或标记保留；Ctrl 加滚轮缩放": [
-    "app/colorcleanupui.py:58"
+    "app/colorcleanupui.py:290"
   ],
   "清理红色笔迹": [
     "app/shortcutcommands.py:cleanup.red"
@@ -7394,6 +7484,10 @@
     "app/searchui.py:113",
     "app/searchui.py:114"
   ],
+  "清空取色": [
+    "app/colorcleanupui.py:947",
+    "app/colorcleanupui.py:949"
+  ],
   "清空图片": [
     "app/shortcutcommands.py:import_images.clear"
   ],
@@ -7404,6 +7498,7 @@
     "app/shortcutcommands.py:word.clear"
   ],
   "清空本页手工修改": [
+    "app/colorcleanupui.py:1011",
     "app/shortcutcommands.py:cleanup.clear_manual"
   ],
   "清空记录": [
@@ -7418,7 +7513,7 @@
     "app/translation/ui.py:744"
   ],
   "清除边缘残影（白纸打印）": [
-    "app/colorcleanupui.py:455"
+    "app/colorcleanupui.py:1004"
   ],
   "源 PDF 在检查后发生变化，请重新打开后再转换。": [
     "app/ui.py:1921"
@@ -7448,12 +7543,18 @@
   "点击在侧栏查看完整译文": [
     "app/translation/ui.py:1622"
   ],
+  "点击彩色笔迹可连续添加多种颜色，按 Esc 退出取色": [
+    "app/colorcleanupui.py:1275"
+  ],
   "点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。": [
     "app/editingui.py:1604"
   ],
   "点击检查最新正式版。": [
     "app/updates.py:314",
     "app/updates.py:413"
+  ],
+  "点击移除已取颜色 {p0}（RGB {p1}）": [
+    "app/colorcleanupui.py:208"
   ],
   "点击链接跳转；拖动选择文字；": [
     "app/textselection.py:53"
@@ -7525,6 +7626,9 @@
   "用量统计已取消。": [
     "app/storageui.py:343"
   ],
+  "画笔": [
+    "app/colorcleanupui.py:974"
+  ],
   "画笔方式": [
     "app/shortcutcommands.py:cleanup.brush"
   ],
@@ -7574,7 +7678,7 @@
     "app/ui.py:4676"
   ],
   "白色": [
-    "app/colorcleanupui.py:434"
+    "app/colorcleanupui.py:983"
   ],
   "盖一枚章": [
     "app/seamstampui.py:288",
@@ -7649,10 +7753,14 @@
   "直接转换可能无法提取这些页面的表格和可编辑文字。可先在本机识别，原 PDF 不会改动。": [
     "app/ui.py:8430"
   ],
+  "直线": [
+    "app/colorcleanupui.py:41"
+  ],
   "相同内容": [
     "app/pdfcontentcompareui.py:294"
   ],
   "矩形": [
+    "app/colorcleanupui.py:974",
     "app/mosaic.py:13"
   ],
   "矩形方式": [
@@ -7740,6 +7848,9 @@
     "app/ocr/word_scan.py:304",
     "app/ocr/word_scan.py:292"
   ],
+  "移动": [
+    "app/colorcleanupui.py:955"
+  ],
   "移动当前批注": [
     "app/shortcutcommands.py:annotation.move"
   ],
@@ -7766,7 +7877,7 @@
     "app/translation/ui.py:2041"
   ],
   "移除后原 OCR 不能再搜索；此处不会自动重做识别。与可见正文重叠时会停止处理。": [
-    "app/colorcleanupui.py:493"
+    "app/colorcleanupui.py:1048"
   ],
   "移除图片": [
     "app/shortcutcommands.py:import_images.remove"
@@ -7783,7 +7894,7 @@
     "app/shortcutcommands.py:history.remove"
   ],
   "移除旧识别文字（保留可见正文）": [
-    "app/colorcleanupui.py:491"
+    "app/colorcleanupui.py:1046"
   ],
   "移除此版本右键菜单": [
     "app/shortcutcommands.py:context.remove"
@@ -7815,10 +7926,10 @@
     "app/updateui.py:162"
   ],
   "笔刷直径，单位十分之一毫米": [
-    "app/colorcleanupui.py:431"
+    "app/colorcleanupui.py:980"
   ],
   "笔迹颜色": [
-    "app/colorcleanupui.py:379"
+    "app/colorcleanupui.py:915"
   ],
   "第 ": [
     "app/pagetoolsui.py:171"
@@ -7833,7 +7944,7 @@
     "app/printing.py:2077"
   ],
   "第 {p0} / {p1} 页": [
-    "app/colorcleanupui.py:679"
+    "app/colorcleanupui.py:1366"
   ],
   "第 {p0} 段": [
     "app/translation/extractor.py:309"
@@ -8017,7 +8128,8 @@
     "app/translation/config.py:81"
   ],
   "红色": [
-    "app/arrowstyleui.py:101"
+    "app/arrowstyleui.py:101",
+    "app/colorcleanupui.py:916"
   ],
   "纯色遮盖": [
     "app/mosaic.py:12"
@@ -8134,6 +8246,7 @@
     "app/editingui.py:2107"
   ],
   "缩小": [
+    "app/colorcleanupui.py:935",
     "app/pdfcontentcompareui.py:133",
     "app/printing.py:1348",
     "app/ui.py:4365",
@@ -8308,6 +8421,9 @@
   "自动跳过页眉、页脚与页码": [
     "app/translation/ui.py:735"
   ],
+  "自动选择（推荐）": [
+    "app/colorcleanupui.py:995"
+  ],
   "自动随水印大小调整；手动设置只改变数量，不改变水印大小。": [
     "app/watermarkui.py:250"
   ],
@@ -8367,6 +8483,7 @@
     "app/watermarkui.py:266"
   ],
   "范围与保护区用于所选页": [
+    "app/colorcleanupui.py:1010",
     "app/shortcutcommands.py:cleanup.copy_regions"
   ],
   "获取密钥说明 ↗": [
@@ -8390,7 +8507,8 @@
     "app/updateui.py:532"
   ],
   "蓝色": [
-    "app/arrowstyleui.py:102"
+    "app/arrowstyleui.py:102",
+    "app/colorcleanupui.py:917"
   ],
   "虚线": [
     "app/arrowstyleui.py:154"
@@ -8634,6 +8752,9 @@
   "该条款从旧版第 {p0} 页移至新版第 {p1} 页。": [
     "app/pdfcontentcompareui.py:280"
   ],
+  "该颜色已在清理列表中": [
+    "app/colorcleanupui.py:1182"
+  ],
   "语言设置已保存": [
     "app/languageui.py:47"
   ],
@@ -8819,6 +8940,16 @@
   "请输入要转换的页码范围。": [
     "app/exportdialogs.py:876"
   ],
+  "请输入页码范围": [
+    "app/printing.py:2294"
+  ],
+  "请输入页码范围。": [
+    "app/exportdialogs.py:763"
+  ],
+  "请输入页码范围，例如 1-3,5": [
+    "app/workspace.py:106",
+    "app/workspace.py:128"
+  ],
   "请运行安装版或绿色版程序，再管理右键菜单。": [
     "app/contextmenuui.py:72"
   ],
@@ -8844,7 +8975,7 @@
     "app/wordui.py:742"
   ],
   "请选择文字层处理方式": [
-    "app/colorcleanupui.py:490"
+    "app/colorcleanupui.py:1045"
   ],
   "请选择新的 Excel 文件名，不能覆盖源文档。": [
     "app/ui.py:8490"
@@ -8882,6 +9013,7 @@
     "app/seamstampui.py:812"
   ],
   "调整效果": [
+    "app/colorcleanupui.py:924",
     "app/shortcutcommands.py:cleanup.adjust"
   ],
   "调整文本框尺寸": [
@@ -8891,7 +9023,7 @@
     "app/watermarkui.py:846"
   ],
   "调整清理效果": [
-    "app/colorcleanupui.py:440"
+    "app/colorcleanupui.py:989"
   ],
   "调整纸边": [
     "app/scanwhiteui.py:303",
@@ -8966,6 +9098,9 @@
   ],
   "转图片 长图": [
     "app/commandui.py:78"
+  ],
+  "转图片处理（原生文字将转为图像）": [
+    "app/colorcleanupui.py:996"
   ],
   "转换": [
     "app/ui.py:3456",
@@ -9189,7 +9324,7 @@
   "适合宽度": [
     "app/annotcroppreview.py:317",
     "app/annotcroppreview.py:318",
-    "app/colorcleanupui.py:397",
+    "app/colorcleanupui.py:933",
     "app/compression.py:306",
     "app/ui.py:4374",
     "app/ui.py:4445",
@@ -9209,7 +9344,7 @@
     "app/printing.py:1780"
   ],
   "适合页面": [
-    "app/colorcleanupui.py:397",
+    "app/colorcleanupui.py:933",
     "app/compression.py:306",
     "app/ui.py:4444",
     "app/shortcutcommands.py:reader.fit_page",
@@ -9413,6 +9548,7 @@
     "app/ui.py:7643"
   ],
   "选择转图片处理": [
+    "app/colorcleanupui.py:1055",
     "app/shortcutcommands.py:cleanup.raster"
   ],
   "选择输出 {p0} 位置": [
@@ -9503,6 +9639,7 @@
     "app/wordui.py:751"
   ],
   "重做": [
+    "app/colorcleanupui.py:961",
     "app/ui.py:3373",
     "app/shortcutcommands.py:edit.redo",
     "app/shortcutcommands.py:edit.redo"
@@ -9681,6 +9818,9 @@
   "雾蓝底色，沉静清爽": [
     "app/themes.py:mountain"
   ],
+  "需彩色": [
+    "app/colorcleanupui.py:553"
+  ],
   "需要 Microsoft Word": [
     "app/wordui.py:725"
   ],
@@ -9727,6 +9867,9 @@
     "app/deskewui.py:36",
     "app/watermarkui.py:270"
   ],
+  "页码 {p0}-{p1} 超出当前 1–{p2} 页": [
+    "app/workspace.py:123"
+  ],
   "页码位置": [
     "app/outputui.py:355"
   ],
@@ -9751,6 +9894,9 @@
   ],
   "页码格式": [
     "app/outputui.py:350"
+  ],
+  "页码范围 {p0}-{p1} 无效": [
+    "app/workspace.py:125"
   ],
   "页码规则设置": [
     "app/outputui.py:329"
@@ -9880,7 +10026,7 @@
     "app/ui.py:4857"
   ],
   "页面适配方式": [
-    "app/colorcleanupui.py:398"
+    "app/colorcleanupui.py:934"
   ],
   "页面配对": [
     "app/pdfcompareui.py:330"
@@ -9958,6 +10104,9 @@
     "app/textboxui.py:119",
     "app/watermarkui.py:217"
   ],
+  "颜色容差": [
+    "app/colorcleanupui.py:999"
+  ],
   "颜色模式": [
     "app/printing.py:1793",
     "app/printing.py:1804"
@@ -10024,6 +10173,9 @@
   "高": [
     "app/pagesplitui.py:80",
     "app/pagetoolsui.py:186"
+  ],
+  "高亮": [
+    "app/colorcleanupui.py:42"
   ],
   "高级选项": [
     "app/wordui.py:306",

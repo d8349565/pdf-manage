@@ -511,3 +511,36 @@ def test_crop_batches_enhancement_and_reuses_scaled_source_during_drag(host,qapp
         assert finish.text()=='应用到文档' and dialog.save_image.isEnabled()
     finally:
         dialog.reject();dialog.deleteLater()
+
+
+def test_whiten_dark_shadow_colored_ink_has_no_complementary_halo_and_preserves_hue():
+    from app.colorcleanup import CleanupSettings, clean_image
+    w, h = 900, 640
+    img = Image.new('RGB', (w, h))
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            if y >= 320:
+                px[x, y] = (104, 99, 89)  # dark warm shadow below val=125
+            else:
+                t = x / (w - 1)
+                px[x, y] = (round(155 * (1 - t) + 230 * t), round(135 * (1 - t) + 234 * t), round(100 * (1 - t) + 238 * t))
+    draw = ImageDraw.Draw(img)
+    draw.text((50, 355), 'Printed dark text 84 / 7 =', fill=(22, 22, 22), font_size=26)
+    draw.text((60, 425), 'RED SHADOW NOTE', fill=(195, 28, 46), font_size=34)
+    draw.text((60, 515), 'BLUE SHADOW NOTE', fill=(32, 72, 198), font_size=34)
+    draw.rectangle((620, 80, 840, 240), fill=(190, 28, 42))  # large solid colored graphic
+
+    whitened = whiten_image(img, mode='color', strength=45)
+    # Paper immediately above/below dark-shadow red & blue text must be spotless white (zero cyan/yellow neon halo).
+    for pt in ((160, 412), (160, 472), (160, 502), (160, 565), (120, 220), (500, 220)):
+        r, g, b = whitened.getpixel(pt)
+        assert min(r, g, b) > 245 and max(r, g, b) - min(r, g, b) < 10, f'Halo or unwhitened paper at {pt}: {(r, g, b)}'
+    # Large solid red graphic keeps vivid red interior instead of blowing out to white.
+    gr, gg, gb = whitened.getpixel((730, 160))
+    assert gr > 200 and gg < 90 and gb < 110, f'Large red banner distorted: {(gr, gg, gb)}'
+    # True red and royal-blue hues survive whitening so downstream color cleanup removes both cleanly.
+    cleaned, _ = clean_image(whitened, CleanupSettings(colors=((210, 25, 45), (30, 65, 210)), remove_fringe=True))
+    for box in ((50, 415, 460, 475), (50, 505, 480, 565)):
+        colored = sum(1 for r, g, b in cleaned.crop(box).get_flattened_data() if max(r, g, b) - min(r, g, b) > 30)
+        assert colored == 0, f'Whitened colored text failed downstream color cleanup in {box}: {colored} px'

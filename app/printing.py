@@ -2291,7 +2291,7 @@ class PrintDialog(QDialog):
             text = self.edit_range.text().strip()
             try:
                 if not text:
-                    raise ValueError("请输入页码范围")
+                    raise ValueError(tr("请输入页码范围"))
                 indices = parse_page_range(text, len(self.pages))
             except ValueError as exc:
                 self.label_range_error.setText(str(exc))

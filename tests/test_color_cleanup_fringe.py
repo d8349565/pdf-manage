@@ -200,3 +200,156 @@ def test_cleanup_adapts_to_paper_cast_resolution_and_target_hue(scale, compresse
     for area in (box(12, 8, 232, 73), box(10, 60, 24, 226), box(40, 173, 176, 233)):
         diff = ImageChops.difference(cleaned.crop(area), original.crop(area))
         assert diff.convert('L').getextrema()[1] < 25
+
+
+def test_multicolor_fringe_removes_adjacent_red_and_blue_while_keeping_black_and_green():
+    image = Image.new('RGB', (720, 420), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.text((35, 30), 'Printed: 24 / 6 = ____', fill='black', font_size=26)
+    # Place red and blue strokes immediately adjacent (within 4px) so naive per-color passes would leave halos.
+    draw.text((80, 130), 'RED', fill=(195, 20, 38), font_size=46)
+    draw.text((195, 130), 'BLUE', fill=(28, 66, 205), font_size=46)
+    draw.text((80, 280), 'GREEN KEEP', fill=(28, 152, 68), font_size=34)
+    stream = BytesIO()
+    image.save(stream, format='WEBP', quality=72)
+    compressed = Image.open(BytesIO(stream.getvalue())).convert('RGB')
+
+    settings = CleanupSettings(colors=((210, 25, 45), (30, 65, 210)), remove_fringe=True)
+    cleaned, _ = clean_image(compressed, settings)
+    pixels = list(cleaned.crop((70, 120, 360, 205)).get_flattened_data())
+    assert not [rgb for rgb in pixels if min(rgb) < 245], 'Adjacent red/blue fringe still visible'
+    assert cleaned.crop((30, 20, 400, 75)).tobytes() == compressed.crop((30, 20, 400, 75)).tobytes()
+    assert cleaned.crop((70, 270, 360, 340)).tobytes() == compressed.crop((70, 270, 360, 340)).tobytes()
+
+
+@pytest.mark.parametrize('remove_fringe', [False, True])
+@pytest.mark.parametrize('erase_fill', ['white', 'paper'])
+def test_analyze_and_compose_matches_clean_image_bit_for_bit(remove_fringe, erase_fill):
+    from app.colorcleanup import analyze_image, compose_cleanup
+    image, _ = compressed_answers()
+    zones = CleanupZones(protected=((.04, .76, .45, .86),),
+                         erased=((.12, .22, .35, .42),),
+                         erased_strokes=((.02, ((.5, .25), (.7, .35))),))
+    allowed, _ = zone_masks(image.size, zones)
+    erase = erasure_mask(image.size, zones)
+    settings = CleanupSettings(colors=((210, 25, 45), (30, 65, 210)),
+                               remove_fringe=remove_fringe, erase_fill=erase_fill)
+    direct_img, direct_mask = clean_image(image, settings, allowed=allowed, erase=erase)
+    base = analyze_image(image, settings, allowed=allowed)
+    layered_img, layered_mask = compose_cleanup(base, erase=erase, erase_fill=erase_fill)
+    assert layered_img.tobytes() == direct_img.tobytes()
+    assert layered_mask.tobytes() == direct_mask.tobytes()
+
+
+def test_shaded_warm_jpeg_scan_removes_blue_and_red_without_speck_forfeits_or_white_patches():
+    w, h = 700, 500
+    image = Image.new('RGB', (w, h), (236, 232, 224))
+    px = image.load()
+    for y in range(h):
+        for x in range(w):
+            # Include a shaded bottom band (dim photo shadow below val=125)
+            drop = 125 if y >= 330 else round(20 * x / w)
+            px[x, y] = (238 - drop, 234 - drop, 226 - drop)
+    draw = ImageDraw.Draw(image)
+    draw.text((40, 30), 'Printed: 15 x 4 = ____', fill=(24, 24, 24), font_size=26)
+    draw.text((80, 120), 'BLUE MARK 60', fill=(28, 66, 205), font_size=36)
+    draw.text((80, 220), 'RED MARK 4', fill=(200, 22, 42), font_size=36)
+    draw.line((80, 410, 320, 410), fill=(185, 28, 42), width=6)
+    buf = BytesIO()
+    image.save(buf, format='JPEG', quality=84)
+    compressed = Image.open(BytesIO(buf.getvalue())).convert('RGB')
+
+    settings = CleanupSettings(colors=((210, 25, 45), (30, 65, 210)), remove_fringe=True)
+    cleaned, _ = clean_image(compressed, settings)
+    # Blue and red strokes on warm JPEG paper should leave no uncleaned colored chunks.
+    for box in ((75, 115, 380, 175), (75, 215, 350, 275)):
+        chromas = [max(rgb) - min(rgb) for rgb in cleaned.crop(box).get_flattened_data()]
+        assert max(chromas) < 28, f'Residual colored fragment in {box}: max chroma={max(chromas)}'
+    # Dim shadowed band must fill with local dark paper tone, NOT harsh pure white (255,255,255).
+    dim_fill = cleaned.getpixel((200, 410))
+    assert max(dim_fill) < 160, f'Expected local shaded paper tone, got {dim_fill}'
+    # Printed black text stays sharp and untouched (matches existing warm-JPEG tolerance < 25).
+    printed_diff = ImageChops.difference(cleaned.crop((35, 25, 340, 70)), compressed.crop((35, 25, 340, 70)))
+    assert printed_diff.convert('L').getextrema()[1] < 25
+
+
+def test_small_mark_on_large_shaded_photo_does_not_underflow_paper_tile():
+    # A 4x4 (16px) red dot in a 100x100 tile on a 4000x3000 photo must still sample local shaded paper.
+    image = Image.new('RGB', (4000, 3000), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((1600, 1200, 2100, 1700), fill=(140, 140, 140))
+    draw.rectangle((1840, 1440, 1843, 1443), fill=(210, 20, 40))
+    cleaned, _ = clean_image(image, CleanupSettings(remove_fringe=False))
+    rgb = cleaned.getpixel((1841, 1441))
+    assert max(abs(c - 140) for c in rgb) <= 2, f'Expected local shaded (140,140,140), got {rgb}'
+
+
+def test_cropped_print_and_pen_matches_full_page_span_and_margin():
+    from app.colorcleanup import _fringe_regions
+    base = Image.new('RGB', (2400, 3200), (242, 240, 238))
+    draw = ImageDraw.Draw(base)
+    draw.rectangle((200, 200, 270, 208), fill=(72, 58, 60))
+    draw.rectangle((215, 195, 245, 215), fill=(205, 22, 42))
+    m_local, fg_local, _ = _fringe_regions(base, CleanupSettings(remove_fringe=True), None, None)
+    # Add a distant second red mark so crop_pp becomes False and _print_and_pen runs full-page.
+    full = base.copy()
+    ImageDraw.Draw(full).rectangle((2200, 3000, 2240, 3030), fill=(205, 22, 42))
+    m_full, fg_full, _ = _fringe_regions(full, CleanupSettings(remove_fringe=True), None, None)
+    roi = (150, 150, 350, 280)
+    assert m_local.crop(roi).tobytes() == m_full.crop(roi).tobytes()
+    assert fg_local.crop(roi).tobytes() == fg_full.crop(roi).tobytes()
+
+
+def test_dark_shadow_jpeg_blue_and_red_notes_resist_ringing_and_ghosting(tmp_path):
+    """Blue & red strokes in dark shadowed warm JPEG paper must clear cleanly via PyMuPDF decode too."""
+    import pymupdf as p
+    from app.colorcleanup import PreviewSession
+    from app.pdfio import PdfStore
+
+    w, h = 1100, 760
+    image = Image.new('RGB', (w, h), (225, 220, 206))
+    px = image.load()
+    for y in range(h):
+        drop = 120 if y >= 380 else round(15 * y / 380)
+        for x in range(w):
+            px[x, y] = (225 - drop, 220 - drop, 206 - drop)
+    draw = ImageDraw.Draw(image)
+    draw.text((60, 420), 'Printed dark 84 / 7 = (   )', fill=(24, 24, 24), font_size=34)
+    draw.text((60, 500), 'RED SHADOW NOTE 1234', fill=(195, 28, 46), font_size=38)
+    draw.text((60, 590), 'BLUE SHADOW NOTE 5678', fill=(32, 72, 198), font_size=38)
+    draw.rectangle((740, 120, 980, 240), outline=(28, 152, 68), width=8)
+    draw.text((780, 160), 'GREEN', fill=(28, 152, 68), font_size=34)
+
+    buf = BytesIO()
+    image.save(buf, format='JPEG', quality=78)
+    pdf_path = tmp_path / 'dark-shadow-jpeg.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=595, height=411)
+        page.insert_image(page.rect, stream=buf.getvalue())
+        doc.save(pdf_path)
+
+    store = PdfStore()
+    try:
+        ref = store.load(str(pdf_path))[0]
+        sess = PreviewSession()
+        settings = CleanupSettings(colors=((210, 25, 45), (30, 65, 210)), remove_fringe=True)
+        res = sess.preview(store, ref, settings, CleanupZones(), preview_width=1100)
+        cleaned = res['after']
+        # Both red and blue notes in the dark shadow must clear with no unremoved colored strokes.
+        blue_rem = sum(1 for r, g, b in cleaned.crop((50, 580, 620, 650)).get_flattened_data() if b - max(r, g) > 30)
+        red_rem = sum(1 for r, g, b in cleaned.crop((50, 490, 620, 560)).get_flattened_data() if r - max(g, b) > 35)
+        assert blue_rem == 0, f'Dark-shadow blue handwriting remained ({blue_rem} px)'
+        assert red_rem == 0, f'Dark-shadow red handwriting remained ({red_rem} px)'
+        # Fill should blend near local dark paper (~100), not bright white patches or dark-gray ghost strokes.
+        blue_vals = [sum(rgb) / 3 for rgb in cleaned.crop((60, 595, 520, 635)).get_flattened_data()]
+        assert min(blue_vals) > 82 and max(blue_vals) < 135, f'Unexpected ghost/white fill range: {min(blue_vals):.1f}..{max(blue_vals):.1f}'
+        # Green stamp remains protected!
+        green_px = sum(1 for r, g, b in cleaned.crop((735, 115, 985, 245)).get_flattened_data() if g - max(r, b) > 60)
+        assert green_px > 2000
+        # Selecting red only must still protect the dark-shadow blue note.
+        res_red = sess.preview(store, ref, CleanupSettings(colors=((210, 25, 45),), remove_fringe=True),
+                               CleanupZones(), preview_width=1100)
+        kept_blue = sum(1 for r, g, b in res_red['after'].crop((50, 580, 620, 650)).get_flattened_data() if b - max(r, g) > 50)
+        assert kept_blue > 800
+    finally:
+        store.close_all()

@@ -4,7 +4,7 @@ from io import BytesIO
 from math import hypot, isfinite, sqrt
 from statistics import median
 
-from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageOps, ImageStat
 import pymupdf as p
 
 from app.output import check_cancel, cancellable_lock
@@ -258,6 +258,71 @@ def _fade_show_through(gray, strength, cancel):
     return ImageChops.screen(gray,fade)
 
 
+def _neutral_paper_mask(small, cancel=None):
+    """Mask out chromatic ink/stamps relative to local paper lighting so they never
+    pollute per-channel background MaxFilter and cause complementary neon halos."""
+    sr, sg, sb = small.split()
+    raw_chroma = ImageChops.subtract(
+        ImageChops.lighter(ImageChops.lighter(sr, sg), sb),
+        ImageChops.darker(ImageChops.darker(sr, sg), sb),
+    )
+    if raw_chroma.getextrema()[1] < 16:
+        return None, False
+    check_cancel(cancel)
+    w, h = small.size
+    probe = small.copy()
+    probe.thumbnail((160, 160))
+    pw, ph = probe.size
+    _, psat, pval = probe.convert('HSV').split()
+    g_mask = ImageChops.multiply(
+        psat.point([255 if v < 105 else 0 for v in range(256)]),
+        pval.point([255 if v >= 45 else 0 for v in range(256)]),
+    )
+    g_paper = tuple(ImageStat.Stat(probe, g_mask).median) if g_mask.getbbox() else tuple(ImageStat.Stat(probe).median)
+    if min(g_paper) < 20:
+        g_paper = (200, 200, 200)
+    # 4x4 tile cast adapts to spatially varying warm/cool lighting across a photo.
+    cols, rows = 4, 4
+    grid = Image.new('RGB', (cols, rows), g_paper)
+    for ty in range(rows):
+        y0, y1 = ty * ph // rows, max(ty * ph // rows + 1, (ty + 1) * ph // rows)
+        for tx in range(cols):
+            x0, x1 = tx * pw // cols, max(tx * pw // cols + 1, (tx + 1) * pw // cols)
+            box = (x0, y0, x1, y1)
+            t_mask = g_mask.crop(box)
+            if t_mask.getbbox():
+                st = ImageStat.Stat(probe.crop(box), t_mask)
+                if st.count[0] >= max(8, (x1 - x0) * (y1 - y0) // 10):
+                    med = tuple(st.median)
+                    if min(med) >= 30 and max(med) <= min(med) * 1.65:
+                        grid.putpixel((tx, ty), med)
+    check_cancel(cancel)
+    cast = grid.resize((w, h), Image.Resampling.BILINEAR)
+    cr, cg, cb = cast.split()
+    floor_32 = [max(32, v) for v in range(256)]
+    cmax = ImageChops.lighter(ImageChops.lighter(cr, cg), cb).point(floor_32)
+    cr_s, cg_s, cb_s = cr.point(floor_32), cg.point(floor_32), cb.point(floor_32)
+    br = ImageMath.lambda_eval(lambda d: d['convert'](d['s'] * d['m'] / d['c'], 'L'), s=sr, m=cmax, c=cr_s)
+    bg = ImageMath.lambda_eval(lambda d: d['convert'](d['s'] * d['m'] / d['c'], 'L'), s=sg, m=cmax, c=cg_s)
+    bb = ImageMath.lambda_eval(lambda d: d['convert'](d['s'] * d['m'] / d['c'], 'L'), s=sb, m=cmax, c=cb_s)
+    bmax = ImageChops.lighter(ImageChops.lighter(br, bg), bb)
+    bmin = ImageChops.darker(ImageChops.darker(br, bg), bb)
+    bchroma = ImageChops.subtract(bmax, bmin)
+    bmax_s = bmax.point([max(1, v) for v in range(256)])
+    bsat = ImageMath.lambda_eval(lambda d: d['convert'](d['c'] * 255 / d['m'], 'L'), c=bchroma, m=bmax_s)
+    ink = ImageChops.lighter(
+        bchroma.point([255 if v >= 24 else 0 for v in range(256)]),
+        ImageChops.multiply(
+            bchroma.point([255 if v >= 16 else 0 for v in range(256)]),
+            bsat.point([255 if v >= 48 else 0 for v in range(256)]),
+        ),
+    )
+    if not ink.getbbox():
+        return None, False
+    ink = ink.filter(ImageFilter.MaxFilter(5))
+    return ImageChops.invert(ink), True
+
+
 def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten=False, cancel=None):
     if mode not in ('color','bw') or not 0<=strength<=100:
         raise ValueError('增强模式或强度无效。')
@@ -267,12 +332,59 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
     rgb=crop_paper(rgb,quad)
     small=rgb.copy(); small.thumbnail((1100,1100))
     radius=max(3,round(max(small.size)/90)) | 1
-    corrected=[]
-    for channel,small_channel in zip(rgb.split(),small.split()):
+    paper_mask, has_ink = _neutral_paper_mask(small, cancel)
+    valid = paper_mask.filter(ImageFilter.MaxFilter(radius)) if has_ink else None
+    has_holes = bool(valid is not None and valid.getextrema()[0] == 0)
+    backgrounds = []
+    for small_channel in small.split():
         check_cancel(cancel)
-        background=small_channel.filter(ImageFilter.MaxFilter(radius)).filter(ImageFilter.GaussianBlur(radius/2))
-        background=background.resize(rgb.size,Image.Resampling.BILINEAR).point(lambda value:max(32,value))
-        corrected.append(ImageMath.lambda_eval(lambda d:d['convert'](d['a']*255/d['b'],'L'),a=channel,b=background))
+        if has_ink:
+            bg_ch = ImageChops.multiply(small_channel, paper_mask).filter(ImageFilter.MaxFilter(radius))
+            if has_holes:
+                cw, ch = max(8, small.width // 6), max(8, small.height // 6)
+                coarse = bg_ch.resize((cw, ch), Image.Resampling.NEAREST)
+                cvalid = valid.resize((cw, ch), Image.Resampling.NEAREST)
+                for _ in range(4):
+                    if cvalid.getextrema()[0] > 0:
+                        break
+                    grown = coarse.filter(ImageFilter.MaxFilter(9))
+                    coarse = Image.composite(coarse, grown, cvalid)
+                    cvalid = cvalid.filter(ImageFilter.MaxFilter(9))
+                if cvalid.getextrema()[0] == 0:
+                    fallback = small_channel.filter(ImageFilter.MaxFilter(radius))
+                    coarse = Image.composite(
+                        coarse.resize(small.size, Image.Resampling.BILINEAR),
+                        fallback,
+                        cvalid.resize(small.size, Image.Resampling.NEAREST),
+                    )
+                else:
+                    coarse = coarse.resize(small.size, Image.Resampling.BILINEAR)
+                bg_ch = Image.composite(bg_ch, coarse, valid)
+        else:
+            bg_ch = small_channel.filter(ImageFilter.MaxFilter(radius))
+        background = bg_ch.filter(ImageFilter.GaussianBlur(radius / 2))
+        backgrounds.append(background.resize(rgb.size, Image.Resampling.BILINEAR).point(lambda value: max(32, value)))
+    r, g, b = rgb.split()
+    br, bg, bb = backgrounds
+    if has_ink:
+        # Preserve ink hue when a bright colored stroke sits over dark shadow paper
+        # (independent per-channel clipping would shift red to pink and blue to cyan).
+        rn = ImageMath.lambda_eval(lambda d: d['a'] * 255 / d['b'], a=r, b=br)
+        gn = ImageMath.lambda_eval(lambda d: d['a'] * 255 / d['b'], a=g, b=bg)
+        bn = ImageMath.lambda_eval(lambda d: d['a'] * 255 / d['b'], a=b, b=bb)
+        mx = ImageMath.lambda_eval(
+            lambda d: d['max'](d['max'](d['max'](d['r'], d['g']), d['b']), 255),
+            r=rn, g=gn, b=bn,
+        )
+        corrected = [
+            ImageMath.lambda_eval(lambda d: d['convert'](d['v'] * 255 / d['m'], 'L'), v=ch, m=mx)
+            for ch in (rn, gn, bn)
+        ]
+    else:
+        corrected = [
+            ImageMath.lambda_eval(lambda d: d['convert'](d['a'] * 255 / d['b'], 'L'), a=ch, b=bg_ch)
+            for ch, bg_ch in zip((r, g, b), backgrounds)
+        ]
     normalized=Image.merge('RGB',corrected)
     black,white=28+strength*.2,252-strength*.15
     result=normalized.point([max(0,min(255,round((value-black)*255/(white-black)))) for value in range(256)]*3)

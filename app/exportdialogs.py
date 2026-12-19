@@ -760,7 +760,7 @@ class ImageExportDialog(QDialog):
             return list(range(self.count))
         if self.range_mode.isChecked():
             if not self.range.text().strip():
-                raise ValueError("请输入页码范围。")
+                raise ValueError(tr("请输入页码范围。"))
             return list(dict.fromkeys(parse_page_range(self.range.text(), self.count)))
         if self.selected_mode.isChecked():
             return self.selected

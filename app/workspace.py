@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass, field, replace
 from itertools import count
 
+from app.i18n import tr
+
 _instances = count(1)
 _revisions = count(1)
 _copy_groups = count(1)
@@ -101,9 +103,9 @@ def parse_range_segments(spec: str, count: int) -> list[list[int]]:
     """Each comma-separated part is one group: '1-3,5' -> [[0, 1, 2], [4]]."""
     text = spec.translate(str.maketrans({"，": ",", "；": ",", ";": ",", "\u3000": " "})).strip()
     if not text:
-        raise ValueError("请输入页码范围，例如 1-3,5")
+        raise ValueError(tr("请输入页码范围，例如 1-3,5"))
     if count < 1:
-        raise ValueError("工作区没有页面")
+        raise ValueError(tr("工作区没有页面"))
     segments: list[list[int]] = []
     for raw in text.split(","):
         part = raw.strip()
@@ -116,14 +118,14 @@ def parse_range_segments(spec: str, count: int) -> list[list[int]]:
             else:
                 start = stop = int(part)
         except ValueError as exc:
-            raise ValueError(f"无法识别页码「{part}」") from exc
+            raise ValueError(tr("无法识别页码「{p0}」", p0=part)) from exc
         if start < 1 or stop < 1 or start > count or stop > count:
-            raise ValueError(f"页码 {start}-{stop} 超出当前 1–{count} 页")
+            raise ValueError(tr("页码 {p0}-{p1} 超出当前 1–{p2} 页", p0=start, p1=stop, p2=count))
         if start > stop:
-            raise ValueError(f"页码范围 {start}-{stop} 无效")
+            raise ValueError(tr("页码范围 {p0}-{p1} 无效", p0=start, p1=stop))
         segments.append(list(range(start - 1, stop)))
     if not segments:
-        raise ValueError("请输入页码范围，例如 1-3,5")
+        raise ValueError(tr("请输入页码范围，例如 1-3,5"))
     return segments
 
 

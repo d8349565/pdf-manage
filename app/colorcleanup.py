@@ -21,6 +21,22 @@ from app.workspace import PageEdit
 MAX_PIXELS = 24_000_000
 ANNOT_TYPES = {3: '直线', 4: '方框', 5: '圆圈', 6: '多边形', 7: '折线',
                8: '高亮', 9: '下划线', 10: '波浪线', 11: '删除线', 15: '墨迹'}
+_NONZERO = [0] + [255] * 255
+_GE_84 = [255 if i >= 84 else 0 for i in range(256)]
+_UNIT_RING_24 = tuple((math.cos(a * math.tau / 24), math.sin(a * math.tau / 24)) for a in range(24))
+_UNIT_ELLIPSE_128 = tuple((math.cos(a * math.tau / 128), math.sin(a * math.tau / 128)) for a in range(128))
+
+
+def validate_color(color):
+    if (not isinstance(color, (tuple, list)) or len(color) != 3
+            or any(type(c) is not int or not 0 <= c <= 255 for c in color)
+            or max(color) - min(color) < 12):
+        raise ValueError('请选择红色、蓝色等有明显色彩的笔迹；暂不支持黑色或灰色。')
+
+
+def _hue_distances(colors):
+    targets = [colorsys.rgb_to_hsv(*(c / 255 for c in color))[0] * 255 for color in colors]
+    return [min(min(abs(i - t), 255 - abs(i - t)) for t in targets) for i in range(256)]
 
 
 @dataclass(frozen=True)
@@ -31,11 +47,16 @@ class CleanupSettings:
     smooth_background: bool = False
     remove_fringe: bool = False
     erase_fill: str = 'paper'
+    colors: tuple | None = None
+
+    def target_colors(self):
+        return (self.color,) if self.colors is None else tuple(self.colors)
 
     def validate(self):
-        if (len(self.color) != 3 or any(type(c) is not int or not 0 <= c <= 255 for c in self.color)
-                or max(self.color) - min(self.color) < 12):
-            raise ValueError('请选择红色、蓝色等有明显色彩的笔迹；暂不支持黑色或灰色。')
+        if self.colors is not None and not isinstance(self.colors, tuple):
+            raise ValueError('笔迹颜色列表无效。')
+        for color in self.target_colors():
+            validate_color(color)
         if not 0 <= self.tolerance <= 100 or not 0 <= self.faint <= 100:
             raise ValueError('颜色容差和浅色笔迹强度须在 0～100 之间。')
         if self.erase_fill not in ('paper', 'white'):
@@ -69,11 +90,14 @@ def color_mask(image, settings, cancel=None):
     """Pillow LUTs run in C; hue distance wraps around red, with no dilation."""
     settings.validate()
     check_cancel(cancel)
+    targets = settings.target_colors()
+    if not targets:
+        return Image.new('L', image.size)
     rgb = image.convert('RGB')
     hue, saturation, value = rgb.convert('HSV').split()
-    target = colorsys.rgb_to_hsv(*(c / 255 for c in settings.color))[0] * 255
     radius = 5 + settings.tolerance * .27
-    hue = hue.point([255 if min(abs(i - target), 255 - abs(i - target)) <= radius else 0 for i in range(256)])
+    distances = _hue_distances(targets)
+    hue = hue.point([255 if d <= radius else 0 for d in distances])
     saturation = saturation.point([255 if i >= max(10, 65 - settings.faint * .55) else 0 for i in range(256)])
     value = value.point([255 if i >= 48 else 0 for i in range(256)])
     r, g, b = rgb.split()
@@ -91,7 +115,19 @@ def color_mask(image, settings, cancel=None):
 def _near_ink(seed, margin):
     # A nonzero box average expands a binary mask locally, without joining
     # unrelated marks on opposite sides of the sheet into a single rectangle.
-    return seed.filter(ImageFilter.BoxBlur(margin)).point(lambda v: 255 if v else 0)
+    return seed.filter(ImageFilter.BoxBlur(margin)).point(_NONZERO)
+
+
+def _expand_box(box, margin, size):
+    w, h = size
+    return (max(0, box[0] - margin), max(0, box[1] - margin),
+            min(w, box[2] + margin), min(h, box[3] + margin))
+
+
+def _diff_mask(first, second):
+    diff = ImageChops.difference(first, second)
+    r, g, b = diff.split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b).point(_NONZERO)
 
 
 def _paper_and_stroke(image, gray):
@@ -113,7 +149,7 @@ def _paper_and_stroke(image, gray):
     return paper, stroke
 
 
-def _print_and_pen(gray, chroma, seed, paper, stroke, cancel):
+def _print_and_pen(gray, chroma, seed, paper, stroke, cancel, *, span=None, full_min=None):
     """Separate tinted print from muted handwriting on unevenly lit paper."""
     # Ink compressed into a phone photo can have less than 20 levels of
     # chroma even in the middle of a stroke. Look for local agreement with
@@ -153,21 +189,84 @@ def _print_and_pen(gray, chroma, seed, paper, stroke, cancel):
 
     def along(axis):
         blur = ImageFilter.BoxBlur(axis)
-        runs = dark.filter(blur).point(lambda v: 255 if v >= 210 else 0)
-        return runs.filter(blur).point(lambda v: 255 if v else 0)
+        runs = dark.filter(blur).point([255 if v >= 210 else 0 for v in range(256)])
+        return runs.filter(blur).point(_NONZERO)
 
-    span = max(8 * stroke, round(min(gray.size) / 36))
+    if span is None:
+        span = max(8 * stroke, round(min(gray.size) / 36))
+    if full_min is None:
+        full_min = min(gray.size)
     rules = ImageChops.multiply(dark, ImageChops.lighter(along((span, 0)), along((0, span))))
     structure = ImageChops.multiply(_near_ink(ImageChops.lighter(core, rules), max(3, radius // 2)), tinted)
     del core, tinted, dark, rules, neutral
     # Keep the luminance in dark halftone cells. Filling them with the
     # surrounding paper color would punch light holes through the texture.
-    shade = ImageChops.add(gray, chroma).filter(ImageFilter.BoxBlur(5 * radius)).point(
-        lambda v: 255 if v < brightness * .6 else 0)
+    shade_radius = 5 * radius
+    shade_src = ImageChops.add(gray, chroma)
+    shade_cut = brightness * .6
+    if shade_radius >= 12 and full_min >= 256 and min(shade_src.size) >= 64:
+        sw, sh = max(1, shade_src.width // 2), max(1, shade_src.height // 2)
+        shade_blur = (shade_src.resize((sw, sh), Image.Resampling.BILINEAR)
+                      .filter(ImageFilter.BoxBlur(shade_radius / 2)))
+        shade = shade_blur.point([255 if v < shade_cut else 0 for v in range(256)]).resize(
+            shade_src.size, Image.Resampling.NEAREST)
+        very_dark = shade_blur.point([255 if v < 70 else 0 for v in range(256)]).resize(
+            shade_src.size, Image.Resampling.NEAREST)
+        del shade_blur
+    else:
+        shade_blur = shade_src.filter(ImageFilter.BoxBlur(shade_radius))
+        shade = shade_blur.point([255 if v < shade_cut else 0 for v in range(256)])
+        very_dark = shade_blur.point([255 if v < 70 else 0 for v in range(256)])
+        del shade_blur
+    del shade_src
     pen = ImageChops.subtract(pen, structure)
-    printed = ImageChops.multiply(weak, gray.point(lambda v: 255 if v < 160 else 0))
+    printed = ImageChops.multiply(weak, gray.point([255 if v < 160 else 0 for v in range(256)]))
     preserve = ImageChops.subtract(ImageChops.subtract(printed, pen), shade)
-    return preserve, pen, ImageChops.lighter(structure, shade)
+    # Keep very dark cells (< 70, below adaptive paper sampling) and non-pen halftone
+    # areas, while letting mid-dark shadowed pen strokes fill with local dark paper tone
+    # instead of turning into dark-gray ghost text.
+    fg_shade = ImageChops.lighter(ImageChops.subtract(shade, pen), very_dark)
+    return preserve, pen, ImageChops.lighter(structure, fg_shade)
+
+
+def _flood_foreground(anchors, candidate, cancel):
+    """4-connected geodesic reconstruction from anchors inside candidate."""
+    front = ImageChops.subtract(ImageChops.multiply(anchors.filter(ImageFilter.MaxFilter(3)), candidate), anchors)
+    if not front.getbbox():
+        return anchors
+    kept = bytearray(anchors.tobytes())
+    available = candidate.tobytes()
+    width, length = anchors.width, len(available)
+    queue = deque(match.start() for match in re.finditer(b'\xff', front.tobytes()))
+    for pos in queue:
+        kept[pos] = 255
+    steps = 0
+    last_col = width - 1
+    while queue:
+        if steps & 4095 == 0:
+            check_cancel(cancel)
+        pos = queue.popleft()
+        x = pos % width
+        if x:
+            nxt = pos - 1
+            if available[nxt] and not kept[nxt]:
+                kept[nxt] = 255
+                queue.append(nxt)
+        if x < last_col:
+            nxt = pos + 1
+            if available[nxt] and not kept[nxt]:
+                kept[nxt] = 255
+                queue.append(nxt)
+        nxt = pos - width
+        if nxt >= 0 and available[nxt] and not kept[nxt]:
+            kept[nxt] = 255
+            queue.append(nxt)
+        nxt = pos + width
+        if nxt < length and available[nxt] and not kept[nxt]:
+            kept[nxt] = 255
+            queue.append(nxt)
+        steps += 1
+    return Image.frombytes('L', anchors.size, bytes(kept))
 
 
 def _fringe_regions(image, settings, allowed, cancel):
@@ -176,8 +275,13 @@ def _fringe_regions(image, settings, allowed, cancel):
     This is an explicit stronger mode, not text reconstruction. An opaque color
     stroke can already have destroyed a black line in the supplied image.
     """
+    targets = settings.target_colors()
+    if not targets:
+        empty = Image.new('L', image.size)
+        return empty, empty, empty
     gray = image.convert('L')
     paper, stroke = _paper_and_stroke(image, gray)
+    brightness = median(paper)
     # Estimate hue relative to the paper under warm/cool lighting. Only
     # balance lightly tinted paper, and only for detection, never for output.
     if min(paper) >= 100 and 3 < max(paper) - min(paper) < 45:
@@ -187,18 +291,18 @@ def _fringe_regions(image, settings, allowed, cancel):
     minimum = ImageChops.darker(ImageChops.darker(r, g), b)
     chroma = ImageChops.subtract(maximum, minimum)
     del minimum, r, g, b, image
-    target = colorsys.rgb_to_hsv(*(c / 255 for c in settings.color))[0] * 255
     radius = 5 + settings.tolerance * .45
-    distances = [min(abs(i - target), 255 - abs(i - target)) for i in range(256)]
+    distances = _hue_distances(targets)
     matching = hue.point([255 if d <= radius else 0 for d in distances])
     if allowed is not None:
         matching = ImageChops.multiply(matching, allowed)
     threshold = 15 - settings.faint * .11
-    seed = ImageChops.multiply(matching, chroma.point(lambda v: 255 if v >= threshold else 0))
+    seed = ImageChops.multiply(matching, chroma.point([255 if v >= threshold else 0 for v in range(256)]))
     # JPEG subsampling can dilute the hue of thin strokes. Accept weak
     # evidence only when nearby pixels agree on the selected color.
-    muted = ImageChops.multiply(matching, chroma.point(lambda v: 255 if v >= max(5, threshold / 2) else 0))
-    supported = muted.filter(ImageFilter.BoxBlur(2)).point(lambda v: 255 if v >= 80 else 0)
+    muted_cut = max(5, threshold / 2)
+    muted = ImageChops.multiply(matching, chroma.point([255 if v >= muted_cut else 0 for v in range(256)]))
+    supported = muted.filter(ImageFilter.BoxBlur(2)).point([255 if v >= 80 else 0 for v in range(256)])
     seed = ImageChops.lighter(seed, ImageChops.multiply(muted, supported))
     del matching, muted, supported
     if not seed.getbbox():
@@ -209,54 +313,100 @@ def _fringe_regions(image, settings, allowed, cancel):
     other_colors = ImageChops.multiply(other_colors, ImageChops.multiply(
         maximum.point([255 if i >= 100 else 0 for i in range(256)]),
         chroma.point([255 if i >= 40 else 0 for i in range(256)])))
+    # Require minimal 3x3 contiguous support so isolated 1-2px JPEG ringing specks
+    # on warm/shaded paper do not inflate into 17x17 protected blocks over target ink.
+    if other_colors.getbbox():
+        other_colors = ImageChops.multiply(other_colors, other_colors.filter(ImageFilter.BoxBlur(1)).point(_GE_84))
+    # Reject complementary JPEG chroma-ringing halos hugging genuine target-color strokes
+    # (e.g., yellow-olive ringing around blue text or cyan ringing around red text in dark
+    # shadows), where local target seed density outweighs other_colors density.
+    other_box = other_colors.getbbox()
+    if other_box:
+        ring_box = _expand_box(other_box, 16, seed.size)
+        ob = other_colors.crop(ring_box).filter(ImageFilter.BoxBlur(8))
+        sb = seed.crop(ring_box).filter(ImageFilter.BoxBlur(8))
+        ringing = ImageChops.subtract(sb, ob).point(_NONZERO)
+        if ringing.getbbox():
+            filtered = ImageChops.subtract(other_colors.crop(ring_box), ringing)
+            other_colors = Image.new('L', seed.size)
+            other_colors.paste(filtered, ring_box[:2])
     # Chroma subsampling can give a blue letter a reddish fringe. Its whole
     # footprint must remain protected when the user selected red ink.
-    other_colors = _near_ink(other_colors, 8)
-    seed = ImageChops.subtract(seed, other_colors)
+    if other_colors.getbbox():
+        other_colors = _near_ink(other_colors, 8)
+        seed = ImageChops.subtract(seed, other_colors)
     if not seed.getbbox():
         return seed, seed, seed
     check_cancel(cancel)
     # Eliminate false seeds before expanding, and keep the expansion out of
     # protected colors even where genuine red and blue strokes are close.
-    mask = ImageChops.subtract(_near_ink(seed, 8), other_colors)
+    mask = ImageChops.subtract(_near_ink(seed, 8), other_colors) if other_colors.getbbox() else _near_ink(seed, 8)
     del hue, saturation, other_colors
-    dark_print, pen, structure = _print_and_pen(gray, chroma, seed, paper, stroke, cancel)
+
+    # Restrict _print_and_pen to the expanded seed bbox when marks cover a subset
+    # of the sheet, preserving exact boundary blur values inside mask.
+    full_size = mask.size
+    pp_radius = min(8, max(2, stroke))
+    pp_span = max(8 * stroke, round(min(full_size) / 36))
+    # along() applies BoxBlur(span) twice, so boundary context requires 2 * pp_span.
+    pp_margin = max(2 * pp_span + 16, 5 * pp_radius + 16)
+    seed_box = seed.getbbox()
+    pp_box = _expand_box(seed_box, pp_margin, full_size)
+    crop_pp = (pp_box[2] - pp_box[0]) * (pp_box[3] - pp_box[1]) < full_size[0] * full_size[1] * .78
+    if crop_pp:
+        dp_c, pen_c, st_c = _print_and_pen(
+            gray.crop(pp_box), chroma.crop(pp_box), seed.crop(pp_box), paper, stroke, cancel,
+            span=pp_span, full_min=min(full_size))
+        dark_print = Image.new('L', full_size)
+        dark_print.paste(dp_c, pp_box[:2])
+        pen = Image.new('L', full_size)
+        pen.paste(pen_c, pp_box[:2])
+        structure = Image.new('L', full_size)
+        structure.paste(st_c, pp_box[:2])
+        del dp_c, pen_c, st_c
+    else:
+        dark_print, pen, structure = _print_and_pen(
+            gray, chroma, seed, paper, stroke, cancel, span=pp_span, full_min=min(full_size))
     mask = ImageChops.subtract(mask, dark_print)
     del dark_print
     if allowed is not None:
         mask = ImageChops.multiply(mask, allowed)
+    mask_box = mask.getbbox()
+    if not mask_box:
+        return mask, mask, seed
     check_cancel(cancel)
 
-    # Preserve neutral black and its connected anti-aliased strokes. Near-black
-    # pen tips can be indistinguishable from printed dots / CJK radicals; these
-    # require an explicit eraser selection rather than a character-shape guess.
-    neutral = chroma.point([255 if i <= 6 else 0 for i in range(256)])
-    anchors = ImageChops.multiply(neutral, gray.point([255 if i < 200 else 0 for i in range(256)]))
-    candidate = ImageChops.lighter(maximum.point([255 if i < 100 else 0 for i in range(256)]),
-        ImageChops.multiply(neutral, gray.point([255 if i < 245 else 0 for i in range(256)])))
-    anchors = ImageChops.subtract(anchors, pen)
-    candidate = ImageChops.subtract(candidate, pen)
-    del pen, maximum, gray, neutral
-    front = ImageChops.subtract(ImageChops.multiply(anchors.filter(ImageFilter.MaxFilter(3)), candidate), anchors)
-    queue = deque(match.start() for match in re.finditer(b'\xff', front.tobytes()))
-    kept, available = bytearray(anchors.tobytes()), candidate.tobytes()
-    width, length = mask.width, len(available)
-    for pos in queue:
-        kept[pos] = 255
-    steps = 0
-    while queue:
-        if steps % 4096 == 0:
-            check_cancel(cancel)
-        pos = queue.popleft()
-        x = pos % width
-        for next_pos in ((pos - 1 if x else -1), (pos + 1 if x < width - 1 else -1), pos - width, pos + width):
-            if 0 <= next_pos < length and available[next_pos] and not kept[next_pos]:
-                kept[next_pos] = 255
-                queue.append(next_pos)
-        steps += 1
-    foreground = ImageChops.lighter(Image.frombytes('L', mask.size, bytes(kept)), structure)
+    # Preserve neutral black and its connected anti-aliased strokes. Adapt the
+    # neutral ceiling to paper brightness so off-white / shaded scans never flood
+    # the entire background sheet as foreground (still 245 on pure white paper).
+    bfs_box = _expand_box(mask_box, max(24, 4 * stroke), full_size)
+    chroma_b = chroma.crop(bfs_box)
+    gray_b = gray.crop(bfs_box)
+    max_b = maximum.crop(bfs_box)
+    pen_b = pen.crop(bfs_box)
+    del pen, maximum, gray
+    neutral_limit = min(245, round(brightness) - 8)
+    anchor_limit = min(200, neutral_limit)
+    neutral = chroma_b.point([255 if i <= 6 else 0 for i in range(256)])
+    anchors = ImageChops.multiply(neutral, gray_b.point([255 if i < anchor_limit else 0 for i in range(256)]))
+    candidate = ImageChops.lighter(max_b.point([255 if i < 100 else 0 for i in range(256)]),
+        ImageChops.multiply(neutral, gray_b.point([255 if i < neutral_limit else 0 for i in range(256)])))
+    anchors = ImageChops.subtract(anchors, pen_b)
+    candidate = ImageChops.subtract(candidate, pen_b)
+    del pen_b, max_b, gray_b, neutral
+    kept_b = _flood_foreground(anchors, candidate, cancel)
+    del anchors, candidate
+    foreground = Image.new('L', full_size)
+    foreground.paste(kept_b, bfs_box[:2])
+    del kept_b
+    foreground = ImageChops.lighter(foreground, structure)
+    del structure
     # Avoid tint shifts in nearly neutral paper and type outside the strokes.
-    mask = ImageChops.subtract(mask, ImageChops.multiply(foreground, chroma.point(lambda v: 255 if v <= 2 else 0)))
+    mask_b = ImageChops.subtract(
+        mask.crop(bfs_box),
+        ImageChops.multiply(foreground.crop(bfs_box), chroma_b.point([255 if v <= 2 else 0 for v in range(256)])))
+    del chroma_b, chroma
+    mask.paste(mask_b, bfs_box[:2])
     return mask, foreground, seed
 
 
@@ -264,40 +414,59 @@ def _region_mask(size, rectangles=(), ellipses=(), strokes=(), transform=None, d
     """One geometry path for preview, protection, brush and final PDF pixels."""
     w, h = size
     dw, dh = display_size or size
+    if transform is None:
+        a, b, c, d, e, f = w / dw, 0., 0., h / dh, 0., 0.
+    else:
+        a, b, c, d, e, f = transform.a, transform.b, transform.c, transform.d, transform.e, transform.f
+
     def point(x, y):
-        if transform is None:
-            return x * w, y * h
-        pt = p.Point(x * dw, y * dh) * transform
-        return pt.x, pt.y
-    def polygon(draw, rect, fill):
-        x0, y0, x1, y1 = rect
-        draw.polygon([point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)], fill=fill)
+        dx, dy = x * dw, y * dh
+        return dx * a + dy * c + e, dx * b + dy * d + f
+
     mask = Image.new('L', size)
     draw = ImageDraw.Draw(mask)
-    for rect in rectangles:
-        polygon(draw, rect, 255)
+    for x0, y0, x1, y1 in rectangles:
+        draw.polygon([point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)], fill=255)
     for x0, y0, x1, y1 in ellipses:
         cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-        draw.polygon([point(cx + rx * math.cos(a * math.tau / 128), cy + ry * math.sin(a * math.tau / 128))
-                      for a in range(128)], fill=255)
+        draw.polygon([point(cx + rx * ux, cy + ry * uy) for ux, uy in _UNIT_ELLIPSE_128], fill=255)
+    min_dim = min(dw, dh)
     for radius, points in strokes:
-        rx, ry = radius * min(dw, dh) / dw, radius * min(dw, dh) / dh
-        previous = None
+        r_disp = radius * min_dim
+        ring_offsets = [(ux * r_disp * a + uy * r_disp * c, ux * r_disp * b + uy * r_disp * d)
+                        for ux, uy in _UNIT_RING_24]
+        prev = None
         for x, y in points:
-            ring = [point(x + rx * math.cos(a * math.tau / 24), y + ry * math.sin(a * math.tau / 24)) for a in range(24)]
-            draw.polygon(ring, fill=255)
-            if previous is not None:
-                # Convex hull of the two circles covers the complete brush segment.
-                from app.scanwhite import _hull
-                draw.polygon(_hull(previous + ring), fill=255)
-            previous = ring
+            dx, dy = x * dw, y * dh
+            cx, cy = dx * a + dy * c + e, dx * b + dy * d + f
+            draw.polygon([(cx + ox, cy + oy) for ox, oy in ring_offsets], fill=255)
+            if prev is not None:
+                px, py, pcx, pcy = prev
+                vx, vy = dx - px, dy - py
+                dist = math.hypot(vx, vy)
+                if dist > 1e-6:
+                    # Exact affine image of the swept stadium tangent rectangle.
+                    nx, ny = -vy / dist * r_disp, vx / dist * r_disp
+                    onx, ony = nx * a + ny * c, nx * b + ny * d
+                    draw.polygon([
+                        (pcx + onx, pcy + ony),
+                        (cx + onx, cy + ony),
+                        (cx - onx, cy - ony),
+                        (pcx - onx, pcy - ony),
+                    ], fill=255)
+            prev = (dx, dy, cx, cy)
     return mask
 
 
 def zone_masks(size, zones=CleanupZones(), transform=None, display_size=None):
     """Map displayed selections into source-image pixels, including crop/rotation."""
     zones.validate()
-    allowed = _region_mask(size, (zones.region,), transform=transform, display_size=display_size)
+    if zones.region == (0., 0., 1., 1.) and transform is None:
+        allowed = Image.new('L', size, 255)
+    else:
+        allowed = _region_mask(size, (zones.region,), transform=transform, display_size=display_size)
+    if not (zones.protected or zones.protected_ellipses or zones.strokes):
+        return allowed, Image.new('L', size)
     protected = _region_mask(size, zones.protected, zones.protected_ellipses, zones.strokes, transform, display_size)
     # Protect source-pixel footprints at selection boundaries, too.
     protected = protected.filter(ImageFilter.MaxFilter(3))
@@ -306,19 +475,168 @@ def zone_masks(size, zones=CleanupZones(), transform=None, display_size=None):
 
 def erasure_mask(size, zones, transform=None, display_size=None):
     """Only explicit manual marks can override foreground protection."""
-    allowed, _ = zone_masks(size, zones, transform, display_size)
+    zones.validate()
     erased = _region_mask(size, zones.erased, zones.erased_ellipses, zones.erased_strokes, transform, display_size)
+    if (zones.region == (0., 0., 1., 1.) and transform is None
+            and not (zones.protected or zones.protected_ellipses or zones.strokes)):
+        return erased
+    allowed, _ = zone_masks(size, zones, transform, display_size)
     return ImageChops.multiply(erased, allowed)
 
 
-def clean_image(image, settings=CleanupSettings(), *, allowed=None, erase=None, cancel=None):
-    """Return result and final binary mask. Outside it, RGB bytes are identical."""
+class _PaperEstimator:
+    """Downsampled, active-tile paper background estimator reusable across manual erasures."""
+
+    def __init__(self, image, seed, *, remove_fringe=False, smooth_background=False):
+        self.size = image.size
+        self.remove_fringe = remove_fringe
+        self.smooth_background = smooth_background
+        w, h = self.size
+        self.tile = max(32, round(max(w, h) / 40))
+        self.cols, self.rows = math.ceil(w / self.tile), math.ceil(h / self.tile)
+        self.scale = 1 if max(w, h) <= 800 else max(1, min(self.tile // 16, 4))
+        sw, sh = max(1, w // self.scale), max(1, h // self.scale)
+        self.small = image if self.scale == 1 else image.resize((sw, sh), Image.Resampling.NEAREST)
+        small_seed = seed if self.scale == 1 else seed.resize((sw, sh), Image.Resampling.NEAREST)
+        _, sat, val = self.small.convert('HSV').split()
+        strict = ImageChops.multiply(sat.point([255 if i < 42 else 0 for i in range(256)]),
+                                     val.point([255 if i >= 125 else 0 for i in range(256)]))
+        self.strict = ImageChops.subtract(strict, small_seed)
+        # Adaptive relaxed paper mask for dim / warmly tinted photos where strict sampling is sparse.
+        sample_sat = ImageStat.Stat(sat).median[0]
+        soft = ImageChops.multiply(sat.point([255 if i < max(42, sample_sat + 24) else 0 for i in range(256)]),
+                                   val.point([255 if i >= 65 else 0 for i in range(256)]))
+        self.soft = ImageChops.subtract(soft, small_seed)
+        if self.strict.getbbox():
+            self.fallback = tuple(ImageStat.Stat(self.small, self.strict).median)
+        elif self.soft.getbbox():
+            self.fallback = tuple(ImageStat.Stat(self.small, self.soft).median)
+        else:
+            self.fallback = (255, 255, 255)
+        self.colors = Image.new('RGB', (self.cols, self.rows), self.fallback)
+        self.computed = bytearray(self.cols * self.rows)
+
+    def _compute_tile(self, x, y):
+        idx = y * self.cols + x
+        if self.computed[idx]:
+            return
+        sw, sh = self.small.size
+        st = self.tile / self.scale
+        box = (max(0, round((x - 1) * st)), max(0, round((y - 1) * st)),
+               min(sw, round((x + 2) * st)), min(sh, round((y + 2) * st)))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            self.computed[idx] = 1
+            return
+        crop = self.small.crop(box)
+        sample = ImageStat.Stat(crop, self.strict.crop(box))
+        if sample.count[0] >= 16:
+            color = tuple(sample.median)
+        else:
+            soft_sample = ImageStat.Stat(crop, self.soft.crop(box))
+            if soft_sample.count[0]:
+                color = tuple(soft_sample.median)
+            elif sample.count[0]:
+                color = tuple(sample.median)
+            else:
+                color = self.fallback
+        if self.remove_fringe and min(color) >= 250 and max(color) - min(color) <= 4:
+            color = (255, 255, 255)
+        self.colors.putpixel((x, y), color)
+        self.computed[idx] = 1
+
+    def ensure_mask(self, mask, cancel=None):
+        bbox = mask.getbbox()
+        if not bbox:
+            return
+        w, h, tile = self.size[0], self.size[1], self.tile
+        tx0, ty0 = max(0, bbox[0] // tile), max(0, bbox[1] // tile)
+        tx1, ty1 = min(self.cols, math.ceil(bbox[2] / tile)), min(self.rows, math.ceil(bbox[3] / tile))
+        active = set()
+        for ty in range(ty0, ty1):
+            check_cancel(cancel)
+            y0, y1 = ty * tile, min(h, (ty + 1) * tile)
+            for tx in range(tx0, tx1):
+                if mask.crop((tx * tile, y0, min(w, (tx + 1) * tile), y1)).getbbox():
+                    active.add((tx, ty))
+        if not active:
+            return
+        if self.smooth_background:
+            expanded = set()
+            for tx, ty in active:
+                for dy in (-1, 0, 1):
+                    ny = ty + dy
+                    if 0 <= ny < self.rows:
+                        for dx in (-1, 0, 1):
+                            nx = tx + dx
+                            if 0 <= nx < self.cols:
+                                expanded.add((nx, ny))
+            active = expanded
+        for tx, ty in sorted(active):
+            check_cancel(cancel)
+            self._compute_tile(tx, ty)
+
+    def ensure_all(self, cancel=None):
+        for y in range(self.rows):
+            check_cancel(cancel)
+            for x in range(self.cols):
+                self._compute_tile(x, y)
+
+    def fill_full(self):
+        return self.colors.resize((self.cols * self.tile, self.rows * self.tile),
+            Image.Resampling.BILINEAR if self.smooth_background else Image.Resampling.NEAREST).crop((0, 0, *self.size))
+
+    def fill_preview(self, target_size):
+        tw, th = target_size
+        w, h = self.size
+        full_w = max(tw, round(tw * (self.cols * self.tile) / w))
+        full_h = max(th, round(th * (self.rows * self.tile) / h))
+        return self.colors.resize((full_w, full_h),
+            Image.Resampling.BILINEAR if self.smooth_background else Image.Resampling.NEAREST).crop((0, 0, tw, th))
+
+    def fill_box(self, box, cancel=None):
+        x0, y0, x1, y1 = box
+        tx0 = max(0, x0 // self.tile - 1)
+        ty0 = max(0, y0 // self.tile - 1)
+        tx1 = min(self.cols, math.ceil(x1 / self.tile) + 1)
+        ty1 = min(self.rows, math.ceil(y1 / self.tile) + 1)
+        for ty in range(ty0, ty1):
+            check_cancel(cancel)
+            for tx in range(tx0, tx1):
+                self._compute_tile(tx, ty)
+        sub_colors = self.colors.crop((tx0, ty0, tx1, ty1))
+        sub_fill = sub_colors.resize(((tx1 - tx0) * self.tile, (ty1 - ty0) * self.tile),
+            Image.Resampling.BILINEAR if self.smooth_background else Image.Resampling.NEAREST)
+        ox, oy = tx0 * self.tile, ty0 * self.tile
+        return sub_fill.crop((x0 - ox, y0 - oy, x1 - ox, y1 - oy))
+
+
+@dataclass
+class CleanupBase:
+    """Cached automatic color-cleanup result; manual erasures compose on top without re-analysis."""
+    image: Image.Image
+    settings: CleanupSettings
+    allowed: Image.Image | None
+    auto_cleaned: Image.Image
+    auto_mask: Image.Image
+    seed: Image.Image
+    paper_estimator: _PaperEstimator | None = None
+
+    def estimator(self):
+        if self.paper_estimator is None:
+            self.paper_estimator = _PaperEstimator(
+                self.image, self.seed,
+                remove_fringe=self.settings.remove_fringe,
+                smooth_background=self.settings.smooth_background)
+        return self.paper_estimator
+
+
+def analyze_image(image, settings=CleanupSettings(), *, allowed=None, cancel=None):
+    """Run automatic color detection and paper estimation without manual erasures."""
     image = image.convert('RGB')
     if image.width * image.height > MAX_PIXELS:
         raise ValueError('单张图片超过 2400 万像素，请先缩小图片或选择转图片处理。')
-    if allowed is not None:
-        if allowed.size != image.size:
-            raise ValueError('处理范围与图片尺寸不一致。')
+    if allowed is not None and allowed.size != image.size:
+        raise ValueError('处理范围与图片尺寸不一致。')
     settings.validate()
     check_cancel(cancel)
     foreground = None
@@ -329,51 +647,54 @@ def clean_image(image, settings=CleanupSettings(), *, allowed=None, erase=None, 
         if allowed is not None:
             mask = ImageChops.multiply(mask, allowed)
         seed = mask
-    if erase is not None:
-        if erase.size != image.size:
-            raise ValueError('擦除范围与图片尺寸不一致。')
-        erase = erase.convert('L').point(lambda v: 255 if v else 0)
-        if allowed is not None:
-            erase = ImageChops.multiply(erase, allowed)
-        mask = ImageChops.lighter(mask, erase)
-        if foreground is not None:
-            foreground = ImageChops.subtract(foreground, erase)
     if not mask.getbbox():
-        return image.copy(), mask
-    # Sample neutral, bright paper near each tile; never sample black text as paper.
-    hsv = image.convert('HSV')
-    _, saturation, value = hsv.split()
-    paper = ImageChops.multiply(saturation.point([255 if i < 42 else 0 for i in range(256)]),
-                                value.point([255 if i >= 125 else 0 for i in range(256)]))
-    paper = ImageChops.subtract(paper, seed)
-    fallback = tuple(ImageStat.Stat(image, paper).median) if paper.getbbox() else (255, 255, 255)
-    tile = max(32, round(max(image.size) / 40))
-    cols, rows = math.ceil(image.width / tile), math.ceil(image.height / tile)
-    colors = Image.new('RGB', (cols, rows), 'white')
-    for y in range(rows):
-        check_cancel(cancel)
-        for x in range(cols):
-            box = (max(0, (x - 1) * tile), max(0, (y - 1) * tile),
-                   min(image.width, (x + 2) * tile), min(image.height, (y + 2) * tile))
-            sample = ImageStat.Stat(image.crop(box), paper.crop(box))
-            color = tuple(sample.median) if sample.count[0] else fallback
-            if settings.remove_fringe and min(color) >= 250 and max(color) - min(color) <= 4:
-                color = (255, 255, 255)
-            colors.putpixel((x, y), color)
-    fill = colors.resize((cols * tile, rows * tile),
-        Image.Resampling.BILINEAR if settings.smooth_background else Image.Resampling.NEAREST).crop((0, 0, *image.size))
+        return CleanupBase(image, settings, allowed, image.copy(), mask, seed, None)
+    estimator = _PaperEstimator(image, seed, remove_fringe=settings.remove_fringe,
+                                smooth_background=settings.smooth_background)
+    estimator.ensure_mask(mask, cancel)
+    fill = estimator.fill_full()
     if foreground is not None:
         fill.paste(image.convert('L').convert('RGB'), mask=foreground)
-    if erase is not None and settings.erase_fill == 'white':
-        fill.paste((255, 255, 255), mask=erase)
     check_cancel(cancel)
     result = Image.composite(fill, image, mask)
-    difference = ImageChops.difference(image, result)
-    r, g, b = difference.split()
-    # Export/replay and highlights report the effective processing mask, including
-    # the fringes and excluding pixels which already had their final value.
-    final_mask = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v else 0)
+    final_mask = _diff_mask(image, result)
+    return CleanupBase(image, settings, allowed, result, final_mask, seed, estimator)
+
+
+def compose_cleanup(base, *, erase=None, erase_fill=None, cancel=None):
+    """Apply explicit manual erasures onto a cached CleanupBase, bit-exact with full clean_image."""
+    if erase is None:
+        return base.auto_cleaned.copy(), base.auto_mask.copy()
+    if erase.size != base.image.size:
+        raise ValueError('擦除范围与图片尺寸不一致。')
+    fill_mode = base.settings.erase_fill if erase_fill is None else erase_fill
+    if fill_mode not in ('paper', 'white'):
+        raise ValueError('请选择白色或匹配纸面的擦除填充。')
+    check_cancel(cancel)
+    erase = erase.convert('L').point(_NONZERO)
+    if base.allowed is not None:
+        erase = ImageChops.multiply(erase, base.allowed)
+    ebox = erase.getbbox()
+    if not ebox:
+        return base.auto_cleaned.copy(), base.auto_mask.copy()
+    result = base.auto_cleaned.copy()
+    erase_crop = erase.crop(ebox)
+    if fill_mode == 'white':
+        result.paste((255, 255, 255), ebox[:2], mask=erase_crop)
+    else:
+        paper_crop = base.estimator().fill_box(ebox, cancel)
+        result.paste(paper_crop, ebox[:2], mask=erase_crop)
+    final_mask = base.auto_mask.copy()
+    final_mask.paste(_diff_mask(base.image.crop(ebox), result.crop(ebox)), ebox[:2])
     return result, final_mask
+
+
+def clean_image(image, settings=CleanupSettings(), *, allowed=None, erase=None, cancel=None):
+    """Return result and final binary mask. Outside it, RGB bytes are identical."""
+    if erase is not None and erase.size != image.size:
+        raise ValueError('擦除范围与图片尺寸不一致。')
+    base = analyze_image(image, settings, allowed=allowed, cancel=cancel)
+    return compose_cleanup(base, erase=erase, erase_fill=settings.erase_fill, cancel=cancel)
 
 
 def _picture(page, xref, *, allow_gray=False):
@@ -664,6 +985,312 @@ def plan_page(store, ref, settings=CleanupSettings(), zones=CleanupZones(), *, m
             mask = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v else 0)
         return dict(edit=edit, before=before, after=after, mask=mask, candidates=candidates,
                     hidden=hidden, changed=changed_pixels, message=message, mode=mode)
+
+
+def _preview_dimensions(width, height, preview_width):
+    scale = min(preview_width / width, max(2000, preview_width * 1.8) / height,
+                math.sqrt(12_000_000 / (width * height)))
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _is_upright_full_scan(page, info, image, transform, visible_spans):
+    if image.mode != 'RGB' or visible_spans or page.get_drawings() or page.first_widget:
+        return False
+    if any(True for _ in iter_annotations(page)):
+        return False
+    dw, dh = page.rect.width, page.rect.height
+    bbox = p.Rect(info['bbox']) * page.rotation_matrix
+    if (abs(bbox.x0) > 0.5 or abs(bbox.y0) > 0.5
+            or abs(bbox.x1 - dw) > 0.5 or abs(bbox.y1 - dh) > 0.5):
+        return False
+    if not (abs(transform.b) < 1e-4 and abs(transform.c) < 1e-4
+            and transform.a > 0 and transform.d > 0
+            and abs(transform.e) < 2.0 and abs(transform.f) < 2.0
+            and abs(transform.a * dw - image.width) < 3.0
+            and abs(transform.d * dh - image.height) < 3.0):
+        return False
+    # Cheap 96px thumbnail parity check catches content-stream clipping, opacity,
+    # blend modes, and non-sRGB ICC transforms uniformly.
+    thumb = _render(page, 96)
+    direct = image.resize(thumb.size, Image.Resampling.BILINEAR)
+    diff = ImageChops.difference(thumb.filter(ImageFilter.BoxBlur(2)), direct.filter(ImageFilter.BoxBlur(2)))
+    stat = ImageStat.Stat(diff)
+    return max(hi for _, hi in stat.extrema) <= 24 and max(stat.mean) <= 6
+
+
+class PreviewSession:
+    """Two-layer per-page preview cache separating PDF decode & auto-cleanup from manual erasures."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self._auto_key = None
+        self._auto_bases = None
+        self._compose_key = None
+        self._composed = None
+        self._before_cache = {}
+        self._ocr_remove_checked = None
+        self._page_data = None
+        self._page_key = None
+        self.auto_recomputes = 0
+
+    def has_auto_cache(self, ref, mode, settings, zones):
+        if self._page_key != (ref, mode) or self._auto_bases is None:
+            return False
+        auto_key = (settings.target_colors(), settings.tolerance, settings.faint,
+                    settings.smooth_background, settings.remove_fringe,
+                    zones.region, zones.protected, zones.protected_ellipses, zones.strokes)
+        return self._auto_key == auto_key
+
+    def _load_page(self, store, ref, mode, cancel):
+        with store._render_page(ref, cancel) as source, p.open() as draft:
+            draft.insert_pdf(source.parent, from_page=source.number, to_page=source.number)
+            page = draft[0]
+            page.set_rotation((source.rotation + ref.rotation) % 360)
+            check_cancel(cancel)
+            hidden_spans, visible_spans = _hidden_spans(page)
+            hidden = bool(hidden_spans)
+            page_size = (page.rect.width, page.rect.height)
+            rotation = page.rotation
+            if mode == 'images':
+                infos = page.get_image_info(xrefs=True)
+                images = page.get_images(full=True)
+                if not infos:
+                    raise ValueError('该页没有可独立替换的扫描图片。压平矢量笔迹请明确选择“选中页转图片”。')
+                if any(not info['xref'] for info in infos) or any(item[9] != 0 for item in images):
+                    raise ValueError('该页含内联图片或嵌套图形，暂不能安全替换；可明确选择“选中页转图片”。')
+                items = []
+                for info in infos:
+                    check_cancel(cancel)
+                    xref = info['xref']
+                    is_gray = info['colorspace'] == 1
+                    names = [item[7] for item in images if item[0] == xref and item[9] == 0]
+                    gray_error = None
+                    name = names[0] if len(names) == 1 else ''
+                    if len(names) != 1 or sum(i['xref'] == xref for i in infos) != 1:
+                        err = '同页重复使用了同一图片，暂不能单独映射清理范围；可明确选择转图片。'
+                        if not is_gray:
+                            raise ValueError(err)
+                        gray_error = err
+                    elif not re.fullmatch(r'[A-Za-z0-9_.-]+', name):
+                        err = '该页使用了特殊图片资源名称，暂不能安全替换；可明确选择转图片。'
+                        if not is_gray:
+                            raise ValueError(err)
+                        gray_error = err
+                    image = None
+                    if not is_gray:
+                        image = _picture(page, xref, allow_gray=False)
+                    elif gray_error is None:
+                        try:
+                            image = _picture(page, xref, allow_gray=True)
+                        except ValueError as exc:
+                            gray_error = str(exc)
+                    placement = p.Matrix(info['transform'])
+                    if not all(math.isfinite(v) for v in placement) or abs(placement.a * placement.d - placement.b * placement.c) < 1e-8:
+                        err = '图片放置坐标无效，不能安全映射清理范围。'
+                        if not is_gray:
+                            raise ValueError(err)
+                        gray_error = gray_error or err
+                        image = None
+                    transform = (page.derotation_matrix * ~placement * p.Matrix(image.width, image.height)
+                                 if image is not None else None)
+                    items.append(dict(name=name, xref=xref, info=info, image=image,
+                                      is_gray=is_gray, gray_error=gray_error, transform=transform))
+                pure_scan = (len(items) == 1 and items[0]['image'] is not None
+                             and _is_upright_full_scan(page, items[0]['info'], items[0]['image'],
+                                                       items[0]['transform'], visible_spans))
+            elif mode == 'raster':
+                if page.first_widget:
+                    raise ValueError('含表单的页暂不支持转图片清理；请使用原生批注或图片清理方式。')
+                scale = min(300 / 72, 4200 / max(page.rect.width, page.rect.height))
+                pix = page.get_pixmap(matrix=p.Matrix(scale, scale), colorspace=p.csRGB, alpha=False, annots=False)
+                image = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
+                items = [dict(name=None, xref=0, info=None, image=image, is_gray=False, gray_error=None, transform=None)]
+                pure_scan = not any(True for _ in iter_annotations(page))
+            else:
+                raise ValueError('请选择清理方式。')
+            # Reset derived caches before publishing the new page key.
+            self._auto_key = None
+            self._auto_bases = None
+            self._compose_key = None
+            self._composed = None
+            self._before_cache = {}
+            self._ocr_remove_checked = None
+            self._page_data = dict(mode=mode, hidden=hidden, page_size=page_size, rotation=rotation,
+                                   items=items, pure_scan=pure_scan)
+            self._page_key = (ref, mode)
+
+    def _validate_ocr_remove(self, store, ref, cancel):
+        if self._ocr_remove_checked is None:
+            try:
+                with store._render_page(ref, cancel) as source, p.open() as draft:
+                    draft.insert_pdf(source.parent, from_page=source.number, to_page=source.number)
+                    page = draft[0]
+                    page.set_rotation((source.rotation + ref.rotation) % 360)
+                    _remove_hidden(page)
+                self._ocr_remove_checked = ''
+            except ValueError as exc:
+                self._ocr_remove_checked = str(exc)
+        if self._ocr_remove_checked:
+            raise ValueError(self._ocr_remove_checked)
+
+    def preview(self, store, ref, settings=CleanupSettings(), zones=CleanupZones(), *,
+                mode='images', ocr='ask', preview_width=1100, cancel=None):
+        """Render a live preview reusing cached PDF decoding and automatic color cleanup."""
+        settings.validate()
+        zones.validate()
+        mode = resolve_cleanup_mode(store, ref, mode, cancel)
+        if mode == 'annotations':
+            return None
+        store.require_operation([ref], 'copy')
+        store.require_operation([ref], 'content_edit')
+        if ocr not in ('ask', 'keep', 'remove'):
+            raise ValueError('请选择旧文字层的处理方式。')
+        if self._page_key != (ref, mode):
+            self._load_page(store, ref, mode, cancel)
+        data = self._page_data
+        page_size = data['page_size']
+        manual = bool(zones.erased or zones.erased_strokes or zones.erased_ellipses)
+        if manual and mode == 'images':
+            # Re-check deferred grayscale image errors only when manual erasing targets the page.
+            for item in data['items']:
+                if item['is_gray'] and item['gray_error']:
+                    raise ValueError(item['gray_error'])
+
+        auto_key = (settings.target_colors(), settings.tolerance, settings.faint,
+                    settings.smooth_background, settings.remove_fringe,
+                    zones.region, zones.protected, zones.protected_ellipses, zones.strokes)
+        if self._auto_key != auto_key:
+            protect_zones = CleanupZones(region=zones.region, protected=zones.protected,
+                                         protected_ellipses=zones.protected_ellipses, strokes=zones.strokes)
+            bases = []
+            for item in data['items']:
+                check_cancel(cancel)
+                img = item['image']
+                if img is None:
+                    bases.append((item, None))
+                    continue
+                allowed, _ = zone_masks(img.size, protect_zones, item['transform'], page_size)
+                if item['is_gray']:
+                    empty = Image.new('L', img.size)
+                    base = CleanupBase(img.convert('RGB'), settings, allowed, img.convert('RGB'), empty, empty, None)
+                else:
+                    base = analyze_image(img, settings, allowed=allowed, cancel=cancel)
+                bases.append((item, base))
+            self._compose_key = None
+            self._composed = None
+            self._auto_bases = bases
+            self._auto_key = auto_key
+            self.auto_recomputes += 1
+
+        compose_key = (auto_key, settings.erase_fill, zones.erased, zones.erased_strokes, zones.erased_ellipses)
+        if self._compose_key != compose_key:
+            outputs, changed_pixels = [], 0
+            paper_estimator = None
+            for item, base in self._auto_bases:
+                check_cancel(cancel)
+                if base is None or (item['is_gray'] and not manual):
+                    outputs.append((item, None, 0))
+                    continue
+                erased = (_region_mask(item['image'].size, zones.erased, zones.erased_ellipses,
+                                       zones.erased_strokes, item['transform'], page_size)
+                          if manual else None)
+                cleaned, mask = compose_cleanup(base, erase=erased, erase_fill=settings.erase_fill, cancel=cancel)
+                changed = mask.histogram()[255] if mask.getbbox() else 0
+                if changed:
+                    if item['image'].mode == 'L':
+                        cleaned = cleaned.convert('L')
+                    outputs.append((item, cleaned, changed))
+                    changed_pixels += changed
+                else:
+                    outputs.append((item, None, 0))
+                if paper_estimator is None and settings.erase_fill == 'paper' and data['pure_scan'] and not item['is_gray']:
+                    est = base.estimator()
+                    est.ensure_all(cancel)
+                    paper_estimator = est
+            self._composed = dict(outputs=outputs, changed=changed_pixels, paper_estimator=paper_estimator)
+            self._compose_key = compose_key
+
+        composed = self._composed
+        changed_pixels = composed['changed']
+        if mode == 'images' and ocr == 'remove' and data['hidden'] and changed_pixels:
+            self._validate_ocr_remove(store, ref, cancel)
+        pw, ph = _preview_dimensions(*page_size, preview_width)
+        if data['pure_scan']:
+            orig_img = data['items'][0]['image']
+            before = self._before_cache.get(preview_width)
+            if before is None:
+                before = orig_img if orig_img.size == (pw, ph) else orig_img.resize((pw, ph), Image.Resampling.BILINEAR)
+                self._before_cache[preview_width] = before
+            cleaned_img = composed['outputs'][0][1]
+            if cleaned_img is None:
+                after = before
+            else:
+                after = cleaned_img if cleaned_img.size == (pw, ph) else cleaned_img.resize((pw, ph), Image.Resampling.BILINEAR)
+        else:
+            before = self._before_cache.get(preview_width)
+            with store._render_page(ref, cancel) as source, p.open() as draft:
+                draft.insert_pdf(source.parent, from_page=source.number, to_page=source.number)
+                page = draft[0]
+                page.set_rotation((source.rotation + ref.rotation) % 360)
+                if before is None:
+                    before = _render(page, preview_width)
+                    self._before_cache[preview_width] = before
+                if not changed_pixels:
+                    after = before
+                elif mode == 'raster':
+                    cleaned = composed['outputs'][0][1]
+                    if page.rotation:
+                        cleaned = cleaned.rotate(page.rotation, expand=True)
+                    stream = BytesIO()
+                    cleaned.save(stream, format='PNG', compress_level=1)
+                    _private_resources(page)
+                    contents = draft.get_new_xref()
+                    draft.update_object(contents, '<<>>')
+                    draft.update_stream(contents, b'')
+                    draft.xref_set_key(page.xref, 'Contents', f'{contents} 0 R')
+                    rotation = page.rotation
+                    try:
+                        page.set_rotation(0)
+                        page.insert_image(page.rect, stream=stream.getvalue(), keep_proportion=False)
+                    finally:
+                        page.set_rotation(rotation)
+                    page._image_info = None
+                    after = _render(page, preview_width)
+                else:
+                    objects = _private_resources(page)
+                    for item, cleaned, changed in composed['outputs']:
+                        if not changed or cleaned is None:
+                            continue
+                        candidates = [it for it in page.get_images(full=True) if it[7] == item['name'] and it[9] == 0]
+                        if len(candidates) != 1:
+                            raise ValueError('页面图片结构已改变，请重新预览。')
+                        old = candidates[0][0]
+                        clone = draft.get_new_xref()
+                        draft.update_object(clone, draft.xref_object(old))
+                        if item['image'].mode == 'L':
+                            draft.xref_set_key(clone, 'BitsPerComponent', '8')
+                        draft.xref_set_key(clone, 'Filter', 'null')
+                        draft.xref_set_key(clone, 'DecodeParms', 'null')
+                        # Uncompressed pixel stream in temporary preview draft skips PNG/zlib round-trip.
+                        draft.update_stream(clone, cleaned.tobytes(), compress=False)
+                        draft.xref_set_key(objects, item['name'], f'{clone} 0 R')
+                    page._image_info = None
+                    after = _render(page, preview_width)
+        check_cancel(cancel)
+        mask = _diff_mask(before, after) if changed_pixels else Image.new('L', before.size)
+        if mode == 'raster':
+            message = '仅选中页转为图片，原生文字、矢量及 OCR 文字层不保留；链接与独立批注保留。'
+        else:
+            message = f'识别到 {changed_pixels:,} 个图片像素；原生文字与矢量内容保留。'
+            if data['hidden']:
+                message += ' 检测到隐藏文字层：' + ('将移除处理页的整页隐藏文字。' if ocr == 'remove' else '旧答案可能仍可搜索或复制，请选择文字层处理方式。')
+        paper_est = composed['paper_estimator']
+        paper_preview = paper_est.fill_preview(before.size) if paper_est is not None else None
+        return dict(edit=None, before=before, after=after, mask=mask, candidates=[],
+                    hidden=data['hidden'], changed=changed_pixels, message=message, mode=mode,
+                    paper_fill=paper_preview)
 
 
 def prepare_cleanup(store, pages, indices, settings=CleanupSettings(), *, zones=None, mode='images',

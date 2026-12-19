@@ -103,6 +103,30 @@ def test_qt_standard_buttons_follow_selected_language(qapp, language):
         i18n.initialize_language(SimpleNamespace(value=lambda key, default: previous), qapp)
 
 
+@pytest.mark.parametrize('language', [code for code in i18n.LANGUAGES if code not in ('auto', 'zh-CN')])
+def test_page_range_errors_use_the_selected_catalogue(language):
+    from app.workspace import parse_page_range
+
+    catalogue = json.loads((i18n.CATALOGUE_DIRECTORY / f'{language}.json').read_text(encoding='utf-8'))
+    previous = i18n.current_language()
+    try:
+        i18n.initialize_language(SimpleNamespace(value=lambda key, default: language))
+        for text, count, source, values in (
+            ('', 2, '请输入页码范围，例如 1-3,5', {}),
+            ('，;', 2, '请输入页码范围，例如 1-3,5', {}),
+            ('1', 0, '工作区没有页面', {}),
+            ('abc', 2, '无法识别页码「{p0}」', {'p0': 'abc'}),
+            ('1-3', 2, '页码 {p0}-{p1} 超出当前 1–{p2} 页', {'p0': 1, 'p1': 3, 'p2': 2}),
+            ('2-1', 2, '页码范围 {p0}-{p1} 无效', {'p0': 2, 'p1': 1}),
+        ):
+            with pytest.raises(ValueError) as error:
+                parse_page_range(text, count)
+            assert str(error.value) == catalogue[source].format(**values)
+        assert parse_page_range('1-2，3', 3) == [0, 1, 2]
+    finally:
+        i18n.initialize_language(SimpleNamespace(value=lambda key, default: previous))
+
+
 def test_catalogue_placeholders_and_source_index():
     import importlib.util
     script = Path(__file__).resolve().parents[1] / 'packaging' / 'sync_translations.py'

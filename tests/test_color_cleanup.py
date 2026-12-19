@@ -958,7 +958,8 @@ def test_dialog_real_preview_pick_protect_scope_reset_and_cancel(tmp_path, qapp)
         assert dialog.current == 1
         dialog.pick_color((30, 60, 200))
         wait(qapp, lambda: dialog.sample_ready)
-        assert dialog.settings().color == (30, 60, 200)
+        assert (30, 60, 200) in dialog.settings().target_colors()
+        assert (210, 25, 45) in dialog.settings().target_colors()
         dialog.add_zone('erase', ('rect', (.45, .4, .52, .45)))
         wait(qapp, lambda: dialog.sample_ready)
         dialog.advanced.click()
@@ -1075,3 +1076,647 @@ def test_dialog_brush_mark_and_cancel_running_preview(tmp_path, qapp):
         host.store.close_all()
         host.close()
         qapp.processEvents()
+
+
+def multicolor_pdf(path):
+    image = Image.new('RGB', (800, 600), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.text((40, 30), 'Printed 1 + 2 = 3', fill='black', font_size=26)
+    draw.rectangle((80, 120, 260, 200), fill=(205, 22, 42))
+    draw.rectangle((300, 120, 480, 200), fill=(28, 66, 208))
+    draw.rectangle((520, 120, 700, 200), fill=(32, 154, 72))
+    draw.rectangle((80, 280, 260, 360), fill=(138, 43, 182))
+    with p.open() as document:
+        page = document.new_page(width=800, height=600)
+        page.insert_image(page.rect, stream=png(image))
+        document.save(path)
+
+
+def test_multicolor_standard_zero_color_and_native_annotations(tmp_path, qapp):
+    image = Image.new('RGB', (420, 180), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.text((20, 20), 'KEEP BLACK', fill='black', font_size=24)
+    draw.rectangle((20, 70, 120, 140), fill=(205, 22, 42))
+    draw.rectangle((150, 70, 250, 140), fill=(28, 66, 208))
+    draw.rectangle((280, 70, 380, 140), fill=(32, 154, 72))
+    multi = CleanupSettings(colors=((210, 25, 45), (30, 65, 210)))
+    cleaned, mask = clean_image(image, multi)
+    assert cleaned.getpixel((70, 105)) == (255, 255, 255)
+    assert cleaned.getpixel((200, 105)) == (255, 255, 255)
+    assert cleaned.getpixel((330, 105)) == (32, 154, 72)
+    assert cleaned.crop((15, 15, 220, 55)).tobytes() == image.crop((15, 15, 220, 55)).tobytes()
+    assert mask.getpixel((70, 105)) == 255 and mask.getpixel((200, 105)) == 255 and mask.getpixel((330, 105)) == 0
+
+    # Zero-color mode skips automatic color removal while allowing explicit manual erasing.
+    from app.colorcleanup import erasure_mask
+    zero = CleanupSettings(colors=(), erase_fill='white')
+    assert color_mask(image, zero).getbbox() is None
+    untouched, empty_mask = clean_image(image, zero)
+    assert empty_mask.getbbox() is None and untouched.tobytes() == image.tobytes()
+    zones = CleanupZones(erased=((.65, .35, .95, .85),))
+    erased_only, erase_only_mask = clean_image(image, zero, erase=erasure_mask(image.size, zones))
+    assert erase_only_mask.getpixel((330, 105)) == 255 and erased_only.getpixel((330, 105)) == (255, 255, 255)
+    assert erased_only.getpixel((70, 105)) == (205, 22, 42)
+
+    with pytest.raises(ValueError, match='黑色'):
+        CleanupSettings(colors=((210, 25, 45), (30, 30, 30))).validate()
+
+    # Native PDF annotations also match all selected colors.
+    annot_path = tmp_path / 'multicolor-annots.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=300, height=400)
+        red_ink = page.add_ink_annot([[(30, 60), (110, 80)]])
+        red_ink.set_colors(stroke=(.82, .08, .15)); red_ink.update()
+        blue_circle = page.add_circle_annot(p.Rect(40, 140, 160, 200))
+        blue_circle.set_colors(stroke=(.12, .25, .82)); blue_circle.update()
+        green_line = page.add_line_annot(p.Point(40, 250), p.Point(180, 250))
+        green_line.set_colors(stroke=(.12, .62, .28)); green_line.update()
+        doc.save(annot_path)
+    store = PdfStore()
+    try:
+        ref = store.load(str(annot_path))[0]
+        result = plan_page(store, ref, multi, mode='annotations')
+        assert len(result['candidates']) == 2
+        assert {item['kind'] for item in result['candidates']} == {'墨迹', '圆圈'}
+    finally:
+        store.close_all()
+
+
+def test_workbench_multicolor_cumulative_chips_and_undo_redo(tmp_path, qapp):
+    from app.colorcleanupui import ColorCleanupDialog, PRESET_BLUE, PRESET_RED
+    from app.ui import MainWindow
+    source = tmp_path / 'multicolor.pdf'; multicolor_pdf(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        cleaned = dialog.result['cleaned']
+        # Default red removes red only; blue and green stay visible.
+        assert cleaned.pixelColor(round(cleaned.width() * (170 / 800)), round(cleaned.height() * (160 / 600))).red() > 245
+        assert cleaned.pixelColor(round(cleaned.width() * (390 / 800)), round(cleaned.height() * (160 / 600))).blue() > 160
+
+        # Toggling blue adds blue WITHOUT restoring red.
+        dialog.blue.click(); wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.red.isChecked() and dialog.blue.isChecked()
+        assert dialog.active_colors() == (PRESET_RED, PRESET_BLUE)
+        cleaned = dialog.result['cleaned']
+        assert cleaned.pixelColor(round(cleaned.width() * (170 / 800)), round(cleaned.height() * (160 / 600))).red() > 245
+        assert cleaned.pixelColor(round(cleaned.width() * (390 / 800)), round(cleaned.height() * (160 / 600))).red() > 245
+        assert cleaned.pixelColor(round(cleaned.width() * (610 / 800)), round(cleaned.height() * (160 / 600))).green() > 120
+
+        # Persistent pick mode keeps current cleaned view and stays active across clicks.
+        dialog.pick.click(); qapp.processEvents()
+        assert dialog.current_tool == 'pick' and dialog.current_view == 'cleaned'
+        area = dialog.canvas.area()
+        green_pos = QPoint(round(area.x() + (610 / 800) * area.width()), round(area.y() + (160 / 600) * area.height()))
+        QTest.mousePress(dialog.canvas, Qt.MouseButton.LeftButton, pos=green_pos)
+        wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.current_tool == 'pick'
+        assert len(dialog.picked_colors) == 1 and dialog.picked_bar.isVisible() and len(dialog.picked_chips) == 1
+        assert not dialog.clear_picked.isVisible()
+        cleaned = dialog.result['cleaned']
+        assert cleaned.pixelColor(round(cleaned.width() * (610 / 800)), round(cleaned.height() * (160 / 600))).red() > 245
+
+        # Picking near-identical color does not duplicate chips.
+        existing = dialog.picked_colors[0]
+        dialog.pick_color((existing[0], existing[1], max(0, existing[2] - 1)))
+        assert len(dialog.picked_colors) == 1 and '已在清理列表' in dialog.status.text()
+
+        # Pick purple on the same continuous pick session -> 2 chips + clear button visible.
+        purple_pos = QPoint(round(area.x() + (170 / 800) * area.width()), round(area.y() + (320 / 600) * area.height()))
+        QTest.mousePress(dialog.canvas, Qt.MouseButton.LeftButton, pos=purple_pos)
+        wait(qapp, lambda: dialog.sample_ready)
+        assert len(dialog.picked_colors) == 2 and dialog.clear_picked.isVisible()
+        cleaned = dialog.result['cleaned']
+        assert cleaned.pixelColor(round(cleaned.width() * (170 / 800)), round(cleaned.height() * (320 / 600))).green() > 245
+
+        # Esc exits continuous pick mode without closing dialog.
+        QTest.keyClick(dialog.canvas, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert dialog.isVisible() and dialog.current_tool == 'move' and not dialog.pick.isChecked()
+
+        # Chip click removes individual color; undo/redo restores and reapplies it.
+        removed = dialog.picked_colors[0]
+        dialog.picked_chips[0].click(); wait(qapp, lambda: dialog.sample_ready)
+        assert removed not in dialog.picked_colors and len(dialog.picked_colors) == 1
+        dialog.undo_zone.click(); wait(qapp, lambda: dialog.sample_ready)
+        assert removed in dialog.picked_colors and len(dialog.picked_colors) == 2
+        dialog.redo_zone.click(); wait(qapp, lambda: dialog.sample_ready)
+        assert removed not in dialog.picked_colors and len(dialog.picked_colors) == 1
+
+        # Clear picked colors and uncheck presets -> 0-color mode stays valid.
+        dialog.pick_color((220, 120, 20)); wait(qapp, lambda: dialog.sample_ready)
+        dialog.clear_picked.click(); wait(qapp, lambda: dialog.sample_ready)
+        assert not dialog.picked_colors and not dialog.picked_bar.isVisible()
+        dialog.red.click(); dialog.blue.click(); wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.active_colors() == () and dialog.sample_ready
+        assert '未选择笔迹颜色' in dialog.status.text()
+
+        # Narrow 900px width with multiple chips stays inside 920px and wraps cleanly.
+        for rgb in ((32, 154, 72), (138, 43, 182), (224, 132, 24), (20, 158, 178), (210, 90, 150)):
+            dialog.pick_color(rgb)
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.resize(900, 680); qapp.processEvents()
+        assert dialog.width() <= 920 and dialog.picked_bar.isVisible()
+        assert dialog.apply.mapTo(dialog, QPoint(dialog.apply.width(), 0)).x() <= dialog.width()
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+def test_workbench_alt_quick_pick_and_magnifier_loupe(tmp_path, qapp):
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QMouseEvent
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'alt-pick.pdf'; multicolor_pdf(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        dialog.tool_buttons['erase'].click(); qapp.processEvents()
+        assert dialog.current_tool == 'erase' and dialog.context.isVisible()
+        area = dialog.canvas.area()
+        green_pos = QPoint(round(area.x() + (610 / 800) * area.width()), round(area.y() + (160 / 600) * area.height()))
+        QApplication.sendEvent(dialog.canvas, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(green_pos), QPointF(dialog.canvas.mapToGlobal(green_pos)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        qapp.processEvents()
+        assert dialog.canvas.hover is not None
+        before_grab = dialog.canvas.grab().toImage()
+
+        # Hold Alt while in erase tool -> temporary pick activates with loupe, erase bar stays intact.
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt)
+        qapp.processEvents()
+        assert dialog.canvas.temp_pick and dialog.canvas.is_picking()
+        assert dialog.current_tool == 'erase' and dialog.context.isVisible()
+        loupe_grab = dialog.canvas.grab().toImage()
+        assert loupe_grab != before_grab
+
+        # Click green while Alt held -> adds green color without creating an eraser stroke.
+        QTest.mousePress(dialog.canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, pos=green_pos)
+        QTest.mouseRelease(dialog.canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, pos=green_pos)
+        wait(qapp, lambda: dialog.sample_ready)
+        assert len(dialog.picked_colors) == 1 and not dialog.page_zones().erased_strokes
+
+        # Release Alt -> returns seamlessly to erase tool and resumes erasing.
+        QTest.keyRelease(dialog.canvas, Qt.Key.Key_Alt)
+        qapp.processEvents()
+        assert not dialog.canvas.temp_pick and dialog.current_tool == 'erase'
+        start = QPoint(round(area.x() + .15 * area.width()), round(area.y() + .75 * area.height()))
+        end = QPoint(round(area.x() + .35 * area.width()), round(area.y() + .75 * area.height()))
+        QTest.mousePress(dialog.canvas, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(dialog.canvas, end)
+        QTest.mouseRelease(dialog.canvas, Qt.MouseButton.LeftButton, pos=end)
+        wait(qapp, lambda: dialog.sample_ready)
+        assert len(dialog.page_zones().erased_strokes) == 1
+
+        # Non-Alt keypress or window deactivation clears temp_pick so Alt never gets stuck.
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt); qapp.processEvents()
+        assert dialog.canvas.temp_pick
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_A, Qt.KeyboardModifier.AltModifier); qapp.processEvents()
+        assert not dialog.canvas.temp_pick
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt); qapp.processEvents()
+        assert dialog.canvas.temp_pick
+        QApplication.sendEvent(dialog, QEvent(QEvent.Type.WindowDeactivate))
+        qapp.processEvents()
+        assert not dialog.canvas.temp_pick
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+def test_workbench_incremental_preview_reuses_auto_cache_and_lazy_highlight(tmp_path, qapp):
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'scan.pdf'; multicolor_pdf(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.preview_session.auto_recomputes == 1
+        assert 'highlight' not in dialog.result
+
+        # Adding brush, rect, ellipse erasures and switching erase fill reuses auto cache.
+        dialog.tool_buttons['erase'].click(); qapp.processEvents()
+        dialog.add_zone('erase', ('brush', (0.015, ((0.15, 0.7), (0.3, 0.7)))))
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.add_zone('erase', ('rect', (0.4, 0.65, 0.55, 0.75)))
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.add_zone('erase', ('ellipse', (0.6, 0.65, 0.72, 0.77)))
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.fill.setCurrentIndex(dialog.fill.findData('paper'))
+        wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.preview_session.auto_recomputes == 1
+        assert not dialog.canvas.live_brush_image.isNull()
+
+        # Without protection zones, _prepare_live skips clip bitmap allocation.
+        dialog.canvas._prepare_live()
+        assert not dialog.canvas._has_clip and dialog.canvas.clip.isNull()
+
+        # Highlight image is created lazily only when show_mask is toggled on.
+        assert 'highlight' not in dialog.result
+        dialog.show_mask.setChecked(True); qapp.processEvents()
+        assert 'highlight' in dialog.result and not dialog.result['highlight'].isNull()
+        assert dialog.canvas.image is dialog.result['highlight']
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+def test_workbench_mixed_page_incremental_preview_keeps_native_text_on_top(tmp_path, qapp):
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'mixed.pdf'; generated_pdf(source, mixed=True)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.preview_session.auto_recomputes == 1
+        assert not dialog.preview_session._page_data['pure_scan']
+        dialog.add_zone('erase', ('rect', (0.1, 0.4, 0.25, 0.5)))
+        wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.preview_session.auto_recomputes == 1
+        # Native vector text at ~(330, 530) on 600x800 page must still be dark on top of the scan.
+        cleaned = dialog.result['cleaned']
+        dark_found = any(
+            cleaned.pixelColor(x, y).red() < 80
+            for y in range(round(cleaned.height() * 0.64), round(cleaned.height() * 0.69))
+            for x in range(round(cleaned.width() * 0.54), round(cleaned.width() * 0.78))
+        )
+        assert dark_found, 'Native PDF text above scan disappeared in mixed-page preview'
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+def test_preview_session_matches_plan_page_for_grayscale_ocr_raster_annots_and_clipped_scans(tmp_path, qapp):
+    from app.colorcleanup import PreviewSession
+    store = PdfStore()
+    try:
+        # 1. Multipage PDF where page 2 has an unreadable LA (alpha grayscale) image:
+        #    PreviewSession must raise the exact same error as plan_page on manual erase.
+        la_path = tmp_path / 'la-gray.pdf'
+        with p.open() as doc:
+            doc.new_page(width=300, height=400).insert_image(p.Rect(0, 0, 300, 400), stream=png(sample((300, 400))))
+            la_img = Image.new('LA', (300, 400), (180, 180))
+            doc.new_page(width=300, height=400).insert_image(p.Rect(0, 0, 300, 400), stream=png(la_img))
+            doc.save(la_path)
+        refs = store.load(str(la_path))
+        sess = PreviewSession()
+        zones = CleanupZones(erased=((.2, .2, .5, .5),))
+        with pytest.raises(ValueError, match='透明蒙版'):
+            sess.preview(store, refs[1], CleanupSettings(), zones, mode='images')
+
+        # 2. Hidden OCR overlapping visible text must fail in preview when ocr='remove'.
+        ocr_path = tmp_path / 'ocr-overlap.pdf'
+        generated_pdf(ocr_path, hidden=True)
+        with p.open(ocr_path) as doc:
+            origin = next(span for span in doc[0].get_texttrace() if span['type'] == 3)['chars'][0][2]
+            doc[0].insert_text(origin, 'VISIBLE OVERLAP', fontsize=11)
+            doc.saveIncr()
+        ref = store.load(str(ocr_path))[0]
+        with pytest.raises(ValueError, match='交叠'):
+            PreviewSession().preview(store, ref, CleanupSettings(), CleanupZones(), mode='images', ocr='remove')
+
+        # 3. Repeated grayscale companion image: succeeds without manual erase, fails with manual erase.
+        rep_gray = tmp_path / 'rep-gray.pdf'
+        with p.open() as doc:
+            page = doc.new_page(width=400, height=400)
+            page.insert_image(p.Rect(0, 0, 200, 400), stream=png(sample((200, 400))))
+            g_xref = page.insert_image(p.Rect(220, 20, 300, 100), stream=png(Image.new('L', (80, 80), 120)))
+            page.insert_image(p.Rect(220, 150, 300, 230), xref=g_xref)
+            doc.save(rep_gray)
+        ref = store.load(str(rep_gray))[0]
+        sess = PreviewSession()
+        ok = sess.preview(store, ref, CleanupSettings(), CleanupZones(), mode='images')
+        assert ok['changed'] > 0
+        with pytest.raises(ValueError, match='重复使用'):
+            sess.preview(store, ref, CleanupSettings(), zones, mode='images')
+
+        # 4. Raster mode preserves independent annotations in preview just like plan_page.
+        ras_annot = tmp_path / 'raster-annot.pdf'
+        with p.open() as doc:
+            page = doc.new_page(width=300, height=400)
+            page.draw_line((30, 50), (220, 50), color=(0.85, 0.08, 0.15), width=4)
+            rect = page.add_rect_annot(p.Rect(60, 150, 180, 240))
+            rect.set_colors(stroke=(0.0, 0.7, 0.0), fill=(0.0, 0.7, 0.0))
+            rect.update()
+            doc.save(ras_annot)
+        ref = store.load(str(ras_annot))[0]
+        res = PreviewSession().preview(store, ref, CleanupSettings(), CleanupZones(), mode='raster', preview_width=300)
+        px = res['after'].getpixel((120, 195))
+        assert px[1] > 140 and px[0] < 60, f'Expected preserved green annot in raster preview, got {px}'
+
+        # 5. Clipped full-page scan must not take pure_scan fast path and must keep clip intact.
+        clip_path = tmp_path / 'clipped.pdf'
+        with p.open() as doc:
+            page = doc.new_page(width=400, height=400)
+            page.insert_image(p.Rect(0, 0, 400, 400), stream=png(Image.new('RGB', (400, 400), (200, 200, 200))))
+            # Wrap the image drawing stream in a left-half clip rect.
+            contents = page.read_contents()
+            xref = doc.get_new_xref()
+            doc.update_object(xref, '<<>>')
+            doc.update_stream(xref, b'q 0 0 200 400 re W n\n' + contents + b'\nQ\n')
+            doc.xref_set_key(page.xref, 'Contents', f'{xref} 0 R')
+            doc.save(clip_path)
+        ref = store.load(str(clip_path))[0]
+        sess = PreviewSession()
+        res = sess.preview(store, ref, CleanupSettings(), CleanupZones(), mode='images', preview_width=400)
+        assert not sess._page_data['pure_scan']
+        assert res['after'].getpixel((300, 200)) == (255, 255, 255)
+    finally:
+        store.close_all()
+
+
+def test_alt_modifiers_loupe_leave_dirty_rect_and_chip_parenting(tmp_path, qapp):
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QMouseEvent
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'alt-edges.pdf'; multicolor_pdf(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        # Chip bar helper controls are parented to picked_bar from creation.
+        assert dialog.picked_label.parent() is dialog.picked_bar
+        assert dialog.clear_picked.parent() is dialog.picked_bar
+
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        # Ctrl+Alt (AltGr) and Shift+Alt must NOT activate temp_pick.
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt, Qt.KeyboardModifier.ControlModifier)
+        qapp.processEvents()
+        assert not dialog.canvas.temp_pick
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt, Qt.KeyboardModifier.ShiftModifier)
+        qapp.processEvents()
+        assert not dialog.canvas.temp_pick
+
+        # In move mode, Alt-pick updates _last_hover_rect so moving off-page clears the loupe.
+        area = dialog.canvas.area()
+        inside = QPoint(round(area.x() + 0.5 * area.width()), round(area.y() + 0.5 * area.height()))
+        QApplication.sendEvent(dialog.canvas, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(inside), QPointF(dialog.canvas.mapToGlobal(inside)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        qapp.processEvents()
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt)
+        qapp.processEvents()
+        assert dialog.canvas.temp_pick and not dialog.canvas._last_hover_rect.isEmpty()
+        updates = []
+        orig_update = dialog.canvas.update
+        dialog.canvas.update = lambda *a: (updates.append(a), orig_update(*a))
+        outside = QPoint(2, 2)
+        QApplication.sendEvent(dialog.canvas, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(outside), QPointF(dialog.canvas.mapToGlobal(outside)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.AltModifier))
+        qapp.processEvents()
+        assert updates, 'Moving off page after Alt-pick must repaint old loupe rect'
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+@pytest.mark.parametrize('scale,dpr', [(2.0, 1.5), (3.0, 1.0), (4.5, 1.5)])
+def test_brush_partial_dirty_repaint_matches_full_canvas_without_shift(qapp, scale, dpr):
+    from PyQt6.QtCore import QRect
+    from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QRegion
+    from app.colorcleanupui import CleanupCanvas
+    img = QImage(1100, 1556, QImage.Format.Format_RGB888)
+    img.fill(QColor(235, 230, 215))
+    painter = QPainter(img)
+    painter.setPen(QColor(25, 25, 25))
+    painter.setFont(QFont('Microsoft YaHei UI', 24))
+    for y in range(120, 1450, 110):
+        painter.drawText(80, y, '1. 某班有 48 人，男生占 5/8，女生有 (  ) 人。')
+        painter.drawLine(80, y + 12, 1020, y + 12)
+    painter.end()
+
+    canvas = CleanupCanvas()
+    canvas.image = img
+    canvas.page_size = (595.28, 841.89)
+    canvas.scale = scale
+    canvas.editable = True
+    canvas.role = 'erase'
+    canvas.shape = 'brush'
+    canvas.radius = 0.08
+    w = max(900, int(canvas.page_size[0] * scale) + 49)
+    h = max(900, int(canvas.page_size[1] * scale) + 49)
+    canvas.resize(w, h)
+
+    full = QImage(round(w * dpr), round(h * dpr), QImage.Format.Format_ARGB32)
+    full.setDevicePixelRatio(dpr)
+    full.fill(Qt.GlobalColor.transparent)
+    canvas.hover = None
+    canvas.render(full)
+
+    area = canvas.area()
+    dirty = QRect(int(area.x() + area.width() * 0.25), int(area.y() + area.height() * 0.14), 160, 160)
+    partial = full.copy()
+    canvas.render(partial, dirty.topLeft(), QRegion(dirty))
+
+    x0, y0 = int(dirty.left() * dpr), int(dirty.top() * dpr)
+    x1, y1 = int(dirty.right() * dpr), int(dirty.bottom() * dpr)
+    max_diff = 0
+    for yy in range(y0, y1):
+        for xx in range(x0, x1):
+            c1, c2 = full.pixelColor(xx, yy), partial.pixelColor(xx, yy)
+            d = max(abs(c1.red() - c2.red()), abs(c1.green() - c2.green()), abs(c1.blue() - c2.blue()))
+            if d > max_diff:
+                max_diff = d
+    # Cached QPixmap mode must be bit-identical (0); direct >8M QImage mode allows at most 3 LSB interpolation variance.
+    key_px = round(area.width() * dpr) * round(area.height() * dpr)
+    limit = 3 if key_px > 8_000_000 else 0
+    assert max_diff <= limit, f'Partial repaint shifted/distorted pixels at scale={scale}, dpr={dpr}: max_diff={max_diff}'
+
+
+def test_pick_exit_on_annotations_page_does_not_activate_disabled_erase(tmp_path, qapp):
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'img-and-annot.pdf'
+    with p.open() as doc:
+        p1 = doc.new_page(width=600, height=800)
+        p1.insert_image(p1.rect, stream=png(sample()))
+        p2 = doc.new_page(width=600, height=800)
+        p2.insert_text((40, 60), 'Native text page', fontsize=14)
+        annot = p2.add_rect_annot(p.Rect(60, 120, 220, 180))
+        annot.set_colors(stroke=(0.9, 0.1, 0.15))
+        annot.update()
+        doc.save(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        dialog.set_tool('erase')
+        dialog.set_tool('pick')
+        assert dialog._tool_before_pick == 'erase'
+        # Navigate to annotations-only page 2 while in pick mode
+        dialog.go_to(1)
+        wait(qapp, lambda: dialog.sample_ready and dialog.result.get('mode') == 'annotations')
+        assert not dialog.tool_buttons['erase'].isEnabled()
+        assert dialog._tool_before_pick == 'move'
+        # Exit pick via Esc, toggle_pick_tool, and direct set_tool('erase') fallback
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Escape); qapp.processEvents()
+        assert dialog.current_tool == 'move' and not dialog.tool_buttons['erase'].isChecked()
+        assert not dialog.context.isVisible()
+        dialog.set_tool('pick')
+        dialog.toggle_pick_tool()
+        assert dialog.current_tool == 'move'
+        dialog.set_tool('erase')
+        assert dialog.current_tool == 'move' and not dialog.tool_buttons['erase'].isChecked()
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+def test_workbench_toolbar_alignment_and_alt_pick_over_scrolled_toolbar(tmp_path, qapp, monkeypatch):
+    from PyQt6.QtGui import QCursor
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.themes import FONT_SCALES, current_font_scale, current_theme, theme_manager
+    from app.ui import MainWindow
+    source = tmp_path / 'audit-ui.pdf'; generated_pdf(source)
+    previous_theme, previous_scale = current_theme().key, current_font_scale()
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        dialog.scope.range.setText('1-3')
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
+        dialog.set_tool('erase')
+        wait(qapp, lambda: dialog.sample_ready)
+        rows = (
+            (dialog.previous, dialog.next, dialog.scope.mode, dialog.scope.range),
+            (dialog.red, dialog.blue, dialog.pick, dialog.advanced, *dialog.view_buttons.values()),
+            (*dialog.tool_buttons.values(), dialog.undo_zone, dialog.redo_zone,
+             dialog.fit, dialog.zoom_in, dialog.zoom_out),
+            (*dialog.shape_buttons.values(), dialog.fill),
+        )
+        for scale in FONT_SCALES:
+            theme_manager().apply(current_theme().key, font_scale=scale)
+            qapp.processEvents()
+            for row in rows:
+                sizes = {(widget.mapTo(dialog, QPoint()).y(), widget.height()) for widget in row}
+                assert len(sizes) == 1, (scale, sizes)
+
+        theme_manager().apply(current_theme().key, font_scale=100)
+        qapp.processEvents()
+        assert dialog.tool_hint.isVisible() and dialog.tool_hint.width() > 80
+        full_tip = dialog.tool_hint.toolTip()
+        assert 'Alt' in full_tip
+        dialog.resize(980, 760); qapp.processEvents()
+        assert dialog.tool_hint.isVisible() and dialog.tool_hint.width() > 0
+        assert dialog.tool_hint.toolTip() == full_tip
+        assert dialog.tool_hint.text() == dialog.tool_hint.fontMetrics().elidedText(
+            full_tip, Qt.TextElideMode.ElideRight, dialog.tool_hint.contentsRect().width())
+
+        dialog.resize(1366, 900); qapp.processEvents()
+        dialog.set_zoom(300)
+        wait(qapp, lambda: dialog.sample_ready and not dialog.zoom_timer.isActive())
+        dialog.scroll.verticalScrollBar().setValue(400)
+        qapp.processEvents()
+        toolbar_pos = dialog.toolbar.mapToGlobal(dialog.toolbar.rect().center())
+        canvas_pos = dialog.canvas.mapFromGlobal(toolbar_pos)
+        assert dialog.canvas.rect().contains(canvas_pos)
+        assert not dialog.canvas.visibleRegion().contains(canvas_pos)
+        monkeypatch.setattr(QCursor, 'pos', lambda: toolbar_pos)
+        dialog.canvas.setFocus()
+        dialog.canvas.hover = None
+        QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt)
+        assert dialog.canvas.temp_pick
+        assert dialog.canvas.hover is None
+        QTest.keyRelease(dialog.canvas, Qt.Key.Key_Alt)
+        assert not dialog.canvas.temp_pick
+    finally:
+        close_workbench(dialog, host, qapp)
+        theme_manager().apply(previous_theme, font_scale=previous_scale)
+
+
+def test_workbench_cross_page_undo_and_redo_reset_alt_pick_and_editability(tmp_path, qapp):
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'page-history.pdf'; generated_pdf(source)
+    host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+    dialog = ColorCleanupDialog(host)
+    mark = (.2, .2, .3, .3)
+    try:
+        dialog.show(); wait(qapp, lambda: dialog.sample_ready)
+        dialog.set_tool('erase')
+        dialog.add_zone('erase', ('rect', mark))
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.go_to(1)
+        wait(qapp, lambda: dialog.sample_ready)
+        for restore, page, marks in ((dialog.undo_zones, 0, ()), (dialog.redo_zones, 1, (mark,))):
+            dialog.canvas.setFocus()
+            QTest.keyPress(dialog.canvas, Qt.Key.Key_Alt)
+            assert dialog.canvas.temp_pick and dialog.canvas.editable
+            restore()
+            assert dialog.current == page
+            assert not dialog.canvas.temp_pick and not dialog.canvas.editable
+            assert dialog.canvas.image.isNull()
+            assert dialog.zones.get(0, CleanupZones()).erased == marks
+            QTest.keyRelease(dialog.canvas, Qt.Key.Key_Alt)
+            wait(qapp, lambda: dialog.sample_ready)
+            assert dialog.canvas.editable and dialog.current_tool == 'erase'
+    finally:
+        close_workbench(dialog, host, qapp)
+
+
+@pytest.mark.parametrize('scale, pixels', [(80, 10), (100, 12), (120, 14)])
+def test_loupe_paints_with_the_configured_ui_font_scale(qapp, scale, pixels):
+    from PyQt6.QtGui import QColor, QImage, QPainter
+    from app.colorcleanupui import CleanupCanvas
+    canvas = CleanupCanvas()
+    canvas.resize(320, 320)
+    canvas.source = QImage(20, 20, QImage.Format.Format_RGB32)
+    canvas.source.fill(QColor('#209A48'))
+    canvas.hover = canvas.area().center()
+    surface = QImage(canvas.size(), QImage.Format.Format_ARGB32)
+    previous_scale = qapp.property('uiFontScale')
+    painter = QPainter(surface)
+    try:
+        qapp.setProperty('uiFontScale', scale)
+        canvas._paint_loupe(painter)
+        assert painter.font().pixelSize() == pixels
+    finally:
+        painter.end()
+        qapp.setProperty('uiFontScale', previous_scale)
+
+
+def test_color_cleanup_dialog_uses_translations_in_english_locale(tmp_path, qapp):
+    import json, re
+    from pathlib import Path
+    from types import SimpleNamespace
+    from app import i18n
+    from app.colorcleanupui import ColorCleanupDialog
+    from app.ui import MainWindow
+    source = tmp_path / 'en-cleanup.pdf'; generated_pdf(source)
+    prev = i18n.current_language()
+    host = dialog = None
+    try:
+        i18n.initialize_language(SimpleNamespace(value=lambda k, d: 'en'), qapp)
+        host = MainWindow(); host.ws.open_replace(host.store.load(str(source)), str(source)); host.refresh()
+        dialog = ColorCleanupDialog(host); dialog.resize(1366, 900)
+        cjk = re.compile(r'[\u4e00-\u9fff]')
+        for widget in (dialog.red, dialog.blue, dialog.pick, dialog.advanced,
+                       dialog.view_buttons['original'], dialog.view_buttons['cleaned'],
+                       dialog.tool_buttons['move'], dialog.tool_buttons['erase'], dialog.tool_buttons['keep'],
+                       dialog.undo_zone, dialog.redo_zone,
+                       dialog.shape_buttons['brush'], dialog.shape_buttons['rect'], dialog.shape_buttons['ellipse'],
+                       dialog.cancel_button, dialog.apply, dialog.region_button, dialog.whole):
+            assert widget.text() and not cjk.search(widget.text()), f'Untranslated button: {widget.text()!r}'
+        for i in range(dialog.method.count()):
+            assert not cjk.search(dialog.method.itemText(i)), dialog.method.itemText(i)
+        for i in range(dialog.annotation_type.count()):
+            assert not cjk.search(dialog.annotation_type.itemText(i)), dialog.annotation_type.itemText(i)
+        src = json.loads(Path('app/locales/source.json').read_text(encoding='utf-8'))
+        assert '取色' in src
+
+        dialog.show()
+        wait(qapp, lambda: dialog.sample_ready)
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
+        wait(qapp, lambda: not dialog.timer.isActive())
+        assert dialog.status.text() == 'Enter a page range, for example 1-3,5.'
+        assert not dialog.apply.isEnabled()
+        dialog.scope.range.setText('1-4')
+        wait(qapp, lambda: not dialog.timer.isActive())
+        assert dialog.status.text() == 'Page range 1-4 is outside the document (pages 1–3).'
+        assert not dialog.apply.isEnabled()
+        dialog.scope.range.setText('1-2')
+        wait(qapp, lambda: dialog.sample_ready)
+        assert dialog.apply.isEnabled()
+    finally:
+        if dialog is not None and host is not None:
+            close_workbench(dialog, host, qapp)
+        i18n.initialize_language(SimpleNamespace(value=lambda k, d: prev), qapp)

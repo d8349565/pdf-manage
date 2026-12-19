@@ -59,6 +59,7 @@ def test_image_compression_menu_runs_without_document_or_registry(qapp, tmp_path
     outputs = []
     def run(self):
         self.show()
+        QTest.mouseClick(self.compress_button, Qt.MouseButton.LeftButton)
         deadline = monotonic() + 10
         while self.finish.text() != '完成' and monotonic() < deadline:
             qapp.processEvents()
