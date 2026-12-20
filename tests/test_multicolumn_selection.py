@@ -12,7 +12,7 @@ from app.pdfedits import SelectionLayout, selection_quads, selection_range
 from app.ui import MainWindow
 
 
-@pytest.fixture(scope='module')
+@pytest.fixture(scope='session')
 def qapp():
     return QApplication.instance() or QApplication([])
 
@@ -269,6 +269,86 @@ def test_banded_alternating_fullwidth_and_two_column_sections():
     assert len(layout.gutters) == 2
     lines, _, _ = _selected_lines(raw, (40, 92), (520, 212), layout=layout)
     assert lines == u_left[1:] + u_right + [banner] + d_left + d_right[:2]
+
+
+def test_partial_heading_does_not_interrupt_the_independent_third_column():
+    with p.open() as doc:
+        page = doc.new_page(width=540, height=240)
+        for i in range(5):
+            y = 42 + i * 26
+            if i == 2:
+                page.insert_text((30, y), 'A heading across the first two columns', fontsize=14)
+            else:
+                page.insert_text((30, y), f'Left {i}')
+                page.insert_text((190, y), f'Middle {i}')
+            page.insert_text((360, y), f'Right {i}')
+        raw = page.get_text('rawdict')
+
+    first = (29, 38)
+    body = ['Left 0', 'Left 1', 'Middle 0', 'Middle 1', 'A heading across the first two columns',
+            'Left 3', 'Left 4', 'Middle 3', 'Middle 4']
+    for last, expected in [((255, 142), body), ((440, 142), body + [f'Right {i}' for i in range(5)])]:
+        for a, b in ((first, last), (last, first)):
+            lines, _, quads = _selected_lines(raw, a, b)
+            assert lines == expected
+            assert len(quads) == len(expected)
+
+
+@pytest.mark.parametrize('amounts', [('57.50', '80.00'), ('(57.50)', '(80.00)')])
+def test_numeric_table_keeps_one_row_before_and_after_deferred_detection(amounts):
+    from app.documentlayout import page_layout
+
+    with p.open() as doc:
+        page = doc.new_page(width=460, height=210)
+        _add_lines(page, 40, 50, 26, ['Item', 'Pencil', 'Pen'])
+        _add_lines(page, 202, 50, 26, ['Amount', *amounts])
+        raw = page.get_text('rawdict')
+        items, _ = page_layout(page, infer_aligned_tables=True)
+        tables = [item['table'] for item in items if item['kind'] == 'table']
+    assert tables and tables[0].detection_strategy == 'alignment_grid'
+    first, last = (39, 72), (260, 72)
+    for a, b in ((first, last), (last, first)):
+        for cached in ((), tables):
+            selected, area = selection_range(raw, a, b, cached)
+            assert len(selection_quads(selected, area)) == 2
+            assert selection_text(selected, area, tables) == f'Pencil\t{amounts[0]}'
+    selected, area = selection_range(raw, (39, 46), (260, 98))
+    assert selection_text(selected, area, tables) == f'Item\tAmount\nPencil\t{amounts[0]}\nPen\t{amounts[1]}'
+
+
+@pytest.mark.parametrize('ruled', [True, False])
+def test_single_row_drag_in_ruled_text_or_sparse_number_table(tmp_path, ruled):
+    from app.pdfio import PdfStore
+
+    source = tmp_path / 'fields.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=450, height=200)
+        if ruled:
+            for x in (25, 155, 285, 415):
+                page.draw_line((x, 20), (x, 140))
+            for y in (20, 50, 80, 110, 140):
+                page.draw_line((25, y), (415, y))
+            rows = [('Item', 'Color', 'Size'), ('Pencil', 'Grey', 'Medium'),
+                    ('Pen', 'Blue', 'Small'), ('Book', 'Red', 'Large')]
+        else:
+            rows = [('Item', 'Qty', 'Amount'), ('Pencil', '23', '57.50'),
+                    ('Pen', '', '80.00'), ('Book', '12', '120.00')]
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                if value:
+                    page.insert_text((40 + j * 130, 40 + i * 30), value)
+        doc.save(source)
+    store = PdfStore()
+    try:
+        ref, = store.load(str(source))
+        for cached in (False, True):
+            snapshot = store.text_snapshot(ref, include_tables=cached, infer_aligned_tables=cached)
+            tables = snapshot.get('tables', ())
+            selected, area = selection_range(snapshot['raw'], (38, 66), (360, 66), tables)
+            assert len(selection_quads(selected, area)) == 3
+            assert selection_text(selected, area, tables) == '\t'.join(rows[1])
+    finally:
+        store.close_all()
 
 
 def test_reader_ui_cross_column_drag_copies_and_highlights_in_column_order(qapp, tmp_path):

@@ -1026,23 +1026,37 @@ def layout_text(layout, rectangle=None):
     return '\n'.join(result)
 
 
-def _looks_like_data_table(table):
-    """Distinguish a real borderless data table from aligned multi-column prose."""
+def has_numeric_column(columns):
+    """Use the same number and date formats as the borderless table detector."""
+    from datetime import date
+    from app.pdf2excel.type_parser import parse_value
+
+    def numeric_field(text):
+        # Avoid trying each date format on a hyphenated sentence.
+        if not any(c.isdigit() for c in text) or re.search('[a-zA-Z]', text):
+            return False
+        return isinstance(parse_value(text)[0], (int, float, date))
+
+    short_numeric_columns = 0
+    for values in columns:
+        body = values[1:] if len(values) > 2 else values
+        numeric = sum(map(numeric_field, body))
+        if numeric >= max(2, len(body) * .6):
+            return True
+        # A header and one data row need evidence from two columns.
+        if len(values) == 2 and numeric:
+            short_numeric_columns += 1
+    return short_numeric_columns >= 2
+
+
+def is_data_table(table):
     if table.detection_strategy not in ('alignment_grid', 'text'):
         return True
-    cols = {}
+    columns = defaultdict(list)
     for cell in table.cells:
-        text = (cell.text or '').strip()
-        if text:
-            cols.setdefault(cell.col, []).append(text)
-    if len(cols) < 2:
-        return False
-    for values in cols.values():
-        body = values[1:] if len(values) > 1 else values
-        numeric = sum(1 for v in body if re.fullmatch(r'[\d,.$¥€£%+-]+', v))
-        if body and numeric >= max(2, len(body) * 0.6):
-            return True
-    return False
+        if cell.text.strip():
+            columns[cell.col].append(cell.text)
+    return len(columns) >= 2 and has_numeric_column(columns.values())
 
 
 def selection_text(raw, rectangle, tables):
@@ -1050,12 +1064,13 @@ def selection_text(raw, rectangle, tables):
     area = p.Rect(rectangle)
     # Aligned prose can also look like a borderless table. For an already
     # isolated column, do not rebuild every inferred cell on each mouse move.
-    if ('flow_text' in raw and raw.get('selection_area') == tuple(area)
-            and (not tables
-                 or (not raw.get('cross_column')
-                     and all(table.detection_strategy in ('alignment_grid', 'text') for table in tables))
-                 or (raw.get('cross_column') and not any(_looks_like_data_table(t) for t in tables)))):
-        return raw['flow_text']
+    if 'flow_text' in raw and raw.get('selection_area') == tuple(area):
+        if raw.get('cross_column'):
+            tables = [table for table in tables if is_data_table(table)]
+        else:
+            tables = [table for table in tables if table.detection_strategy not in ('alignment_grid', 'text')]
+        if not tables:
+            return raw['flow_text']
     blocks = []
     for block in raw.get('blocks', ()):
         if block.get('bbox') is not None and not area.intersects(p.Rect(block['bbox'])):
