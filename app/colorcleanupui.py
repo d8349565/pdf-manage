@@ -23,6 +23,7 @@ from app.pagetoolsui import ClearComboBox, PageScope
 from app.pdfio import PdfError, WriteOptions
 from app.progress import run_operation
 from app.themes import scaled_font_pixels, set_theme_style, ui_color
+from app.workspace import page_intervals, preferred_scope
 
 
 PRESET_RED = (210, 25, 45)
@@ -779,8 +780,12 @@ class _Scope(PageScope):
         super().__init__(pages, selected)
         self.current = current
         self.mode.insertItem(0, tr('当前页（第 {p0} 页）', p0=f'{current + 1}'), 'current')
-        self.mode.setCurrentIndex(self.mode.findData('all'))
+        self.mode.setCurrentIndex(self.mode.findData(preferred_scope(selected, len(pages))))
         self.range.setMaximumWidth(120)
+
+    def sync(self):
+        super().sync()
+        self.mode.setToolTip(page_intervals(self.selected) if self.mode.currentData() == 'selected' else '')
 
     def indices(self):
         return [self.current] if self.mode.currentData() == 'current' else super().indices()
@@ -1078,7 +1083,7 @@ class ColorCleanupDialog(QDialog):
         from app.shortcuts import bind_window
         bind_window(self)
         self.update_history_buttons()
-        self.invalidate()
+        self.scope_changed()
         QTimer.singleShot(0, self.fit_zoom)
 
     def button(self, text, icon='', callback=None, *, checkable=False):

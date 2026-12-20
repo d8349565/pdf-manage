@@ -15,7 +15,7 @@ from app.progress import run_operation
 from app.rasterpdf import RasterOptions, rasterize_pdf
 from app.storage import export_path
 from app.storageui import SETTINGS_QSS, settings_form
-from app.workspace import parse_page_range
+from app.workspace import page_intervals, parse_page_range, preferred_scope
 
 
 def unused_path(source):
@@ -45,7 +45,12 @@ class RasterDialog(QDialog):
             hint(layout, tr('原件签名结构无法确认。副本只保存页面影像，不保留数字签名效力。'))
         form = settings_form()
         self.scope = QComboBox()
-        self.scope.addItems([tr('全部页面'), tr('当前页'), tr('所选页面'), tr('指定页码')])
+        self.scope.addItem(tr('全部页面'), 'all')
+        self.scope.addItem(tr('当前页'), 'current')
+        self.scope.addItem(tr('所选页面（{p0} 页）', p0=len(self.selected)) if self.selected else tr('所选页面'), 'selected')
+        self.scope.addItem(tr('指定页码'), 'range')
+        if not recovery:
+            self.scope.setCurrentIndex(self.scope.findData(preferred_scope(self.selected, count)))
         self.scope.setAccessibleName(tr('影像副本页面范围'))
         form.addRow(tr('转换范围'), self.scope)
         self.range = QLineEdit()
@@ -86,12 +91,12 @@ class RasterDialog(QDialog):
         self.validate()
 
     def indices(self):
-        mode = self.scope.currentIndex()
-        if mode == 0:
+        mode = self.scope.currentData()
+        if mode == 'all':
             return list(range(self.count))
-        if mode == 1:
+        if mode == 'current':
             return [self.current]
-        if mode == 2:
+        if mode == 'selected':
             if not self.selected:
                 raise ValueError('请先在工作区选择页面，或改用其他范围。')
             return list(self.selected)
@@ -104,7 +109,9 @@ class RasterDialog(QDialog):
         return RasterOptions(dpi, image_format, encryption, unencrypted_confirmed)
 
     def validate(self):
-        self.range.setEnabled(self.scope.currentIndex() == 3)
+        mode = self.scope.currentData()
+        self.range.setEnabled(mode == 'range')
+        self.scope.setToolTip(page_intervals(self.selected) if mode == 'selected' else '')
         try:
             self.indices()
             path = Path(self.output.text().strip()).resolve()
@@ -140,7 +147,7 @@ def open_raster(host, *, recovery=False):
     if not host._allow_operation('raster_copy'):
         return
     dialog = RasterDialog(len(host.ws.pages), host.ws.preview_index() or 0,
-                          sorted(host.ws.selected), host.ws.path, host, recovery=recovery)
+                          host.ws.target_indices(), host.ws.path, host, recovery=recovery)
     try:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return

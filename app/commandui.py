@@ -8,6 +8,14 @@ from app.shortcutcommands import COMMANDS
 from app.themes import set_theme_style
 
 
+def _in_order(text, words):
+    for word in words:
+        _, match, text = text.partition(word)
+        if not match:
+            return False
+    return True
+
+
 class CommandSearch(QDialog):
     def __init__(self, host):
         super().__init__(host)
@@ -74,6 +82,7 @@ class CommandSearch(QDialog):
     def rebuild(self):
         self.list.clear()
         query = self.query.text().casefold().split()
+        phrase = ''.join(query)
         aliases = {'document.watermark': tr('去水印 删除水印 加水印'), 'scan.ocr': tr('OCR 扫描识别'),
                    'convert.pdf_images': tr('转图片 长图'), 'pages.resize': tr('纸张大小'),
                    'document.seam_stamp': tr('骑缝章 印章'), 'pages.split': tr('拆分PDF')}
@@ -83,29 +92,32 @@ class CommandSearch(QDialog):
             if not command.menu or command.scope not in ('main', 'reader', 'pages'):
                 continue
             path = ' → '.join(tr(part) for part in command.menu)
-            label = action.text() or tr(command.label)
+            label = ''.join((action.text() or tr(command.label)).casefold().split())
             binding = self.host.shortcut_manager.label(key)
-            text = ' '.join((label, path, binding, aliases.get(key, ''))).casefold()
+            text = ' '.join((label, ''.join(path.split()), binding, aliases.get(key, ''))).casefold()
             if not all(word in text for word in query):
                 continue
             enabled = key in self.home_tasks or (action.isEnabled() and action.isVisible())
             if command.scope != 'main' and not self.host.ws.pages:
                 enabled = False
-            records.append((not enabled, not all(word in label.casefold() for word in query),
-                            key, path, binding))
-        records.sort(key=lambda row: row[:2])
-        for disabled, _, key, path, binding in records:
+            # A reverse conversion must not win by being enabled when the requested one is disabled.
+            in_label = all(word in label for word in query)
+            out_of_order = in_label and not _in_order(label, query)
+            rank = (out_of_order, not enabled, label != phrase, phrase not in label, not in_label)
+            records.append((rank, enabled, key, path, binding))
+        records.sort(key=lambda row: row[0])
+        for _, enabled, key, path, binding in records:
             text = path + ('    ·    ' + binding if binding else '')
             item = QListWidgetItem(text)
             item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, key)
-            if disabled:
+            if not enabled:
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list.addItem(item)
-        if records and not records[0][0]:
+        if records and records[0][1]:
             self.list.setCurrentRow(0)
         self.status.setText(tr('未找到匹配') if not records else
-                            tr('当前不可用，请检查文档和选择范围。') if records[0][0] else
+                            tr('当前不可用，请检查文档和选择范围。') if not records[0][1] else
                             tr('↑ ↓ 选择，Enter 打开，Esc 关闭'))
 
     def run(self, item):

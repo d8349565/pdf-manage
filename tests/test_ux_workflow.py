@@ -82,6 +82,25 @@ def test_scope_follows_explicit_selection(arranged, source, monkeypatch, tmp_pat
             dlg.deleteLater()
 
 
+def test_cleanup_preview_stays_in_selected_pages_after_scrolling(arranged):
+    from app.colorcleanupui import ColorCleanupDialog
+
+    arranged.ws.last_preview_index = 4
+    dialog = ColorCleanupDialog(arranged)
+    try:
+        assert dialog.scope.indices() == [1, 3]
+        assert dialog.scope.mode.toolTip() == '2, 4'
+        assert dialog.current == 1 and not dialog.previous.isEnabled()
+        dialog.navigate(1)
+        assert dialog.current == 3 and not dialog.next.isEnabled()
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('all'))
+        assert dialog.scope.indices() == list(range(5))
+        assert not dialog.scope.mode.toolTip()
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
 def test_selected_page_delete_and_restore(arranged, qapp):
     w = arranged
     assert page_intervals([0, 1, 2, 4]) == '1–3, 5'
@@ -176,6 +195,24 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     bindings['app.find_command'] = []
     assert not window.shortcut_manager.apply(bindings)
     assert tasks['more'].text() == tasks['more'].accessibleName()
+
+
+def test_command_search_respects_conversion_direction(window):
+    window.show_command_search()
+    dialog = window.command_search
+    role = Qt.ItemDataRole.UserRole
+    for query, expected in (
+        ('PDF转Word', 'convert.pdf_word'), ('PDF 转 Word', 'convert.pdf_word'),
+        ('pdf　转  WORD', 'convert.pdf_word'), ('PDF Word', 'convert.pdf_word'),
+        ('Word转PDF', 'convert.word_pdf'), ('Word 转 PDF', 'convert.word_pdf'),
+        ('打印', 'file.batch_print'), ('扫描识别', 'scan.ocr'), ('Ctrl+O', 'file.open'),
+    ):
+        dialog.query.setText(query)
+        assert dialog.list.currentItem().data(role) == expected, query
+    dialog.query.setText('PDF 转 图片')
+    assert dialog.list.item(0).data(role) == 'convert.pdf_images'
+    assert dialog.list.currentItem() is None
+    dialog.reject()
 
 
 def test_empty_document_commands_and_ocr_permissions(window, source):

@@ -298,6 +298,18 @@ def test_unknown_signature_ui_exposes_recovery_and_keeps_destructive_actions_dis
         close_window(window, qapp)
 
 
+@pytest.mark.parametrize('selected,recovery', [([], False), ([1], False), ([0, 1, 2], False), ([0, 2], True)])
+def test_raster_defaults_to_all_without_partial_multi_selection_or_in_recovery(qapp, tmp_path, selected, recovery):
+    from app.rasterui import RasterDialog
+
+    dialog = RasterDialog(3, 1, selected, tmp_path / 'source.pdf', recovery=recovery)
+    try:
+        assert dialog.scope.currentData() == 'all'
+        assert dialog.indices() == [0, 1, 2]
+    finally:
+        dialog.close()
+
+
 def test_raster_dialog_ranges_and_collision_prevention(qapp, tmp_path):
     from app.rasterui import RasterDialog
     source = tmp_path / 'source.pdf'
@@ -309,7 +321,11 @@ def test_raster_dialog_ranges_and_collision_prevention(qapp, tmp_path):
             dialog.quality.setCurrentIndex(index)
             assert dialog.options() == RasterOptions(*expected)
         assert dialog.output.text().endswith('source_影像副本_2.pdf')
+        assert dialog.indices() == [1, 4]
+        assert dialog.scope.toolTip() == '2, 5'
+        dialog.scope.setCurrentIndex(0)
         assert dialog.indices() == list(range(6))
+        assert not dialog.scope.toolTip()
         dialog.scope.setCurrentIndex(1)
         assert dialog.indices() == [2]
         dialog.scope.setCurrentIndex(2)
