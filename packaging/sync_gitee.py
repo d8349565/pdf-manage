@@ -107,38 +107,50 @@ def fetch(url, name, size_limit, digest=None, *, size=None, output=None, redirec
 
 
 def github_originals(tag, folder, token):
-    release, _ = api(f'{GITHUB_API}/releases/tags/{tag}', github_token=token)
-    if release.get('tag_name') != tag or release.get('prerelease') is not False or release.get('draft') is not False:
-        raise ReleaseError(f'{tag}: GitHub has no published stable Release for this tag.')
+    def stable(version):
+        row, _ = api(f'{GITHUB_API}/releases/tags/{version}', github_token=token)
+        if row.get('tag_name') != version or row.get('prerelease') is not False or row.get('draft') is not False:
+            raise ReleaseError(f'{version}: GitHub has no published stable Release for this tag.')
+        return row
+
+    release = stable(tag)
     names = (mirror.INSTALLER_NAME, mirror.portable_name(tag), mirror.OCR_NAME, mirror.CHECKSUMS_NAME)
     rows = {}
     for name in names:
-        assets = [item for item in release['assets'] if item.get('name') == name and item.get('state') == 'uploaded']
+        source = release
+        # Never use the fallback to mask a damaged or incomplete current upload.
+        if name == mirror.OCR_NAME and not any(item.get('name') == name for item in release['assets']):
+            source = stable(OCR_COMPATIBILITY_TAG)
+        assets = [item for item in source['assets'] if item.get('name') == name]
         limit = mirror.MAX_CHECKSUM_BYTES if name == mirror.CHECKSUMS_NAME else mirror.MAX_ASSET_BYTES
-        if len(assets) != 1 or type(assets[0].get('size')) is not int or not 0 < assets[0]['size'] <= limit:
+        if (len(assets) != 1 or assets[0].get('state') != 'uploaded'
+                or type(assets[0].get('size')) is not int or not 0 < assets[0]['size'] <= limit):
             raise ReleaseError(f'{name}: missing, incomplete, or above the Gitee attachment limit.')
-        rows[name] = assets[0]
+        rows[name] = source['tag_name'], assets[0]
 
     def original(name, expected=None):
-        row = rows[name]
+        source_tag, row = rows[name]
         official = row.get('digest') or ''
         if official:
             if not official.startswith('sha256:') or not mirror.digest_valid(official[7:].lower()):
                 raise ReleaseError(f'{name}: GitHub asset digest is invalid.')
             if expected and official[7:].lower() != expected:
                 raise ReleaseError(f'{name}: GitHub API digest and SHA256SUMS.txt disagree.')
-        url = f'{APP_PROJECT_URL}/releases/download/{tag}/{quote(name)}'
+        url = f'{APP_PROJECT_URL}/releases/download/{source_tag}/{quote(name)}'
         with (folder / name).open('xb') as output:
             size, digest, _ = fetch(url, name, row['size'], expected or official[7:].lower(),
                                     size=row['size'], output=output, redirect=github_redirect)
-        return mirror.ReleaseFile(tag, name, size, digest)
+        return mirror.ReleaseFile(source_tag, name, size, digest)
 
     checksums = original(mirror.CHECKSUMS_NAME)
     checksum_text = (folder / checksums.name).read_bytes()
     installer, portable, ocr = [original(name, mirror.checksum_from_text(checksum_text, name)) for name in names[:3]]
+    compatibility = mirror.zip_ocr_compatibility(folder / ocr.name)
+    if ocr.tag != tag and compatibility != mirror.OCR_COMPATIBILITY:
+        raise ReleaseError(f'{ocr.tag}: incompatible shared OCR package.')
     notes = (release.get('body') or '').encode('utf-8')[:48 * 1024].decode('utf-8', 'ignore')
     return mirror.StableRelease(
-        tag, installer, portable, ocr, checksums, mirror.zip_ocr_compatibility(folder / ocr.name),
+        tag, installer, portable, ocr, checksums, compatibility,
         notes, (release.get('published_at') or '')[:40],
     )
 
@@ -210,6 +222,8 @@ def existing_ocr(original, rows):
     if public_asset(current, original):
         verify_gitee_file(original)
         return original
+    if original.tag == OCR_COMPATIBILITY_TAG:
+        raise ReleaseError(f'{original.tag}: shared OCR attachment missing from Gitee.')
     compatibility = next((row for row in rows if row.get('tag_name') == OCR_COMPATIBILITY_TAG
                           and row.get('prerelease') is False and not row.get('draft')), None)
     candidate = replace(original, tag=OCR_COMPATIBILITY_TAG)

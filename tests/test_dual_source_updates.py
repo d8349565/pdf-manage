@@ -516,6 +516,53 @@ def publisher():
     return module
 
 
+@pytest.mark.parametrize('case', ['shared', 'bundled', 'incomplete', 'wrong_hash', 'draft'])
+def test_publisher_uses_verified_shared_ocr_only_when_omitted(publisher, tmp_path, monkeypatch, case):
+    tag = 'v1.5.4'
+    shared = publisher.OCR_COMPATIBILITY_TAG
+    files = {mirror.INSTALLER_NAME: b'setup', mirror.portable_name(tag): b'portable', mirror.OCR_NAME: b'ocr'}
+    files[mirror.CHECKSUMS_NAME] = ''.join(
+        f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name, data in files.items()).encode()
+    urls = []
+
+    def metadata(url, **kwargs):
+        version = url.rsplit('/', 1)[1]
+        keys = [mirror.OCR_NAME] if version == shared else [mirror.INSTALLER_NAME, mirror.portable_name(tag),
+                                                           mirror.CHECKSUMS_NAME]
+        if version == tag and case in ('bundled', 'incomplete'):
+            keys.append(mirror.OCR_NAME)
+        assets = [dict(name=k, size=len(files[k]), state='uploaded',
+                       digest='sha256:' + hashlib.sha256(files[k]).hexdigest()) for k in keys]
+        if version == tag and case == 'incomplete':
+            assets[-1]['state'] = 'new'
+        if version == shared and case == 'wrong_hash':
+            assets[0]['digest'] = 'sha256:' + '0' * 64
+        return dict(tag_name=version, prerelease=False, draft=version == shared and case == 'draft',
+                    assets=assets), None
+
+    def fetch(url, name, limit, digest, *, size, output, **kwargs):
+        urls.append(url)
+        assert digest == hashlib.sha256(files[name]).hexdigest()
+        output.write(files[name])
+        return size, digest, b''
+
+    monkeypatch.setattr(publisher, 'api', metadata)
+    monkeypatch.setattr(publisher, 'fetch', fetch)
+    monkeypatch.setattr(mirror, 'zip_ocr_compatibility', lambda path: mirror.OCR_COMPATIBILITY)
+    if case in ('incomplete', 'wrong_hash', 'draft'):
+        with pytest.raises(publisher.ReleaseError):
+            publisher.github_originals(tag, tmp_path, '')
+        return
+    result = publisher.github_originals(tag, tmp_path, '')
+    expected = tag if case == 'bundled' else shared
+    assert result.ocr.tag == expected
+    assert urls[-1].endswith(f'/download/{expected}/{mirror.OCR_NAME}')
+    uploaded = []
+    monkeypatch.setattr(publisher, 'upload_file', lambda _, path, token: uploaded.append(path.name))
+    publisher.stage_release(result, tmp_path, dict(id=1, assets=[]), 'commit', 'test')
+    assert (mirror.OCR_NAME in uploaded) == (case == 'bundled')
+
+
 def test_publisher_rejects_a_wrong_ocr_attachment_on_the_current_release(publisher, monkeypatch):
     ocr = mirror.ReleaseFile(LATEST, mirror.OCR_NAME, len(INSTALLER), SHA256)
     current = dict(tag_name=LATEST, prerelease=False, assets=[
