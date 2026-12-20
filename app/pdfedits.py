@@ -222,6 +222,11 @@ def _selection_line_at(entries, row_for_line, point):
         elif right + gutter < x0:
             column_right = min(column_right, (right + x0) / 2)
 
+    col_bounds = anchor_row.get('col_bounds')
+    if col_bounds is not None:
+        column_left = max(column_left, col_bounds[0])
+        column_right = min(column_right, col_bounds[1])
+
     def in_column(index):
         x0, _, x1, _ = entries[index][0]['bbox']
         return row_for_line[index]['horiz'] and x0 < column_right and x1 > column_left
@@ -309,10 +314,13 @@ def _selection_parts(line, chars):
     for i, (char, _) in enumerate(chars):
         if char['c'].isspace():
             continue
-        if previous is not None and char['bbox'][0] - chars[previous][0]['bbox'][2] > height * .8:
-            group = chars[first:previous + 1]
-            yield dict(line, bbox=_char_bounds(group)), group
-            first = i
+        if previous is not None:
+            gap = char['bbox'][0] - chars[previous][0]['bbox'][2]
+            single_space = i - previous == 2 and chars[previous + 1][0]['c'].isspace()
+            if gap > (height * 1.6 if single_space else height * .8):
+                group = chars[first:previous + 1]
+                yield dict(line, bbox=_char_bounds(group)), group
+                first = i
         previous = i
     if first:
         chars = chars[first:]
@@ -360,6 +368,7 @@ def _mark_labelled_rows(rows, height, width):
 def _selection_boxes(rows, height):
     """Group nearby OCR words for gutter detection only. Keep original hit boxes."""
     for row, parts in rows:
+        boxes = []
         box = parts[0][0]['bbox']
         # A cluster of short words can have wider spaces than a narrow
         # newspaper gutter. Never join full lines solely by their spacing.
@@ -372,42 +381,47 @@ def _selection_boxes(rows, height):
             if row.get('contents') or (i == 1 and row.get('marker')) or (fragmented and gap < height * 1.6):
                 box = (box[0], min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3]))
             else:
-                yield box
+                boxes.append(box)
                 box = other
-        yield box
+        boxes.append(box)
+        yield boxes
 
 
-def _gutter_runs(boxes, edge, height):
+def _gutter_runs(rows, edge, height):
     """A spanning line or a large vertical gap separates local sections."""
+    min_gutter = height * .55
     run = []
     bottom = -float('inf')
-    for box in boxes:
-        crosses = box[0] < edge and box[2] > edge - height * .8
-        if crosses or box[1] > bottom + 3 * height:
+    # If a heading bridges two columns, a third column on the same
+    # baseline must not extend that broken gutter through the heading.
+    for row in rows:
+        crosses = any(b[0] < edge and b[2] > edge - min_gutter for b in row)
+        if crosses or row[0][1] > bottom + 3 * height:
             if len(run) >= 3:
                 yield run
             run = []
             bottom = -float('inf')
         if not crosses:
-            run.append(box)
-            bottom = max(bottom, box[3])
+            run.extend(row)
+            bottom = max(bottom, max(b[3] for b in row))
     if len(run) >= 3:
         yield run
 
 
-def _selection_gutters(boxes, height):
+def _selection_gutters(rows, height):
     """Find uninterrupted local gaps. Unlike export, even a sparse neighbour matters."""
+    boxes = [box for row in rows for box in row]
     if len(boxes) < 3:
         return
     # OCR margins jitter by fractions of a point. Scan each band of nearby
     # leading edges once, then measure the actual gap inside each local run.
-    first = min(b[2] for b in boxes) + height * .8
+    first = min(b[2] for b in boxes) + height * .55
     next_edge = first
     for edge in sorted({b[0] for b in boxes if b[0] >= first}):
         if edge < next_edge:
             continue
         next_edge = edge + height * .5
-        for run in _gutter_runs(boxes, edge, height):
+        for run in _gutter_runs(rows, edge, height):
             left = [b for b in run if b[0] < edge]
             right = [b for b in run if b[0] >= edge]
             if not left or not right:
@@ -423,6 +437,79 @@ def _selection_gutters(boxes, height):
                 yield max(b[2] for b in left), min(b[1] for b in run), margin, max(b[3] for b in run)
 
 
+def _numeric_columns(columns, cuts):
+    """Recognize aligned fields before the slower table detector runs on copy."""
+    from app.documentlayout import has_numeric_column
+
+    # A missing cell or a short title can leave the columns different lengths.
+    # Require at least two shared baselines, counting whole fields as numbers.
+    if not has_numeric_column([''.join(char['c'] for char, _ in chars) for _, chars in column]
+                              for column in columns):
+        return False
+    _, rows = _order_selection_entries(part for column in columns for part in column)
+    aligned = 0
+    for row in {id(row): row for row in rows}.values():
+        fields = row['items']
+        if any(fields[0][0]['bbox'][2] <= cut <= fields[-1][0]['bbox'][0] for cut in cuts):
+            aligned += 1
+            if aligned == 2:
+                return True
+    return False
+
+
+def _reading_groups(parts, gutters, bounds):
+    """Split at uninterrupted gaps first. A local heading only divides its own columns."""
+    def center_y(part):
+        box = part[0]['bbox']
+        return (box[1] + box[3]) / 2
+
+    remaining = parts
+    # At each section top use the longest continuous gutter. Shorter gutters
+    # belong to one child region, e.g. a two-column story beside a sidebar.
+    while remaining and gutters:
+        _, top, _, bottom = min(gutters, key=lambda g: (g[1], -g[3]))
+        above, band, below = [], [], []
+        for part in remaining:
+            y = center_y(part)
+            if y < top:
+                above.append(part)
+            elif y <= bottom:
+                band.append(part)
+            else:
+                below.append(part)
+        if above:
+            yield above, bounds, False
+
+        cuts = sorted({(x0 + x1) / 2 for x0, y0, x1, y1 in gutters if y0 == top and y1 == bottom})
+        edges = [bounds[0], *cuts, bounds[1]]
+        columns = [[] for _ in edges[1:]]
+        for part in band:
+            box = part[0]['bbox']
+            columns[bisect_right(cuts, (box[0] + box[2]) / 2)].append(part)
+        if _numeric_columns(columns, cuts):
+            yield band, bounds, True
+        else:
+            for items, left, right in zip(columns, edges, edges[1:]):
+                local = [g for g in gutters if g[1] <= bottom and left < (g[0] + g[2]) / 2 < right]
+                yield from _reading_groups(items, local, (left, right))
+        remaining = below
+        gutters = [(x0, max(y0, bottom), x1, y1) for x0, y0, x1, y1 in gutters if y1 > bottom]
+    if remaining:
+        yield remaining, bounds, False
+
+
+def _build_reading_order(parts, gutters, bounds=(-float('inf'), float('inf'))):
+    ordered, rows = [], []
+    for items, limits, table in _reading_groups(parts, gutters, bounds):
+        entries, group_rows = _order_selection_entries(items)
+        for row in group_rows:
+            row['col_bounds'] = limits
+            row['table'] = table
+        ordered.extend(entries)
+        rows.extend(group_rows)
+    return ordered, rows
+
+
 class SelectionLayout:
     """Prepare the page once so mouse moves only resolve the current range."""
     def __init__(self, raw):
@@ -435,11 +522,23 @@ class SelectionLayout:
         self.bands = [row['band'] for row, _ in rows]
         height = median(b - t for t, b in self.bands) if rows else 0
         _mark_labelled_rows(rows, height, raw.get('width', 0))
-        boxes = list(_selection_boxes(rows, height))
-        self.gutters = tuple(_selection_gutters(boxes, height)) if height > 0 else ()
+        row_boxes = list(_selection_boxes(rows, height))
+        self.gutters = tuple(_selection_gutters(row_boxes, height)) if height > 0 else ()
+        # Repeated horizontal rules distinguish a text grid from newspaper
+        # columns while the full table analysis is still deferred.
+        rules = {}
+        for x0, y0, x1, y1 in raw.get('selection_rules', ()):
+            rules.setdefault((round(x0), round(x1)), set()).add(round((y0 + y1) / 2))
+        self.grids = [(left, min(ys), right, max(ys)) for (left, right), ys in rules.items() if len(ys) >= 3]
+        self._reading_order = None
         self.columns = {}
 
-    def between(self, start, end):
+    def _page_reading_order(self):
+        if self._reading_order is None:
+            self._reading_order = _build_reading_order(self.parts, self.gutters)
+        return self._reading_order
+
+    def between(self, start, end, tables=()):
         if not self.gutters:
             return self.page
 
@@ -449,6 +548,10 @@ class SelectionLayout:
             return min(band[1], max(band[0], point.y))
 
         first_y, last_y = sorted((row_y(start), row_y(end)))
+
+        def covers_drag(box, x0, x1):
+            return box[0] <= x0 and box[2] >= x1 and box[1] <= first_y and box[3] >= last_y
+
         left, right = -float('inf'), float('inf')
         top, bottom = -float('inf'), float('inf')
         for x0, y0, x1, y1 in self.gutters:
@@ -457,7 +560,11 @@ class SelectionLayout:
             # Whitespace belongs to the starting column until the pointer
             # actually reaches the other column. Allow starting in the gap too.
             if min(start.x, end.x) <= x0 and max(start.x, end.x) >= x1:
-                return self.page
+                from app.documentlayout import is_data_table
+                if (any(covers_drag(box, x0, x1) for box in self.grids)
+                        or any(covers_drag(t.bbox, x0, x1) and is_data_table(t) for t in tables)):
+                    return self.page
+                return self._page_reading_order()
             anchor = end.x if x0 < start.x < x1 else start.x
             if anchor < (x0 + x1) / 2:
                 right = min(right, x0)
@@ -465,13 +572,18 @@ class SelectionLayout:
                 left = max(left, x1)
             top, bottom = max(top, y0), min(bottom, y1)
         if top == -float('inf'):
-            return self.page
+            return self._page_reading_order()
         bounds = left, top, right, bottom
         if bounds not in self.columns:
             entries = [(line, chars) for line, chars in self.parts
                        if left <= line['bbox'][0] and line['bbox'][2] <= right
                        and top <= (line['bbox'][1] + line['bbox'][3]) / 2 <= bottom]
-            self.columns[bounds] = _order_selection_entries(entries) if entries else self.page
+            local = [g for g in self.gutters if left < (g[0] + g[2]) / 2 < right
+                     and top <= g[1] and g[3] <= bottom]
+            if entries and local:
+                self.columns[bounds] = _build_reading_order(entries, local, (left, right))
+            else:
+                self.columns[bounds] = _order_selection_entries(entries) if entries else self._page_reading_order()
         return self.columns[bounds]
 
 
@@ -487,7 +599,7 @@ def selection_range(raw, start, end, tables=(), *, layout=None):
         entries, row_for_line = _order_selection_entries(entries)
     else:
         layout = layout or SelectionLayout(raw)
-        entries, row_for_line = layout.between(start, end)
+        entries, row_for_line = layout.between(start, end, tables)
     if not entries:
         return dict(raw, blocks=[]), p.Rect()
 
@@ -527,6 +639,8 @@ def selection_range(raw, start, end, tables=(), *, layout=None):
         # This range already has a reading order. Re-inferring columns from a
         # clipped subset can separate words or put all page numbers at the end.
         result['flow_text'] = _selection_flow_text(result['blocks'][0]['lines'], rows)
+        if any(row.get('table') or row.get('col_bounds') != rows[0].get('col_bounds') for row in rows):
+            result['cross_column'] = True
     return result, area
 
 

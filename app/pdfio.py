@@ -1452,8 +1452,17 @@ class PdfStore:
             with self._render_page(ref) as page:
                 from app.pdfedits import annotation_summary
                 flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
-                snapshot = dict(raw=self._textpage_for_page(ref, page, flags).extractRAWDICT(),
-                                annotations=annotation_summary(page))
+                if not include_tables:
+                    flags |= pymupdf.TEXT_COLLECT_VECTORS
+                raw = self._textpage_for_page(ref, page, flags).extractRAWDICT()
+                if not include_tables:
+                    # Keep just the thin horizontal rules for drag selection.
+                    # Other consumers expect text blocks only, even on drawings.
+                    raw['selection_rules'] = [b['bbox'] for b in raw['blocks']
+                                              if b['type'] == 3 and b.get('isrect')
+                                              and b['bbox'][3] - b['bbox'][1] <= 3]
+                    raw['blocks'] = [b for b in raw['blocks'] if b['type'] != 3]
+                snapshot = dict(raw=raw, annotations=annotation_summary(page))
                 if include_tables:
                     from app.documentlayout import page_layout, table_has_column_gutters
                     layout, _ = (page_layout(page, infer_aligned_tables=True)

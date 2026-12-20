@@ -1094,7 +1094,7 @@
     "app/pdfimages.py:32"
   ],
   "仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。": [
-    "app/pdfedits.py:728"
+    "app/pdfedits.py:842"
   ],
   "仅改变阅读显示，保存、导出和打印仍用原色。\n图片、扫描页和批注也会按明暗换色，不单独识别文字。": [
     "app/readingcolors.py:261"
@@ -2173,7 +2173,7 @@
     "app/compression.py:131"
   ],
   "压缩结果仍超过大小限制，未导出文件。": [
-    "app/pdfio.py:1607"
+    "app/pdfio.py:1616"
   ],
   "压缩结果没有变小，仍要另存吗？": [
     "app/compression.py:753"
@@ -2518,7 +2518,7 @@
     "app/compression.py:152"
   ],
   "取消选择": [
-    "app/textselection.py:354"
+    "app/textselection.py:355"
   ],
   "取色": [
     "app/colorcleanupui.py:921"
@@ -3187,7 +3187,7 @@
     "app/translation/ui.py:2334"
   ],
   "复制文字": [
-    "app/textselection.py:348",
+    "app/textselection.py:349",
     "app/textselection.py:53"
   ],
   "复制正文文字": [
@@ -4055,7 +4055,7 @@
     "app/regioncapture.py:433"
   ],
   "已复制 {p0} 字": [
-    "app/textselection.py:330"
+    "app/textselection.py:331"
   ],
   "已复制 {p0} 页 · 可撤销": [
     "app/ui.py:7165"
@@ -4762,7 +4762,7 @@
     "app/mergeopenui.py:420"
   ],
   "所选文字与图片重叠，无法安全原地修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": [
-    "app/pdfedits.py:740"
+    "app/pdfedits.py:854"
   ],
   "所选水印所在页面": [
     "app/watermarkui.py:261"
@@ -5106,7 +5106,7 @@
     "app/ui.py:3432"
   ],
   "扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。": [
-    "app/pdfedits.py:739"
+    "app/pdfedits.py:853"
   ],
   "扫描图片需要 OCR 才能搜索。": [
     "app/searchui.py:271"
@@ -7105,7 +7105,7 @@
     "app/shortcuts.py:51"
   ],
   "此操作只能另存副本，不能覆盖来源文件。": [
-    "app/pdfio.py:1600"
+    "app/pdfio.py:1609"
   ],
   "此操作在输入框内使用，请选择不占用文字输入和原生编辑的组合或功能键。": [
     "app/shortcuts.py:56"
@@ -7266,7 +7266,7 @@
   ],
   "水印请在「工具 → 水印」中选择后调整或删除。": [
     "app/editingui.py:1829",
-    "app/pdfedits.py:999"
+    "app/pdfedits.py:1113"
   ],
   "水印页码范围": [
     "app/watermarkui.py:269"
@@ -8300,7 +8300,7 @@
     "app/translation/ui.py:2164"
   ],
   "翻译所选文字": [
-    "app/textselection.py:352",
+    "app/textselection.py:353",
     "app/shortcutcommands.py:reader.translate_selection"
   ],
   "翻译接口地址": [
@@ -8530,7 +8530,7 @@
     "app/ui.py:8465"
   ],
   "表格排版无法读取，已按普通文字复制。": [
-    "app/textselection.py:330"
+    "app/textselection.py:331"
   ],
   "装订方向": [
     "app/printing.py:1839",
@@ -8995,8 +8995,8 @@
     "app/pdfcontentcompareui.py:372"
   ],
   "请重新生成压缩预览。": [
-    "app/pdfio.py:1605",
-    "app/pdfio.py:1619"
+    "app/pdfio.py:1614",
+    "app/pdfio.py:1628"
   ],
   "请重新运行安装程序，并勾选右键快捷工具。": [
     "app/__main__.py:145"
@@ -9372,7 +9372,7 @@
     "app/editingui.py:3092"
   ],
   "选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": [
-    "app/pdfedits.py:743"
+    "app/pdfedits.py:857"
   ],
   "选区来源": [
     "app/annotcropui.py:223"

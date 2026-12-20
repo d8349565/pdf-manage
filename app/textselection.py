@@ -299,9 +299,10 @@ class TextSelection(QObject):
         if not self.host._allow_operation('copy'):
             return
         plain_fallback = False
-        # A resolved column or contents list already has its final reading
-        # order. Only unresolved ranges need the deferred table analysis.
-        if (self._selected_raw is not None and 'flow_text' not in self._selected_raw
+        # Cross-column ranges may still need table separators. A single
+        # resolved column or a contents list already has its final order.
+        if (self._selected_raw is not None
+                and ('flow_text' not in self._selected_raw or self._selected_raw.get('cross_column'))
                 and ('tables' not in self.snapshot or
                      (not self.snapshot['tables'] and self.snapshot.get('aligned_tables_checked') is False))):
             from app.progress import run_operation
