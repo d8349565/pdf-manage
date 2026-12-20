@@ -127,8 +127,9 @@ def test_merged_lines_keep_gutter_drags_local_but_allow_cross_column_selection()
         quads = selection_quads(selected, area)
         assert len(quads) == 3
         assert all(left - .1 <= x <= right + .1 for quad in quads for x, _ in quad)
-    selected, area = selection_range(raw, (40, 76), (166, 76))
-    assert ' '.join(selection_text(selected, area, ()).split()) == 'Alpha Other0'
+    for start, end in (((40, 76), (166, 76)), ((166, 76), (40, 76))):
+        selected, area = selection_range(raw, start, end)
+        assert ' '.join(selection_text(selected, area, ()).split()) == 'Alpha Bravo Delta Other0'
 
 
 def test_deep_indent_between_short_lines_does_not_create_another_column():

@@ -1026,13 +1026,35 @@ def layout_text(layout, rectangle=None):
     return '\n'.join(result)
 
 
+def _looks_like_data_table(table):
+    """Distinguish a real borderless data table from aligned multi-column prose."""
+    if table.detection_strategy not in ('alignment_grid', 'text'):
+        return True
+    cols = {}
+    for cell in table.cells:
+        text = (cell.text or '').strip()
+        if text:
+            cols.setdefault(cell.col, []).append(text)
+    if len(cols) < 2:
+        return False
+    for values in cols.values():
+        body = values[1:] if len(values) > 1 else values
+        numeric = sum(1 for v in body if re.fullmatch(r'[\d,.$¥€£%+-]+', v))
+        if body and numeric >= max(2, len(body) * 0.6):
+            return True
+    return False
+
+
 def selection_text(raw, rectangle, tables):
     import pymupdf as p
     area = p.Rect(rectangle)
     # Aligned prose can also look like a borderless table. For an already
     # isolated column, do not rebuild every inferred cell on each mouse move.
     if ('flow_text' in raw and raw.get('selection_area') == tuple(area)
-            and all(table.detection_strategy in ('alignment_grid', 'text') for table in tables)):
+            and (not tables
+                 or (not raw.get('cross_column')
+                     and all(table.detection_strategy in ('alignment_grid', 'text') for table in tables))
+                 or (raw.get('cross_column') and not any(_looks_like_data_table(t) for t in tables)))):
         return raw['flow_text']
     blocks = []
     for block in raw.get('blocks', ()):

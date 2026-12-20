@@ -222,6 +222,11 @@ def _selection_line_at(entries, row_for_line, point):
         elif right + gutter < x0:
             column_right = min(column_right, (right + x0) / 2)
 
+    col_bounds = anchor_row.get('col_bounds')
+    if col_bounds is not None:
+        column_left = max(column_left, col_bounds[0])
+        column_right = min(column_right, col_bounds[1])
+
     def in_column(index):
         x0, _, x1, _ = entries[index][0]['bbox']
         return row_for_line[index]['horiz'] and x0 < column_right and x1 > column_left
@@ -309,10 +314,13 @@ def _selection_parts(line, chars):
     for i, (char, _) in enumerate(chars):
         if char['c'].isspace():
             continue
-        if previous is not None and char['bbox'][0] - chars[previous][0]['bbox'][2] > height * .8:
-            group = chars[first:previous + 1]
-            yield dict(line, bbox=_char_bounds(group)), group
-            first = i
+        if previous is not None:
+            gap = char['bbox'][0] - chars[previous][0]['bbox'][2]
+            single_space = i - previous == 2 and chars[previous + 1][0]['c'].isspace()
+            if gap > (height * 1.6 if single_space else height * .8):
+                group = chars[first:previous + 1]
+                yield dict(line, bbox=_char_bounds(group)), group
+                first = i
         previous = i
     if first:
         chars = chars[first:]
@@ -379,10 +387,11 @@ def _selection_boxes(rows, height):
 
 def _gutter_runs(boxes, edge, height):
     """A spanning line or a large vertical gap separates local sections."""
+    min_gutter = height * .55
     run = []
     bottom = -float('inf')
     for box in boxes:
-        crosses = box[0] < edge and box[2] > edge - height * .8
+        crosses = box[0] < edge and box[2] > edge - min_gutter
         if crosses or box[1] > bottom + 3 * height:
             if len(run) >= 3:
                 yield run
@@ -401,7 +410,7 @@ def _selection_gutters(boxes, height):
         return
     # OCR margins jitter by fractions of a point. Scan each band of nearby
     # leading edges once, then measure the actual gap inside each local run.
-    first = min(b[2] for b in boxes) + height * .8
+    first = min(b[2] for b in boxes) + height * .55
     next_edge = first
     for edge in sorted({b[0] for b in boxes if b[0] >= first}):
         if edge < next_edge:
@@ -423,6 +432,104 @@ def _selection_gutters(boxes, height):
                 yield max(b[2] for b in left), min(b[1] for b in run), margin, max(b[3] for b in run)
 
 
+def _merge_gutter_bands(gutters):
+    """Group vertically overlapping gutters into disjoint multi-column bands."""
+    bands = []
+    for x0, y0, x1, y1 in sorted(gutters, key=lambda g: (g[1], g[3], g[0])):
+        if bands and y0 <= bands[-1][1]:
+            bands[-1][1] = max(bands[-1][1], y1)
+            bands[-1][2].append((x0, y0, x1, y1))
+        else:
+            bands.append([y0, y1, [(x0, y0, x1, y1)]])
+    return [(y0, y1, sorted(gs, key=lambda g: (g[0] + g[2]) / 2)) for y0, y1, gs in bands]
+
+
+def _order_band_columns(band_parts, band_gutters):
+    """Order a multi-column band column-by-column left-to-right, top-to-bottom within each column."""
+    if not band_parts:
+        return [], []
+    # Deduplicate nearby gutters inside the same band by x midpoint.
+    splits = []
+    for x0, y0, x1, y1 in band_gutters:
+        mid = (x0 + x1) / 2
+        if not splits or mid > splits[-1][1]:
+            splits.append((x0, x1, mid))
+    # Any part that spans across a split breaks the band vertically into sub-slices.
+    spanning = [part for part in band_parts
+                if any(part[0]['bbox'][0] < x0 and part[0]['bbox'][2] > x1 for x0, x1, _ in splits)]
+    if spanning:
+        spanning.sort(key=lambda item: (item[0]['bbox'][1] + item[0]['bbox'][3]) / 2)
+        ordered, row_for_line = [], []
+        prev_y = -float('inf')
+        for sp in spanning:
+            sy0, sy1 = sp[0]['bbox'][1], sp[0]['bbox'][3]
+            above = [p for p in band_parts if p is not sp and prev_y <= (p[0]['bbox'][1] + p[0]['bbox'][3]) / 2 < sy0]
+            e, r = _order_band_columns(above, band_gutters)
+            ordered.extend(e)
+            row_for_line.extend(r)
+            e, r = _order_selection_entries([sp])
+            ordered.extend(e)
+            row_for_line.extend(r)
+            prev_y = sy1
+        below = [p for p in band_parts if (p[0]['bbox'][1] + p[0]['bbox'][3]) / 2 >= prev_y and p not in spanning]
+        e, r = _order_band_columns(below, band_gutters)
+        ordered.extend(e)
+        row_for_line.extend(r)
+        return ordered, row_for_line
+
+    edges = [-float('inf')] + [mid for _, _, mid in splits] + [float('inf')]
+    buckets = [[] for _ in range(len(edges) - 1)]
+    for part in band_parts:
+        cx = (part[0]['bbox'][0] + part[0]['bbox'][2]) / 2
+        col = bisect_right(edges, cx) - 1
+        col = max(0, min(col, len(buckets) - 1))
+        buckets[col].append(part)
+    ordered, row_for_line = [], []
+    for col, items in enumerate(buckets):
+        if not items:
+            continue
+        col_entries, col_rows = _order_selection_entries(items)
+        bounds = (edges[col], edges[col + 1])
+        for row in {id(r): r for r in col_rows}.values():
+            row['col_bounds'] = bounds
+        ordered.extend(col_entries)
+        row_for_line.extend(col_rows)
+    return ordered, row_for_line
+
+
+def _build_reading_order(parts, gutters):
+    """Order the full page top-to-bottom across full-width and multi-column bands."""
+    bands = _merge_gutter_bands(gutters)
+    if not bands:
+        return _order_selection_entries(parts)
+    ordered, row_for_line = [], []
+    remaining = list(parts)
+    for y0, y1, band_gutters in bands:
+        above, inside, after = [], [], []
+        for part in remaining:
+            ym = (part[0]['bbox'][1] + part[0]['bbox'][3]) / 2
+            if ym < y0:
+                above.append(part)
+            elif ym <= y1:
+                inside.append(part)
+            else:
+                after.append(part)
+        if above:
+            e, r = _order_selection_entries(above)
+            ordered.extend(e)
+            row_for_line.extend(r)
+        if inside:
+            e, r = _order_band_columns(inside, band_gutters)
+            ordered.extend(e)
+            row_for_line.extend(r)
+        remaining = after
+    if remaining:
+        e, r = _order_selection_entries(remaining)
+        ordered.extend(e)
+        row_for_line.extend(r)
+    return ordered, row_for_line
+
+
 class SelectionLayout:
     """Prepare the page once so mouse moves only resolve the current range."""
     def __init__(self, raw):
@@ -437,7 +544,17 @@ class SelectionLayout:
         _mark_labelled_rows(rows, height, raw.get('width', 0))
         boxes = list(_selection_boxes(rows, height))
         self.gutters = tuple(_selection_gutters(boxes, height)) if height > 0 else ()
+        self._reading_order = None
         self.columns = {}
+
+    def _page_reading_order(self):
+        if self._reading_order is None:
+            if not self.gutters:
+                self._reading_order = self.page
+            else:
+                ordered = _build_reading_order(self.parts, self.gutters)
+                self._reading_order = ordered if ordered[0] else self.page
+        return self._reading_order
 
     def between(self, start, end):
         if not self.gutters:
@@ -457,7 +574,7 @@ class SelectionLayout:
             # Whitespace belongs to the starting column until the pointer
             # actually reaches the other column. Allow starting in the gap too.
             if min(start.x, end.x) <= x0 and max(start.x, end.x) >= x1:
-                return self.page
+                return self._page_reading_order()
             anchor = end.x if x0 < start.x < x1 else start.x
             if anchor < (x0 + x1) / 2:
                 right = min(right, x0)
@@ -465,13 +582,13 @@ class SelectionLayout:
                 left = max(left, x1)
             top, bottom = max(top, y0), min(bottom, y1)
         if top == -float('inf'):
-            return self.page
+            return self._page_reading_order()
         bounds = left, top, right, bottom
         if bounds not in self.columns:
             entries = [(line, chars) for line, chars in self.parts
                        if left <= line['bbox'][0] and line['bbox'][2] <= right
                        and top <= (line['bbox'][1] + line['bbox'][3]) / 2 <= bottom]
-            self.columns[bounds] = _order_selection_entries(entries) if entries else self.page
+            self.columns[bounds] = _order_selection_entries(entries) if entries else self._page_reading_order()
         return self.columns[bounds]
 
 
@@ -527,6 +644,8 @@ def selection_range(raw, start, end, tables=(), *, layout=None):
         # This range already has a reading order. Re-inferring columns from a
         # clipped subset can separate words or put all page numbers at the end.
         result['flow_text'] = _selection_flow_text(result['blocks'][0]['lines'], rows)
+        if layout._reading_order is not None and entries is layout._reading_order[0]:
+            result['cross_column'] = True
     return result, area
 
 
