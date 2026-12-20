@@ -2,9 +2,10 @@
 from dataclasses import dataclass
 from io import BytesIO
 from math import hypot, isfinite, sqrt
+import re
 from statistics import median
 
-from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageMath, ImageOps, ImageStat
 import pymupdf as p
 
 from app.output import check_cancel, cancellable_lock
@@ -258,6 +259,216 @@ def _fade_show_through(gray, strength, cancel):
     return ImageChops.screen(gray,fade)
 
 
+def _paper_max(gray, radius):
+    """Square maximum, using separable, overlapping spans instead of a rank sort."""
+    # Keep a halo: an intermediate span centred just off the page may still
+    # contain the boundary pixel needed by the next, wider step.
+    gray = ImageOps.expand(gray, border=radius, fill=0)
+    w, h = gray.size
+    for horizontal in (True, False):
+        reach = 0
+        while reach < radius:
+            step = min(radius - reach, 2 * reach + 1)
+            dx, dy = (step, 0) if horizontal else (0, step)
+            # crop pads with zero, which cannot raise a maximum at a page edge.
+            a = gray.crop((-dx, -dy, w - dx, h - dy))
+            b = gray.crop((dx, dy, w + dx, h + dy))
+            gray = ImageChops.lighter(gray, ImageChops.lighter(a, b))
+            reach += step
+    return gray.crop((radius, radius, w - radius, h - radius))
+
+
+def _print_luminance(image, cancel):
+    """Correct illumination before clipping any faint strokes to white."""
+    gray = image.convert('L')
+    small = gray
+    if max(gray.size) > 1100:
+        small = gray.copy()
+        small.thumbnail((1100, 1100))
+    radius = max(1, round(max(small.size) / 90) // 2)
+    paper = _paper_max(small, radius)
+    check_cancel(cancel)
+    lo, hi = paper.getextrema()
+    if lo == 255:
+        return gray, paper
+    if lo == hi:
+        return gray.point(lambda v: min(255, v * 255 // max(32, hi))), paper
+    paper = paper.filter(ImageFilter.GaussianBlur(radius + .5)).point(lambda v: max(32, v))
+    bg = paper.resize(gray.size, Image.Resampling.BILINEAR) if small is not gray else paper
+    normalized = ImageMath.lambda_eval(
+        lambda d: d['convert'](d['gray'] * 255 / d['bg'], 'L'), gray=gray, bg=bg)
+    return normalized, paper
+
+
+def _trace_strokes(signal, cancel):
+    """Hysteresis on 8-connected runs. Only seeded components can protect ink."""
+    if not signal.getbbox():
+        return None
+    width, height = signal.size
+    rows = signal.tobytes()
+    runs, parents, bounds = [], [], []
+    pattern = re.compile(b'[^\x00]+')
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    previous = []
+    for y in range(height):
+        if y % 32 == 0:
+            check_cancel(cancel)
+        offset = y * width
+        current = []
+        cursor = 0
+        for match in pattern.finditer(rows, offset, offset + width):
+            x, stop = match.start() - offset, match.end() - offset
+            while cursor < len(previous) and previous[cursor][1] < x:
+                cursor += 1
+            k, label = cursor, None
+            while k < len(previous) and previous[k][0] <= stop:
+                other = root(previous[k][2])
+                if label is None:
+                    label = other
+                elif other != label:
+                    parents[other] = label
+                k += 1
+            if label is None:
+                label = len(parents)
+                parents.append(label)
+                bounds.append([x, stop, y, y, 0, 0])
+            current.append((x, stop, label))
+            runs.append((x, stop, y, label, max(match[0])))
+            # Bound bookkeeping on noisy photographs. The normal print and
+            # ruling masks still apply when no reliable paths can be tracked.
+            if len(runs) > 75000:
+                return None
+        previous = current
+
+    for x, stop, y, label, seed in runs:
+        b = bounds[root(label)]
+        b[0], b[1] = min(b[0], x), max(b[1], stop)
+        b[2], b[3] = min(b[2], y), max(b[3], y)
+        b[4] = max(b[4], seed)
+        b[5] += stop - x
+    long_span = max(22, round(max(width, height) * .055))
+    short_span = max(13, round(max(width, height) * .015))
+    keep = []
+    for x0, x1, y0, y1, seed, count in bounds:
+        span = max(x1 - x0, y1 - y0 + 1)
+        # A short diagonal pencil stroke has far less ink per unit length
+        # than an entire printed letter, even when they are equally pale.
+        thin = span >= short_span and count <= 1.6 * span
+        keep.append(seed >= 2 and (thin or span >= long_span or (seed == 3 and span >= 5)))
+    if not any(keep):
+        return None
+    mask = Image.new('L', signal.size)
+    draw = ImageDraw.Draw(mask)
+    for x, stop, y, label, _ in runs:
+        if keep[root(label)]:
+            draw.line((x, y, stop - 1, y), fill=255)
+    return mask
+
+
+def _pencil_mask(normalized, paper, black, cancel):
+    """Find connected, locally darker ridges in the unclipped luminance image."""
+    step = max(1, round(max(normalized.size) / 1400))
+    sample = normalized.reduce(step) if step > 1 else normalized
+    detail = ImageChops.subtract(sample.filter(ImageFilter.BoxBlur(2)), sample)
+    # The weak threshold follows changes in the local paper level. In a
+    # shaded, low-contrast photo, short pencil strokes need less support.
+    low, high = paper.getextrema()
+    seeds = detail.point(lambda v: 2 if v >= 10 else 1 if v >= 4 else 0)
+    if high - low > 24:
+        light = paper.resize(sample.size, Image.Resampling.BILINEAR)
+        # Do not propagate shadow sensitivity onto bright paper elsewhere.
+        dim = 232 if black > 64 else 192
+        extra = ImageChops.subtract(detail, light.point(lambda v: max(4, v // 26) if v < dim else 255))
+        seeds = ImageChops.lighter(seeds, extra.point(lambda v: 3 if v else 0))
+    # Black interiors already have their own mask. Do not use them to bridge
+    # unrelated weak strokes across the page.
+    seeds = ImageChops.darker(seeds, sample.point(lambda v: 3 if 124 <= v <= 251 else 0))
+    strokes = _trace_strokes(seeds, cancel)
+    if strokes is None:
+        return None
+    if high - low > 24:
+        # Preserve the detached dot or short tick next to a traced character.
+        # An isolated speck on blank paper cannot start a new stroke.
+        nearby = strokes.filter(ImageFilter.BoxBlur(4)).point(lambda v: 255 if v >= 18 else 0)
+        dots = seeds.point(lambda v: 255 if v == 3 else 0)
+        strokes = ImageChops.lighter(strokes, ImageChops.darker(nearby, dots))
+    strokes = strokes.filter(ImageFilter.BoxBlur(1)).point(lambda v: min(255, v * 6))
+    # Feather the edge without putting the surrounding paper shade back.
+    strokes = ImageChops.multiply(strokes, detail.point(lambda v: min(255, 64 + v * 40)))
+    return strokes.resize(normalized.size, Image.Resampling.BILINEAR) if step > 1 else strokes
+
+
+def _suppress_show_through(normalized, paper, strength, cancel):
+    """For printed sheets. Sharp but pale reverse text can survive the pencil filter."""
+    low, high = 28 + strength * .2, 252 - strength * .15
+    gray = normalized.point(lambda v: max(0, min(255, round((v - low) * 255 / (high - low)))))
+    # The darkest print on a washed-out photo can itself be mid-gray. Estimate
+    # its tone from the darkest quarter of the ink, ignoring near-white paper.
+    # Weight by darkness so that a large pale shadow does not count as text.
+    mass = [(255 - v) * count for v, count in enumerate(gray.histogram()[:235])]
+    remaining = sum(mass) / 4
+    for black, weight in enumerate(mass):
+        remaining -= weight
+        if remaining <= 0:
+            break
+    cutoff = black + round((255 - black) * (142 - .48 * strength) / 255)
+    check_cancel(cancel)
+
+    # Require a dark stroke in the neighbourhood. An isolated dark raster dot
+    # should not protect a whole patch of pale reverse print.
+    radius = min(4, max(1, round(max(gray.size) / 1000)))
+    ink = gray.point(lambda v: max(0, min(255, (cutoff + 16 - v) * 8)))
+    density = ink.filter(ImageFilter.BoxBlur(radius))
+    floor = min(30, 180 // (2 * radius + 1))
+    core = ImageChops.multiply(ink, density.point(lambda v: min(255, max(0, (v - floor) * 16))))
+    if radius >= 2:
+        # A solid copy speck can pass the density test on its own. Look for
+        # adjacent ink in a ring, excluding the spot itself. Punctuation next
+        # to a digit and even a one-pixel rule have support beyond the centre.
+        outer = 3 * radius
+        area_ratio = ((2 * radius + 1) / (2 * outer + 1)) ** 2
+        ring = ImageChops.subtract(ink.filter(ImageFilter.BoxBlur(outer)),
+                                   density.point(lambda v: round(v * area_ratio)))
+        core = ImageChops.multiply(core, ring.point(lambda v: 255 if v >= 2 else 0))
+        del ring
+    del ink, density
+    check_cancel(cancel)
+
+    # Long, faint answer lines and table rules can lack dark pixels altogether.
+    marks = gray.point(lambda v: max(0, min(255, (235 - v) * 12)))
+    # Look farther than the upright of a letter, then extend along that same
+    # axis to protect the endpoints of a ruling without widening its stroke.
+    span = max(16, round(max(gray.size) * .03))
+
+    def ruling(axis):
+        runs = marks.filter(ImageFilter.BoxBlur(axis)).point(lambda v: 255 if v >= 230 else 0)
+        return runs.filter(ImageFilter.BoxBlur(axis)).point(lambda v: 255 if v else 0)
+
+    rules = ImageChops.multiply(marks, ImageChops.lighter(ruling((span, 0)), ruling((0, span))))
+    del marks
+    check_cancel(cancel)
+
+    # Extend the mask onto anti-aliased edges. Only lighten the original pixels.
+    protected = ImageChops.lighter(core, rules).filter(ImageFilter.BoxBlur(radius))
+    fade = protected.point(lambda v: max(0, 255 - 32 * v))
+    result = ImageChops.screen(gray, fade)
+    del core, rules, protected, gray
+    check_cancel(cancel)
+    strokes = _pencil_mask(normalized, paper, black, cancel)
+    if strokes is not None:
+        # Only restore measured contrast where cleanup would erase a stroke.
+        # Existing dark print and protected answer lines retain their shades.
+        pencil = normalized.point(lambda v: 255 - min(86, max(0, round(1.6 * (252 - v)))))
+        result.paste(ImageChops.darker(result, pencil), mask=ImageChops.multiply(strokes, fade))
+    return result
+
+
 def _neutral_paper_mask(small, cancel=None):
     """Mask out chromatic ink/stamps relative to local paper lighting so they never
     pollute per-channel background MaxFilter and cause complementary neon halos."""
@@ -319,27 +530,47 @@ def _neutral_paper_mask(small, cancel=None):
     )
     if not ink.getbbox():
         return None, False
-    ink = ink.filter(ImageFilter.MaxFilter(5))
+    ink = _paper_max(ink, 2)
     return ImageChops.invert(ink), True
 
 
-def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten=False, cancel=None):
+def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten=False,
+                 strong_cleanup=False, cancel=None):
     if mode not in ('color','bw') or not 0<=strength<=100:
         raise ValueError('增强模式或强度无效。')
     check_cancel(cancel)
+    if mode == 'bw' and strong_cleanup:
+        if image.mode not in ('RGB', 'L'):
+            rgba = image.convert('RGBA')
+            image = Image.new('RGB', rgba.size, 'white')
+            image.paste(rgba, mask=rgba.getchannel('A'))
+        if tuple(quad) != FULL_PAGE:
+            image = crop_paper(image, quad)
+        normalized, paper = _print_luminance(image, cancel)
+        result = _suppress_show_through(normalized, paper, strength, cancel)
+    else:
+        result = _whiten_standard(image, mode, strength, quad, cancel)
+    if straighten:
+        from app.scanstraighten import straighten_photo
+        result=straighten_photo(result,cancel)
+    check_cancel(cancel)
+    return result
+
+
+def _whiten_standard(image, mode, strength, quad, cancel):
     rgba=image.convert('RGBA')
     rgb=Image.new('RGB',rgba.size,'white'); rgb.paste(rgba,mask=rgba.getchannel('A'))
     rgb=crop_paper(rgb,quad)
     small=rgb.copy(); small.thumbnail((1100,1100))
     radius=max(3,round(max(small.size)/90)) | 1
     paper_mask, has_ink = _neutral_paper_mask(small, cancel)
-    valid = paper_mask.filter(ImageFilter.MaxFilter(radius)) if has_ink else None
+    valid = _paper_max(paper_mask, radius // 2) if has_ink else None
     has_holes = bool(valid is not None and valid.getextrema()[0] == 0)
     backgrounds = []
     for small_channel in small.split():
         check_cancel(cancel)
         if has_ink:
-            bg_ch = ImageChops.multiply(small_channel, paper_mask).filter(ImageFilter.MaxFilter(radius))
+            bg_ch = _paper_max(ImageChops.multiply(small_channel, paper_mask), radius // 2)
             if has_holes:
                 cw, ch = max(8, small.width // 6), max(8, small.height // 6)
                 coarse = bg_ch.resize((cw, ch), Image.Resampling.NEAREST)
@@ -347,11 +578,11 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
                 for _ in range(4):
                     if cvalid.getextrema()[0] > 0:
                         break
-                    grown = coarse.filter(ImageFilter.MaxFilter(9))
+                    grown = _paper_max(coarse, 4)
                     coarse = Image.composite(coarse, grown, cvalid)
-                    cvalid = cvalid.filter(ImageFilter.MaxFilter(9))
+                    cvalid = _paper_max(cvalid, 4)
                 if cvalid.getextrema()[0] == 0:
-                    fallback = small_channel.filter(ImageFilter.MaxFilter(radius))
+                    fallback = _paper_max(small_channel, radius // 2)
                     coarse = Image.composite(
                         coarse.resize(small.size, Image.Resampling.BILINEAR),
                         fallback,
@@ -361,7 +592,7 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
                     coarse = coarse.resize(small.size, Image.Resampling.BILINEAR)
                 bg_ch = Image.composite(bg_ch, coarse, valid)
         else:
-            bg_ch = small_channel.filter(ImageFilter.MaxFilter(radius))
+            bg_ch = _paper_max(small_channel, radius // 2)
         background = bg_ch.filter(ImageFilter.GaussianBlur(radius / 2))
         backgrounds.append(background.resize(rgb.size, Image.Resampling.BILINEAR).point(lambda value: max(32, value)))
     r, g, b = rgb.split()
@@ -394,10 +625,6 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
         if strength>SHOW_THROUGH_THRESHOLD:
             check_cancel(cancel)
             result=_fade_show_through(result,strength,cancel)
-    if straighten:
-        from app.scanstraighten import straighten_photo
-        result=straighten_photo(result,cancel)
-    check_cancel(cancel)
     return result
 
 
@@ -413,7 +640,37 @@ def render_scan(store, ref, cancel=None, *, max_side=4200):
         return Image.frombytes('RGB',(pix.width,pix.height),pix.samples),(width,height)
 
 
-def prepare_whitening(store, pages, indices, *, mode='color', strength=45, regions=None, straighten=False, progress=None, cancel=None):
+@dataclass(frozen=True)
+class PreparedPrint:
+    """Immutable full-resolution result owned by one scan dialog."""
+    ref: PageRef
+    preview_revision: int
+    quad: tuple
+    strength: int
+    straighten: bool
+    page_size: tuple
+    png: bytes
+
+    @classmethod
+    def encode(cls, store, ref, quad, strength, straighten, original, result):
+        width, height = store.page_size(ref)
+        size = width * result.width / original.width, height * result.height / original.height
+        stream = BytesIO()
+        result.save(stream, format='PNG', compress_level=1)
+        return cls(ref, store._source(ref.source_id).preview_revision, quad, strength,
+                   straighten, size, stream.getvalue())
+
+    def matches(self, store, ref, quad, strength, straighten):
+        if (self.ref is not ref or self.quad != quad or self.strength != strength
+                or self.straighten != straighten):
+            return False
+        store.require_operation([ref], 'content_edit')
+        store.require_operation([ref], 'copy')
+        return self.preview_revision == store._source(ref.source_id).preview_revision
+
+
+def prepare_whitening(store, pages, indices, *, mode='color', strength=45, regions=None, straighten=False,
+                      strong_cleanup=False, progress=None, cancel=None, prepared=None):
     """Prepare every raster page before the caller atomically changes its workspace."""
     regions=regions or {}
     changes={}
@@ -422,21 +679,31 @@ def prepare_whitening(store, pages, indices, *, mode='color', strength=45, regio
         ref=pages[row]
         if progress:
             progress(step,len(indices),f'正在增强第 {row+1} 页…')
-        try:
-            image,(width,height)=render_scan(store,ref,cancel)
-        except ValueError as exc:
-            raise ValueError(f'第 {row+1} 页：{exc}') from exc
         region=regions.get(row,FULL_PAGE)
-        result=whiten_image(image,mode=mode,strength=strength,quad=region,straighten=straighten,cancel=cancel)
-        out=BytesIO(); result.save(out,format='PNG')
+        cached = prepared.get(row) if prepared and strong_cleanup and mode == 'bw' else None
+        if cached and cached.matches(store, ref, region, strength, straighten):
+            width, height = cached.page_size
+            png = cached.png
+        else:
+            try:
+                image,(width,height)=render_scan(store,ref,cancel)
+            except ValueError as exc:
+                raise ValueError(f'第 {row+1} 页：{exc}') from exc
+            result=whiten_image(image,mode=mode,strength=strength,quad=region,straighten=straighten,
+                                strong_cleanup=strong_cleanup,cancel=cancel)
+            width, height = width * result.width / image.width, height * result.height / image.height
+            out=BytesIO()
+            result.save(out, format='PNG', compress_level=1 if mode == 'bw' and strong_cleanup else 6)
+            png=out.getvalue()
+            del image, result, out
         origin=store._source(ref.source_id)
         from app.pdfstructure import copy_document_properties
         with cancellable_lock(store._native_lock,cancel):
             with p.open() as doc:
                 with origin.lock:
                     copy_document_properties(doc,{ref.source_id:origin.doc_locked()},[])
-                page=doc.new_page(width=width*result.width/image.width,height=height*result.height/image.height)
-                page.insert_image(page.rect,stream=out.getvalue())
+                page=doc.new_page(width=width,height=height)
+                page.insert_image(page.rect,stream=png)
                 label=store.page_label(ref)
                 if label is not None:
                     doc.set_page_labels([dict(startpage=0,prefix=label,style='')])

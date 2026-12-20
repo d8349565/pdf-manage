@@ -185,6 +185,37 @@ def test_sidebar_wheel_scrolls_without_changing_focused_or_unfocused_controls(pr
         dialog.close()
 
 
+@pytest.mark.parametrize("batch", [False, True])
+def test_binding_stays_next_to_duplex_without_advanced_settings(printing_case, qapp, batch):
+    workspace, store, *_ = printing_case
+    dialog = PrintDialog.for_files(None, []) if batch else PrintDialog(None, workspace, store)
+    dialog.resize(880, 600)
+    dialog.show()
+    try:
+        qapp.processEvents()
+        assert not dialog.duplex_field.isVisible()
+        dialog.sidebar_scroll.ensureWidgetVisible(dialog.radio_double)
+        dialog.radio_double.click()
+        QTest.qWait(60)
+        assert dialog.combo_duplex_mode.isVisible() and not dialog.advanced.isVisible()
+        assert dialog.sides_field.y() < dialog.duplex_field.y() < dialog.advanced_toggle.y()
+        view = dialog.sidebar_scroll.viewport()
+        bottom = dialog.combo_duplex_mode.mapTo(view, dialog.combo_duplex_mode.rect().bottomLeft())
+        assert view.rect().contains(bottom)
+        dialog.combo_duplex_mode.setCurrentIndex(dialog.combo_duplex_mode.findData('short_edge'))
+        assert dialog._collect_options().duplex == 'short_edge'
+        dialog.radio_single.click()
+        assert not dialog.duplex_field.isVisible() and dialog._collect_options().duplex == 'none'
+        dialog.radio_double.click()
+        assert dialog._collect_options().duplex == 'short_edge'
+        dialog.combo_layout.setCurrentIndex(dialog.combo_layout.findData('booklet'))
+        assert not dialog.sides_field.isVisible() and not dialog.duplex_field.isVisible()
+        dialog.combo_layout.setCurrentIndex(dialog.combo_layout.findData('normal'))
+        assert dialog.duplex_field.isVisible() and dialog._collect_options().duplex == 'short_edge'
+    finally:
+        dialog.close()
+
+
 @pytest.mark.parametrize("size", [(1120, 760), (880, 600)])
 def test_common_controls_and_vertical_layout_remain_discoverable(printing_case, qapp, size):
     workspace, store, _, _ = printing_case

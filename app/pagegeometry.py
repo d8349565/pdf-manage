@@ -5,6 +5,7 @@ import re
 
 import pymupdf as p
 
+from app.i18n import tr
 from app.workspace import PageEdit
 
 PT_PER_MM = 72 / 25.4
@@ -25,6 +26,22 @@ def geometry_edit(store, ref, size=None, angle=0):
     if rotation % 180:
         width, height = height, width
     return PageEdit('page_geometry', details=(('width', width), ('height', height), ('angle', angle)))
+
+
+def crop_edit(store, ref, margins):
+    """Insets as fractions of the visible page, clockwise from the left edge."""
+    margins = tuple(margins)
+    if (len(margins) != 4 or not all(math.isfinite(v) and 0 <= v <= 1 for v in margins)
+            or margins[0] + margins[2] > .95 + 1e-9 or margins[1] + margins[3] > .95 + 1e-9):
+        raise ValueError(tr('宽和高都要至少保留 5%。'))
+    width, height = store.page_size(ref)
+    left, top, right, bottom = margins
+    size = width * (1 - left - right), height * (1 - top - bottom)
+    edit = geometry_edit(store, ref, size)
+    # Store in unrotated page coordinates so later workspace rotations keep the same content.
+    turns = ((store.source_rotation(ref) + ref.rotation) % 360) // 90
+    insets = margins[turns:] + margins[:turns]
+    return PageEdit(edit.kind, details=(*edit.details, ('crop', insets)))
 
 
 def _array(doc, xref, key, matrix, *, rectangle=False, scale=None):
@@ -90,6 +107,15 @@ def apply_geometry(page, edit):
     try:
         page.set_rotation(0)
         old = page.rect
+        if 'crop' in options:
+            left, top, right, bottom = options['crop']
+            # CropBox is relative to the media box, even after a previous crop.
+            dx, dy = old.width * left, old.height * top
+            page.set_cropbox(page.cropbox + (dx, dy, -old.width * right, -old.height * bottom))
+            for xref, _kind, _ in objects:
+                _scale_metadata(doc, xref, p.Matrix(1, 0, 0, 1, -dx, -dy), 1)
+            # The PDF-space positions of content, annotations and destinations are unchanged.
+            return p.Identity
         old_pdf = p.Matrix(page.transformation_matrix)
         turn = p.Matrix(angle)
         turned = old * turn

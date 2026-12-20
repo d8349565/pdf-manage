@@ -14,7 +14,7 @@ import sys
 
 from PyQt6.QtCore import (
     QEvent, QMarginsF, QObject, QPointF, QRunnable, QRectF, QSignalBlocker, QSize,
-    QThreadPool, Qt, pyqtSignal, qInstallMessageHandler,
+    QThreadPool, QTimer, Qt, pyqtSignal, qInstallMessageHandler,
 )
 from PyQt6.QtGui import (
     QColor,
@@ -1869,6 +1869,23 @@ class PrintDialog(QDialog):
         self._sidebar_viewport.installEventFilter(self)
         self.sides_field = self._field(self.label_sides, sides)
         lay.addWidget(self.sides_field)
+        self.combo_duplex_mode = combo_type()
+        self.combo_duplex_mode.setAccessibleName(tr('双面装订边'))
+        self.combo_duplex_mode.addItem(tr('沿长边装订'), "long_edge")
+        self.combo_duplex_mode.addItem(tr('沿短边装订'), "short_edge")
+        self.combo_duplex_mode.setEnabled(False)
+        self.combo_duplex_mode.currentIndexChanged.connect(self._on_duplex_changed)
+        self.duplex_field = self._field(tr('双面装订'), self.combo_duplex_mode)
+        lay.addWidget(self.duplex_field)
+        self.radio_double.clicked.connect(self._reveal_binding)
+
+        self.label_duplex_warn = QLabel("")
+        self.label_duplex_warn.setWordWrap(True)
+        set_theme_style(self.label_duplex_warn,
+            "background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 6px;"
+            "padding: 7px 9px; color: #92400E; font-size: 11px;")
+        self.label_duplex_warn.hide()
+        lay.addWidget(self.label_duplex_warn)
 
         self.advanced_toggle = QToolButton()
         self.advanced_toggle.setText(tr('更多设置'))
@@ -1901,14 +1918,6 @@ class PrintDialog(QDialog):
         self.check_reverse.toggled.connect(self._refresh)
         advanced_layout.addWidget(self.check_borders)
         advanced_layout.addWidget(self.check_reverse)
-        self.combo_duplex_mode = combo_type()
-        self.combo_duplex_mode.setAccessibleName(tr('双面装订边'))
-        self.combo_duplex_mode.addItem(tr('沿长边装订'), "long_edge")
-        self.combo_duplex_mode.addItem(tr('沿短边装订'), "short_edge")
-        self.combo_duplex_mode.setEnabled(False)
-        self.combo_duplex_mode.currentIndexChanged.connect(self._on_duplex_changed)
-        self.duplex_field = self._field(tr('双面装订'), self.combo_duplex_mode)
-        advanced_layout.addWidget(self.duplex_field)
         self.advanced.hide()
         lay.addWidget(self.advanced)
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
@@ -1917,13 +1926,6 @@ class PrintDialog(QDialog):
         self.advanced_toggle.toggled.connect(lambda expanded: self.advanced_toggle.setAccessibleName(
             tr('收起更多打印设置') if expanded else tr('展开更多打印设置')))
 
-        self.label_duplex_warn = QLabel("")
-        self.label_duplex_warn.setWordWrap(True)
-        set_theme_style(self.label_duplex_warn,
-            "background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 6px;"
-            "padding: 7px 9px; color: #92400E; font-size: 11px;")
-        self.label_duplex_warn.hide()
-        lay.addWidget(self.label_duplex_warn)
         self.btn_duplex_group.buttonToggled.connect(self._on_duplex_changed)
         lay.addStretch(1)
         self._wheel_controls = set(inner.findChildren(QComboBox) + inner.findChildren(QSpinBox))
@@ -2241,6 +2243,14 @@ class PrintDialog(QDialog):
         is_double = self.radio_double.isChecked()
         self.combo_duplex_mode.setEnabled(is_double)
         self._refresh()
+
+    def _reveal_binding(self) -> None:
+        # Let the scroll area recompute its range after the binding row opens.
+        QTimer.singleShot(0, self._scroll_to_binding)
+
+    def _scroll_to_binding(self) -> None:
+        if self.duplex_field.isVisible():
+            self.sidebar_scroll.ensureWidgetVisible(self.duplex_field, 0, 8)
 
     def _on_range_mode_changed(self) -> None:
         self.edit_range.setEnabled(self.radio_custom.isChecked())

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialo
                              QMessageBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
 
 from app.deskewui import DeskewDialog, open_deskew
+from app.pagecropui import PageCropDialog
 from app.pagetoolsui import PageSizeDialog, resize_pages
 from app.seamstamp import list_groups
 from app.seamstampui import SeamStampDialog, open_seam_stamps
@@ -375,6 +376,81 @@ def test_continuous_preview_cache_is_bounded_and_closing_cancels(window, qapp, t
     assert preview.cancel.is_set()
     preview.close()
     preview.deleteLater()
+
+
+def test_batch_crop_drag_scope_and_undo(window, qapp, monkeypatch):
+    host, warnings = window
+    original = tuple(host.ws.pages)
+    host.set_work_mode(1)
+    host.ws.set_selection([0, 1], 0)
+    host._sync_selection()
+    assert host.arrange_crop_button.defaultAction() is host._shortcut_actions['pages.crop']
+
+    def configure(dialog):
+        dialog.show()
+        view = dialog.preview
+        wait_for(qapp, lambda: bool(view.images))
+        assert view.rows == [0, 1] and not dialog.apply.isEnabled()
+        area = view.paper_rect(0, view.visualRect(view.page_model.index(0)))
+        def point(u, v):
+            return QPoint(round(area.x() + area.width() * u), round(area.y() + area.height() * v))
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=point(.10, .12))
+        QTest.mouseMove(view.viewport(), point(.86, .88))
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=point(.86, .88))
+        assert dialog.margins() == pytest.approx((.10, .12, .14, .12), abs=.005)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=point(.86, .5))
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=point(.80, .5))
+        assert dialog.margins()[2] == pytest.approx(.2, abs=.005)
+        dialog.next.click()
+        wait_for(qapp, lambda: view.current_source_row == 1)
+        assert view.insets == dialog.margins()
+        dialog.reset.click()
+        assert not dialog.apply.isEnabled()
+        dialog.set_margins((.1, .1, .1, .1))
+        dialog.apply.click()
+        return dialog.result()
+
+    monkeypatch.setattr(PageCropDialog, 'exec', configure)
+    host.arrange_crop_button.click()
+    assert not warnings and host.ws.path is None
+    assert host.store.page_size(host.ws.pages[0]) == pytest.approx((240, 320))
+    assert host.store.page_size(host.ws.pages[1]) == pytest.approx((336, 240))
+    assert host.ws.pages[2] is original[2]
+    host.ws.undo_stack.undo()
+    assert tuple(host.ws.pages) == original
+    host.ws.undo_stack.redo()
+    assert host.store.page_size(host.ws.pages[0]) == pytest.approx((240, 320))
+
+
+def test_batch_crop_invalid_scope_and_no_partial_apply(window, monkeypatch):
+    host, warnings = window
+    original = tuple(host.ws.pages)
+
+    def configure(dialog):
+        assert dialog.scope.mode.currentData() == 'all'
+        dialog.inputs[0].setValue(10)
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
+        dialog.scope.range.setText('1-9')
+        assert not dialog.apply.isEnabled() and not dialog.preview.rows
+        dialog.scope.range.setText('3,1,1')
+        assert dialog.apply.isEnabled() and dialog.preview.rows == [0, 2]
+        dialog.accept()
+        return dialog.result()
+
+    from app.pagegeometry import crop_edit
+    def fail_last(store, ref, margins):
+        if ref == original[2]:
+            raise ValueError('failed')
+        return crop_edit(store, ref, margins)
+
+    monkeypatch.setattr(PageCropDialog, 'exec', configure)
+    monkeypatch.setattr('app.pagecropui.crop_edit', fail_last)
+    host.crop_pages()
+    assert warnings and '3' in warnings[0] and 'failed' in warnings[0]
+    assert tuple(host.ws.pages) == original and not host.ws.dirty
+    monkeypatch.setattr(PageCropDialog, 'exec', lambda self: QDialog.DialogCode.Rejected)
+    host.crop_pages()
+    assert tuple(host.ws.pages) == original
 
 
 def test_size_dialog_reference_and_real_apply_cancel(window, qapp, monkeypatch):

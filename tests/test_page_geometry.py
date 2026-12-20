@@ -5,7 +5,7 @@ import pymupdf as p
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from app.pagegeometry import geometry_edit
+from app.pagegeometry import crop_edit, geometry_edit
 from app.pdfedits import apply_edits
 from app.pdfio import PdfError, PdfStore
 from app.workspace import Workspace
@@ -128,5 +128,61 @@ def test_named_destinations_are_rejected_before_modifying_the_workspace(tmp_path
         with pytest.raises(ValueError, match='命名跳转'):
             geometry_edit(store, ref, (150, 200))
         assert not ref.edits
+    finally:
+        store.close_all()
+
+
+@pytest.mark.parametrize('rotation,extra', [(0, 0), (90, 0), (90, 90), (0, 270), (270, 90)])
+def test_crop_respects_visible_edges_existing_crop_and_navigation(tmp_path, qapp, rotation, extra):
+    path, output = tmp_path / 'original.pdf', tmp_path / 'cropped.pdf'
+    generated_pdf(path, rotation, crop=True, objects=True)
+    store = PdfStore()
+    try:
+        refs = store.load(str(path))
+        ref = refs[0].rotated(extra)
+        width, height = store.page_size(ref)
+        original = store.render_qimage(ref, int(width))
+        margins = (.10, .05, .15, .10)
+        ref = ref.edited(crop_edit(store, ref, margins))
+        size = (width * .75, height * .85)
+        assert store.page_size(ref) == pytest.approx(size)
+        preview = store.render_qimage(ref, round(size[0]))
+        expected = original.copy(round(width * .10), round(height * .05), *map(round, size))
+        assert preview.size() == expected.size()
+        assert preview == expected
+        store.write([ref, refs[1]], str(output))
+        with p.open(output) as doc:
+            page = doc[0]
+            assert tuple(page.rect)[2:] == pytest.approx(size)
+            assert 'SAMPLE TEXT' in page.get_text()
+            assert next(page.widgets()).field_value == 'keep value'
+            assert len(list(page.annots())) == 2
+            point = doc[1].get_links()[0]['to'] * page.derotation_matrix
+            assert (page.search_for('SAMPLE')[0] + (-3, -3, 3, 3)).contains(point)
+            assert doc.get_toc()[0] == [1, 'Target', 1]
+        with pytest.raises(PdfError, match='副本'):
+            store.write([ref, refs[1]], str(path))
+    finally:
+        store.close_all()
+
+
+def test_crops_compose_after_rotation_and_resize(tmp_path, qapp):
+    path = tmp_path / 'original.pdf'
+    generated_pdf(path)
+    store = PdfStore()
+    try:
+        ref = store.load(str(path))[0]
+        for invalid in [(-.1, 0, 0, 0), (.8, 0, .2, 0), (0, float('nan'), 0, 0)]:
+            with pytest.raises(ValueError):
+                crop_edit(store, ref, invalid)
+        ref = ref.edited(crop_edit(store, ref, (.1, 0, .1, 0))).rotated(90)
+        ref = ref.edited(crop_edit(store, ref, (.2, .1, .05, .15)))
+        assert store.page_size(ref) == pytest.approx((300, 180))
+        with store._render_page(ref) as page:
+            assert tuple(page.cropbox) == pytest.approx((54, 20, 234, 320))
+        ref = ref.edited(geometry_edit(store, ref, (600, 360)))
+        ref = ref.edited(crop_edit(store, ref, (.1, .1, .1, .1)))
+        with store._render_page(ref) as page:
+            assert tuple(page.rect)[2:] == pytest.approx((288, 480))
     finally:
         store.close_all()

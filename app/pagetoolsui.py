@@ -268,8 +268,28 @@ class PageSizeDialog(QDialog):
         super().done(result)
 
 
+def prepare_geometry(store, pages, indices, make_edit, progress, cancel):
+    """Replay every candidate before committing a single undoable batch."""
+    from app.output import check_cancel
+    from app.pdfio import PdfError
+    changes = {}
+    for step, row in enumerate(indices):
+        check_cancel(cancel)
+        ref = pages[row]
+        try:
+            candidate = ref.edited(make_edit(ref))
+            with store._render_page(candidate, cancel):
+                pass
+        except (ValueError, PdfError) as exc:
+            raise ValueError(tr('第 {p0} 页：{p1}', p0=row + 1, p1=str(exc))) from exc
+        changes[row] = candidate
+        progress(step + 1, len(indices), tr('第 {p0} 页 · {p1}', p0=row + 1, p1=f'{step + 1} / {len(indices)}'))
+    check_cancel(cancel)
+    return changes
+
+
 def resize_pages(host):
-    from app.output import OperationCancelled, check_cancel
+    from app.output import OperationCancelled
     from app.pagegeometry import geometry_edit
     from app.pdfio import PdfError
     from app.progress import run_operation
@@ -286,17 +306,8 @@ def resize_pages(host):
         indices, size = dialog.scope.indices(), dialog.target_size()
         dialog.deleteLater()
         def prepare(progress, cancel):
-            changes = {}
-            for step, row in enumerate(indices):
-                check_cancel(cancel)
-                ref = before[row]
-                candidate = ref.edited(geometry_edit(host.store, ref, size))
-                with host.store._render_page(candidate, cancel):
-                    pass
-                changes[row] = candidate
-                progress(step + 1, len(indices), f'已准备 {step + 1} / {len(indices)} 页')
-            check_cancel(cancel)
-            return changes
+            return prepare_geometry(host.store, before, indices,
+                                    lambda ref: geometry_edit(host.store, ref, size), progress, cancel)
         changes = run_operation(host, '调整页面大小', prepare, cancellable=True)
         if tuple(host.ws.pages) != before:
             raise ValueError('工作区已改变，请重新选择页面。')

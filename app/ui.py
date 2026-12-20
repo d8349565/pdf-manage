@@ -3420,6 +3420,8 @@ class MainWindow(QMainWindow):
         self.split_page_action = self._act(tr('分割单页…'), self.split_selected_page)
         pages.addActions([self.extract_action, self.split_action, self.split_page_action])
         pages.addSection(tr('版面与旋转'))
+        self.page_crop_action = self._act(tr('批量裁剪…'), self.crop_pages)
+        pages.addAction(self.page_crop_action)
         self.page_size_action = self._act(tr('调整页面大小…'), self.resize_pages)
         self.page_numbers_action = self._act(tr('页码处理…'), self.open_page_numbers)
         self.page_rotate_actions = [self._act(tr('向左旋转 90°'), lambda: self.rotate(-90)),
@@ -4107,6 +4109,7 @@ class MainWindow(QMainWindow):
         self.split_action.setEnabled(bool(count) and not read_only and not copy_reason)
         can_split_page = len(self.ws.target_indices()) == 1 and not read_only and not copy_reason
         self.split_page_action.setEnabled(can_split_page)
+        self.page_crop_action.setEnabled(can_edit_content)
         self.page_size_action.setEnabled(can_edit_content)
         self.seam_stamp_action.setEnabled(self.page_size_action.isEnabled())
         self.deskew_action.setEnabled(self.page_size_action.isEnabled())
@@ -4527,6 +4530,10 @@ class MainWindow(QMainWindow):
         self.arrange_split_button = self._btn(tr('分割单页…'), self.split_selected_page, icon="split")
         self.arrange_split_button.setToolTip(tr('将选中页沿分割线切成 2 或 3 页，可撤销'))
         bar.addWidget(self.arrange_split_button)
+        self.arrange_crop_button = QToolButton()
+        self.arrange_crop_button.setDefaultAction(self.page_crop_action)
+        self.arrange_crop_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        bar.addWidget(self.arrange_crop_button)
         self.arrange_size_button = QToolButton()
         self.arrange_size_button.setDefaultAction(self.page_size_action)
         self.arrange_size_button.setText(tr('页面大小'))
@@ -8285,6 +8292,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self.shortcut_manager.hint('edit.undo', tr('已分割为 {p0} 页；可撤销。', p0=f'{len(incoming)}')), 6000)
         except (PdfError, ValueError) as exc:
             QMessageBox.warning(self, tr('分割失败'), str(exc))
+
+    def crop_pages(self):
+        from app.pagecropui import crop_pages
+        crop_pages(self)
 
     def resize_pages(self):
         from app.pagetoolsui import resize_pages

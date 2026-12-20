@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from time import monotonic
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
 import pymupdf as p
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QUrl, QMimeData, QThreadPool
@@ -75,6 +75,107 @@ def test_strong_bw_fades_show_through_but_keeps_faint_strokes(scale):
     for x in range(60,240,12):
         assert high.getpixel(((x+3)*scale,235*scale))<238
         assert high.getpixel(((x+9)*scale,235*scale))==255
+
+
+@pytest.mark.parametrize('scale', [1, 3])
+def test_optional_print_cleanup_removes_sharp_faint_text_and_specks(scale):
+    page = Image.new('L', (480 * scale, 720 * scale), 255)
+    ImageDraw.Draw(page).text((30 * scale, 120 * scale), 'REVERSE PRINT 123', 175, font_size=19 * scale)
+    page = ImageOps.mirror(page)
+    draw = ImageDraw.Draw(page)
+    draw.text((30 * scale, 50 * scale), '2. Where is it?', 35, font_size=17 * scale)
+    draw.line((30 * scale, 190 * scale, 410 * scale, 190 * scale), 186, width=scale)
+    for x in range(60, 320, 15):
+        draw.point((x * scale, 230 * scale), 50)
+        draw.ellipse((x * scale, 235 * scale, (x + 2) * scale, 237 * scale), 132)
+
+    def ink(image, box):
+        hist = image.crop(tuple(x * scale for x in box)).histogram()
+        return sum((255 - value) * count for value, count in enumerate(hist))
+
+    normal = whiten_image(page, mode='bw', strength=100)
+    strong = whiten_image(page, mode='bw', strength=100, strong_cleanup=True)
+    reverse = (10, 110, 470, 155)
+    question = (10, 40, 260, 80)
+    assert ink(strong, reverse) < ink(normal, reverse) * .1
+    assert ink(strong, question) > ink(normal, question) * .98
+    assert strong.getpixel((200 * scale, 190 * scale)) < 210
+    assert ink(strong, (40, 220, 350, 240)) == 0
+    assert whiten_image(page, mode='color', strong_cleanup=True) == whiten_image(page, mode='color')
+
+
+def test_show_through_preserves_print_when_the_entire_photo_is_faint():
+    photo = Image.new('L', (480, 680), 235)
+    draw = ImageDraw.Draw(photo)
+    for y in range(40, 620, 64):
+        draw.text((45, y), '12 / 4 =     5 x 9 =     8 x 8 =', 158, font_size=18)
+        draw.text((74, y + 29), 'Back of page', 211, font_size=15)
+    normal = whiten_image(photo, mode='bw', strength=100)
+    strong = whiten_image(photo, mode='bw', strength=100, strong_cleanup=True)
+
+    def ink(im, rect):
+        return sum((255 - v) * count for v, count in enumerate(im.crop(rect).histogram()))
+
+    front, back = (30, 38, 400, 65), (30, 68, 400, 95)
+    assert ink(strong, front) >= ink(normal, front) * .9 > 0
+    assert ink(strong, back) < ink(normal, back) * .1
+
+
+def test_isolated_solid_copy_specks_are_distinct_from_decimal_points_and_rules():
+    page = Image.new('L', (920, 1600), 255)
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((120, 96, 122, 98), fill=0)
+    # Identical dot between two digits.
+    draw.rectangle((200, 78, 209, 98), outline=0, width=2)
+    draw.rectangle((214, 96, 216, 98), fill=0)
+    draw.rectangle((221, 78, 230, 98), outline=0, width=2)
+    draw.line((80, 134, 480, 134), fill=0)
+    for x in range(80, 480, 14):
+        draw.line((x, 150, x + 6, 150), fill=0)
+    strong = whiten_image(page, mode='bw', strength=100, strong_cleanup=True)
+    assert strong.crop((120, 96, 123, 99)).getextrema() == (255, 255)
+    for rect in ((195, 74, 236, 105), (75, 130, 500, 157)):
+        assert strong.crop(rect) == page.crop(rect)
+
+
+@pytest.mark.parametrize('scale', [1, 3])
+def test_pencil_paths_survive_strong_cleanup_across_local_shadows(scale):
+    # A dark header would fool a single page-wide threshold. Track actual
+    # hand-drawn stroke locations separately from the paper and reverse text.
+    page = Image.new('L', (700 * scale, 900 * scale), 255)
+    draw = ImageDraw.Draw(page)
+    for x in range(410 * scale):
+        draw.line((x, 0, x, page.height), fill=148 + round(107 * x / (410 * scale)))
+    draw.text((50 * scale, 35 * scale), 'Front text 123.45', 38, font_size=24 * scale)
+    draw.text((460 * scale, 85 * scale), 'BACK 3.56', 190, font_size=17 * scale)
+    pen = Image.new('L', page.size)
+    paths = (
+        [(72, 150), (84, 134), (93, 140), (72, 166), (96, 166)],
+        [(106, 151), (124, 151)], [(115, 142), (115, 159)],
+        [(132, 134), (136, 138), (135, 165)],
+        [(125, 209), (237, 287), (432, 135)], [(500, 210), (535, 230)],
+    )
+    for points in paths:
+        ImageDraw.Draw(pen).line([(x * scale, y * scale) for x, y in points], fill=19, width=scale)
+    page = ImageChops.subtract(page, pen)
+    result = whiten_image(page, mode='bw', strength=100, strong_cleanup=True)
+    for box in ((60, 129, 141, 175), (99, 193, 300, 296), (450, 204, 550, 260)):
+        area = tuple(v * scale for v in box)
+        hist = result.crop(area).histogram(pen.crop(area))
+        assert sum(hist[:240]) >= .9 * sum(hist) > 0
+    for box in ((445, 75, 630, 120), (95, 485, 470, 650)):
+        assert result.crop(tuple(v * scale for v in box)).getextrema() == (255, 255)
+
+
+def test_paper_max_matches_rank_filter_including_edges():
+    from app.scanwhite import _paper_max
+    from random import Random
+
+    rng = Random(19)
+    for w, h in ((1, 1), (2, 9), (13, 37), (102, 71)):
+        sample = Image.frombytes('L', (w, h), rng.randbytes(w * h))
+        for radius in range(1, 8):
+            assert _paper_max(sample, radius) == sample.filter(ImageFilter.MaxFilter(2 * radius + 1))
 
 
 @pytest.mark.parametrize('offset',[0,20,45])
@@ -281,7 +382,8 @@ def test_whitening_preview_adjustment_mode_scroll_and_cancel(host,qapp,tmp_path)
     dialog.deleteLater()
 
 
-def test_strong_bw_preview_filters_the_same_pixels_as_export(host, qapp, tmp_path):
+@pytest.mark.parametrize('strength,cleanup', [(100, False), (45, True)])
+def test_strong_bw_preview_filters_the_same_pixels_as_export(host, qapp, tmp_path, strength, cleanup):
     from app.scanwhite import render_scan
     from app.scanwhiteui import _pil
 
@@ -297,15 +399,19 @@ def test_strong_bw_preview_filters_the_same_pixels_as_export(host, qapp, tmp_pat
     assert window.open_files_in_tabs([str(path)])
     dialog = WhiteningDialog(window)
     try:
+        assert dialog.strong_cleanup.isHidden() and not dialog.strong_cleanup.isChecked()
         dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
-        dialog.strength.setValue(100)
+        assert not dialog.strong_cleanup.isHidden()
+        dialog.strong_cleanup.setChecked(cleanup)
+        assert dialog.cleanup_hint.isHidden() != cleanup
+        dialog.strength.setValue(strength)
         dialog.straighten.setChecked(False)
         dialog.region_changed(0, FULL_PAGE)
         dialog.show()
         wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
         preview = _pil(dialog.results[0])
         source, _ = render_scan(window.store, window.ws.pages[0])
-        expected = whiten_image(source, mode='bw', strength=100)
+        expected = whiten_image(source, mode='bw', strength=strength, strong_cleanup=cleanup)
         expected.thumbnail(_pil(dialog.original.images[dialog.original.image_key(0)]).size,
                            Image.Resampling.LANCZOS)
         assert preview.width < source.width and expected.getextrema()[0] < 245
@@ -355,6 +461,88 @@ def test_real_apply_button_is_atomic_and_undoable(host,qapp,tmp_path,monkeypatch
     window.ws.undo_stack.undo(); assert tuple(window.ws.pages)==before
     window.ws.undo_stack.redo(); assert tuple(window.ws.pages)!=before
     assert not warnings
+
+
+def test_show_through_preview_png_and_applied_pdf_share_pixels(host, qapp, tmp_path, monkeypatch):
+    from app.scanwhiteui import open_whitening, _pil
+
+    window, warnings = host
+    with p.open() as doc:
+        page = doc.new_page(width=180, height=240)
+        page.insert_text((20, 50), 'Front text', fontsize=14)
+        page.insert_text((20, 80), 'Reverse', color=(.68,) * 3, fontsize=14)
+        doc.save(tmp_path / 'paper.pdf')
+    assert window.open_files_in_tabs([str(tmp_path / 'paper.pdf')])
+    png, pdf = tmp_path / 'result.png', tmp_path / 'result.pdf'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(png), ''))
+
+    def apply(dialog):
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.strong_cleanup.setChecked(True)
+        dialog.straighten.setChecked(False)
+        dialog.region_changed(0, FULL_PAGE)
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        assert 0 in dialog.prepared
+        # Both export routes should consume the full-resolution preview.
+        def redundant_render(*args, **kwargs):
+            raise AssertionError('Repeated full-resolution render')
+        monkeypatch.setattr('app.scanwhite.render_scan', redundant_render)
+        monkeypatch.setattr('app.scanwhiteui.render_scan', redundant_render)
+        dialog.save_image.click()
+        with Image.open(png) as result:
+            assert result.crop((50, 265, 600, 360)).getextrema() == (255, 255)
+            assert result.crop((50, 120, 600, 228)).getextrema()[0] < 30
+            assert _pil(dialog.results[0]) == result.convert('RGB')
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(WhiteningDialog, 'exec', apply)
+    open_whitening(window)
+    window.store.write(window.ws.pages, str(pdf))
+    with Image.open(png) as result, p.open(pdf) as doc:
+        pix = p.Pixmap(doc, doc[0].get_images()[0][0])
+        assert result.size == (pix.width, pix.height)
+        assert result.tobytes() == pix.samples
+    assert not warnings
+
+
+def test_reuse_requires_same_page_settings_and_permissions(host, qapp, tmp_path, monkeypatch):
+    window, warnings = host
+    source = tmp_path / 'photo.png'
+    scan().save(source)
+    assert window.open_files_in_tabs([str(source)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.strong_cleanup.setChecked(True)
+        dialog.straighten.setChecked(False)
+        dialog.region_changed(0, FULL_PAGE)
+        dialog.show()
+        wait(qapp, lambda: 0 in dialog.prepared and not dialog.busy)
+        cached = dialog.prepared[0]
+        store, ref = window.store, window.ws.pages[0]
+        assert cached.matches(store, ref, FULL_PAGE, 45, False)
+        assert not cached.matches(store, ref, inset_region(FULL_PAGE), 45, False)
+        assert not cached.matches(store, ref.rotated(90), FULL_PAGE, 45, False)
+        assert not cached.matches(store, ref, FULL_PAGE, 100, False)
+        assert not cached.matches(store, ref, FULL_PAGE, 45, True)
+        with monkeypatch.context() as changed:
+            def require(refs, operation):
+                if operation == 'copy':
+                    raise PdfError('copy unavailable')
+            changed.setattr(store, 'require_operation', require)
+            with pytest.raises(PdfError, match='copy unavailable'):
+                prepare_whitening(store, [ref], [0], mode='bw', strong_cleanup=True,
+                                  prepared={0: cached})
+        dialog.strength.setValue(90)
+        assert not dialog.prepared and not dialog.save_image.isEnabled()
+        wait(qapp, lambda: 0 in dialog.prepared and not dialog.busy)
+        assert dialog.prepared[0].strength == 90
+        dialog.mode.setCurrentIndex(dialog.mode.findData('color'))
+        assert not dialog.prepared and not warnings
+    finally:
+        dialog.reject()
 
 
 def test_invalid_range_or_corners_cannot_be_applied(host,qapp,tmp_path):

@@ -499,6 +499,7 @@ def test_print_window_scopes_and_old_button_binding_removed(window, qapp, tmp_pa
     ('storageui', 'StorageDialog', 'host'),
     ('watermarkui', 'WatermarkDialog', 'host'),
     ('pagesplitui', 'PageSplitDialog', 'image'),
+    ('pagecropui', 'PageCropDialog', 'host'),
     ('pagetoolsui', 'PageSizeDialog', 'image'),
     ('seamstampui', 'SeamStampDialog', 'seam'),
 ])

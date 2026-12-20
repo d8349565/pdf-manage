@@ -17,7 +17,7 @@ from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import ClearComboBox, PageScope
 from app.pdfio import PdfError
 from app.progress import run_operation
-from app.scanwhite import (FULL_PAGE, SHOW_THROUGH_THRESHOLD, inset_region, prepare_whitening,
+from app.scanwhite import (FULL_PAGE, SHOW_THROUGH_THRESHOLD, PreparedPrint, inset_region, prepare_whitening,
                            recommend_paper, render_scan, valid_quad, whiten_image)
 
 
@@ -33,39 +33,44 @@ def _qimage(image):
 
 
 class _Signals(QObject):
-    ready=pyqtSignal(int,int,object,object,str)
+    ready=pyqtSignal(int,int,object,object,str,object)
 
 
 class _Clean(QRunnable):
-    def __init__(self,token,row,image,quad,mode,strength,straighten,signals,cancel,store,ref):
+    def __init__(self,token,row,image,quad,mode,strength,straighten,signals,cancel,store,ref,*,strong_cleanup):
         super().__init__()
         self.store,self.ref=store,ref
         self.token,self.row,self.image,self.quad=token,row,image,quad
         self.mode,self.strength,self.signals,self.cancel=mode,strength,signals,cancel
         self.straighten=straighten
+        self.strong_cleanup=strong_cleanup
 
     def run(self):
         proposal,result,error=None,None,''
+        prepared=None
         try:
             image=_pil(self.image)
             proposal=recommend_paper(image,self.cancel.is_set) if self.quad is None else None
             # A thin pencil stroke can disappear if it is downsampled before
             # classification. Use the export pixels for this mode only.
             preview_size=None
-            if self.mode=='bw' and self.strength>SHOW_THROUGH_THRESHOLD:
+            if self.mode=='bw' and (self.strong_cleanup or self.strength>SHOW_THROUGH_THRESHOLD):
                 preview_size=image.size
                 image,_=render_scan(self.store,self.ref,self.cancel.is_set)
-            cleaned=whiten_image(image,mode=self.mode,strength=self.strength,
-                quad=self.quad if self.quad is not None else proposal.quad,
-                straighten=self.straighten,cancel=self.cancel.is_set)
+            quad=self.quad if self.quad is not None else proposal.quad
+            cleaned=whiten_image(image,mode=self.mode,strength=self.strength,quad=quad,
+                straighten=self.straighten,strong_cleanup=self.strong_cleanup,cancel=self.cancel.is_set)
             if preview_size:
+                if self.strong_cleanup and not self.cancel.is_set():
+                    prepared=PreparedPrint.encode(self.store,self.ref,quad,self.strength,
+                                                  self.straighten,image,cleaned)
                 cleaned.thumbnail(preview_size,Image.Resampling.LANCZOS)
             result=_qimage(cleaned)
         except OperationCancelled:
             pass
         except Exception as exc:
             error=str(exc)
-        self.signals.ready.emit(self.token,self.row,proposal,result,error)
+        self.signals.ready.emit(self.token,self.row,proposal,result,error,prepared)
 
 
 class PaperPreview(ScrollablePagePreview):
@@ -229,6 +234,7 @@ class WhiteningDialog(QDialog):
         super().__init__(host)
         self.host,self.pages=host,tuple(host.ws.pages)
         self.results,self.proposals,self.manual=OrderedDict(),{},{}
+        self.prepared=OrderedDict()
         self.reviewed=set()
         self.generation,self.busy,self.closed=0,False,False
         self.coordinate_valid=True
@@ -249,7 +255,8 @@ class WhiteningDialog(QDialog):
         self.mode=ClearComboBox()
         self.mode.addItem(tr('保留彩色'),'color');self.mode.addItem(tr('黑白打印'),'bw')
         self.mode.setAccessibleName(tr('增强效果'))
-        self.mode.setToolTip(tr('去除灰底与阴影，保留文字、彩章和笔迹；黑白打印保留浅灰笔迹。'))
+        self.mode_hint=tr('去除灰底与阴影，保留文字、彩章和笔迹；黑白打印保留浅灰笔迹。')
+        self.mode.setToolTip(self.mode_hint)
         controls.addWidget(self.mode)
         controls.addWidget(QLabel(tr('处理范围')))
         self.scope=PageScope(self.pages,host.ws.target_indices())
@@ -258,6 +265,14 @@ class WhiteningDialog(QDialog):
         self.straighten.setChecked(True)
         self.straighten.setToolTip(tr('根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。'))
         controls.addWidget(self.straighten)
+        self.strong_cleanup=QCheckBox(tr('强力去透印'))
+        self.cleanup_hint=QLabel(tr('适合印刷件。浅色正文和铅笔字也可能被去掉，请对比原图。'))
+        self.cleanup_hint.setWordWrap(True)
+        self.strong_cleanup.setToolTip(self.cleanup_hint.text())
+        self.strong_cleanup.setAccessibleDescription(self.cleanup_hint.text())
+        self.strong_cleanup.hide();self.cleanup_hint.hide()
+        controls.addWidget(self.strong_cleanup)
+        controls.addWidget(self.cleanup_hint)
         self.advanced=QPushButton(tr('更多调整'));self.advanced.setCheckable(True)
         controls.addWidget(self.advanced)
         self.strength_panel=QWidget();advanced=QVBoxLayout(self.strength_panel)
@@ -350,7 +365,8 @@ class WhiteningDialog(QDialog):
         self.detect.clicked.connect(self.redetect)
         self.whole.clicked.connect(lambda:self.region_changed(self.current_row(),FULL_PAGE))
         self.trim.clicked.connect(self.trim_region)
-        self.mode.currentIndexChanged.connect(self.invalidate)
+        self.mode.currentIndexChanged.connect(self.cleanup_changed)
+        self.strong_cleanup.toggled.connect(self.cleanup_changed)
         self.strength.valueChanged.connect(self.invalidate)
         self.straighten.toggled.connect(self.invalidate)
         self.scope.mode.currentIndexChanged.connect(self.reset_rows)
@@ -463,8 +479,17 @@ class WhiteningDialog(QDialog):
 
     def invalidate(self,*_):
         self.cancel.set(); self.cancel=Event(); self.generation+=1
+        self.prepared.clear()
         self.results.clear(); self.schedule(); self.cleaned.refresh_pages()
         self.update_buttons()
+
+    def cleanup_changed(self,*_):
+        bw=self.mode.currentData()=='bw'
+        self.strong_cleanup.setVisible(bw)
+        active=bw and self.strong_cleanup.isChecked()
+        self.cleanup_hint.setVisible(active)
+        self.mode.setToolTip(self.cleanup_hint.text() if active else self.mode_hint)
+        self.invalidate()
 
     def schedule(self,*_):
         if not self.closed and not self.crop_button.isChecked():
@@ -530,10 +555,10 @@ class WhiteningDialog(QDialog):
             quad=self.manual.get(row,self.proposals[row].quad if row in self.proposals else None)
             QThreadPool.globalInstance().start(_Clean(self.generation,row,image.copy(),quad,
                 self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel,
-                self.host.store,self.pages[row]))
+                self.host.store,self.pages[row],strong_cleanup=self.strong_cleanup.isChecked()))
             return
 
-    def finished_preview(self,token,row,proposal,image,error):
+    def finished_preview(self,token,row,proposal,image,error,prepared=None):
         self.busy=False
         if self.closed:
             return
@@ -545,6 +570,11 @@ class WhiteningDialog(QDialog):
                     self.proposals[row]=proposal
                     self.original.regions[row]=proposal.quad
                 self.results[row]=image
+                if prepared is not None:
+                    self.prepared[row]=prepared
+                    self.prepared.move_to_end(row)
+                    while len(self.prepared)>8 or sum(len(p.png) for p in self.prepared.values())>24*1024*1024:
+                        self.prepared.popitem(last=False)
                 if row==self.current_row():
                     self.reviewed.add(row)
                 while len(self.results)>4:
@@ -601,13 +631,22 @@ class WhiteningDialog(QDialog):
         expected=stamp(dest)
         mode,strength,quad=self.mode.currentData(),self.strength.value(),self.regions()[row]
         straighten=self.straighten.isChecked()
+        strong_cleanup=self.strong_cleanup.isChecked()
+        cached=self.prepared.get(row) if mode=='bw' and strong_cleanup else None
         def work(progress,cancel):
-            image,_=render_scan(self.host.store,ref,cancel)
-            result=whiten_image(image,mode=mode,strength=strength,quad=quad,straighten=straighten,cancel=cancel)
+            reuse=cached and cached.matches(self.host.store,ref,quad,strength,straighten)
+            if not reuse:
+                image,_=render_scan(self.host.store,ref,cancel)
+                result=whiten_image(image,mode=mode,strength=strength,quad=quad,straighten=straighten,
+                                    strong_cleanup=strong_cleanup,cancel=cancel)
             with output_named_temp(Path(dest).parent, suffix='.png', delete=False, cancel=cancel) as handle:
                 temporary=Path(handle.name)
             try:
-                result.save(temporary,format='PNG'); commit_file(temporary,dest,expected,cancel=cancel)
+                if reuse:
+                    temporary.write_bytes(cached.png)
+                else:
+                    result.save(temporary,format='PNG')
+                commit_file(temporary,dest,expected,cancel=cancel)
             finally:
                 temporary.unlink(missing_ok=True)
         try:
@@ -634,13 +673,16 @@ def open_whitening(host):
     indices,regions=dialog.scope.indices(),dialog.regions()
     mode,strength=dialog.mode.currentData(),dialog.strength.value()
     straighten=dialog.straighten.isChecked()
+    strong_cleanup=dialog.strong_cleanup.isChecked()
+    prepared=dialog.prepared.copy()
     outline_snapshot=host.ws.outline
     dialog.deleteLater()
     try:
         def work(progress,cancel):
             outline=outline_snapshot if outline_snapshot is not None else host.store.outline_entries(before)
             changes=prepare_whitening(host.store,before,indices,mode=mode,strength=strength,
-                regions=regions,straighten=straighten,progress=progress,cancel=cancel)
+                regions=regions,straighten=straighten,strong_cleanup=strong_cleanup,progress=progress,cancel=cancel,
+                prepared=prepared)
             changed_ids={ref.page_id for ref in changes.values()}
             # Crop/perspective changes invalidate old coordinates; keep the bookmark's page.
             outline=tuple(replace(entry,destination=tuple((key,value) for key,value in entry.destination if key!='to'))
