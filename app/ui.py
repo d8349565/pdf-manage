@@ -2733,22 +2733,33 @@ class _ExportTools(QScrollArea):
         self.rows.addStretch()
         self.setWidget(body)
 
-    def addItem(self, page, title):
-        index = len(self.pages)
+    def _header(self, title):
         header = QToolButton()
         header.setText(title)
+        header.setToolTip(title)
         header.setAccessibleName(title)
         header.setProperty("exportSection", True)
         header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         header.setArrowType(Qt.ArrowType.RightArrow)
-        header.setCheckable(True)
         header.setCursor(Qt.CursorShape.PointingHandCursor)
         header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         header.setFixedHeight(40)
+        self.rows.insertWidget(self.rows.count() - 1, header)
+        return header
+
+    def addShortcut(self, title, action):
+        # Direct commands don't occupy a saved accordion index.
+        header = self._header(title)
+        header.clicked.connect(action.trigger)
+        return header
+
+    def addItem(self, page, title):
+        index = len(self.pages)
+        header = self._header(title)
+        header.setCheckable(True)
         header.clicked.connect(lambda checked, i=index: self.setCurrentIndex(i if checked else -1))
         self.headers.append(header)
         self.pages.append(page)
-        self.rows.insertWidget(self.rows.count() - 1, header)
         self.rows.insertWidget(self.rows.count() - 1, page)
         page.hide()
         if index == 0:
@@ -3417,7 +3428,7 @@ class MainWindow(QMainWindow):
         pages.addSection(tr('拆分与提取'))
         self.extract_action = self._act(tr('提取页面…'), lambda: self.open_export_tool(0))
         self.split_action = self._act(tr('拆分文件…'), lambda: self.open_export_tool(1))
-        self.split_page_action = self._act(tr('分割单页…'), self.split_selected_page)
+        self.split_page_action = self._act(tr('分割页面…'), self.split_selected_page)
         pages.addActions([self.extract_action, self.split_action, self.split_page_action])
         pages.addSection(tr('版面与旋转'))
         self.page_crop_action = self._act(tr('批量裁剪…'), self.crop_pages)
@@ -3461,7 +3472,8 @@ class MainWindow(QMainWindow):
         convert.addAction(self._act(tr('图片转 PDF…'), self.images_to_pdf))
         convert.addAction(self._act(tr('Markdown 转 PDF…'), self.convert_markdown))
         convert.addSection(tr('从 PDF 导出'))
-        convert.addAction(self._act(tr('PDF 转 Word…'), lambda: self.open_word_converter(direction="pdf_to_word")))
+        self.pdf_word_action = self._act(tr('PDF 转 Word…'), lambda: self.open_word_converter(direction="pdf_to_word"))
+        convert.addAction(self.pdf_word_action)
         self.convert_action = self._act(tr('PDF 转 Excel…'), lambda: self.convert_to_excel(choose_settings=True))
         self.image_export_action = self._act(tr('PDF 转图片…'), self.pdf_to_images)
         self.raster_action = self._act(tr('PDF 转图片版…'), self.rasterize_document)
@@ -4107,7 +4119,7 @@ class MainWindow(QMainWindow):
             self.select_pages_button.setEnabled(bool(count) and len(self.ws.target_indices()) < count)
         self.extract_action.setEnabled(bool(count) and not read_only and not copy_reason)
         self.split_action.setEnabled(bool(count) and not read_only and not copy_reason)
-        can_split_page = len(self.ws.target_indices()) == 1 and not read_only and not copy_reason
+        can_split_page = selected and not read_only and not copy_reason
         self.split_page_action.setEnabled(can_split_page)
         self.page_crop_action.setEnabled(can_edit_content)
         self.page_size_action.setEnabled(can_edit_content)
@@ -4527,8 +4539,8 @@ class MainWindow(QMainWindow):
         self.insert_button = self._btn(tr('插入页面…'), self.insert_files, icon="insert-page")
         self.insert_button.setToolTip(tr('插入 PDF 页面（已选页面后或末尾）'))
         bar.addWidget(self.insert_button)
-        self.arrange_split_button = self._btn(tr('分割单页…'), self.split_selected_page, icon="split")
-        self.arrange_split_button.setToolTip(tr('将选中页沿分割线切成 2 或 3 页，可撤销'))
+        self.arrange_split_button = self._btn(tr('分割页面…'), self.split_selected_page, icon="split")
+        self.arrange_split_button.setToolTip(tr('按分割线或网格切分所选页面，可逐页调整'))
         bar.addWidget(self.arrange_split_button)
         self.arrange_crop_button = QToolButton()
         self.arrange_crop_button.setDefaultAction(self.page_crop_action)
@@ -4701,6 +4713,7 @@ class MainWindow(QMainWindow):
         split.addWidget(self.split_options)
         for name in ('each', 'every', 'count', 'range_mode', 'mode_group', 'range', 'feedback', 'button'):
             setattr(self, 'split_' + name, getattr(self.split_options, name))
+        self.word_tool_button = self._export_tools.addShortcut(tr('PDF 转 Word'), self.pdf_word_action)
         convert = section(tr('PDF 转 Excel'))
         self.excel_options = ExcelExportOptions()
         convert.addWidget(self.excel_options)
@@ -8254,44 +8267,8 @@ class MainWindow(QMainWindow):
         return self.split_options.groups(len(self.ws.pages))
 
     def split_selected_page(self) -> None:
-        if not self._allow_operation("modify") or not self._allow_operation("copy"):
-            return
-        targets = self.ws.target_indices()
-        if len(targets) != 1:
-            QMessageBox.information(self, tr('分割单页'), tr('请先选择一页。'))
-            return
-        from app.pagesplitui import PageSplitDialog
-
-        index = targets[0]
-        ref = self.ws.pages[index]
-        try:
-            image = run_operation(self, tr('准备分割预览'),
-                                  lambda progress: self.store.render_qimage(ref, 520))
-        except (PdfError, ValueError) as exc:
-            QMessageBox.warning(self, tr('无法预览页面'), str(exc))
-            return
-        dialog = PageSplitDialog(self, image, self.store.page_size(ref))
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        direction, cuts = dialog.direction.currentData(), tuple(v / 100 for v in dialog.cuts)
-        target_size, auto_orient = dialog.target_size(), dialog.auto_orient
-        dialog.deleteLater()
-        if not accepted or self.ws.pages[index] is not ref:
-            return
-        try:
-            def work(progress):
-                outline = (self.ws.outline if self.ws.outline is not None
-                           else self.store.outline_entries(tuple(self.ws.pages)))
-                return self.store.split_page(ref, direction, cuts, target_size=target_size,
-                                             auto_orient=auto_orient), outline
-
-            incoming, outline = run_operation(self, tr('分割页面'), work)
-            if self.ws.pages[index] is not ref:
-                raise ValueError("工作区已改变，请重新选择页面。")
-            self.ws.replace_page_with(index, incoming, outline=outline)
-            self.refresh()
-            self.statusBar().showMessage(self.shortcut_manager.hint('edit.undo', tr('已分割为 {p0} 页；可撤销。', p0=f'{len(incoming)}')), 6000)
-        except (PdfError, ValueError) as exc:
-            QMessageBox.warning(self, tr('分割失败'), str(exc))
+        from app.pagesplitui import split_pages
+        split_pages(self)
 
     def crop_pages(self):
         from app.pagecropui import crop_pages

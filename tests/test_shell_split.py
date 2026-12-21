@@ -78,6 +78,47 @@ def test_file_order_moves_whole_documents_and_undo_restores_pages(window, qapp, 
     assert window.ws.pages == original
 
 
+def test_explorer_open_uses_tabs_and_reuses_the_active_router(qapp, tmp_path, monkeypatch):
+    pytest.importorskip('pythoncom')
+    from PyQt6.QtTest import QTest
+    from app import instance
+    from app.pdfshell import _ShellController
+    from app.updates import UpdateChecker
+
+    monkeypatch.setattr(instance, 'instance_scope', lambda: instance._scope_for(tmp_path))
+    monkeypatch.setattr(UpdateChecker, 'start', lambda self: None)
+    paths = [make_pdf(tmp_path / f'第 {i} 份.pdf') for i in range(3)]
+    controller = _ShellController(qapp, 'open')
+    monkeypatch.setattr(controller, 'show_error', pytest.fail)
+    try:
+        controller.open_files(paths[:2])
+        controller.open_files(paths[2:])
+        for _ in range(100):
+            QTest.qWait(20)
+            if len(controller.windows[0]._tabs) == 3:
+                break
+        assert len(controller.windows) == 1
+        assert [tab.ws.path for tab in controller.windows[0]._tabs] == paths
+        assert all(len(tab.ws.pages) == 2 for tab in controller.windows[0]._tabs)
+    finally:
+        for win in list(controller.windows):
+            win.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        controller.idle_timer.stop()
+        qapp.processEvents()
+
+
+def test_installer_registers_open_only_with_context_tools():
+    from app.windows_integration import PDF_OPEN_CLSID
+    lines = (Path(__file__).resolve().parents[1] / 'packaging/pdf-manage.iss').read_text(encoding='utf-8').splitlines()
+    entries = [line for line in lines if 'PDFManageOpen' in line or PDF_OPEN_CLSID in line]
+    assert any('用纸序 PDF 打开' in line and 'uninsdeletekey' in line for line in entries)
+    assert any('MultiSelectModel' in line and '"Player"' in line for line in entries)
+    assert any('DropTarget' in line and PDF_OPEN_CLSID in line for line in entries)
+    assert any('LocalServer32' in line and '--pdf-open-shell-server' in line for line in entries)
+    assert sum('deletekey; Tasks: not contextmenus' in line for line in entries) == 2
+
+
 def test_shell_controller_opens_independent_windows_and_cleans_up(qapp, tmp_path):
     pytest.importorskip("pythoncom")
     from app.pdfshell import _ShellController

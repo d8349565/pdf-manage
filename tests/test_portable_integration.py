@@ -136,17 +136,25 @@ def test_installed_and_portable_plans_and_open_with_entries_are_disjoint(tmp_pat
     assert first.clsid != second.clsid and first.token != second.token
     assert second.clsid != PDF_MERGE_CLSID
     assert set(first.trees).isdisjoint(second.trees)
-    assert len(first.trees) == len(second.trees) == 26
+    assert len(first.trees) == len(second.trees) == 28
     assert first.image_clsid != second.image_clsid
     assert first.image_clsid != first.clsid
     assert first.word_clsid != second.word_clsid
+    assert first.open_clsid != second.open_clsid
     assert first.print_clsid != second.print_clsid
-    assert len({first.clsid, first.image_clsid, first.word_clsid, first.print_clsid}) == 4
+    assert len({first.clsid, first.image_clsid, first.word_clsid, first.print_clsid, first.open_clsid}) == 5
     for plan in (first,second):
         image_entries=[tree for root,tree in plan.trees.items() if root.endswith('.ImagePDF')]
         assert image_entries
         assert all(tree['']['MultiSelectModel']=='Player' and 'command' not in tree
                    and tree['DropTarget']['CLSID']==plan.image_clsid for tree in image_entries)
+        open_entry = next(tree for root, tree in plan.trees.items() if root.endswith('.Open'))
+        assert open_entry['']['MultiSelectModel'] == 'Player'
+        assert open_entry['DropTarget']['CLSID'] == plan.open_clsid
+        assert 'command' not in open_entry
+        open_server = plan.trees['Software\\Classes\\CLSID\\' + plan.open_clsid]
+        assert open_server['LocalServer32'][''] == (
+            f'"{plan.executable}" --pdf-open-shell-server --context-id {plan.open_clsid}')
         print_entry = next(tree for root, tree in plan.trees.items() if root.endswith('.Print'))
         assert print_entry['']['MultiSelectModel'] == 'Player'
         assert print_entry['DropTarget']['CLSID'] == plan.print_clsid

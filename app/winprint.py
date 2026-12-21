@@ -673,6 +673,14 @@ def _draw_border_to_dc(gdi, hdc, rect, width_px: int, grayscale: bool) -> None:
         gdi.DeleteObject(pen)
 
 
+def require_orientation(portrait: bool, reported: str | None) -> None:
+    """A driver may omit orientation, but an explicit opposite result is unsafe."""
+    from app.i18n import tr
+    from app.pdfio import PdfError
+    if reported is not None and reported != ("portrait" if portrait else "landscape"):
+        raise PdfError(tr("打印机未接受所选的纸张方向。请检查纸张大小和打印机属性后重试。"))
+
+
 def print_faces_with_devmode(
     printer_name: str,
     devmode_bytes: bytes,
@@ -708,42 +716,37 @@ def print_faces_with_devmode(
         return
 
     requested_copies = max(1, int(options.copies))
-    try:
-        merged = merge_devmode(
-            printer_name,
-            devmode_bytes,
-            paper_windows_id=paper_windows_id,
-            paper_size_mm=paper_size_mm,
-            orientation="portrait" if faces[0][1] else "landscape",
-            copies=requested_copies,
-            duplex=duplex,
-            color_mode=options.color_mode,
-        )
-    except Exception as exc:
-        raise PdfError(str(exc)) from exc
 
-    info = parse_devmode(merged)
-    if duplex != "none" and info.duplex != duplex:
-        raise PdfError("打印机未接受所选的双面装订方式。请检查纸张大小和打印机驱动中的双面设置后重试。")
+    def prepare_modes(copies):
+        modes = {}
+        for portrait in dict.fromkeys(portrait for _, portrait in faces):
+            check_cancel(cancel_check)
+            try:
+                mode = merge_devmode(
+                    printer_name, devmode_bytes,
+                    paper_windows_id=paper_windows_id,
+                    paper_size_mm=paper_size_mm,
+                    orientation="portrait" if portrait else "landscape",
+                    copies=copies, duplex=duplex, color_mode=options.color_mode,
+                )
+                info = parse_devmode(mode)
+            except Exception as exc:
+                raise PdfError(str(exc)) from exc
+            require_orientation(portrait, info.orientation)
+            if duplex != "none" and info.duplex != duplex:
+                raise PdfError("打印机未接受所选的双面装订方式。请检查纸张大小和打印机驱动中的双面设置后重试。")
+            if copies > 1 and info.copies != copies:
+                return None
+            modes[portrait] = mode
+        return modes
 
-    # 若驱动支持硬件多份（validated dmCopies == requested_copies），发 1 轮即可；否则软件循环多份并把驱动份数归 1。
-    driver_handles_copies = info.copies == requested_copies
-    copy_passes = 1 if driver_handles_copies else requested_copies
-    if not driver_handles_copies and requested_copies > 1:
-        try:
-            merged = merge_devmode(
-                printer_name,
-                merged,
-                paper_windows_id=paper_windows_id,
-                paper_size_mm=paper_size_mm,
-                orientation="portrait" if faces[0][1] else "landscape",
-                copies=1,
-                duplex=duplex,
-                color_mode=options.color_mode,
-            )
-        except Exception as exc:
-            raise PdfError(str(exc)) from exc
-
+    # Validate both orientations before StartDoc, including any software-copy fallback.
+    modes = prepare_modes(requested_copies)
+    copy_passes = 1
+    if modes is None:
+        modes = prepare_modes(1)
+        copy_passes = requested_copies
+    merged = modes[faces[0][1]]
     gdi = _gdi32()
     dm_buf = ctypes.create_string_buffer(merged, len(merged))
     hdc = gdi.CreateDCW("WINSPOOL", printer_name, None, dm_buf)
@@ -774,16 +777,7 @@ def print_faces_with_devmode(
                 if progress_callback:
                     progress_callback(face_counter, total_faces, f"正在发送第 {face_counter + 1} / {total_faces} 面")
                 if portrait != applied_portrait:
-                    merged = merge_devmode(
-                        printer_name,
-                        merged,
-                        paper_windows_id=paper_windows_id,
-                        paper_size_mm=paper_size_mm,
-                        orientation="portrait" if portrait else "landscape",
-                        copies=requested_copies if driver_handles_copies else 1,
-                        duplex=duplex,
-                        color_mode=options.color_mode,
-                    )
+                    merged = modes[portrait]
                     dm_buf = ctypes.create_string_buffer(merged, len(merged))
                     if not gdi.ResetDCW(hdc, dm_buf):
                         raise PdfError("切换页面打印方向失败，请检查打印机驱动状态。")

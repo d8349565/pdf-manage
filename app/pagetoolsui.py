@@ -1,11 +1,13 @@
 """Page size controls and a shared, bounded preview for page tools."""
+from html import escape
+
 from app.i18n import tr
 from app.themes import ui_color
 
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (QAbstractSpinBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                             QFormLayout, QHBoxLayout, QLabel, QLineEdit, QSpinBox,
+                             QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox, QToolTip,
                              QStyle, QStyleOptionComboBox, QStyleOptionSpinBox,
                              QVBoxLayout, QWidget)
 
@@ -55,6 +57,71 @@ class ClearComboBox(QComboBox):
         painter.setPen(QPen(QColor(ui_color('#3B6654' if self.isEnabled() else '#9BAAA1')), 1.6))
         painter.drawPolyline(QPolygonF([QPointF(center.x() - 4, center.y() - 2),
             QPointF(center.x(), center.y() + 2), QPointF(center.x() + 4, center.y() - 2)]))
+
+
+class ElidedComboBox(ClearComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+
+    def initStyleOption(self, option):  # noqa: N802 - Qt 回调
+        super().initStyleOption(option)
+        option.currentText = self._elided(option, option.currentText)
+
+    def _elided(self, option, text):
+        text_rect = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self)
+        return option.fontMetrics.elidedText(
+            " ".join(text.splitlines()), Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt 回调
+        super().resizeEvent(event)
+        if not self.count() and self.placeholderText() and self.toolTip():
+            option = QStyleOptionComboBox()
+            super().initStyleOption(option)
+            self.setPlaceholderText(self._elided(option, self.toolTip()))
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and (value := self.currentText()):
+            option = QStyleOptionComboBox()
+            self.initStyleOption(option)
+            if option.currentText != value:
+                parts = [escape(value)]
+                if self.toolTip():
+                    parts.append(escape(self.toolTip()))
+                QToolTip.showText(event.globalPos(), "<qt>" + "<br>".join(parts) + "</qt>", self)
+                return True
+        return super().event(event)
+
+    def showPopup(self):  # noqa: N802 - Qt 回调
+        view = self.view()
+        selected_font = QFont(view.font())
+        selected_font.setWeight(max(selected_font.weight(), QFont.Weight.DemiBold))
+        metrics = QFontMetrics(selected_font)
+        widest = max((metrics.horizontalAdvance(self.itemText(row)) for row in range(self.count())), default=0)
+        # 选中项加粗，右侧还要为勾选标记、边框和滚动条预留空间。
+        width = widest + 46 + view.verticalScrollBar().sizeHint().width()
+        view.setMinimumWidth(min(width, self.screen().availableGeometry().width()))
+        super().showPopup()
+
+
+class ElidedButton(QPushButton):
+    """Keep a full accessible label when a translated action is wider than its slot."""
+    def __init__(self, text):
+        super().__init__(text)
+        self.setAccessibleName(text)
+        self.setToolTip(text)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setAutoDefault(False)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_text()
+
+    def fit_text(self):
+        padding = max(0, self.sizeHint().width() - self.fontMetrics().horizontalAdvance(self.text()))
+        self.setText(self.fontMetrics().elidedText(
+            self.accessibleName(), Qt.TextElideMode.ElideRight, max(0, self.width() - padding)))
 
 
 def _draw_spin_controls(widget):
