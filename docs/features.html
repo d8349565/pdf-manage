@@ -516,7 +516,7 @@
         <p id="feature-description" class="feature-description" hidden></p>
         <div class="overview-actions" id="overview-actions" aria-label="主要功能"></div>
         <p id="instruction" class="instruction" role="status"></p>
-        <div class="app" id="app" data-theme="graphite">
+        <div class="app" id="app" data-theme="forest">
           <div class="titlebar">
             <span class="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#f64442"/><path fill="white" d="M7 5h7l3 3v10H7z"/><path fill="none" stroke="#f64442" stroke-width="1.2" d="M9 11h6m-6 2h6m-6 2h4m0-10v4h4"/><rect x="6" y="15.6" width="12" height="4.1" rx="1" fill="#f64442"/><path fill="none" stroke="white" stroke-width=".6" d="M7.4 19v-2.2H9v1H7.4m3.1 1.2v-2.2h1.4l.7.6v1l-.7.6zm3.5 0v-2.2h1.7m-1.7 1.1h1.4"/></svg></span>
             <div class="menubar" id="menubar" aria-label="软件菜单"></div>
@@ -586,9 +586,9 @@
       ['collapse', '折叠全部书签', '一次收起各级子书签，便于在大纲中浏览一级章节。']
     ];
     const themes = [
-      ['graphite', '石墨（默认）', '#45494d', '把软件窗口和工具栏切换为中性的灰白配色。'],
+      ['graphite', '石墨', '#45494d', '把软件窗口和工具栏切换为中性的灰白配色。'],
       ['mountain', '远山', '#315c8a', '使用雾蓝色的窗口和工具栏，适合喜欢冷色界面的用户。'],
-      ['forest', '原版绿', '#0f766e', '使用纸序 PDF 早期的青绿色界面，搭配浅色背景。'],
+      ['forest', '原版绿（默认）', '#0f766e', '使用纸序 PDF 早期的青绿色界面，搭配浅色背景。'],
       ['terracotta', '赤陶', '#8a4631', '把软件界面切换为暖灰和陶红配色。'],
       ['night', '夜航（深色）', '#202830', '将窗口、菜单和工具栏切换为深色，适合在光线较暗时使用。']
     ];
@@ -1040,7 +1040,7 @@
     function newSession(sample) {
       return {
         docs: [newDocument(sample)], tab: 0, mode: 'read', layout: 'single', zoom: 100, fit: 'page',
-        theme: 'graphite', paper: 'original', sidebar: null, sidebarMode: 'pages', panel: null, autoSidebar: true,
+        theme: 'forest', paper: 'original', sidebar: null, sidebarMode: 'pages', panel: null, autoSidebar: true,
         orb: true, immersion: null, review: false, reviewTool: 'browse', annotationColor: '#b93846',
         mosaic: { pattern: 'pixel', shape: '' },
         search: null, crop: null, region: null, hand: false, feedback: '就绪', copy: [],

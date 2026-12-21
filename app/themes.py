@@ -70,7 +70,7 @@ THEMES = (
         warning_bg="#3E3525", warning_border="#8A7345", success="#8FD0B0",
     )),
 )
-DEFAULT_THEME = "graphite"
+DEFAULT_THEME = "forest"
 UI_FONT_FAMILIES = '"Segoe UI", "Microsoft YaHei UI", sans-serif'
 THEME_SETTING = "appearance/theme"
 DEFAULT_FONT_SCALE = 100

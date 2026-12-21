@@ -3500,12 +3500,9 @@ class MainWindow(QMainWindow):
         self.theme_group = QActionGroup(self)
         self.theme_group.setExclusive(True)
         self.theme_actions = {}
+        from app.shortcutcommands import COMMANDS
         for theme in THEMES:
-            label = (
-                tr('石墨（默认）') if theme.key == "graphite"
-                else tr('夜航（深色）') if theme.key == "night"
-                else tr(theme.name)
-            )
+            label = tr(COMMANDS[f'theme.{theme.key}'].label)
             action = QAction(theme_swatch(theme), label, self)
             action.setCheckable(True)
             action.setData(theme.key)
