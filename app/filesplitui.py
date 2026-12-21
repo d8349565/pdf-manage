@@ -1,6 +1,6 @@
 """Shared split settings for the sidebar and the toolbar popup."""
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QRadioButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QRadioButton, QVBoxLayout, QWidget
 
 from app.i18n import tr
 from app.pagetoolsui import ClearSpinBox
@@ -13,6 +13,7 @@ class SplitOptions(QWidget):
     def __init__(self, button, host=None):
         super().__init__()
         self._page_count, self._reason = 0, ''
+        self._fast_available, self._fast_reason = False, ''
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -46,6 +47,10 @@ class SplitOptions(QWidget):
         self.range.hide()
         self.range_mode.toggled.connect(self.range.setVisible)
         layout.addWidget(self.range)
+        self.fast = QCheckBox(tr('极速拆分（原样页面）'))
+        self.fast.setAccessibleName(tr('极速拆分'))
+        self.fast.setEnabled(False)
+        layout.addWidget(self.fast)
         layout.addSpacing(4)
         self.feedback = QLabel('')
         self.feedback.setObjectName('exportFeedback')
@@ -69,6 +74,7 @@ class SplitOptions(QWidget):
             radio.toggled.connect(self._changed)
         self.count.valueChanged.connect(self._changed)
         self.range.textChanged.connect(self._changed)
+        self.fast.toggled.connect(self._changed)
         self._validate()
 
     def _named_split(self, settings=False):
@@ -83,10 +89,12 @@ class SplitOptions(QWidget):
             self.count.setValue(other.count.value())
             self.range.setText(other.range.text())
             self.mode_group.button(other.mode_group.checkedId()).setChecked(True)
+            self.fast.setChecked(other.fast.isChecked())
         self._validate()
 
-    def set_context(self, count, reason):
+    def set_context(self, count, reason, fast_available=False, fast_reason=''):
         self._page_count, self._reason = count, reason
+        self._fast_available, self._fast_reason = fast_available, fast_reason
         self._validate()
 
     def groups(self, count):
@@ -119,5 +127,14 @@ class SplitOptions(QWidget):
         if self.host is not None:
             self.named.setEnabled(not error)
             self.named.setToolTip(error or tr('按 MTO 配置命名，保存到原文件旁的新文件夹'))
+        fast_enabled = not error and self._fast_available
+        if self._fast_reason:
+            fast_enabled = False
+        self.fast.setEnabled(fast_enabled)
+        self.fast.setToolTip(
+            self._fast_reason or tr('只复制原样页面，大文档按页码拆分时明显更快；不保留页码标签与内嵌附件。')
+        )
+        if not fast_enabled:
+            self.fast.setChecked(False)
         self.feedback.setText(error or summary)
         self.feedback.setVisible(bool(error or summary))

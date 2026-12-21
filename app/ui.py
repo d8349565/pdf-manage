@@ -4308,9 +4308,10 @@ class MainWindow(QMainWindow):
         count = len(self.ws.pages)
         copy_reason = self.store.operation_reason(self.ws.pages, 'copy')
         split_reason = copy_reason or self.store.operation_reason(self.ws.pages, 'modify')
-        self.split_options.set_context(count, split_reason)
+        fast_available, fast_reason = self._fast_split_availability(split_reason)
+        self.split_options.set_context(count, split_reason, fast_available, fast_reason)
         if hasattr(self, '_split_popup_options'):
-            self._split_popup_options.set_context(count, split_reason)
+            self._split_popup_options.set_context(count, split_reason, fast_available, fast_reason)
         self.excel_options.validate(self.convert_button, self.ws, copy_reason)
         error = split_reason if count else '请先打开 PDF'
         if not error:
@@ -8292,6 +8293,37 @@ class MainWindow(QMainWindow):
         self._ensure_tools()
         return self.split_options.groups(len(self.ws.pages))
 
+    def _fast_split_availability(self, split_reason):
+        """极速拆分只处理未经编辑、单一来源的原样 PDF 页面。"""
+        if split_reason or not self.ws.pages:
+            return False, ''
+        path = self.ws.path
+        if not path or not path.lower().endswith('.pdf'):
+            return False, tr('极速拆分只支持直接打开的 PDF 源文件。')
+        pages = self.ws.pages
+        if len({page.source_id for page in pages}) != 1:
+            return False, tr('极速拆分只支持单一来源的页面。')
+        if any(page.edits or page.rotation for page in pages):
+            return False, tr('页面有编辑或旋转，请使用常规拆分以保留改动。')
+        source = self.store._source(pages[0].source_id)
+        if source.safety.signature != 'none':
+            return False, tr('已签名或签名状态未知的文档请使用常规拆分。')
+        if source.requires_copy:
+            return False, tr('该文档需要特殊处理，请使用常规拆分。')
+        return True, ''
+
+    def _fast_split(self, pages, groups, dests):
+        from app.fastsplit import fast_split
+        source = self.store._source(pages[0].source_id)
+        source_groups = [[pages[index].source_page for index in group] for group in groups]
+
+        def work(progress, cancel=None):
+            return fast_split(self.ws.path, source_groups, dests,
+                              password=source.password, disk_stamp=source.disk_stamp,
+                              progress=progress, cancel=cancel)
+
+        return run_operation(self, tr('极速拆分 PDF'), work, cancellable=True)
+
     def split_selected_page(self) -> None:
         from app.pagesplitui import split_pages
         split_pages(self)
@@ -8356,8 +8388,24 @@ class MainWindow(QMainWindow):
             if planned is None:
                 return
             groups, dests = planned
+        pages = list(self.ws.pages)
+        if self.split_options.fast.isChecked():
+            try:
+                results = self._fast_split(pages, groups, dests)
+            except OperationCancelled as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return
+            except (PdfError, OSError) as exc:
+                QMessageBox.warning(self, tr('极速拆分失败'), str(exc))
+                return
+            if results:
+                self.statusBar().showMessage(tr('已极速写出 {p0} 个文件，工作区未改动', p0=f'{len(results)}'))
+                if results[0].warnings:
+                    self._show_write_notes(results)
+                self._show_export_success(folder, path=results[0].path if len(results) == 1 else '')
+                self._open_output_folder(os.path.dirname(results[0].path))
+            return
         try:
-            pages = list(self.ws.pages)
             results = self._write_pdf(pages, None, tr('拆分 PDF'), groups=groups, dests=dests)
             if results is not None:
                 self.statusBar().showMessage(tr('已写出 {p0} 个文件，工作区未改动', p0=f'{len(results)}'))
