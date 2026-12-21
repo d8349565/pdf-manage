@@ -255,6 +255,34 @@ def test_cancelled_bitmap_preparation_releases_owned_cache(qapp):
         store.close_all()
 
 
+@pytest.mark.parametrize('position', [1, 2])
+def test_arrange_paste_line_stays_beside_the_card(host, tmp_path, qapp, position):
+    from app.themes import ui_color
+    window, _, _ = host
+    path = tmp_path / 'two-pages.pdf'
+    pdf(path, 2)
+    assert window.open_files_in_tabs([str(path)])
+    window.set_work_mode(1)
+    qapp.processEvents()
+    view = window.arrange_view
+    slot = view.visualRect(window.model.index(1))
+    card = view.itemDelegate().card_rect(slot)
+    after = position == 2
+    x = slot.right() + 1 + view.spacing() // 2 if after else slot.left() - view.spacing() // 2
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=card.center())
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, card.center().y()))
+    qapp.processEvents()
+    assert view.paste_gap() == position
+    image = view.viewport().grab().toImage()
+    ink = QColor(ui_color('#0F766E'))
+    assert image.pixelColor(x, card.center().y()) == ink
+    assert not any(image.pixelColor(x, y) == ink for y in range(card.bottom() + 1, slot.bottom() + 1))
+    assert not any(image.pixelColor(card.left() + 4, y) == ink
+                   for y in range(card.top() + 12, card.bottom() - 12))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=card.center())
+    assert view.paste_gap() is None
+
+
 @pytest.mark.parametrize('arrange',[False,True])
 def test_click_gap_overrides_previous_selection_and_repeat_paste_follows_new_pages(host,tmp_path,qapp,arrange):
     window,state,warnings=host

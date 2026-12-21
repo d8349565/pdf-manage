@@ -1020,7 +1020,9 @@ class PageThumbDelegate(QStyledItemDelegate):
             mark.lineTo(cx - r * 0.12, cy + r * 0.38)
             mark.lineTo(cx + r * 0.48, cy - r * 0.35)
             painter.drawPath(mark)
-        if focused:
+        # Clicking a gap leaves Qt's current index on the previous page.
+        # Only the insertion line should mark the active paste location.
+        if focused and not (self.parent()._arrange and self.parent().paste_gap() is not None):
             painter.setPen(QPen(QColor(ui_color('accent')), 1.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(rect.adjusted(4, 4, -4, -4)), 8, 8)
@@ -1199,6 +1201,13 @@ class PageListView(QListView):
         self.add_page_paste_action(menu,event.pos())
         menu.exec(event.globalPos())
 
+    def _arrange_insertion_line(self, card: QRectF, after: bool):
+        # The slot also reserves a toolbar below the thumbnail. Never extend
+        # a paste or drag marker into that space.
+        offset = self.spacing() / 2 + self.itemDelegate().inset
+        x = card.right() + offset if after else card.left() - offset
+        return QPointF(x, card.top() + 5), QPointF(x, card.bottom() - 5)
+
     def _paint_paste_gap(self):
         position=self.paste_gap()
         count=self.model().rowCount() if self.model() is not None else 0
@@ -1207,8 +1216,8 @@ class PageListView(QListView):
         index=min(position,count-1)
         rectangle=self.visualRect(self.model().index(index))
         if self._arrange and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
-            x=rectangle.right()+5 if position==count else rectangle.left()-5
-            start,end=QPointF(x,rectangle.top()+8),QPointF(x,rectangle.bottom()-8)
+            card = self.itemDelegate().card_rect(rectangle)
+            start, end = self._arrange_insertion_line(QRectF(card), position == count)
         else:
             y=rectangle.bottom()+4 if position==count else rectangle.top()-4
             start,end=QPointF(rectangle.left()+8,y),QPointF(rectangle.right()-8,y)
@@ -1418,9 +1427,7 @@ class PageListView(QListView):
         if self._drop_row is not None:
             painter.setPen(QPen(QColor(ui_color("#0D9488")), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             if self._arrange:
-                offset = self.spacing() / 2 + PageThumbDelegate.inset
-                x = rect.right() + offset if self._drop_after else rect.left() - offset
-                start, end = QPointF(x, rect.top() + 5), QPointF(x, rect.bottom() - 5)
+                start, end = self._arrange_insertion_line(rect, self._drop_after)
             else:
                 y = rect.bottom() - 4 if self._drop_after else rect.top() + 4
                 start, end = QPointF(rect.left() + 12, y), QPointF(rect.right() - 12, y)
