@@ -2912,5 +2912,6 @@
   "请至少分成两页。": "Split into at least two pages.",
   "还原本页": "Reset page",
   "选中 {p0} 页，分割为 {p1} 页": "{p0} pages selected, {p1} output pages",
-  "已应用到 {p0} 页，保留 {p1} 页微调。": "Applied to {p0} pages. Kept {p1} individual adjustments."
+  "已应用到 {p0} 页，保留 {p1} 页微调。": "Applied to {p0} pages. Kept {p1} individual adjustments.",
+  "打印机未接受所选的纸张方向。请检查纸张大小和打印机属性后重试。": "The printer did not accept the selected paper orientation. Check the paper size and printer properties, then try again."
 }

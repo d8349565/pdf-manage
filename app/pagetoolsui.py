@@ -116,6 +116,9 @@ class ElidedButton(QPushButton):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.fit_text()
+
+    def fit_text(self):
         padding = max(0, self.sizeHint().width() - self.fontMetrics().horizontalAdvance(self.text()))
         self.setText(self.fontMetrics().elidedText(
             self.accessibleName(), Qt.TextElideMode.ElideRight, max(0, self.width() - padding)))

@@ -294,6 +294,8 @@ def test_real_windows_gdi_print_with_devmode_to_microsoft_pdf(tmp_path, qapp):
     with pymupdf.open() as doc:
         page = doc.new_page(width=595, height=842)
         page.draw_rect(pymupdf.Rect(50, 50, 545, 792), color=(0.1, 0.4, 0.35), fill=(0.1, 0.4, 0.35))
+        page = doc.new_page(width=842, height=595)
+        page.draw_rect(pymupdf.Rect(50, 50, 792, 545), color=(.7, .1, .1), fill=(.7, .1, .1))
         doc.save(source)
 
     store, ws = PdfStore(), Workspace()
@@ -307,14 +309,14 @@ def test_real_windows_gdi_print_with_devmode_to_microsoft_pdf(tmp_path, qapp):
 
         options = PrintOptions(
             printer_name="Microsoft Print to PDF",
-            page_indices=[0],
+            page_indices=[0, 1, 0],
             paper=QPageSize.PageSizeId.A4,
             borders=True,
         )
         winprint.print_faces_with_devmode(
             "Microsoft Print to PDF",
             dm,
-            [((0,), True)],
+            [((0,), True), ((1,), False), ((0,), True)],
             store,
             ws.pages,
             options,
@@ -323,7 +325,10 @@ def test_real_windows_gdi_print_with_devmode_to_microsoft_pdf(tmp_path, qapp):
         )
         assert out_pdf.is_file() and out_pdf.stat().st_size > 1000
         with pymupdf.open(out_pdf) as result:
-            assert len(result) == 1
+            assert [page.rect.width > page.rect.height for page in result] == [False, True, False]
+            landscape = result[1].get_pixmap(colorspace=pymupdf.csRGB, alpha=False)
+            r, g, b = landscape.pixel(landscape.width * 3 // 4, landscape.height // 2)
+            assert r > g and r > b
             pix = result[0].get_pixmap(colorspace=pymupdf.csRGB, alpha=False)
             # Center pixel should reflect the rendered teal rectangle, proving StretchDIBits drew into the DC.
             r, g, b = pix.pixel(pix.width // 2, pix.height // 2)
@@ -425,6 +430,31 @@ def test_print_faces_with_devmode_rejects_unaccepted_duplex(dialog_case, monkeyp
             "Printer Alpha", base_dm, [((0,), True), ((1,), True)], store, ws.pages, options, duplex="long_edge"
         )
     assert not fake_gdi.events
+
+
+@pytest.mark.parametrize("directions,copies", [([False], 1), ([True, False], 1), ([False], 2)])
+def test_rejected_paper_direction_stops_before_spooling(dialog_case, monkeypatch, directions, copies):
+    from app.pdfio import PdfError
+    ws, store, _ = dialog_case
+    original = _make_devmode()
+    gdi = _FakeGdi()
+
+    def merge(*args, **options):
+        # Hardware accepts only portrait on the final pass. Copies may require software fallback.
+        if options['copies'] > 1:
+            return winprint.patch_devmode(original, orientation=options['orientation'], copies=1)
+        return original
+
+    monkeypatch.setattr(winprint, 'merge_devmode', merge)
+    monkeypatch.setattr(winprint, '_gdi32', lambda: gdi)
+    monkeypatch.setattr(winprint, 'query_dc_metrics', lambda *_: (
+        (210., 297., 4., 4., 4., 4.), (0., 0., 1200., 1700.)))
+    monkeypatch.setattr(winprint, '_draw_qimage_to_dc', lambda *_: None)
+    faces = [((i,), portrait) for i, portrait in enumerate(directions)]
+    with pytest.raises(PdfError, match='纸张方向'):
+        winprint.print_faces_with_devmode('Printer Alpha', original, faces, store, ws.pages,
+                                         PrintOptions(copies=copies))
+    assert not gdi.events
 
 
 def test_print_faces_with_devmode_software_copies_fallback(dialog_case, monkeypatch):

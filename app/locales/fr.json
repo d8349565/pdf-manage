@@ -2912,5 +2912,6 @@
   "请至少分成两页。": "Découpez en au moins deux pages.",
   "还原本页": "Réinitialiser",
   "选中 {p0} 页，分割为 {p1} 页": "{p0} pages sélectionnées, {p1} pages après découpage",
-  "已应用到 {p0} 页，保留 {p1} 页微调。": "Réglages appliqués à {p0} pages. {p1} réglages individuels conservés."
+  "已应用到 {p0} 页，保留 {p1} 页微调。": "Réglages appliqués à {p0} pages. {p1} réglages individuels conservés.",
+  "打印机未接受所选的纸张方向。请检查纸张大小和打印机属性后重试。": "L’imprimante a refusé l’orientation choisie. Vérifiez le format du papier et les propriétés de l’imprimante, puis réessayez."
 }

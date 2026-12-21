@@ -180,7 +180,8 @@ class _Source:
     __slots__ = ("path", "doc", "lock", "sizes", "rotations", "closed", "data",
                  "password", "safety", "disk_stamp", "label_rules", "label_starts",
                  "preview_doc", "preview_fonts", "import_warnings", "needs_encryption_choice",
-                 "lost_structures", "safety_scan", "preview_revision", "geometry_limitations", "requires_copy")
+                 "lost_structures", "safety_scan", "preview_revision", "geometry_limitations", "requires_copy",
+                 "attachment_group")
 
     def __init__(self, path: str, doc: pymupdf.Document, data: bytes, password,
                   authentication: int, disk_stamp, progress_callback=None, *, defer_safety=False) -> None:
@@ -198,6 +199,7 @@ class _Source:
         self.disk_stamp = disk_stamp
         self.needs_encryption_choice = False
         self.lost_structures = ()
+        self.attachment_group = object()
         self.requires_copy = False
         if progress_callback:
             progress_callback(0, 0, "正在检查签名与文档结构")
@@ -491,22 +493,72 @@ class PdfStore:
         return self.split_grid(ref, grid, fit_a4=fit_a4, target_size=target_size, auto_orient=auto_orient)
 
     def split_grid(self, ref, grid, *, fit_a4=False, target_size=None, auto_orient=False, cancel=None):
-        """Clip each cell directly from the same normalized, vector-preserving page."""
+        if fit_a4 and target_size is None:
+            import pymupdf as p
+            target_size, auto_orient = p.paper_size("a4"), True
+        return self.split_grids([ref], {0: grid}, target_size=target_size,
+                                auto_orient=auto_orient, cancel=cancel)[0]
+
+    def split_grids(self, pages, plan, *, target_size=None, auto_orient=False, progress=None, cancel=None):
+        """Build one derived document per source, indexed by original workspace row."""
         import pymupdf as p
         from app.pdfstructure import copy_document_properties
 
         check_cancel(cancel)
-        self.require_operation([ref], "modify")
-        self.require_operation([ref], "copy")
-        if fit_a4 and target_size is None:
-            target_size, auto_orient = p.paper_size("a4"), True
         if target_size is not None and (len(target_size) != 2 or any(
                 not math.isfinite(v) or not 10 <= v <= 14400 for v in target_size)):
             raise ValueError("分割后的页面宽高须为 3.53～5080 mm。")
-        origin = self._source(ref.source_id)
+        groups = {}
+        for row in plan:
+            groups.setdefault(pages[row].source_id, []).append(row)
+        changes = {}
+        done = 0
+        for source_id, rows in groups.items():
+            check_cancel(cancel)
+            origin = self._source(source_id)
+            refs = [pages[row] for row in rows]
+            self.require_operation(refs, "modify")
+            self.require_operation(refs, "copy")
+            offsets = {}
+            with p.open() as result:
+                with cancellable_lock(self._native_lock, cancel), cancellable_lock(origin.lock, cancel):
+                    copy_document_properties(result, {source_id: origin.doc_locked()}, [])
+                for row in rows:
+                    check_cancel(cancel)
+                    if progress:
+                        progress(done, len(plan), tr('第 {p0} 页 · {p1}', p0=row + 1, p1=f'{done + 1} / {len(plan)}'))
+                    try:
+                        offsets[row] = result.page_count
+                        data = self._split_sheet(pages[row], plan[row], target_size, auto_orient, cancel)
+                        with p.open(stream=data, filetype='pdf') as sheet:
+                            result.insert_pdf(sheet, links=False, annots=False, widgets=False)
+                    except (ValueError, PdfError, RuntimeError, OSError) as exc:
+                        raise ValueError(tr('第 {p0} 页：{p1}', p0=row + 1, p1=str(exc))) from exc
+                    done += 1
+                check_cancel(cancel)
+                data = result.tobytes(garbage=1, deflate=True)
+            check_cancel(cancel)
+            doc = p.open(stream=data, filetype='pdf')
+            try:
+                sid = self._register(origin.path, doc, data, origin.password, 0, origin.disk_stamp)
+            except Exception:
+                doc.close()
+                raise
+            derived = self._source(sid)
+            derived.attachment_group = origin.attachment_group
+            derived.needs_encryption_choice = origin.safety.encrypted or origin.needs_encryption_choice
+            derived.requires_copy = origin.requires_copy or origin.safety.signature == 'present'
+            derived.lost_structures = tuple(dict.fromkeys(
+                (*origin.lost_structures, *origin.safety.special_structures)))
+            for row, offset in offsets.items():
+                changes[row] = [PageRef(sid, pages[row].source_path, offset + i) for i in range(plan[row].count)]
+        check_cancel(cancel)
+        return changes
+
+    def _split_sheet(self, ref, grid, target_size, auto_orient, cancel):
+        """Deduplicate repeated images within one sheet before accumulating the batch."""
+        import pymupdf as p
         with p.open() as source, p.open() as normalized, p.open() as result:
-            with origin.lock:
-                copy_document_properties(result, {ref.source_id: origin.doc_locked()}, [])
             with self._render_page(ref, cancel) as page:
                 source.insert_pdf(page.parent, from_page=page.number, to_page=page.number,
                                   links=False, annots=True, widgets=True)
@@ -533,20 +585,8 @@ class PdfStore:
                             page_width, page_height = page_height, page_width
                     target = result.new_page(width=page_width, height=page_height)
                     target.show_pdf_page(target.rect, cropped, 0, clip=clip)
-            data = result.tobytes(garbage=4, deflate=True)
-        doc = p.open(stream=data, filetype="pdf")
-        try:
-            # Derived bytes remain in memory; retain the real origin's overwrite guard.
-            sid = self._register(origin.path, doc, data, origin.password, 0, origin.disk_stamp)
-            self._source(sid).needs_encryption_choice = (
-                origin.safety.encrypted or origin.needs_encryption_choice)
-            self._source(sid).requires_copy = origin.requires_copy or origin.safety.signature == 'present'
-            self._source(sid).lost_structures = tuple(dict.fromkeys(
-                (*origin.lost_structures, *origin.safety.special_structures)))
-        except Exception:
-            doc.close()
-            raise
-        return [PageRef(sid, ref.source_path, i) for i in range(grid.count)]
+            check_cancel(cancel)
+            return result.tobytes(garbage=4, deflate=True)
 
     def source_rotation(self, ref: PageRef) -> int:
         """页面在源文件里自带的 /Rotate（0/90/180/270）。同样只查表，UI 线程可放心调用。"""
@@ -640,8 +680,8 @@ class PdfStore:
                 source = self._source(ref.source_id)
                 with cancellable_lock(source.lock, cancel):
                     document = source.doc_locked()
-                    if ref.source_id not in visited:
-                        visited.add(ref.source_id)
+                    if source.attachment_group not in visited:
+                        visited.add(source.attachment_group)
                         for index in range(document.embfile_count()):
                             check_cancel(cancel)
                             items.append(PdfAttachment(ref, index, attachment_name(document.embfile_info(index))))

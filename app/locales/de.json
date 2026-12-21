@@ -2912,5 +2912,6 @@
   "请至少分成两页。": "In mindestens zwei Seiten teilen.",
   "还原本页": "Zurücksetzen",
   "选中 {p0} 页，分割为 {p1} 页": "{p0} Seiten ausgewählt, {p1} Ausgabeseiten",
-  "已应用到 {p0} 页，保留 {p1} 页微调。": "Auf {p0} Seiten angewendet. {p1} einzelne Anpassungen beibehalten."
+  "已应用到 {p0} 页，保留 {p1} 页微调。": "Auf {p0} Seiten angewendet. {p1} einzelne Anpassungen beibehalten.",
+  "打印机未接受所选的纸张方向。请检查纸张大小和打印机属性后重试。": "Der Drucker hat die gewählte Ausrichtung nicht übernommen. Prüfen Sie das Papierformat und die Druckereigenschaften und versuchen Sie es erneut."
 }

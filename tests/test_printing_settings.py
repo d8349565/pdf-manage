@@ -69,11 +69,13 @@ def test_orientation_buttons_follow_current_sheet_and_manual_override(printing_c
         assert '正面横向，背面纵向' in dialog.orientation_caption.text()
         buttons = dialog.combo_orient.group
         buttons.button(1).click()
+        assert not buttons.button(1).icon().isNull() and buttons.button(0).icon().isNull()
         assert dialog._collect_options().orientation == 'portrait'
         assert all(s.front_portrait and s.back_portrait for s in dialog.canvas.sheets)
         buttons.button(2).click()
         assert all(not s.front_portrait and not s.back_portrait for s in dialog.canvas.sheets)
         buttons.button(0).click()
+        assert not buttons.button(0).icon().isNull() and buttons.button(2).icon().isNull()
         dialog._set_sheet_counter(1)
         assert '当前横向' in dialog.orientation_caption.text()
         assert dialog.canvas.sheets[0].mixed

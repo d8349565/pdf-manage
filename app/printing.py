@@ -18,6 +18,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QIcon,
     QImage,
     QPageLayout,
     QPageSize,
@@ -514,6 +515,13 @@ def render_pages_to_printer(
             cancel_check=cancel_check,
         )
         return
+
+    def check_direction(portrait):
+        if native_windows:
+            reported = printer.pageLayout().orientation()
+            winprint.require_orientation(portrait,
+                "portrait" if reported == QPageLayout.Orientation.Portrait else "landscape")
+
     with _check_windows_print_errors(native_windows):
         if not printer.docName():
             printer.setDocName(APP_NAME)
@@ -523,9 +531,14 @@ def render_pages_to_printer(
         printer.setColorMode(QPrinter.ColorMode.GrayScale if options.color_mode == "grayscale"
                              else QPrinter.ColorMode.Color)
         # 驱动可能只允许部分纸型双面。先应用本次纸张和方向，再请求装订边。
-        geometry = apply_sheet_layout(printer, options, faces[0][1])
+        first_portrait = faces[0][1]
+        if native_windows and any(portrait != first_portrait for _, portrait in faces):
+            apply_sheet_layout(printer, options, not first_portrait)
+            check_direction(not first_portrait)
+        geometry = apply_sheet_layout(printer, options, first_portrait)
         if mode != QPrinter.DuplexMode.DuplexNone:
             printer.setDuplex(mode)
+        check_direction(first_portrait)
     if native_windows and mode != QPrinter.DuplexMode.DuplexNone and printer.duplex() != mode:
         raise PdfError(tr("打印机未接受所选的双面装订方式。请检查纸张大小和打印机驱动中的双面设置后重试。"))
 
@@ -548,6 +561,7 @@ def render_pages_to_printer(
                     # 朝向变了才回写打印机：每次回写都是一趟驱动往返，长文档上很费时间。
                     if portrait != applied_portrait:
                         geometry = apply_sheet_layout(printer, options, portrait)
+                        check_direction(portrait)
                         applied_portrait = portrait
                     if not printer.newPage():
                         raise PdfError(f"发送第 {position + 1} 页失败，请检查打印机状态。")
@@ -1067,8 +1081,11 @@ class _OrientationButtons(QWidget):
             button = ElidedButton(text)
             button.setToolTip(text if index else tr('自动时，单页跟随原页方向；两页根据上下或左右排布决定纸张方向。'))
             button.setCheckable(True)
-            button.setChecked(index == 0)
+            button.setIconSize(QSize(16, 16))
             self.group.addButton(button, index)
+            button.setChecked(index == 0)
+            if button.isChecked():
+                button.setIcon(toolbar_icon('check', 'accent', 16))
             layout.addWidget(button, 1)
         self.group.idToggled.connect(self._toggled)
         set_theme_style(self, """
@@ -1078,10 +1095,13 @@ class _OrientationButtons(QWidget):
             }
             QPushButton:hover { background: #F0FDFA; border-color: #5EEAD4; }
             QPushButton:checked { background: #CCFBF1; border-color: #0F766E; color: #115E59; }
-            QPushButton:focus { border-color: #0F766E; }
+            QPushButton:focus { border: 2px solid #0F766E; padding: 4px 1px; }
         """)
 
     def _toggled(self, index, checked):
+        button = self.group.button(index)
+        button.setIcon(toolbar_icon('check', 'accent', 16) if checked else QIcon())
+        button.fit_text()
         if checked:
             self.currentIndexChanged.emit(index)
 

@@ -2912,5 +2912,6 @@
   "请至少分成两页。": "Divide en al menos dos páginas.",
   "还原本页": "Restablecer",
   "选中 {p0} 页，分割为 {p1} 页": "{p0} páginas seleccionadas, {p1} páginas resultantes",
-  "已应用到 {p0} 页，保留 {p1} 页微调。": "Se aplicó a {p0} páginas y se conservaron {p1} ajustes individuales."
+  "已应用到 {p0} 页，保留 {p1} 页微调。": "Se aplicó a {p0} páginas y se conservaron {p1} ajustes individuales.",
+  "打印机未接受所选的纸张方向。请检查纸张大小和打印机属性后重试。": "La impresora no ha aceptado la orientación seleccionada. Comprueba el tamaño del papel y las propiedades de la impresora e inténtalo de nuevo."
 }

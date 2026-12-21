@@ -85,6 +85,32 @@ def test_duplex_is_requested_with_the_selected_paper(qapp, tmp_path):
         store.close_all()
 
 
+def test_windows_rejected_orientation_stops_before_spooling(qapp, tmp_path, monkeypatch):
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("需要 Windows 打印驱动")
+
+    class PortraitPrinter(QPrinter):
+        def outputFormat(self):
+            return QPrinter.OutputFormat.NativeFormat
+
+        def setPageOrientation(self, orientation):
+            return False
+
+    printer = PortraitPrinter()
+    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+    monkeypatch.setattr("app.printing.QPainter", lambda: pytest.fail("驱动未接受方向仍尝试启动打印"))
+    source = tmp_path / "direction.pdf"
+    _make_pdf(source, [(140, 100)])
+    store = PdfStore()
+    try:
+        pages = store.load(str(source))
+        with pytest.raises(PdfError, match="纸张方向"):
+            render_pages_to_printer(printer, store, pages, PrintOptions(page_indices=[0], orientation='landscape'))
+    finally:
+        store.close_all()
+
+
 def test_windows_rejected_duplex_stops_before_spooling(qapp, tmp_path, monkeypatch):
     import sys
 

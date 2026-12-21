@@ -378,6 +378,7 @@ def test_split_keeps_equal_attachments_from_distinct_sources(tmp_path):
                 doc.embfile_add("generated.txt", b"same payload", filename="generated.txt")
                 doc.save(source)
             pages.extend(store.split_page(store.load(str(source))[0], "vertical", (.5,)))
+        assert len(store.list_attachments(pages)) == 2
         target = tmp_path / "merged.pdf"
         write_pdf(store, pages, str(target))
         with p.open(target) as result:

@@ -1,7 +1,7 @@
 """Batch page splitting, with per-page cuts in displayed-page coordinates."""
 from dataclasses import replace
 
-from PyQt6.QtCore import QSignalBlocker, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QSignalBlocker, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPen
 from PyQt6.QtWidgets import (
     QBoxLayout, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.i18n import tr
-from app.output import OperationCancelled, check_cancel
+from app.output import OperationCancelled
 from app.pagegeometry import PT_PER_MM, SplitGrid
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import (
@@ -17,16 +17,27 @@ from app.pagetoolsui import (
 )
 from app.pdfio import PdfError
 from app.progress import run_operation
+from app.themes import set_theme_style
 from app.workspace import preferred_scope
 
 
+class _GridCount(ClearSpinBox):
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
 class SplitPreview(ScrollablePagePreview):
+    cut_selected = pyqtSignal(str, int)
     cut_moved = pyqtSignal(int, str, int, float)
 
     def __init__(self, store, pages, grid_for, caption):
         super().__init__(store, pages, draw_content=self.draw_split, page_caption=caption)
         self.grid_for = grid_for
         self.drag = None
+        self.selected_line = None
         self.set_fit_page(True)
         self.viewport().setMouseTracking(True)
         self.setAccessibleName(tr('页面分割线预览'))
@@ -44,13 +55,20 @@ class SplitPreview(ScrollablePagePreview):
         painter.translate(area.topLeft())
         painter.setPen(QPen(QColor('#D97706'), 2))
         w, h = area.width(), area.height()
-        for x in grid.x:
-            painter.drawLine(round(x * w), 0, round(x * w), round(h))
-        for y in grid.y:
-            painter.drawLine(0, round(y * h), round(w), round(y * h))
+        handles = []
+        for i, x in enumerate(grid.x):
+            at = round(x * w)
+            painter.drawLine(at, 0, at, round(h))
+            if self.selected_line == ('x', i):
+                handles = [QPointF(at, 6), QPointF(at, h - 6)]
+        for i, y in enumerate(grid.y):
+            at = round(y * h)
+            painter.drawLine(0, at, round(w), at)
+            if self.selected_line == ('y', i):
+                handles = [QPointF(6, at), QPointF(w - 6, at)]
         painter.setPen(QColor('white'))
         fm = painter.fontMetrics()
-        for number, (left, top, right, bottom) in enumerate(grid.cells(), 1):
+        for number, (left, top, right, bottom) in enumerate(grid.cells() if not self.drag else (), 1):
             label = str(number)
             width = fm.horizontalAdvance(label) + 10
             height = fm.height() + 4
@@ -58,6 +76,11 @@ class SplitPreview(ScrollablePagePreview):
                 box = QRectF(left * w + 3, top * h + 3, width, height)
                 painter.fillRect(box, QColor(28, 40, 52, 195))
                 painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+        painter.setBrush(QColor('#FFFFFF'))
+        painter.setPen(QPen(QColor('#B45309'), 2))
+        for point in handles:
+            painter.drawEllipse(point, 4, 4)
         painter.restore()
 
     def hit_test(self, pos):
@@ -84,6 +107,8 @@ class SplitPreview(ScrollablePagePreview):
             self.drag = self.hit_test(event.position())
             if self.drag:
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
+                _, axis, i, _, _ = self.drag
+                self.cut_selected.emit(axis, i)
                 event.accept()
                 return
         super().mousePressEvent(event)
@@ -108,6 +133,7 @@ class SplitPreview(ScrollablePagePreview):
         if self.drag and event.button() == Qt.MouseButton.LeftButton:
             self.drag_to(event.position())
             self.drag = None
+            self.viewport().update()
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -177,6 +203,9 @@ class PageSplitDialog(QDialog):
         mode = preferred_scope(selected, len(self.pages), default='selected')
         self.scope.mode.setCurrentIndex(self.scope.mode.findData(mode))
         controls.addWidget(self.scope)
+        self.range_error = label('', 'hint')
+        self.range_error.setTextFormat(Qt.TextFormat.PlainText)
+        set_theme_style(self.range_error, 'QLabel#hint { color: #B91C1C; }')
 
         label(tr('分割方式'))
         self.direction = ElidedComboBox()
@@ -196,7 +225,7 @@ class PageSplitDialog(QDialog):
         self.grid_fields = QWidget()
         form = QGridLayout(self.grid_fields)
         form.setContentsMargins(0, 0, 0, 0)
-        self.rows, self.columns = ClearSpinBox(), ClearSpinBox()
+        self.rows, self.columns = _GridCount(), _GridCount()
         for i, (name, spin) in enumerate(((tr('行数'), self.rows), (tr('列数'), self.columns))):
             spin.setRange(1, 20)
             spin.setValue(2)
@@ -307,6 +336,7 @@ class PageSplitDialog(QDialog):
             control.currentIndexChanged.connect(self.update_preview)
         for spin in (self.width_input, self.height_input):
             spin.valueChanged.connect(self.update_preview)
+        self.preview.cut_selected.connect(self.select_cut)
         self.preview.cut_moved.connect(self.move_cut)
         self.preview.page_changed.connect(self.change_page)
         self.preview.verticalScrollBar().valueChanged.connect(self.position_changed)
@@ -319,9 +349,13 @@ class PageSplitDialog(QDialog):
             rows = self.scope.indices()
         except ValueError as exc:
             self.preview.set_rows([])
-            self.status.setText(str(exc))
+            self.range_error.setText(str(exc))
+            self.scope.range.setAccessibleDescription(str(exc))
+            self.range_error.show()
             self.update_preview()
             return
+        self.range_error.hide()
+        self.scope.range.setAccessibleDescription('')
         row = self.row if self.row in rows else rows[0] if rows else self.row
         self.preview.set_rows(rows)
         self.change_page(row)
@@ -338,6 +372,10 @@ class PageSplitDialog(QDialog):
 
     def change_page(self, row):
         if row != self.row:
+            # Wheel navigation leaves focus in the editor. Commit on the old row first.
+            for spin in (self.cut1, self.cut2):
+                if spin.hasFocus():
+                    spin.interpretText()
             self.preview.drag = None
         self.row = row
         self.page_size = self.preview.paper_size(row)
@@ -390,6 +428,9 @@ class PageSplitDialog(QDialog):
 
     def sync_positions(self):
         grid = self.grid_for(self.row)
+        is_grid = self.direction.currentData() == 'grid'
+        self.preview.selected_line = self.line.currentData() if is_grid else None
+        self.cut1.setAccessibleName(self.line.currentText() if is_grid else tr('第一条分割线的位置'))
         fields = [(self.cut1, self.line.currentData())]
         if not self.cut2.isHidden():
             fields.append((self.cut2, self.line.itemData(1)))
@@ -403,6 +444,12 @@ class PageSplitDialog(QDialog):
     def input_cut(self, field, percent):
         axis, i = self.line.itemData(1) if field else self.line.currentData()
         self.move_cut(self.row, axis, i, percent / 100)
+
+    def select_cut(self, axis, index):
+        if self.direction.currentData() == 'grid':
+            self.line.setCurrentIndex(index if axis == 'x' else len(self.equal.x) + index)
+        else:
+            (self.cut1, self.cut2)[index].setFocus(Qt.FocusReason.MouseFocusReason)
 
     def move_cut(self, row, axis, index, value):
         if row != self.row or not self.preview.rows:
@@ -419,9 +466,6 @@ class PageSplitDialog(QDialog):
             self.overrides.pop(row, None)
         else:
             self.overrides[row] = changed
-        if self.direction.currentData() == 'grid':
-            with QSignalBlocker(self.line):
-                self.line.setCurrentIndex(index if axis == 'x' else len(grid.x) + index)
         self.sync_positions()
 
     def apply_common(self):
@@ -448,7 +492,11 @@ class PageSplitDialog(QDialog):
         current = self.overrides.get(self.row, self.common.get(self.row, self.equal))
         self.share.setEnabled(any(row != self.row and row not in self.overrides
                                   and self.common.get(row, self.equal) != current for row in rows))
-        self.reset.setEnabled(self.row in self.overrides)
+        for control in (self.line, self.cut1, self.cut2):
+            control.setEnabled(bool(rows))
+        self.reset.setEnabled(bool(rows) and self.row in self.overrides)
+        self.help.setVisible(bool(rows))
+        self.status.setVisible(bool(rows))
         self.help.setText(tr('拖动只调整本页。应用到其他页时，保留已微调的页面。')
                           if len(rows) > 1 else tr('拖动橙色分割线微调本页。'))
         self.previous.setEnabled(bool(rows) and self.row != rows[0])
@@ -536,16 +584,8 @@ def split_pages(host):
 
         def work(progress, cancel):
             entries = outline if outline is not None else host.store.outline_entries(before)
-            changes = {}
-            for step, (row, grid) in enumerate(plan.items(), 1):
-                check_cancel(cancel)
-                progress(step - 1, len(plan), tr('第 {p0} 页 · {p1}', p0=row + 1, p1=f'{step} / {len(plan)}'))
-                try:
-                    changes[row] = host.store.split_grid(before[row], grid, target_size=size,
-                                                         auto_orient=orient, cancel=cancel)
-                except (ValueError, PdfError, RuntimeError, OSError) as exc:
-                    raise ValueError(tr('第 {p0} 页：{p1}', p0=row + 1, p1=str(exc))) from exc
-            check_cancel(cancel)
+            changes = host.store.split_grids(before, plan, target_size=size, auto_orient=orient,
+                                             progress=progress, cancel=cancel)
             return changes, entries
 
         changes, entries = run_operation(host, tr('分割页面'), work, cancellable=True)
