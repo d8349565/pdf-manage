@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from io import BytesIO
 from pathlib import Path
 from threading import Event, Lock
 
 import pymupdf as pdf
+from PIL import Image
 
 from app.i18n import tr
 from app.ocr.naming import Line, Suggestion, _clean, match_profile, rows, safe_stem, suggest
@@ -47,7 +49,6 @@ def _native(store, ref, number, cancel):
 
 
 def _pixels(store, ref, dpi, cancel):
-    from PIL import Image
     from app.ocr.service import _render_dpi
     with store._render_page(ref, cancel) as page:
         dpi = _render_dpi(page.rect, dpi)
@@ -62,7 +63,6 @@ def _pixels(store, ref, dpi, cancel):
 
 def _focus(image, profiles, number):
     """Recognize the title and the union of the requested boxes in one pass."""
-    from PIL import Image
     fields = [f for p in profiles if p.reads(number) for f in p.fields]
     if not fields or any(not f.regions for f in fields):
         return image
@@ -81,7 +81,6 @@ def _focus(image, profiles, number):
 
 def _pack(image):
     """Keep wide blank gaps out of detection, without changing the field coordinates."""
-    from PIL import Image
     mask = image.point(lambda v: 255 if v < 165 else 0)
     pad = max(12, min(42, image.height // 80))
     bands = []
@@ -111,13 +110,28 @@ def _pack(image):
     return packed, (width, height), [(top/height, bottom/height, x, y) for top, bottom, x, y in mapping]
 
 
+def _png(image):
+    data = BytesIO()
+    image.save(data, format='PNG', compress_level=1)
+    return data.getvalue()
+
+
+@dataclass
+class _Scan:
+    original: Image.Image
+    png: bytes
+    size: tuple
+    extent: tuple
+    mapping: list
+
+
 class _Reader:
     def __init__(self, store, resources, cancel, runtime):
         self.store, self.resources, self.cancel = store, resources, cancel
         self.runtime = runtime
         self.engine = None
 
-    def scan(self, image, number):
+    def scan(self, png, size, number):
         check_cancel(self.cancel)
         if self.engine is None:
             from app.ocr.engine import OCREngine
@@ -127,16 +141,18 @@ class _Reader:
             self.path = Path(scratch) / 'page.png'
             self.engine = OCREngine(root, self.cancel)
             self.resources.callback(self.engine.close)
-        image.save(self.path, compress_level=1)
+        self.path.write_bytes(png)
         result = []
-        w, h = image.size
+        w, h = size
         for line in self.engine.recognize(self.path, number-1, word_boxes=False):
             x, y, r, b = line.bbox
             if line.text.strip():
                 result.append(Line(_clean(line.text), x/w, y/h, r/w, b/h, line.confidence, number))
         return result
 
-    def read(self, ref, number, profiles, original):
+    def prepare(self, ref, number, profiles, original):
+        """Render under PdfStore's lock, then release it before any OCR wait."""
+        check_cancel(self.cancel)
         lines, has_images = _native(self.store, ref, number, self.cancel)
         profile = match_profile(profiles, lines) if number == 1 else profiles[0]
         if not has_images or (profile and lines and not suggest(profile, lines, original).review):
@@ -144,11 +160,18 @@ class _Reader:
         image = _pixels(self.store, ref, max(p.dpi for p in profiles), self.cancel)
         if image.getextrema()[0] >= 250:
             return profile, lines
-        focused = _focus(image, profiles, number)
-        packed, (pw, ph), mapping = _pack(focused)
+        check_cancel(self.cancel)
+        packed, extent, mapping = _pack(_focus(image, profiles, number))
+        return _Scan(image, _png(packed), packed.size, extent, mapping)
+
+    def read(self, prepared, number, profiles, original):
+        if not isinstance(prepared, _Scan):
+            return prepared
+        image, (pw, ph) = prepared.original, prepared.extent
+        profile = profiles[0]
         scanned = []
-        for line in self.scan(packed, number):
-            for top, bottom, x, y in mapping:
+        for line in self.scan(prepared.png, prepared.size, number):
+            for top, bottom, x, y in prepared.mapping:
                 if top <= line.y < bottom:
                     w, h = image.size
                     scanned.append(Line(line.text, (line.left*pw+x)/w, (line.top*ph+y)/h,
@@ -158,13 +181,13 @@ class _Reader:
         if number == 1:
             profile = match_profile(profiles, scanned)
             if not profile or (profile.pages == ((1, 1),) and suggest(profile, scanned, original).review):
-                full = self.scan(image, number)
+                full = self.scan(_png(image), image.size, number)
                 retry = match_profile(profiles, full)
                 if retry and (not profile or retry == profile and not suggest(retry, full, original).review):
                     return retry, full
         return profile, scanned
 
-    def group(self, pages, group, profiles, report):
+    def group(self, pages, group, profiles, report, first):
         original = Path(pages[group[0]].source_path).stem
         profile = None
         evidence = []
@@ -172,8 +195,12 @@ class _Reader:
             check_cancel(self.cancel)
             if number > 1 and not profile.reads(number):
                 continue
-            report(page_index)
-            profile, lines = self.read(pages[page_index], number, profiles if number == 1 else [profile], original)
+            if number == 1:
+                prepared = first
+            else:
+                report(page_index)
+                prepared = self.prepare(pages[page_index], number, [profile], original)
+            profile, lines = self.read(prepared, number, profiles if number == 1 else [profile], original)
             if not profile:
                 break
             if profile.reads(number):
@@ -210,29 +237,43 @@ def recognize_groups(store, pages, groups, profiles, progress=None, cancel=None,
             with lock:
                 progress(completed, len(groups), tr('正在识别第 {p0} 页文字', p0=page+1))
 
-    def consume():
+    def take():
+        with lock:
+            return next(tasks, None)
+
+    def consume(renderer=None):
         nonlocal completed
         with ExitStack() as resources:
             reader = _Reader(store, resources, cancelled, runtime)
-            while True:
-                with lock:
-                    task = next(tasks, None)
-                if task is None:
-                    return
+            def cover(group):
+                ref = pages[group[0]]
+                return reader.prepare(ref, 1, profiles, Path(ref.source_path).stem)
+
+            task, pending = take(), None
+            while task:
+                check_cancel(cancelled)
                 index, group = task
-                results[index] = reader.group(pages, group, profiles, report)
+                report(group[0])
+                first = pending.result() if pending else cover(group)
+                task, pending = take(), None
+                # Overlap at most one page per reader with inference. Do not
+                # pre-render subsequent pages until the cover selects a profile.
+                if renderer and task and isinstance(first, _Scan):
+                    pending = renderer.submit(cover, task[1])
+                results[index] = reader.group(pages, group, profiles, report, first)
+                del first
                 with lock:
                     completed += 1
 
-    # PdfStore serializes all MuPDF work. Only the independent CPU workers overlap.
+    # PdfStore serializes MuPDF work. Bound both pending rasters and OCR processes.
     parallel = False
-    if len(groups) >= 10:
+    if len(groups) >= 5:
         from app.ocr.service import _can_parallelize
         parallel = _can_parallelize()
     if parallel:
         from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
-        with ThreadPoolExecutor(2) as pool:
-            jobs = [pool.submit(consume) for _ in range(2)]
+        with ThreadPoolExecutor(1) as renderer, ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(consume, renderer) for _ in range(2)]
             try:
                 for job in wait(jobs, return_when=FIRST_EXCEPTION).done:
                     job.result()

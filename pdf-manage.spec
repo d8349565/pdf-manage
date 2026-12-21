@@ -155,7 +155,8 @@ a = Analysis(
              if (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name).is_file()]
           + collect_license_data(ROOT)
           + ([(str(DONATION_IMAGE), "app/assets")] if DONATION_IMAGE.is_file() else []),
-    hiddenimports=collect_submodules("app")
+    # This entry point runs exclusively in the separate OCR package.
+    hiddenimports=collect_submodules("app", filter=lambda name: name != "app.ocr.worker")
     + [
         "PyQt6.QtCore",
         "PyQt6.QtGui",

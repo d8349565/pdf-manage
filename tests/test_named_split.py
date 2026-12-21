@@ -183,6 +183,45 @@ def test_parallel_names_stay_in_group_order_and_never_start_ocr_for_text(tmp_pat
     store.close_except(set())
 
 
+def test_prefetched_scans_keep_their_own_pixels_and_order(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import engine, model_manager, service
+    source = tmp_path / 'pages.pdf'
+    with pdf.open() as doc:
+        for shade in (20, 40, 60, 80, 100, 120):
+            page = doc.new_page(width=240, height=320)
+            page.draw_rect(page.rect, fill=(shade/255,), color=None)
+        doc.save(source)
+    store = PdfStore()
+    pages = store.load(str(source))
+    visits = []
+
+    class Reader:
+        def __init__(self, directory, cancel):
+            self.path = None
+
+        def recognize(self, path, index, **kwargs):
+            with Image.open(path) as image:
+                shade = round(image.getpixel((image.width//2, image.height//2))/20)
+            self.path = path
+            return [OCRLine(f'ID:{shade}', (10, 10, 50, 30), (), .97, index)]
+
+        def close(self):
+            visits.append(self.path)
+
+    monkeypatch.setattr(service, '_can_parallelize', lambda: True)
+    monkeypatch.setattr(engine, 'OCREngine', Reader)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    rule = dict(name='Test', keywords=['ID'], filenamePattern='{id}',
+                fields=[dict(key='id', anchors=['ID:'])])
+    order = [4, 0, 3, 5, 2, 1]
+    items = recognize_groups(store, pages, [[i] for i in order], load_profiles(save_config(tmp_path, rule)))
+    assert [item.stem for item in items] == [str(i+1) for i in order]
+    assert visits and len(set(visits)) == len(visits)
+    assert all(not path.exists() for path in visits)
+    store.close_except(set())
+
+
 def test_restricted_copy_permission_blocks_reading_before_ocr(tmp_path):
     source = tmp_path / 'protected.pdf'
     with pdf.open() as doc:
