@@ -3318,15 +3318,7 @@ class MainWindow(QMainWindow):
         self.update_notice_button.clicked.connect(self.show_updates)
         self.update_notice_button.hide()
         self.statusBar().addPermanentWidget(self.update_notice_button)
-        self._export_notice = self._build_export_notice()
-        self.statusBar().addPermanentWidget(self._export_notice)
-        self.undo_delete = QPushButton(tr('撤销删除'))
-        self.undo_delete.setObjectName('undoDelete')
-        self.undo_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.undo_delete.setFixedHeight(24)
-        self.undo_delete.clicked.connect(self.undo_action_trigger)
-        self.statusBar().addPermanentWidget(self.undo_delete)
-        self.undo_delete.hide()
+        self._export_notice = self.undo_delete = self.save_state = None
         # 只在真的忙的时候轮询，空闲就停表。
         self._render_status_timer = QTimer(self)
         self._render_status_timer.setInterval(120)
@@ -3722,7 +3714,8 @@ class MainWindow(QMainWindow):
         self.theme_button.setIcon(theme_swatch(theme))
         self.theme_button.setToolTip(tr('界面主题：{p0}，点击切换', p0=tr(theme.name)))
         self.theme_button.setAccessibleName(tr('界面主题，当前为{p0}', p0=tr(theme.name)))
-        self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
+        if self._export_notice is not None:
+            self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
         self.preview_view.set_reading_colors(self._reading_colors)
         self._size_render_label()
 
@@ -3850,13 +3843,6 @@ class MainWindow(QMainWindow):
         self.document_name.setMinimumWidth(80)
         self.document_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.document_name.hide()
-        self.save_state = ElidedTitleLabel(parent=self.statusBar())
-        self.save_state.setObjectName("saveState")
-        self.save_state.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        self.save_state.setFixedWidth(224)
-        self.save_state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.statusBar().addPermanentWidget(self.save_state)
-        self.save_state.hide()
         layout.addLayout(document)
         layout.addSpacing(6)
         self.top_page_buttons = []
@@ -4024,8 +4010,29 @@ class MainWindow(QMainWindow):
         if current is not None:
             view.scrollTo(self.model.index(current))
 
+    def _ensure_document_status(self) -> None:
+        """首页不创建文档专用控件，首次使用时按原顺序注册。"""
+        if self._export_notice is not None:
+            return
+        self._export_notice = self._build_export_notice()
+        self.undo_delete = QPushButton(tr('撤销删除'), self.statusBar())
+        self.undo_delete.setObjectName('undoDelete')
+        self.undo_delete.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.undo_delete.setFixedHeight(24)
+        self.undo_delete.clicked.connect(self.undo_action_trigger)
+        self.save_state = ElidedTitleLabel(parent=self.statusBar())
+        self.save_state.setObjectName("saveState")
+        self.save_state.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.save_state.setFixedWidth(224)
+        self.save_state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        for widget in (self._export_notice, self.undo_delete, self.save_state):
+            widget.hide()
+            self.statusBar().addPermanentWidget(widget)
+
     def _sync_controls(self) -> None:
         count = len(self.ws.pages)
+        if count:
+            self._ensure_document_status()
         self.attachments_action.setEnabled(bool(count))
         self.outline_action.setEnabled(bool(count))
         self.select_all_action.setEnabled(bool(count))
@@ -4100,7 +4107,8 @@ class MainWindow(QMainWindow):
         for action in self.page_rotate_actions:
             action.setEnabled(selected and not read_only)
         self._sync_page_actions(selected and not read_only)
-        self.undo_delete.setVisible(self.ws.undo_stack.undoText() == '删除页面')
+        if self.undo_delete is not None:
+            self.undo_delete.setVisible(self.ws.undo_stack.undoText() == '删除页面')
         if self._tools_ready:
             self._sync_tool_selection()
             self._export_tools.setEnabled(bool(count))
@@ -4180,15 +4188,16 @@ class MainWindow(QMainWindow):
             self.document_name.setToolTip(destination or state)
         else:
             state = tr('已保存') if self.ws.path else tr('本机处理')
-        self.save_state.setFullText(state)
-        self.save_state.setVisible(bool(count and (self.ws.dirty or save_reason or ofd_copy)))
         is_ofd = bool(self.ws.path and self.ws.path.lower().endswith('.ofd'))
         self.save_action.setText(tr('另存为 PDF') if is_ofd else tr('保存'))
-        self.save_state.setToolTip(tr('当前显示为转换后的 PDF，不提供 OFD 原件签名验证。') if ofd_copy
-                                  else save_reason or self.save_state.fullText() +
-                                  (('\n' + destination) if destination else ''))
-        if self.save_state.isHidden():
-            self.save_state.setToolTip('')
+        if self.save_state is not None:
+            self.save_state.setFullText(state)
+            self.save_state.setVisible(bool(count and (self.ws.dirty or save_reason or ofd_copy)))
+            self.save_state.setToolTip(tr('当前显示为转换后的 PDF，不提供 OFD 原件签名验证。') if ofd_copy
+                                       else save_reason or self.save_state.fullText() +
+                                       (('\n' + destination) if destination else ''))
+            if self.save_state.isHidden():
+                self.save_state.setToolTip('')
         if self.immersive.borderless:
             self.immersive.sync()
 
@@ -7986,6 +7995,7 @@ class MainWindow(QMainWindow):
             self._open_output_folder(self._export_folder)
 
     def _show_export_success(self, folder: str, *, detail: str = '', path='') -> None:
+        self._ensure_document_status()
         self._export_folder = folder
         self._export_path = str(path)
         self._open_export.setVisible(bool(path))
@@ -7994,7 +8004,8 @@ class MainWindow(QMainWindow):
         self._export_notice.show()
 
     def _clear_export_notice(self) -> None:
-        self._export_notice.hide()
+        if self._export_notice is not None:
+            self._export_notice.hide()
 
     def _show_export_details(self, title, summary, folder, *, details=()):
         self._clear_export_notice()
@@ -8171,6 +8182,7 @@ class MainWindow(QMainWindow):
         from app.printing import PrintDialog
 
         dlg = PrintDialog(self, self.ws, self.store)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.statusBar().showMessage(tr('已发送打印任务'))
 

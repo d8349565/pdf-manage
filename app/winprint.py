@@ -698,7 +698,7 @@ def print_faces_with_devmode(
         MAX_PRINT_PX,
         PRINT_DPI,
         SheetGeometry,
-        _image_for_color_mode,
+        _render_print_image,
         face_cells,
         print_content_rect,
     )
@@ -815,8 +815,7 @@ def print_faces_with_devmode(
                                 total_faces,
                                 f"正在渲染第 {face_counter + 1} / {total_faces} 面（工作区第 {page_index + 1} 页）",
                             )
-                        image = store.render_qimage(pages[page_index], render_w)
-                        image = _image_for_color_mode(image, options.color_mode)
+                        image = _render_print_image(store, pages[page_index], render_w, options.color_mode)
                     except Exception as exc:
                         raise PdfError(f"工作区第 {page_index + 1} 页渲染失败：{exc}") from exc
                     if image.isNull():

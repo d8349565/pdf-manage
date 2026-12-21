@@ -23,12 +23,15 @@ from app.scanwhite import (FULL_PAGE, SHOW_THROUGH_THRESHOLD, PreparedPrint, ins
 
 def _pil(image):
     image=image.convertToFormat(QImage.Format.Format_RGB888)
+    pixels=image.constBits()
+    pixels.setsize(image.sizeInBytes())
     return Image.frombytes('RGB',(image.width(),image.height()),
-        image.constBits().asstring(image.sizeInBytes()),'raw','RGB',image.bytesPerLine(),1)
+        memoryview(pixels),'raw','RGB',image.bytesPerLine(),1)
 
 
 def _qimage(image):
-    image=image.convert('RGB')
+    if image.mode != 'RGB':
+        image=image.convert('RGB')
     return QImage(image.tobytes(),image.width,image.height,image.width*3,QImage.Format.Format_RGB888).copy()
 
 
@@ -553,7 +556,7 @@ class WhiteningDialog(QDialog):
             self.busy=True
             self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
             quad=self.manual.get(row,self.proposals[row].quad if row in self.proposals else None)
-            QThreadPool.globalInstance().start(_Clean(self.generation,row,image.copy(),quad,
+            QThreadPool.globalInstance().start(_Clean(self.generation,row,QImage(image),quad,
                 self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel,
                 self.host.store,self.pages[row],strong_cleanup=self.strong_cleanup.isChecked()))
             return
@@ -660,6 +663,11 @@ class WhiteningDialog(QDialog):
     def done(self,result):
         self.closed=True; self.cancel.set(); self.pump.stop()
         self.original.shutdown(); self.cleaned.shutdown()
+        self.original.images.clear()
+        self.original.scaled_papers.clear()
+        self.results.clear()
+        if result != QDialog.DialogCode.Accepted:
+            self.prepared.clear()
         super().done(result)
 
 
@@ -674,7 +682,7 @@ def open_whitening(host):
     mode,strength=dialog.mode.currentData(),dialog.strength.value()
     straighten=dialog.straighten.isChecked()
     strong_cleanup=dialog.strong_cleanup.isChecked()
-    prepared=dialog.prepared.copy()
+    prepared, dialog.prepared = dialog.prepared, OrderedDict()
     outline_snapshot=host.ws.outline
     dialog.deleteLater()
     try:

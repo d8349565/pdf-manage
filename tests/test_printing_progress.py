@@ -40,9 +40,9 @@ def test_print_progress_covers_preparation_rendering_and_queue_submission(qapp, 
             observed.setdefault('preparation', list(events))
             return original_size(ref)
 
-        def render(ref, width):
+        def render(ref, width, **kwargs):
             observed['rendering'] = list(events)
-            return original_render(ref, width)
+            return original_render(ref, width, **kwargs)
 
         class ObservedPainter(QPainter):
             def end(self):

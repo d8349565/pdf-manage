@@ -314,6 +314,9 @@ def print_pdf(store, pages, options, *, progress_callback=None, cancel=None, out
     store.require_operation(pages, 'print')
     with TemporaryWorkspace('pdfprint') as folder:
         sources = _snapshot_sources(store, pages, [], folder, progress_callback, cancel)
+        # A quick submission can run before the first preview has rendered.
+        # Don't keep decoded scans while the worker opens its own copies.
+        store.trim_raster_cache(cancel)
         payload, assets = _encode_pages(pages, cancel)
         settings = asdict(options)
         settings['paper'] = options.paper.value if options.paper is not None else None
