@@ -1,0 +1,296 @@
+"""Optional rule-based names for the existing split groups and PDF writer."""
+from pathlib import Path
+
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
+                             QHeaderView, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout)
+
+from app.exportdialogs import buttons, hint
+from app.i18n import tr
+from app.ocr.contracts import OCRError
+from app.ocr.named_split import recognize_groups, unique_stems
+from app.ocr.naming import load_profiles, safe_stem
+from app.output import OperationCancelled
+from app.pagepreviewlist import ScrollablePagePreview
+from app.pdfio import PdfError
+from app.progress import run_operation
+from app.storage import StorageError, check_directory
+from app.themes import set_theme_style
+from app.workspace import page_intervals
+
+
+class NamingSettings(QDialog):
+    def __init__(self, host, *, start=False):
+        super().__init__(host)
+        from app.ocrui import install_local_runtime
+        from app.storageui import SETTINGS_QSS
+        from app.ui import ElidedTitleLabel
+        self.prefs = host._window_settings
+        self.setObjectName('ocrSettings')
+        set_theme_style(self, SETTINGS_QSS)
+        self.setWindowTitle(tr('命名设置'))
+        self.setMinimumWidth(530)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+        hint(layout, tr('按 MTO 配置命名，保存到原文件旁的新文件夹'))
+        row = QHBoxLayout()
+        self.path = ElidedTitleLabel()
+        self.path.setTextFormat(Qt.TextFormat.PlainText)
+        self.path.setFixedHeight(40)
+        self.path.setAccessibleName(tr('MTO 配置'))
+        row.addWidget(self.path, 1)
+        choose = QPushButton(tr('选择配置…'))
+        choose.clicked.connect(self.choose)
+        row.addWidget(choose)
+        layout.addLayout(row)
+        self.summary = ElidedTitleLabel()
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.summary)
+        self.review = QCheckBox(tr('每次拆分前核对文件名'))
+        self.review.setChecked(self.prefs.value('split/review', False, type=bool))
+        layout.addWidget(self.review)
+        self.choose_parent = QCheckBox(tr('每次选择输出位置'))
+        self.choose_parent.setChecked(self.prefs.value('split/chooseParent', False, type=bool))
+        layout.addWidget(self.choose_parent)
+        components = QHBoxLayout()
+        hint(components, tr('已有文字直接读取，纯扫描页需要离线 OCR 增强包。'))
+        install = QPushButton(tr('导入 OCR 增强包…'))
+        install.clicked.connect(lambda: install_local_runtime(self))
+        components.addWidget(install)
+        layout.addLayout(components)
+        self.start = buttons(self, layout, tr('识别命名并拆分') if start else tr('保存'))
+        self.start.setDefault(True)
+        self.set_path(self.prefs.value('split/profile', '', type=str))
+
+    def choose(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', 'MTO OCR (*.json)')
+        if path:
+            self.set_path(path)
+
+    def set_path(self, path):
+        self.config = path
+        self.path.setFullText(Path(path).name if path else tr('请选择 MTO 导出的 OCR 配置 JSON。'))
+        self.path.setToolTip(path)
+        self.summary.setVisible(bool(path))
+        try:
+            self.profiles = load_profiles(path) if path else ()
+            self.summary.setFullText('、'.join(p.name for p in self.profiles))
+        except (ValueError, OSError) as error:
+            self.profiles = ()
+            self.summary.setFullText(str(error))
+        self.start.setEnabled(bool(self.profiles))
+
+    def accept(self):
+        if self.profiles:
+            self.prefs.setValue('split/profile', self.config)
+            self.prefs.setValue('split/review', self.review.isChecked())
+            self.prefs.setValue('split/chooseParent', self.choose_parent.isChecked())
+            super().accept()
+
+
+class _Names(QAbstractTableModel):
+    def __init__(self, groups, items, parent):
+        super().__init__(parent)
+        self.groups, self.items = groups, items
+        self.raw = [item.stem for item in items]
+        self.names = unique_stems(self.raw)
+        self.pending = [i for i, item in enumerate(items) if item.review]
+        self.visible = range(len(items))
+        self.labels = (tr('页码'), tr('文件名'), tr('待核对'))
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.visible)
+
+    def columnCount(self, parent=QModelIndex()):
+        return len(self.labels)
+
+    def headerData(self, section, orientation, role):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return self.labels[section]
+
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemFlag.ItemIsEditable if index.column() == 1 else flags
+
+    def data(self, index, role):
+        if not index.isValid():
+            return None
+        i = self.visible[index.row()]
+        if role == Qt.ItemDataRole.EditRole and index.column() == 1:
+            return self.names[i]
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            if index.column() == 0:
+                return page_intervals(self.groups[i])
+            if index.column() == 1:
+                return self.names[i] + '.pdf'
+            return self.items[i].review
+
+    def setData(self, index, value, role):
+        if role != Qt.ItemDataRole.EditRole or index.column() != 1 or not safe_stem(value):
+            return False
+        self.raw[self.visible[index.row()]] = safe_stem(value)
+        self.names = unique_stems(self.raw)
+        self.dataChanged.emit(self.index(0, 1), self.index(self.rowCount()-1, 1))
+        return True
+
+
+class ReviewNames(QDialog):
+    def __init__(self, host, pages, groups, items):
+        super().__init__(host)
+        self.setWindowTitle(tr('核对文件名'))
+        self.resize(1020, 600)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        self.model = _Names(groups, items, self)
+        count = len(self.model.pending)
+        hint(layout, tr('共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。', p0=len(items), p1=count))
+        self.only_pending = QCheckBox(tr('只看待核对项'))
+        self.only_pending.setVisible(0 < count < len(items))
+        self.only_pending.toggled.connect(self.filter)
+        layout.addWidget(self.only_pending)
+        splitter = QSplitter()
+        self.table = table = QTableView()
+        set_theme_style(table, '''
+            QTableView { background: #FFFFFF; border: 1px solid #D5DFD6; color: #134E4A;
+                         selection-background-color: #CCFBF1; selection-color: #0F766E; }
+            QTableView::item { padding: 0 6px; border-bottom: 1px solid #E2EEEC; }
+            QTableView QLineEdit { min-height: 20px; padding: 2px; }
+        ''')
+        table.setAccessibleName(tr('核对文件名'))
+        table.setModel(self.model)
+        table.setWordWrap(False)
+        table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setEditTriggers(table.editTriggers() | QAbstractItemView.EditTrigger.EditKeyPressed)
+        table.setShowGrid(False)
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(40)
+        table.setColumnWidth(0, 72)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        table.setColumnWidth(2, 135)
+        table.selectionModel().currentRowChanged.connect(self.preview_row)
+        splitter.addWidget(table)
+        self.preview = ScrollablePagePreview(host.store, pages)
+        self.preview.max_paper_width = 900
+        splitter.addWidget(self.preview)
+        splitter.setSizes([610, 390])
+        layout.addWidget(splitter, 1)
+        buttons(self, layout, tr('拆分为 {p0} 个文件', p0=len(items))).setDefault(True)
+        table.setCurrentIndex(self.model.index(self.model.pending[0] if count else 0, 1))
+
+    def filter(self, pending):
+        self.model.beginResetModel()
+        self.model.visible = self.model.pending if pending else range(len(self.model.items))
+        self.model.endResetModel()
+        self.table.setCurrentIndex(self.model.index(0, 1))
+
+    def preview_row(self, current, _previous):
+        if current.isValid():
+            self.preview.set_rows(self.model.groups[self.model.visible[current.row()]])
+            self.preview.scrollToTop()
+
+    def done(self, result):
+        self.preview.shutdown()
+        super().done(result)
+
+
+def _output_parent(host, pages):
+    source = Path(host.ws.path) if host.ws.path else Path(pages[0].source_path)
+    parent = source.parent
+    choose = host._window_settings.value('split/chooseParent', False, type=bool)
+    if not host.ws.path and any(Path(p.source_path).parent != parent for p in pages):
+        choose = True
+    try:
+        check_directory('output', parent)
+    except StorageError:
+        choose = True
+    if choose or not parent.is_absolute() or not parent.is_dir():
+        selected = QFileDialog.getExistingDirectory(host, tr('选择输出目录'), str(parent))
+        if not selected:
+            return None
+        parent = Path(selected)
+        check_directory('output', parent)
+    return parent
+
+
+def _new_folder(parent, source):
+    title = safe_stem(Path(source).stem) + '_' + tr('拆分') if source else tr('拆分')
+    number = 1
+    while True:
+        path = parent / (title if number == 1 else f'{title} ({number})')
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            number += 1
+
+
+def open_named_split(host, *, settings=False):
+    if not settings and (not host.ws.pages or not host._allow_operation('modify')
+                         or not host._allow_operation('copy')):
+        return
+    prefs = host._window_settings
+    path = prefs.value('split/profile', '', type=str)
+    try:
+        profiles = load_profiles(path) if path and not settings else ()
+    except (ValueError, OSError):
+        profiles = ()
+    if not profiles:
+        dialog = NamingSettings(host, start=not settings)
+        try:
+            if not dialog.exec() or settings:
+                return
+            profiles = dialog.profiles
+        finally:
+            dialog.deleteLater()
+    try:
+        groups = host._split_groups()
+        pages = list(host.ws.pages)
+        source = host.ws.path
+        parent = _output_parent(host, pages)
+        if parent is None:
+            return
+        items = run_operation(host, tr('识别命名并拆分'), lambda progress, cancel:
+                              recognize_groups(host.store, pages, groups, profiles, progress, cancel),
+                              cancellable=True, show_delay_ms=0)
+        if any(item.review for item in items) or prefs.value('split/review', False, type=bool):
+            review = ReviewNames(host, pages, groups, items)
+            try:
+                if not review.exec():
+                    return
+                names = review.model.names
+            finally:
+                review.deleteLater()
+        else:
+            names = unique_stems(item.stem for item in items)
+        folder = _new_folder(parent, source)
+        try:
+            dests = [str(folder / (name + '.pdf')) for name in names]
+            if any(host.ws.blocks_export_to(dest) for dest in dests):
+                raise PdfError(tr('不能覆盖来源'))
+            results = host._write_pdf(pages, None, tr('拆分 PDF'), groups=groups, dests=dests, create_only=True)
+        finally:
+            # Only an empty folder created by this operation can be removed.
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
+        if results:
+            host.statusBar().showMessage(tr('已写出 {p0} 个文件，工作区未改动', p0=len(results)))
+            host._show_write_notes(results)
+            host._show_export_success(str(folder))
+            host._open_output_folder(str(folder))
+    except OperationCancelled as exc:
+        host.statusBar().showMessage(str(exc), 8000)
+    except OCRError as exc:
+        from app.ocrui import install_local_runtime
+        box = QMessageBox(QMessageBox.Icon.Warning, tr('文字识别（OCR）'), str(exc), parent=host)
+        install = box.addButton(tr('导入 OCR 增强包…'), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(tr('取消'), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is install:
+            install_local_runtime(host)
+    except (OSError, ValueError, PdfError, RuntimeError) as exc:
+        QMessageBox.warning(host, tr('拆分失败'), str(exc))

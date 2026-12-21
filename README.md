@@ -42,7 +42,7 @@ Translations are stored in shared text catalogues with checks for new messages a
 | Task | What you can do |
 | --- | --- |
 | Reading | Open PDF and OFD files in tabs, resume recent documents, and switch between one-, two-, and four-page layouts. Search, navigate bookmarks, open and save PDF attachments, adjust reading colors, or use full-screen and borderless modes. |
-| Page organization | Merge files or open tabs. Split, extract, insert, reorder, copy and paste pages. Crop multiple pages at once, resize paper and split individual pages |
+| Page organization | Merge files or open tabs. Split, extract, insert, reorder, copy and paste pages. Crop multiple pages at once, resize paper and split individual pages. Use **Name and split** with an MTO OCR profile to name PDFs locally. Image-only pages need the offline OCR pack. [Instructions in Chinese](docs/OCR.md#识别命名并拆分) |
 | Review and extraction | Highlight, add sticky notes, draw ink and shapes; insert text boxes and images; correct single-line text and styles; obscure areas, share annotated images, and extract page regions |
 | PDF translation | Translate the current page, selected text, or a boxed region. Read side by side or in the page, and use the offline OCR add-on for scanned text. |
 | PDF comparison (experimental) | Compare two saved PDFs, inspect text changes, and jump to the original pages; optionally check layout and graphics, with offline OCR available for scanned pages |

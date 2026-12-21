@@ -3953,7 +3953,7 @@ class MainWindow(QMainWindow):
             from app.filesplitui import SplitOptions
             self._split_menu = menu = QMenu(self)
             menu.setAccessibleName(tr('拆分文件'))
-            options = SplitOptions(self._btn(tr('拆分到文件夹…'), self._split_from_popup, primary=True))
+            options = SplitOptions(self._btn(tr('拆分到文件夹…'), self._split_from_popup, primary=True), self)
             options.setMinimumWidth(320)
             options.setContentsMargins(12, 12, 12, 12)
             action = QWidgetAction(menu)
@@ -4697,7 +4697,7 @@ class MainWindow(QMainWindow):
         extract.addWidget(self.extract_button)
         split = section(tr('拆分文件'))
         from app.filesplitui import SplitOptions
-        self.split_options = SplitOptions(self._btn(tr('拆分到文件夹…'), self.split, primary=True))
+        self.split_options = SplitOptions(self._btn(tr('拆分到文件夹…'), self.split, primary=True), self)
         split.addWidget(self.split_options)
         for name in ('each', 'every', 'count', 'range_mode', 'mode_group', 'range', 'feedback', 'button'):
             setattr(self, 'split_' + name, getattr(self.split_options, name))
@@ -7506,7 +7506,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _write_pdf(self, pages, path, title, *, register_result=False, groups=None, dests=None,
-                   options=None, cancellable=True, allow_tag_overwrite=False):
+                   options=None, cancellable=True, allow_tag_overwrite=False, create_only=False):
         options = options or WriteOptions()
         if options.outline is None and self.ws.outline is not None:
             options = replace(options, outline=self.ws.outline)
@@ -7516,7 +7516,7 @@ class MainWindow(QMainWindow):
                     from app.pdfworker import write_pdf, write_pdf_groups
                     if groups is not None:
                         return write_pdf_groups(self.store, pages, groups, dests,
-                            progress_callback=progress, options=options, cancel=cancel)
+                            progress_callback=progress, options=options, cancel=cancel, create_only=create_only)
                     return write_pdf(self.store, pages, path, progress_callback=progress, options=options,
                                      register_result=register_result, cancel=cancel)
                 return run_operation(self, title, work, cancellable=cancellable)

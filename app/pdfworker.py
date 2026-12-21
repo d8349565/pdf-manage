@@ -256,7 +256,8 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
             candidate.close()
 
 
-def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_callback=None, cancel=None):
+def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_callback=None, cancel=None,
+                     create_only=False):
     """Share source snapshots and one child; commit each verified output in the parent."""
     from app.pdfio import _path_key
     if len(groups) != len(dests):
@@ -285,7 +286,7 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
                 dest = dests[index]
                 expected = tuple(prepared["expected"]) if prepared["expected"] is not None else None
                 output_stamp = stamp(prepared["temp"])
-                commit_file(prepared["temp"], dest, expected, cancel=cancel)
+                commit_file(prepared["temp"], dest, None if create_only else expected, cancel=cancel)
                 store._written_stamps[_path_key(dest)] = output_stamp
                 results.append(WriteResult(dest, warnings=tuple(prepared["warnings"])))
             _worker(folder, dict(operation="write_groups", sources=sources, assets=assets,
