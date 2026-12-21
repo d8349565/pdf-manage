@@ -210,7 +210,8 @@
     "app/imagequick.py:228"
   ],
   "MTO 配置": [
-    "app/namedsplitui.py:41"
+    "app/namedsplitui.py:42",
+    "app/namedsplitui.py:52"
   ],
   "Markdown 转 PDF": [
     "app/outputui.py:30",
@@ -879,7 +880,7 @@
     "app/imaging.py:231"
   ],
   "不能覆盖来源": [
-    "app/namedsplitui.py:272",
+    "app/namedsplitui.py:301",
     "app/ui.py:8223",
     "app/ui.py:8345",
     "app/ui.py:8501"
@@ -1283,7 +1284,7 @@
   ],
   "保存": [
     "app/editingui.py:130",
-    "app/namedsplitui.py:62",
+    "app/namedsplitui.py:76",
     "app/settingsui.py:856",
     "app/shortcutui.py:268",
     "app/translation/ui.py:810",
@@ -1592,7 +1593,7 @@
     "app/printing.py:1713"
   ],
   "共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。": [
-    "app/namedsplitui.py:147"
+    "app/namedsplitui.py:173"
   ],
   "共 {p0} 张。列表顺序就是页序，可拖动或用上移/下移调整。": [
     "app/exportdialogs.py:449"
@@ -2026,6 +2027,12 @@
   ],
   "包含批注": [
     "app/pdfcompareui.py:315"
+  ],
+  "匹配关键词": [
+    "app/namedsplitui.py:53"
+  ],
+  "匹配方案": [
+    "app/namedsplitui.py:124"
   ],
   "匹配纸面": [
     "app/colorcleanupui.py:988"
@@ -2480,7 +2487,7 @@
     "app/imagequick.py:217",
     "app/mergeopenui.py:304",
     "app/mosaicui.py:100",
-    "app/namedsplitui.py:291",
+    "app/namedsplitui.py:320",
     "app/pagecropui.py:204",
     "app/pagesplitui.py:111",
     "app/pagetoolsui.py:205",
@@ -2636,7 +2643,7 @@
     "app/recentui.py:706"
   ],
   "只看待核对项": [
-    "app/namedsplitui.py:148"
+    "app/namedsplitui.py:174"
   ],
   "只读": [
     "app/ui.py:4159"
@@ -2871,7 +2878,7 @@
   "命名设置": [
     "app/filesplitui.py:63",
     "app/filesplitui.py:64",
-    "app/namedsplitui.py:31"
+    "app/namedsplitui.py:32"
   ],
   "四角坐标": [
     "app/scanwhiteui.py:290",
@@ -3628,8 +3635,8 @@
     "app/watermarkui.py:188"
   ],
   "导入 OCR 增强包…": [
-    "app/namedsplitui.py:58",
-    "app/namedsplitui.py:290",
+    "app/namedsplitui.py:72",
+    "app/namedsplitui.py:319",
     "app/quickstartui.py:135"
   ],
   "导入印章": [
@@ -3952,7 +3959,7 @@
     "app/ui.py:6863"
   ],
   "已写出 {p0} 个文件，工作区未改动": [
-    "app/namedsplitui.py:281",
+    "app/namedsplitui.py:310",
     "app/ui.py:8360"
   ],
   "已分割为 {p0} 页；可撤销。": [
@@ -4181,7 +4188,7 @@
     "app/stampimagesui.py:107"
   ],
   "已有文字直接读取，纯扫描页需要离线 OCR 增强包。": [
-    "app/namedsplitui.py:57"
+    "app/namedsplitui.py:71"
   ],
   "已有水印未能读取，可关闭后重新打开设置重试。": [
     "app/watermarkui.py:393"
@@ -4633,8 +4640,8 @@
     "app/mergeopenui.py:189"
   ],
   "待核对": [
-    "app/namedsplitui.py:100",
-    "app/ocr/named_split.py:183"
+    "app/namedsplitui.py:124",
+    "app/ocr/named_split.py:273"
   ],
   "待转换 Markdown 文件 · 可直接拖入": [
     "app/outputui.py:45"
@@ -4863,7 +4870,7 @@
     "app/imaging.py:51",
     "app/imaging.py:54",
     "app/imaging.py:103",
-    "app/ocr/named_split.py:57"
+    "app/ocr/named_split.py:59"
   ],
   "所选页面有未保存的内容修改。请先保存或另存 PDF，再导出图片。": [
     "app/imaging.py:72"
@@ -5302,14 +5309,14 @@
     "app/ui.py:8229"
   ],
   "拆分": [
-    "app/namedsplitui.py:219",
-    "app/namedsplitui.py:219",
+    "app/namedsplitui.py:248",
+    "app/namedsplitui.py:248",
     "app/ui.py:8328",
     "app/ui.py:8333",
     "app/ui.py:8338"
   ],
   "拆分 PDF": [
-    "app/namedsplitui.py:273",
+    "app/namedsplitui.py:302",
     "app/ui.py:8358"
   ],
   "拆分PDF": [
@@ -5319,7 +5326,7 @@
     "app/ui.py:3417"
   ],
   "拆分为 {p0} 个文件": [
-    "app/namedsplitui.py:180"
+    "app/namedsplitui.py:209"
   ],
   "拆分写出的是新文件，不能覆盖当前文档或本次用过的源文件。\n受阻：{p0}": [
     "app/ui.py:8346"
@@ -5329,7 +5336,7 @@
     "app/ui.py:3956"
   ],
   "拆分失败": [
-    "app/namedsplitui.py:296",
+    "app/namedsplitui.py:325",
     "app/ui.py:8366"
   ],
   "拆分文件": [
@@ -5438,7 +5445,7 @@
   ],
   "按 MTO 配置命名，保存到原文件旁的新文件夹": [
     "app/filesplitui.py:121",
-    "app/namedsplitui.py:36"
+    "app/namedsplitui.py:37"
   ],
   "按下一个组合，查找使用它的所有操作；点清除恢复列表。": [
     "app/shortcutui.py:139"
@@ -5487,6 +5494,9 @@
   ],
   "按每份 PDF 的页码筛选。": [
     "app/printing.py:1749"
+  ],
+  "按每份首页自动匹配 · {p0} 套方案": [
+    "app/namedsplitui.py:92"
   ],
   "按相反纸张顺序打印": [
     "app/printing.py:2398"
@@ -5813,11 +5823,11 @@
     "app/ui.py:7746"
   ],
   "文件名": [
-    "app/namedsplitui.py:100",
-    "app/ocr/naming.py:347"
+    "app/namedsplitui.py:124",
+    "app/ocr/naming.py:349"
   ],
   "文件名不能为空": [
-    "app/ocr/named_split.py:257"
+    "app/ocr/named_split.py:361"
   ],
   "文件大小上限（MB）": [
     "app/compression.py:141"
@@ -5901,7 +5911,7 @@
     "app/shortcutcommands.py:ocr.apply"
   ],
   "文字识别（OCR）": [
-    "app/namedsplitui.py:289",
+    "app/namedsplitui.py:318",
     "app/shortcutcommands.py:scan.ocr",
     "app/shortcutcommands.py:scan.ocr"
   ],
@@ -6033,6 +6043,9 @@
   ],
   "方框": [
     "app/colorcleanupui.py:42"
+  ],
+  "方案名称": [
+    "app/namedsplitui.py:53"
   ],
   "旋转": [
     "app/watermarkui.py:241"
@@ -6522,7 +6535,7 @@
     "app/signatureui.py:105"
   ],
   "未匹配到唯一规则": [
-    "app/ocr/named_split.py:181"
+    "app/ocr/named_split.py:271"
   ],
   "未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份）。": [
     "app/wordui.py:443"
@@ -6640,6 +6653,7 @@
     "app/colorcleanupui.py:1425"
   ],
   "未配置": [
+    "app/namedsplitui.py:98",
     "app/translation/ui.py:3273",
     "app/translation/ui.py:3446",
     "app/translation/ui.py:3472"
@@ -6848,8 +6862,8 @@
     "app/editingui.py:2977"
   ],
   "核对文件名": [
-    "app/namedsplitui.py:141",
-    "app/namedsplitui.py:160"
+    "app/namedsplitui.py:167",
+    "app/namedsplitui.py:186"
   ],
   "根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。": [
     "app/scanwhiteui.py:266"
@@ -7179,7 +7193,7 @@
     "app/compression.py:662"
   ],
   "正在识别第 {p0} 页文字": [
-    "app/ocr/named_split.py:211"
+    "app/ocr/named_split.py:301"
   ],
   "正在试看": [
     "app/arrowstyleui.py:295"
@@ -7298,10 +7312,10 @@
     "app/settingsui.py:633"
   ],
   "每次拆分前核对文件名": [
-    "app/namedsplitui.py:50"
+    "app/namedsplitui.py:64"
   ],
   "每次选择输出位置": [
-    "app/namedsplitui.py:53"
+    "app/namedsplitui.py:67"
   ],
   "每行个数": [
     "app/watermarkui.py:252"
@@ -8084,7 +8098,7 @@
   "第 {p0} 页": [
     "app/attachmentui.py:198",
     "app/compressionpreview.py:397",
-    "app/ocr/named_split.py:183",
+    "app/ocr/named_split.py:273",
     "app/ocr/service.py:137",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
@@ -8528,6 +8542,7 @@
   ],
   "自动": [
     "app/imagequick.py:99",
+    "app/namedsplitui.py:98",
     "app/outputui.py:359",
     "app/printing.py:1767"
   ],
@@ -8861,14 +8876,14 @@
   ],
   "识别命名并拆分": [
     "app/filesplitui.py:60",
-    "app/namedsplitui.py:255",
-    "app/namedsplitui.py:62"
+    "app/namedsplitui.py:284",
+    "app/namedsplitui.py:76"
   ],
   "识别图像、压缩预览和转换中间文件；任务结束或取消后自动清理。": [
     "app/storageui.py:154"
   ],
   "识别完成": [
-    "app/ocr/named_split.py:245"
+    "app/ocr/named_split.py:349"
   ],
   "识别扫描件中的中英文文字，生成可搜索、可复制的 PDF 副本。": [
     "app/ocrui.py:106"
@@ -9104,7 +9119,7 @@
     "app/pdfimages.py:25"
   ],
   "请选择 MTO 导出的 OCR 配置 JSON。": [
-    "app/namedsplitui.py:73"
+    "app/namedsplitui.py:87"
   ],
   "请选择 PDF 文件。": [
     "app/printing.py:1525"
@@ -9715,7 +9730,7 @@
     "app/exportdialogs.py:72"
   ],
   "选择输出目录": [
-    "app/namedsplitui.py:210",
+    "app/namedsplitui.py:239",
     "app/outputui.py:569",
     "app/ui.py:8335",
     "app/shortcutcommands.py:word.choose_output",
@@ -9725,8 +9740,8 @@
     "app/shortcutcommands.py:mosaic.color"
   ],
   "选择配置…": [
-    "app/namedsplitui.py:43",
-    "app/namedsplitui.py:67"
+    "app/namedsplitui.py:44",
+    "app/namedsplitui.py:81"
   ],
   "选择页面后可旋转或删除": [
     "app/ui.py:4644",
@@ -10020,7 +10035,7 @@
   "页码": [
     "app/compression.py:260",
     "app/deskewui.py:36",
-    "app/namedsplitui.py:100",
+    "app/namedsplitui.py:124",
     "app/watermarkui.py:270"
   ],
   "页码 {p0}-{p1} 超出当前 1–{p2} 页": [

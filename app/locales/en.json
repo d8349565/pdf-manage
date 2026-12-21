@@ -2915,5 +2915,9 @@
   "识别命名并拆分": "Name and split",
   "识别完成": "Recognition complete",
   "请选择 MTO 导出的 OCR 配置 JSON。": "Select the OCR profile JSON exported from MTO.",
-  "选择配置…": "Choose profile…"
+  "选择配置…": "Choose profile…",
+  "方案名称": "Profile name",
+  "匹配关键词": "Matching keywords",
+  "按每份首页自动匹配 · {p0} 套方案": "Auto-match by first page · Profiles available: {p0}",
+  "匹配方案": "Matched profile"
 }

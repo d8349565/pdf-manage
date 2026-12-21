@@ -2915,5 +2915,9 @@
   "识别命名并拆分": "Benennen und teilen",
   "识别完成": "Erkennung abgeschlossen",
   "请选择 MTO 导出的 OCR 配置 JSON。": "Bitte eine aus MTO exportierte OCR-Profil-JSON-Datei auswählen.",
-  "选择配置…": "Profil wählen…"
+  "选择配置…": "Profil wählen…",
+  "方案名称": "Profilname",
+  "匹配关键词": "Schlüsselwörter",
+  "按每份首页自动匹配 · {p0} 套方案": "Automatische Zuordnung nach erster Seite · {p0} Profile",
+  "匹配方案": "Profil"
 }

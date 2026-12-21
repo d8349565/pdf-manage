@@ -11,6 +11,7 @@ import pymupdf as pdf
 from PIL import Image
 
 from app.i18n import tr
+from app.ocr.contracts import OCRError
 from app.ocr.naming import Line, Suggestion, _clean, match_profile, rows, safe_stem, suggest
 from app.output import check_cancel
 
@@ -121,8 +122,20 @@ class _Scan:
     original: Image.Image
     png: bytes
     size: tuple
-    extent: tuple
-    mapping: list
+    extent: tuple = ()
+    mapping: list | None = None
+
+
+def _detector_input(image, profiles, number):
+    packed, extent, mapping = _pack(_focus(image, profiles, number))
+    return _Scan(image, _png(packed), packed.size, extent, mapping)
+
+
+def _boxed(profile):
+    return (profile.keywords and profile.pages == ((1, 1),) and 0 < len(profile.fields) <= 12
+            and sum(f.limit > 1 for f in profile.fields) <= 1
+            and all(f.anchors and len(f.regions) == 1 and f.regions[0][0] in (0, 1)
+                    for f in profile.fields))
 
 
 class _Reader:
@@ -131,7 +144,7 @@ class _Reader:
         self.runtime = runtime
         self.engine = None
 
-    def scan(self, png, size, number):
+    def _start(self):
         check_cancel(self.cancel)
         if self.engine is None:
             from app.ocr.engine import OCREngine
@@ -141,14 +154,48 @@ class _Reader:
             self.path = Path(scratch) / 'page.png'
             self.engine = OCREngine(root, self.cancel)
             self.resources.callback(self.engine.close)
-        self.path.write_bytes(png)
+
+    def scan(self, png, size, number, *, fields=None):
+        check_cancel(self.cancel)
+        if png is not None:
+            self.path.write_bytes(png)
         result = []
         w, h = size
-        for line in self.engine.recognize(self.path, number-1, word_boxes=False):
+        options = {} if fields is None else {'fields': fields}
+        for line in self.engine.recognize(self.path, number-1, word_boxes=False, **options):
             x, y, r, b = line.bbox
             if line.text.strip():
                 result.append(Line(_clean(line.text), x/w, y/h, r/w, b/h, line.confidence, number))
         return result
+
+    def _direct(self, prepared, profiles, original):
+        # Select per document. Neither the previous page nor the order in the
+        # JSON is evidence. Only an exact, unambiguous heading qualifies here.
+        title = self.scan(prepared.png, prepared.size, 1, fields=[])
+        if len(title) != 1 or title[0].score < .97:
+            return None
+        profile = match_profile(profiles, title)
+        if (not profile or not _boxed(profile)
+                or title[0].text.casefold() not in {k.casefold() for k in profile.keywords}):
+            return None
+        boxes = [(f.regions[0][1:], f.limit, f.anchors) for f in profile.fields]
+        values = self.scan(None, prepared.size, 1, fields=boxes)
+        # Every scalar and column header must belong to its original box.
+        count = len(boxes)
+        if (len(values) < count or any(not max(.90, profile.threshold) <= v.score <= 1 for v in values)
+                or any(not f.contains(v) for f, v in zip(profile.fields, values))):
+            return None
+        column = next((f for f in profile.fields if f.limit > 1), None)
+        products = values[count:]
+        if column:
+            if not 1 <= len(products) <= column.limit or not all(column.contains(v) for v in products):
+                return None
+        elif products:
+            return None
+        lines = title + values
+        if suggest(profile, lines, original, expected_items=len(products)).review:
+            return None
+        return profile, lines
 
     def prepare(self, ref, number, profiles, original):
         """Render under PdfStore's lock, then release it before any OCR wait."""
@@ -161,14 +208,28 @@ class _Reader:
         if image.getextrema()[0] >= 250:
             return profile, lines
         check_cancel(self.cancel)
-        packed, extent, mapping = _pack(_focus(image, profiles, number))
-        return _Scan(image, _png(packed), packed.size, extent, mapping)
+        if (number == 1 and 600 <= image.width <= 4800 and image.width*image.height <= 12_000_000
+                and (self.engine is None or getattr(self.engine, 'field_reader', False))
+                and any(_boxed(p) for p in profiles)):
+            return _Scan(image, _png(image), image.size)
+        return _detector_input(image, profiles, number)
 
     def read(self, prepared, number, profiles, original):
         if not isinstance(prepared, _Scan):
             return prepared
+        self._start()
+        if prepared.mapping is None:
+            if getattr(self.engine, 'field_reader', False):
+                try:
+                    direct = self._direct(prepared, profiles, original)
+                except OCRError:
+                    direct = None
+                if direct:
+                    return direct
+            # Discard all speculative fields. Keep the same detector, title
+            # resolution, full-page retry and manual review as older packages.
+            prepared = _detector_input(prepared.original, profiles, number)
         image, (pw, ph) = prepared.original, prepared.extent
-        profile = profiles[0]
         scanned = []
         for line in self.scan(prepared.png, prepared.size, number):
             for top, bottom, x, y in prepared.mapping:
@@ -185,6 +246,8 @@ class _Reader:
                 retry = match_profile(profiles, full)
                 if retry and (not profile or retry == profile and not suggest(retry, full, original).review):
                     return retry, full
+        else:
+            profile = profiles[0]
         return profile, scanned
 
     def group(self, pages, group, profiles, report, first):

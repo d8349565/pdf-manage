@@ -268,7 +268,8 @@ def _candidates(profile, field, table):
             if product and re.match(r'^(?:合计|小计|总计|备注|说明|条款|付款|运费|有效期|交货)', text):
                 column = None
                 break
-            if text in profile.headers or _HEADERS.fullmatch(text) or text in profile.keywords:
+            if (text in profile.headers or _HEADERS.fullmatch(text) or text in profile.keywords
+                    or product and text.startswith('序号') and text[2:].strip(' :|') in anchors):
                 continue
             beside = any(prev.rstrip(' :') == a for a in anchors)
             priority = 0 if anchor or beside else 2
@@ -319,7 +320,7 @@ def safe_stem(text):
     return text.encode('utf-16-le', 'ignore')[:280].decode('utf-16-le', 'ignore').rstrip(' .')
 
 
-def suggest(profile, lines, original):
+def suggest(profile, lines, original, *, expected_items=None):
     table = list(rows(lines))
     values = {'原文件名': original}
     review = []
@@ -327,7 +328,7 @@ def suggest(profile, lines, original):
         candidates = list(_candidates(profile, field, table))
         if not candidates:
             values[field.key] = field.fallback
-            if field.required or field.fallback:
+            if field.required or field.fallback or expected_items is not None:
                 review.append(field.key)
             continue
         best = min(c[0] for c in candidates)
@@ -339,6 +340,7 @@ def suggest(profile, lines, original):
         values[field.key] = field.separator.join(selected)
         threshold = max(profile.threshold, .85 if field.regions else 0)
         if (best == 2 or field.limit == 1 and len(found) > 1
+                or expected_items is not None and field.limit > 1 and len(selected) != expected_items
                 or any(not threshold <= found[v] <= 1 for v in selected)):
             review.append(field.key)
     raw = _TOKEN.sub(lambda m: values[m[1]], profile.template)

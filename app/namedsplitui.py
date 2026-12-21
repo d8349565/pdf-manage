@@ -3,7 +3,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
-                             QHeaderView, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout)
+                             QHeaderView, QMessageBox, QPushButton, QSplitter, QTableView,
+                             QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
@@ -47,6 +48,19 @@ class NamingSettings(QDialog):
         self.summary = ElidedTitleLabel()
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
+        self.rules = rules = QTableWidget(0, 2)
+        rules.setAccessibleName(tr('MTO 配置'))
+        rules.setHorizontalHeaderLabels([tr('方案名称'), tr('匹配关键词')])
+        rules.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        rules.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        rules.setWordWrap(False)
+        rules.setShowGrid(False)
+        rules.setTextElideMode(Qt.TextElideMode.ElideRight)
+        rules.verticalHeader().hide()
+        rules.verticalHeader().setDefaultSectionSize(36)
+        rules.setColumnWidth(0, 165)
+        rules.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(rules)
         self.review = QCheckBox(tr('每次拆分前核对文件名'))
         self.review.setChecked(self.prefs.value('split/review', False, type=bool))
         layout.addWidget(self.review)
@@ -75,10 +89,20 @@ class NamingSettings(QDialog):
         self.summary.setVisible(bool(path))
         try:
             self.profiles = load_profiles(path) if path else ()
-            self.summary.setFullText('、'.join(p.name for p in self.profiles))
+            self.summary.setFullText(tr('按每份首页自动匹配 · {p0} 套方案', p0=len(self.profiles)))
         except (ValueError, OSError) as error:
             self.profiles = ()
             self.summary.setFullText(str(error))
+        self.rules.setRowCount(len(self.profiles))
+        for row, profile in enumerate(self.profiles):
+            words = '、'.join(profile.keywords) or (tr('自动') if len(self.profiles) == 1 else tr('未配置'))
+            for col, text in enumerate((profile.name, words)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.rules.setItem(row, col, item)
+        self.rules.setVisible(bool(self.profiles))
+        self.rules.setFixedHeight(self.rules.horizontalHeader().sizeHint().height()
+                                  + min(4, len(self.profiles))*self.rules.rowHeight(0) + 4)
         self.start.setEnabled(bool(self.profiles))
 
     def accept(self):
@@ -97,7 +121,7 @@ class _Names(QAbstractTableModel):
         self.names = unique_stems(self.raw)
         self.pending = [i for i, item in enumerate(items) if item.review]
         self.visible = range(len(items))
-        self.labels = (tr('页码'), tr('文件名'), tr('待核对'))
+        self.labels = (tr('页码'), tr('文件名'), tr('待核对'), tr('匹配方案'))
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.visible)
@@ -124,6 +148,8 @@ class _Names(QAbstractTableModel):
                 return page_intervals(self.groups[i])
             if index.column() == 1:
                 return self.names[i] + '.pdf'
+            if index.column() == 3:
+                return self.items[i].profile or '—'
             return self.items[i].review
 
     def setData(self, index, value, role):
@@ -167,15 +193,18 @@ class ReviewNames(QDialog):
         table.setShowGrid(False)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(40)
-        table.setColumnWidth(0, 72)
+        table.setColumnWidth(0, 64)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        table.setColumnWidth(2, 135)
+        table.setColumnWidth(2, 132)
+        table.setColumnWidth(3, 104)
+        table.horizontalHeader().moveSection(3, 1)
+        table.setColumnHidden(2, not count)
         table.selectionModel().currentRowChanged.connect(self.preview_row)
         splitter.addWidget(table)
         self.preview = ScrollablePagePreview(host.store, pages)
         self.preview.max_paper_width = 900
         splitter.addWidget(self.preview)
-        splitter.setSizes([610, 390])
+        splitter.setSizes([665, 335])
         layout.addWidget(splitter, 1)
         buttons(self, layout, tr('拆分为 {p0} 个文件', p0=len(items))).setDefault(True)
         table.setCurrentIndex(self.model.index(self.model.pending[0] if count else 0, 1))

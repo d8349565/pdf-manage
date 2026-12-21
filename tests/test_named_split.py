@@ -60,6 +60,15 @@ def test_table_column_and_role_priority_do_not_depend_on_ocr_order(tmp_path):
     assert not result.review
 
 
+def test_merged_sequence_heading_never_consumes_an_item_slot(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    lines = [line('序号品名', .15, .3), line('甲件', .15, .38),
+             line('乙件', .15, .45), line('丙件', .15, .52)]
+    item = suggest(p, lines, 'example')
+    assert item.stem.endswith('_甲件、乙件、丙件')
+    assert '产品名称' in item.review
+
+
 def test_header_above_box_sets_column_but_low_score_requires_review(tmp_path):
     p, = load_profiles(save_config(tmp_path, profile()))
     lines = [v for v in sheet() if v.text not in ('序号', '规格型号', '产品名称')]
@@ -153,6 +162,101 @@ def test_scan_follows_both_rotations_and_reuses_one_ocr_process(tmp_path, monkey
     assert [r.stem for r in result] == ['SHEET_ZX-1'] * 2
     assert events == ['start', 'page', 'page', 'close']
     store.close_except(set())
+
+
+def test_direct_reader_auto_selects_each_group_and_retries_untrusted_fields(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import engine, model_manager, service
+    from app.ocr.contracts import OCRError
+    source = tmp_path / 'raster.pdf'
+    with pdf.open() as doc:
+        for i in range(7):
+            doc.new_page(width=400, height=550).draw_rect((30, 30, 120, 80), fill=(0, 0, 0))
+        doc.save(source)
+    store = PdfStore()
+    pages = store.load(str(source))
+    events = []
+    headings = ['FORM', 'SHEET', 'FORM', 'SHEET', 'FORM', 'SHEET', 'FORM']
+
+    class Reader:
+        field_reader = True
+
+        def __init__(self, *args):
+            self.index = -1
+
+        def recognize(self, path, index, *, word_boxes, fields=None):
+            assert not word_boxes
+            with Image.open(path) as image:
+                w, h = image.size
+
+            def item(text, y, score=.99):
+                return OCRLine(text, (w*.1, h*y, w*.22, h*(y+.02)), (), score, index)
+
+            if fields == []:
+                self.index += 1
+                events.append('title')
+                if self.index == 3:
+                    return [item('FORM', .04), item('SHEET', .06)]
+                return [item(headings[self.index], .04, .75 if self.index == 4 else .999)]
+            if fields is None:
+                events.append(self.index)
+                return [item(headings[self.index], .04), item('Ref:ZX-7', .19)]
+            events.append('boxes')
+            assert fields[0][0][0] == (0 if headings[self.index] == 'FORM' else .05)
+            if self.index == 5:
+                raise OCRError('Unreadable crop')
+            if self.index == 6:
+                return [item('Ref:ZX-8', .8)]
+            return [item('Ref:ZX-1', .19, .72 if self.index == 2 else .99)]
+
+        def close(self):
+            pass
+
+    path = _native_rules(tmp_path)
+    rules = json.loads(path.read_text(encoding='utf-8-sig'))
+    rules[1]['regions'][0]['x'] = .05
+    profiles = load_profiles(save_config(tmp_path, *reversed(rules)))
+    monkeypatch.setattr(engine, 'OCREngine', Reader)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    monkeypatch.setattr(service, '_can_parallelize', lambda: False)
+    items = recognize_groups(store, pages, [[i] for i in range(7)], profiles)
+    assert [i.profile for i in items] == headings
+    assert [i.stem for i in items] == [f'{t}_ZX-{1 if n < 2 else 7}' for n, t in enumerate(headings)]
+    assert events.count('title') == 7 and events.count('boxes') == 5
+    # The fallback may retry a second time on the uncropped page.
+    assert {v for v in events if isinstance(v, int)} == {2, 3, 4, 5, 6}
+    store.close_except(set())
+
+
+def test_boxed_table_fails_closed_on_gaps_or_disagreeing_recognition():
+    from types import SimpleNamespace
+
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('rapidocr')
+    from app.ocr import field_reader
+
+    ink = np.zeros((360, 600), dtype='uint8')
+    for x in (40, 180, 320):
+        ink[50:291, x:x+2] = 255
+    for y in (50, 110, 170, 230, 290):
+        ink[y:y+2, 40:322] = 255
+    for y in (65, 125, 185, 245):
+        ink[y:y+25, 65:145] = 255
+    image = 255-ink
+    fields = [((.04, .1, .52, .85), 3, ['品名'])]
+
+    def run(last):
+        predictions = iter([['品名'], ['甲件', '乙件', '丙件'], ['品名', '甲件', '乙件', last]])
+        def recognize(request):
+            labels = next(predictions)
+            assert len(request.img) == len(labels)
+            return SimpleNamespace(txts=labels, scores=[.999]*len(labels))
+        return field_reader._fields(SimpleNamespace(text_rec=recognize), image, ink, fields)
+
+    assert [r[1] for r in run('丙件')] == ['品名', '甲件', '乙件', '丙件']
+    assert run('丁件') == []
+    ink[185:210, 65:145] = 0
+    assert run('丙件') == []
 
 
 def test_group_relative_pages_and_cancel(tmp_path):
@@ -258,6 +362,9 @@ def window(qapp, tmp_path, monkeypatch):
 def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_path, monkeypatch):
     setup = NamingSettings(window)
     setup.set_path(str(_native_rules(tmp_path)))
+    assert setup.rules.rowCount() == 2
+    assert setup.rules.item(0, 1).text() == 'FORM'
+    assert setup.rules.item(1, 1).text() == 'SHEET'
     setup.accept()
     original = (tmp_path / 'mixed.pdf').read_bytes()
     previous = tmp_path / 'mixed_拆分'
@@ -286,6 +393,7 @@ def test_review_filter_edit_and_cancel_leave_no_output(window, tmp_path, monkeyp
     window._window_settings.setValue('split/profile', str(cfg))
     viewed = []
     def review(dialog):
+        assert dialog.model.data(dialog.model.index(0, 3), Qt.ItemDataRole.DisplayRole) == 'SHEET'
         dialog.only_pending.setChecked(True)
         assert dialog.model.rowCount() == 1
         assert dialog.preview.rows == [2]

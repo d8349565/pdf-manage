@@ -323,7 +323,7 @@ def main():
     try:
         with contextlib.redirect_stdout(sys.stderr):
             engine = load_engine(args.models)
-        print(json.dumps({'ready': True}), flush=True)
+        print(json.dumps({'ready': True, 'field_reader': 1}), flush=True)
     except Exception:
         print(json.dumps({'error': 'OCR 组件加载失败，请检查版本和模型，重新安装离线增强包。'}), flush=True)
         return 1
@@ -334,8 +334,12 @@ def main():
             if not image.is_file() or image.suffix.lower() != '.png':
                 raise ValueError('Only local PNG input is accepted')
             with contextlib.redirect_stdout(sys.stderr):
-                lines = recognize(engine, image, data['page_index'], word_boxes=data.get('word_boxes') is True,
-                                  stabilize_numeric=data.get('stabilize_numeric') is True)
+                if 'fields' in data:
+                    from app.ocr.field_reader import read_fields
+                    lines = read_fields(engine, image, data['page_index'], data['fields'])
+                else:
+                    lines = recognize(engine, image, data['page_index'], word_boxes=data.get('word_boxes') is True,
+                                      stabilize_numeric=data.get('stabilize_numeric') is True)
             response = {'lines': lines}
         except Exception:
             response = {'error': '此页 OCR 推理失败，可重新尝试或更换扫描件。'}

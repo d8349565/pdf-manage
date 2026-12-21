@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import json
 from pathlib import Path
 import sys
 
@@ -132,6 +133,21 @@ def keep_data(item) -> bool:
 
 DONATION_IMAGE = ROOT / "app" / "assets" / "donation.png"
 
+
+def bundled_catalogues():
+    """Only strip formatting whitespace in build copies, never in the source files."""
+    folder = Path(workpath) / "locales"
+    folder.mkdir(exist_ok=True)
+    for language in QT_LANGUAGES:
+        path = ROOT / "app" / "locales" / f"{language}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        target = folder / path.name
+        target.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        yield str(target), "app/locales"
+
+
+QT_LANGUAGES = sorted(set(LANGUAGES) - {"auto", "zh-CN"})
+
 a = Analysis(
     [str(ROOT / "packaging" / "run.py")],
     pathex=[str(ROOT)],
@@ -148,15 +164,14 @@ a = Analysis(
           + [(str(ROOT / "app" / "assets" / "quickstart" / name), "app/assets/quickstart")
              for name in ("home.png", "zoom.png", "reading.png", "arrange.png", "sidebar.png", "ocr-install.png", "ocr-run.png",
                           "crop-select.png", "crop-place.png")]
-          + [(str(path), 'app/locales') for path in sorted((ROOT / 'app' / 'locales').glob('*.json'))
-             if path.stem in ('en', 'zh-TW', 'ja', 'ko', 'de', 'fr', 'es')]
+          + list(bundled_catalogues())
           + [(str(Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name), 'PyQt6/Qt6/translations')
              for name in sorted(QT_TRANSLATIONS)
              if (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name).is_file()]
           + collect_license_data(ROOT)
           + ([(str(DONATION_IMAGE), "app/assets")] if DONATION_IMAGE.is_file() else []),
-    # This entry point runs exclusively in the separate OCR package.
-    hiddenimports=collect_submodules("app", filter=lambda name: name != "app.ocr.worker")
+    # Worker-only code and its optional dependencies stay in the OCR package.
+    hiddenimports=collect_submodules("app", filter=lambda name: name not in ("app.ocr.worker", "app.ocr.field_reader"))
     + [
         "PyQt6.QtCore",
         "PyQt6.QtGui",

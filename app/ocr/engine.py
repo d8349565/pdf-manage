@@ -29,8 +29,10 @@ class OCREngine:
                                    if k not in ('PYTHONPATH', 'PYTHONHOME')})
             self.reader = Thread(target=self._read, daemon=True)
             self.reader.start()
-            if self._receive().get('ready') is not True:
+            hello = self._receive()
+            if hello.get('ready') is not True:
                 raise OCRError('OCR 运行组件未就绪，请重新安装增强包。')
+            self.field_reader = hello.get('field_reader') == 1
         except Exception:
             self.close()
             raise
@@ -63,10 +65,14 @@ class OCREngine:
             return data
         raise OCRError('OCR 单页处理超过 5 分钟，已停止任务。')
 
-    def recognize(self, image, page_index, *, word_boxes=True, stabilize_numeric=False):
+    def recognize(self, image, page_index, *, word_boxes=True, stabilize_numeric=False, fields=None):
         check_cancel(self.cancel)
         try:
             request = {'image': str(image), 'page_index': page_index, 'word_boxes': word_boxes}
+            if fields is not None:
+                if not self.field_reader:
+                    return []
+                request['fields'] = fields
             if stabilize_numeric:
                 request['stabilize_numeric'] = True
             self.process.stdin.write(json.dumps(request) + '\n')
