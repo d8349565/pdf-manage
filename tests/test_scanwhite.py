@@ -49,6 +49,29 @@ def test_local_background_removal_preserves_pencil_and_strokes(mode):
         r,g,b=result.getpixel((65,235)); assert r>g+50 and r>b+30
 
 
+@pytest.mark.parametrize('mode,strong', [('color', False), ('bw', False), ('bw', True)])
+def test_large_scan_correction_bounds_intermediates_without_changing_pixels(monkeypatch, mode, strong):
+    from app import scanwhite
+
+    image = scan().resize((1223, 457))
+    if mode == 'bw':
+        image = image.convert('L').convert('RGB')
+    original = image.copy()
+    heights = []
+    evaluate = scanwhite.ImageMath.lambda_eval
+
+    def record_size(expression, **images):
+        heights.extend(im.height for im in images.values() if im.width == image.width)
+        return evaluate(expression, **images)
+
+    monkeypatch.setattr(scanwhite.ImageMath, 'lambda_eval', record_size)
+    result = whiten_image(image, mode=mode, strength=80, strong_cleanup=strong)
+    assert heights and max(heights) * image.width <= 256 * 1024
+    monkeypatch.setattr(scanwhite, '_CORRECTION_PIXELS', image.width * image.height)
+    assert result == whiten_image(image, mode=mode, strength=80, strong_cleanup=strong)
+    assert image == original
+
+
 @pytest.mark.parametrize('scale',[1,3])
 def test_strong_bw_fades_show_through_but_keeps_faint_strokes(scale):
     # The reverse print and sharp pencil strokes have the same ink level.
@@ -378,6 +401,7 @@ def test_whitening_preview_adjustment_mode_scroll_and_cancel(host,qapp,tmp_path)
     dialog.finished_preview(dialog.generation-1,0,None,QImage(), '')
     assert dict(dialog.results)==previous
     dialog.reject(); assert dialog.closed and dialog.cancel.is_set()
+    assert not dialog.results and not dialog.original.images and not dialog.original.scaled_papers
     assert tuple(window.ws.pages)==before and not warnings
     dialog.deleteLater()
 

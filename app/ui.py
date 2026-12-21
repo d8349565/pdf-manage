@@ -1020,7 +1020,9 @@ class PageThumbDelegate(QStyledItemDelegate):
             mark.lineTo(cx - r * 0.12, cy + r * 0.38)
             mark.lineTo(cx + r * 0.48, cy - r * 0.35)
             painter.drawPath(mark)
-        if focused:
+        # Clicking a gap leaves Qt's current index on the previous page.
+        # Only the insertion line should mark the active paste location.
+        if focused and not (self.parent()._arrange and self.parent().paste_gap() is not None):
             painter.setPen(QPen(QColor(ui_color('accent')), 1.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(rect.adjusted(4, 4, -4, -4)), 8, 8)
@@ -1199,6 +1201,13 @@ class PageListView(QListView):
         self.add_page_paste_action(menu,event.pos())
         menu.exec(event.globalPos())
 
+    def _arrange_insertion_line(self, card: QRectF, after: bool):
+        # The slot also reserves a toolbar below the thumbnail. Never extend
+        # a paste or drag marker into that space.
+        offset = self.spacing() / 2 + self.itemDelegate().inset
+        x = card.right() + offset if after else card.left() - offset
+        return QPointF(x, card.top() + 5), QPointF(x, card.bottom() - 5)
+
     def _paint_paste_gap(self):
         position=self.paste_gap()
         count=self.model().rowCount() if self.model() is not None else 0
@@ -1207,8 +1216,8 @@ class PageListView(QListView):
         index=min(position,count-1)
         rectangle=self.visualRect(self.model().index(index))
         if self._arrange and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
-            x=rectangle.right()+5 if position==count else rectangle.left()-5
-            start,end=QPointF(x,rectangle.top()+8),QPointF(x,rectangle.bottom()-8)
+            card = self.itemDelegate().card_rect(rectangle)
+            start, end = self._arrange_insertion_line(QRectF(card), position == count)
         else:
             y=rectangle.bottom()+4 if position==count else rectangle.top()-4
             start,end=QPointF(rectangle.left()+8,y),QPointF(rectangle.right()-8,y)
@@ -1418,9 +1427,7 @@ class PageListView(QListView):
         if self._drop_row is not None:
             painter.setPen(QPen(QColor(ui_color("#0D9488")), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             if self._arrange:
-                offset = self.spacing() / 2 + PageThumbDelegate.inset
-                x = rect.right() + offset if self._drop_after else rect.left() - offset
-                start, end = QPointF(x, rect.top() + 5), QPointF(x, rect.bottom() - 5)
+                start, end = self._arrange_insertion_line(rect, self._drop_after)
             else:
                 y = rect.bottom() - 4 if self._drop_after else rect.top() + 4
                 start, end = QPointF(rect.left() + 12, y), QPointF(rect.right() - 12, y)
@@ -3329,15 +3336,7 @@ class MainWindow(QMainWindow):
         self.update_notice_button.clicked.connect(self.show_updates)
         self.update_notice_button.hide()
         self.statusBar().addPermanentWidget(self.update_notice_button)
-        self._export_notice = self._build_export_notice()
-        self.statusBar().addPermanentWidget(self._export_notice)
-        self.undo_delete = QPushButton(tr('撤销删除'))
-        self.undo_delete.setObjectName('undoDelete')
-        self.undo_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.undo_delete.setFixedHeight(24)
-        self.undo_delete.clicked.connect(self.undo_action_trigger)
-        self.statusBar().addPermanentWidget(self.undo_delete)
-        self.undo_delete.hide()
+        self._export_notice = self.undo_delete = self.save_state = None
         # 只在真的忙的时候轮询，空闲就停表。
         self._render_status_timer = QTimer(self)
         self._render_status_timer.setInterval(120)
@@ -3447,8 +3446,10 @@ class MainWindow(QMainWindow):
         self.deskew_action = self._act(tr('扫描纠偏…'), self.open_deskew)
         self.color_cleanup_action = self._act(tr('去除彩色笔迹…'), self.open_color_cleanup)
         self.ocr_action = self._act(tr('文字识别（OCR）…'), self.open_ocr)
+        self.named_split_action = self._act(tr('识别命名并拆分…'), self.open_naming_studio)
         self.ocr_action.enabledChanged.connect(self.search_bar.update_feedback)
-        tools.addActions([self.whiten_action, self.deskew_action, self.color_cleanup_action, self.ocr_action])
+        tools.addActions([self.whiten_action, self.deskew_action, self.color_cleanup_action,
+                          self.ocr_action, self.named_split_action])
         tools.addSection(tr('印记与核对'))
         self.watermark_action = self._act(tr('水印…'), self.open_watermarks)
         self.seam_stamp_action = self._act(tr('盖章…'), self.open_seam_stamps)
@@ -3513,12 +3514,9 @@ class MainWindow(QMainWindow):
         self.theme_group = QActionGroup(self)
         self.theme_group.setExclusive(True)
         self.theme_actions = {}
+        from app.shortcutcommands import COMMANDS
         for theme in THEMES:
-            label = (
-                tr('石墨（默认）') if theme.key == "graphite"
-                else tr('夜航（深色）') if theme.key == "night"
-                else tr(theme.name)
-            )
+            label = tr(COMMANDS[f'theme.{theme.key}'].label)
             action = QAction(theme_swatch(theme), label, self)
             action.setCheckable(True)
             action.setData(theme.key)
@@ -3734,7 +3732,8 @@ class MainWindow(QMainWindow):
         self.theme_button.setIcon(theme_swatch(theme))
         self.theme_button.setToolTip(tr('界面主题：{p0}，点击切换', p0=tr(theme.name)))
         self.theme_button.setAccessibleName(tr('界面主题，当前为{p0}', p0=tr(theme.name)))
-        self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
+        if self._export_notice is not None:
+            self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
         self.preview_view.set_reading_colors(self._reading_colors)
         self._size_render_label()
 
@@ -3862,13 +3861,6 @@ class MainWindow(QMainWindow):
         self.document_name.setMinimumWidth(80)
         self.document_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.document_name.hide()
-        self.save_state = ElidedTitleLabel(parent=self.statusBar())
-        self.save_state.setObjectName("saveState")
-        self.save_state.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        self.save_state.setFixedWidth(224)
-        self.save_state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.statusBar().addPermanentWidget(self.save_state)
-        self.save_state.hide()
         layout.addLayout(document)
         layout.addSpacing(6)
         self.top_page_buttons = []
@@ -3965,7 +3957,7 @@ class MainWindow(QMainWindow):
             from app.filesplitui import SplitOptions
             self._split_menu = menu = QMenu(self)
             menu.setAccessibleName(tr('拆分文件'))
-            options = SplitOptions(self._btn(tr('拆分到文件夹…'), self._split_from_popup, primary=True))
+            options = SplitOptions(self._btn(tr('拆分到文件夹…'), self._split_from_popup, primary=True), self)
             options.setMinimumWidth(320)
             options.setContentsMargins(12, 12, 12, 12)
             action = QWidgetAction(menu)
@@ -4036,8 +4028,29 @@ class MainWindow(QMainWindow):
         if current is not None:
             view.scrollTo(self.model.index(current))
 
+    def _ensure_document_status(self) -> None:
+        """首页不创建文档专用控件，首次使用时按原顺序注册。"""
+        if self._export_notice is not None:
+            return
+        self._export_notice = self._build_export_notice()
+        self.undo_delete = QPushButton(tr('撤销删除'), self.statusBar())
+        self.undo_delete.setObjectName('undoDelete')
+        self.undo_delete.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.undo_delete.setFixedHeight(24)
+        self.undo_delete.clicked.connect(self.undo_action_trigger)
+        self.save_state = ElidedTitleLabel(parent=self.statusBar())
+        self.save_state.setObjectName("saveState")
+        self.save_state.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.save_state.setFixedWidth(224)
+        self.save_state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        for widget in (self._export_notice, self.undo_delete, self.save_state):
+            widget.hide()
+            self.statusBar().addPermanentWidget(widget)
+
     def _sync_controls(self) -> None:
         count = len(self.ws.pages)
+        if count:
+            self._ensure_document_status()
         self.attachments_action.setEnabled(bool(count))
         self.outline_action.setEnabled(bool(count))
         self.select_all_action.setEnabled(bool(count))
@@ -4112,13 +4125,15 @@ class MainWindow(QMainWindow):
         for action in self.page_rotate_actions:
             action.setEnabled(selected and not read_only)
         self._sync_page_actions(selected and not read_only)
-        self.undo_delete.setVisible(self.ws.undo_stack.undoText() == '删除页面')
+        if self.undo_delete is not None:
+            self.undo_delete.setVisible(self.ws.undo_stack.undoText() == '删除页面')
         if self._tools_ready:
             self._sync_tool_selection()
             self._export_tools.setEnabled(bool(count))
             self.select_pages_button.setEnabled(bool(count) and len(self.ws.target_indices()) < count)
         self.extract_action.setEnabled(bool(count) and not read_only and not copy_reason)
         self.split_action.setEnabled(bool(count) and not read_only and not copy_reason)
+        self.named_split_action.setEnabled(not count or self.split_action.isEnabled())
         can_split_page = selected and not read_only and not copy_reason
         self.split_page_action.setEnabled(can_split_page)
         self.page_crop_action.setEnabled(can_edit_content)
@@ -4192,15 +4207,16 @@ class MainWindow(QMainWindow):
             self.document_name.setToolTip(destination or state)
         else:
             state = tr('已保存') if self.ws.path else tr('本机处理')
-        self.save_state.setFullText(state)
-        self.save_state.setVisible(bool(count and (self.ws.dirty or save_reason or ofd_copy)))
         is_ofd = bool(self.ws.path and self.ws.path.lower().endswith('.ofd'))
         self.save_action.setText(tr('另存为 PDF') if is_ofd else tr('保存'))
-        self.save_state.setToolTip(tr('当前显示为转换后的 PDF，不提供 OFD 原件签名验证。') if ofd_copy
-                                  else save_reason or self.save_state.fullText() +
-                                  (('\n' + destination) if destination else ''))
-        if self.save_state.isHidden():
-            self.save_state.setToolTip('')
+        if self.save_state is not None:
+            self.save_state.setFullText(state)
+            self.save_state.setVisible(bool(count and (self.ws.dirty or save_reason or ofd_copy)))
+            self.save_state.setToolTip(tr('当前显示为转换后的 PDF，不提供 OFD 原件签名验证。') if ofd_copy
+                                       else save_reason or self.save_state.fullText() +
+                                       (('\n' + destination) if destination else ''))
+            if self.save_state.isHidden():
+                self.save_state.setToolTip('')
         if self.immersive.borderless:
             self.immersive.sync()
 
@@ -4709,7 +4725,7 @@ class MainWindow(QMainWindow):
         extract.addWidget(self.extract_button)
         split = section(tr('拆分文件'))
         from app.filesplitui import SplitOptions
-        self.split_options = SplitOptions(self._btn(tr('拆分到文件夹…'), self.split, primary=True))
+        self.split_options = SplitOptions(self._btn(tr('拆分到文件夹…'), self.split, primary=True), self)
         split.addWidget(self.split_options)
         for name in ('each', 'every', 'count', 'range_mode', 'mode_group', 'range', 'feedback', 'button'):
             setattr(self, 'split_' + name, getattr(self.split_options, name))
@@ -7519,7 +7535,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _write_pdf(self, pages, path, title, *, register_result=False, groups=None, dests=None,
-                   options=None, cancellable=True, allow_tag_overwrite=False):
+                   options=None, cancellable=True, allow_tag_overwrite=False, create_only=False):
         options = options or WriteOptions()
         if options.outline is None and self.ws.outline is not None:
             options = replace(options, outline=self.ws.outline)
@@ -7529,7 +7545,7 @@ class MainWindow(QMainWindow):
                     from app.pdfworker import write_pdf, write_pdf_groups
                     if groups is not None:
                         return write_pdf_groups(self.store, pages, groups, dests,
-                            progress_callback=progress, options=options, cancel=cancel)
+                            progress_callback=progress, options=options, cancel=cancel, create_only=create_only)
                     return write_pdf(self.store, pages, path, progress_callback=progress, options=options,
                                      register_result=register_result, cancel=cancel)
                 return run_operation(self, title, work, cancellable=cancellable)
@@ -7598,6 +7614,13 @@ class MainWindow(QMainWindow):
     def open_ocr(self):
         from app.ocrui import open_ocr
         open_ocr(self)
+
+    def open_naming_studio(self):
+        if not self.ws.pages:
+            self.preview_empty.named_split.click()
+            return
+        from app.namedsplitui import open_studio
+        open_studio(self)
 
     def export_text(self):
         if not self.ws.pages or not self._allow_operation('copy'):
@@ -7999,6 +8022,7 @@ class MainWindow(QMainWindow):
             self._open_output_folder(self._export_folder)
 
     def _show_export_success(self, folder: str, *, detail: str = '', path='') -> None:
+        self._ensure_document_status()
         self._export_folder = folder
         self._export_path = str(path)
         self._open_export.setVisible(bool(path))
@@ -8007,7 +8031,8 @@ class MainWindow(QMainWindow):
         self._export_notice.show()
 
     def _clear_export_notice(self) -> None:
-        self._export_notice.hide()
+        if self._export_notice is not None:
+            self._export_notice.hide()
 
     def _show_export_details(self, title, summary, folder, *, details=()):
         self._clear_export_notice()
@@ -8184,6 +8209,7 @@ class MainWindow(QMainWindow):
         from app.printing import PrintDialog
 
         dlg = PrintDialog(self, self.ws, self.store)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.statusBar().showMessage(tr('已发送打印任务'))
 

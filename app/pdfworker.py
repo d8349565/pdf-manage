@@ -21,10 +21,21 @@ from app.storage import TemporaryWorkspace
 from app.wordconvert import _read_json, _write_json
 
 
+def _split_events(name):
+    """Wake both sides of a batch write without changing the commit protocol."""
+    if name and os.name == "nt":
+        import win32event
+        return (win32event.CreateEvent(None, False, False, name + "-ready"),
+                win32event.CreateEvent(None, False, False, name + "-committed"))
+
+
 def _worker(folder, request, progress, cancel, *, on_prepared=None):
     check_cancel(cancel)
     root = Path(folder)
     job = None
+    events = _split_events(request.get("split_events"))
+    if events:
+        import win32event
     if request.get('operation') == 'content_compare' and os.name == 'nt':
         # Reuse the Windows job policy already used by Word conversion. OCR children
         # must also exit if a comparison is force-cancelled or the application exits.
@@ -71,7 +82,12 @@ def _worker(folder, request, progress, cancel, *, on_prepared=None):
                     check_cancel(cancel)
                     acknowledged = prepared["index"]
                     _write_json(root / "ack.json", dict(index=acknowledged))
-            time.sleep(.01 if on_prepared is not None else .05)
+                    if events:
+                        win32event.SetEvent(events[1])
+            if events:
+                win32event.WaitForSingleObject(events[0], 10)
+            else:
+                time.sleep(.01 if on_prepared is not None else .05)
         check_cancel(cancel)
         result = _read_json(root / "result.json")
         if not result:
@@ -256,7 +272,8 @@ def write_pdf(store, pages, dest, *, options=None, progress_callback=None,
             candidate.close()
 
 
-def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_callback=None, cancel=None):
+def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_callback=None, cancel=None,
+                     create_only=False):
     """Share source snapshots and one child; commit each verified output in the parent."""
     from app.pdfio import _path_key
     if len(groups) != len(dests):
@@ -285,10 +302,11 @@ def write_pdf_groups(store, pages, groups, dests, *, options=None, progress_call
                 dest = dests[index]
                 expected = tuple(prepared["expected"]) if prepared["expected"] is not None else None
                 output_stamp = stamp(prepared["temp"])
-                commit_file(prepared["temp"], dest, expected, cancel=cancel)
+                commit_file(prepared["temp"], dest, None if create_only else expected, cancel=cancel)
                 store._written_stamps[_path_key(dest)] = output_stamp
                 results.append(WriteResult(dest, warnings=tuple(prepared["warnings"])))
-            _worker(folder, dict(operation="write_groups", sources=sources, assets=assets,
+            signals = "ZhiXuSplit-" + uuid.uuid4().hex if create_only and len(groups) > 1 else None
+            _worker(folder, dict(operation="write_groups", sources=sources, assets=assets, split_events=signals,
                 pages=payload, options=asdict(options or WriteOptions()), groups=groups,
                 dests=dests, staging=staging, written_stamps=dict(store._written_stamps)),
                 progress_callback, cancel, on_prepared=commit)
@@ -313,6 +331,9 @@ def print_pdf(store, pages, options, *, progress_callback=None, cancel=None, out
     store.require_operation(pages, 'print')
     with TemporaryWorkspace('pdfprint') as folder:
         sources = _snapshot_sources(store, pages, [], folder, progress_callback, cancel)
+        # A quick submission can run before the first preview has rendered.
+        # Don't keep decoded scans while the worker opens its own copies.
+        store.trim_raster_cache(cancel)
         payload, assets = _encode_pages(pages, cancel)
         settings = asdict(options)
         settings['paper'] = options.paper.value if options.paper is not None else None
@@ -587,19 +608,27 @@ def worker_main(folder):
                     progress_callback=report, _prepare_only=True, _staging_dir=request["staging"])
             else:
                 from app.pdfio import _path_key
+                events = _split_events(request.get("split_events"))
+                if events:
+                    import win32event
                 completed = 0
                 def prepare(subset, dest, **kwargs):
                     nonlocal completed
                     prepared = store.write(subset, dest, **kwargs, _prepare_only=True,
                         _staging_dir=request["staging"][os.path.dirname(dest)])
                     _write_json(root / "prepared.json", dict(index=completed, result=prepared))
+                    if events:
+                        win32event.SetEvent(events[0])
                     # Do not prepare the next file until the parent has committed
                     # this one. A killed worker can only leave owned staging files.
                     deadline = time.monotonic() + 30
                     while _read_json(root / "ack.json") != dict(index=completed):
                         if time.monotonic() > deadline:
                             raise PdfError("主进程未确认拆分结果，后台任务已停止。")
-                        time.sleep(.01)
+                        if events:
+                            win32event.WaitForSingleObject(events[1], 10)
+                        else:
+                            time.sleep(.01)
                     store._written_stamps[_path_key(dest)] = stamp(dest)
                     completed += 1
                     return WriteResult(dest, warnings=tuple(prepared["warnings"]))

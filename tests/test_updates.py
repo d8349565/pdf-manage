@@ -221,6 +221,55 @@ def test_about_dialog_routes_github_link_through_edge(checker, qapp):
         qapp.processEvents()
 
 
+@pytest.mark.parametrize("store", [False, True])
+def test_about_suggestion_opens_an_editable_github_draft(checker, monkeypatch, store):
+    from urllib.parse import parse_qs, urlsplit
+    from PyQt6.QtWidgets import QPushButton
+    from app import APP_NAME, __version__
+    from app.aboutui import AboutDialog
+
+    checker.managed_by_store = store
+    opened = []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
+    dialog = AboutDialog(updates=checker)
+    try:
+        button = dialog.findChild(QPushButton, "aboutSuggest")
+        assert not opened and not button.isHidden()
+        button.click()
+        assert len(opened) == 1
+        address = urlsplit(bytes(opened[0].toEncoded()).decode("ascii"))
+        assert address._replace(query="").geturl() == f"{APP_PROJECT_URL}/issues/new"
+        query = parse_qs(address.query)
+        assert set(query) == {"title", "body"} and query["title"] == ["[建议] "]
+        body, = query["body"]
+        assert [line for line in body.splitlines() if line.startswith("### ")] == [
+            "### 你想完成什么操作？", "### 目前哪一步不方便？", "### 希望新增或改进什么？",
+        ]
+        assert "内容公开" in body and body.endswith(f"{APP_NAME} v{__version__}")
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_about_suggestion_offers_the_same_link_when_browser_fails(checker, monkeypatch):
+    from PyQt6.QtWidgets import QPushButton
+    from app.aboutui import AboutDialog
+
+    opened, copied = [], []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url) or False)
+    monkeypatch.setattr(QApplication, "clipboard", lambda: SimpleNamespace(setText=copied.append))
+    dialog = AboutDialog(updates=checker)
+    try:
+        dialog.findChild(QPushButton, "aboutSuggest").click()
+        assert "复制建议链接" in dialog.suggestion_hint.text() and not copied
+        dialog.suggestion_hint.linkActivated.emit("copy")
+        assert copied == [bytes(opened[0].toEncoded()).decode("ascii")]
+        assert "已复制" in dialog.suggestion_hint.text()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_store_package_uses_store_updates_even_with_cached_release(qapp, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QLabel, QPushButton
     from app.aboutui import AboutDialog
@@ -529,6 +578,38 @@ def test_release_entries_preserve_unfamiliar_copy_and_continuation_lines():
     assert ("说明", "需要组件。") in entries
     assert "一段没有分类的说明。" in "\n".join(text for _, text in entries)
     assert ("", "其他未分类内容") in entries
+
+
+def test_installed_release_notes_separate_reading_from_updating(checker, qapp, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QObject
+    from PyQt6.QtWidgets import QLabel
+    from app import __version__
+    from app.updateui import UpdateDialog
+
+    host = QObject()
+    host.install_update = lambda _: pytest.fail("Reading notes must not install anything")
+    checker.setParent(host)
+    monkeypatch.setattr(updates, "installed_directory", lambda: tmp_path)
+    checker.latest_tag = f"v{__version__}"
+    checker.last_check_succeeded = True
+    checker.release_notes = "- 新增：甲\n- 优化：乙\n- 修复：丙\n- 优化：丁\n- 说明：戊"
+    dialog = UpdateDialog(checker)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        badges = dialog.findChildren(QLabel, "releaseBadge")
+        assert [badge.property("kind") for badge in badges] == ["新增", "优化", "修复"]
+        assert [len(badge.parentWidget().findChildren(QLabel, "releaseEntry")) for badge in badges] == [1, 2, 1]
+        assert dialog.close_button.isVisible() and dialog.gitee_button.isVisible()
+        assert not dialog.footer_note.isVisible() and not dialog.github_button.isVisible()
+        checker.latest_tag = "v99999.0.0"
+        checker.changed.emit()
+        assert not dialog.close_button.isVisible() and dialog.later_button.isVisible()
+        assert dialog.github_button.isVisible() and dialog.footer_note.isVisible()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        checker.setParent(None)
 
 
 @pytest.mark.parametrize("source", [updates.GITEE_SOURCE, updates.GITHUB_SOURCE])

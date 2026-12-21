@@ -802,7 +802,11 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
         warnings.append('存在倾斜或竖排文字，已保留文字内容，段落方向及图像位置请核对。')
     if reflow:
         from app.documentimages import flow_figures
-        figures = flow_figures(page, layout, warnings, scanned=hidden and scan_area>=page_area*.65)
+        # A scan can carry visible text above a raster grid. Once the grid is
+        # verified and editable, do not also import the full sheet as a figure.
+        scanned = scan_area >= page_area*.65 and (
+            hidden or any(table.detection_strategy == 'raster_grid' for table in tables))
+        figures = flow_figures(page, layout, warnings, scanned=scanned)
         table_sizes = [cell.style.font_size for item in layout if item['kind']=='table'
                        for cell in item['table'].cells if cell.text and cell.style.font_size and not cell.style.bold]
         if table_sizes:

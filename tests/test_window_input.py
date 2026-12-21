@@ -441,7 +441,11 @@ def test_export_tools_flow_without_stretching_the_open_form(loaded_window):
         for _ in range(3):
             QApplication.processEvents()
         tools = window.export_tools
-        bottom = window.split_button.mapTo(tools.widget(), window.split_button.rect().bottomLeft()).y()
+        split_bottom = window.split_button.mapTo(tools.widget(), window.split_button.rect().bottomLeft()).y()
+        named = window.split_options.named
+        assert named.isVisible() and window.split_options.more.height() == named.height()
+        assert 0 < named.mapTo(tools.widget(), QPoint()).y() - split_bottom <= 16
+        bottom = named.mapTo(tools.widget(), named.rect().bottomLeft()).y()
         word = window.word_tool_button
         following = word.mapTo(tools.widget(), QPoint()).y()
         excel = tools.headers[2].mapTo(tools.widget(), QPoint()).y()

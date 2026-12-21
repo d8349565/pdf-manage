@@ -225,6 +225,16 @@ def test_switches_reapply_source_styles_and_restore_original_palette(qapp):
     widget.deleteLater()
 
 
+def test_first_launch_uses_original_green_but_preserves_an_explicit_graphite_choice(qapp, tmp_path):
+    settings = QSettings(str(tmp_path / 'first-launch.ini'), QSettings.Format.IniFormat)
+    initialize_theme(settings)
+    assert current_theme().key == DEFAULT_THEME == 'forest'
+    assert not settings.contains(THEME_SETTING)
+    settings.setValue(THEME_SETTING, 'graphite')
+    initialize_theme(settings)
+    assert current_theme().key == 'graphite'
+
+
 @pytest.mark.parametrize("saved", ["retired-theme", ["night"], None])
 def test_invalid_saved_choice_falls_back_without_overwriting_preferences(tmp_path, saved, qapp):
     settings = QSettings(str(tmp_path / "theme.ini"), QSettings.Format.IniFormat)
@@ -299,7 +309,7 @@ def test_color_sample_matching_a_tool_icon_keeps_its_own_cache_identity(qapp, gl
 
     tool, sample = QToolButton(), QToolButton()
     tool.setIcon(toolbar_icon(glyph, "#526B63", 16))
-    sample.setIcon(toolbar_icon(glyph, current_theme().colors["muted"], 16, themed=False))
+    sample.setIcon(toolbar_icon(glyph, ui_color("#526B63", foreground=True), 16, themed=False))
     original = sample.icon().pixmap(QSize(16, 16)).toImage()
     assert tool.icon().pixmap(QSize(16, 16)).toImage() == original
     try:

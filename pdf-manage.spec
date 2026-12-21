@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 
+from PyInstaller.archive.writers import ZlibArchiveWriter
 from PyInstaller.building.api import COLLECT, EXE, PYZ
 from PyInstaller.building.build_main import Analysis
 from PyInstaller.utils.hooks import collect_submodules
@@ -17,6 +18,7 @@ from app import APP_IS_PRERELEASE, APP_NAME, APP_SLUG, APP_VERSION_PARTS, __vers
 from app.i18n import LANGUAGES
 sys.path.insert(0, str(ROOT / "packaging"))
 from license_bundle import collect_license_data
+from build_assets import compact_catalogue, packed_png
 
 QT_TRANSLATIONS = {
     f"qtbase_{language.replace('-', '_')}.qm" for language in LANGUAGES if language not in ('auto', 'en')
@@ -132,6 +134,29 @@ def keep_data(item) -> bool:
 
 DONATION_IMAGE = ROOT / "app" / "assets" / "donation.png"
 
+
+def bundled_catalogues():
+    """Only strip formatting whitespace in build copies, never in the source files."""
+    folder = Path(workpath) / "locales"
+    folder.mkdir(exist_ok=True)
+    for language in QT_LANGUAGES:
+        path = ROOT / "app" / "locales" / f"{language}.json"
+        target = folder / path.name
+        target.write_bytes(compact_catalogue(path))
+        yield str(target), "app/locales"
+
+
+def bundled_png(name):
+    """Losslessly compress only the build copies, keeping the original resolution."""
+    source = ROOT / "app" / "assets" / name
+    target = Path(workpath) / "assets" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(packed_png(source))
+    return str(target)
+
+
+QT_LANGUAGES = sorted(set(LANGUAGES) - {"auto", "zh-CN"})
+
 a = Analysis(
     [str(ROOT / "packaging" / "run.py")],
     pathex=[str(ROOT)],
@@ -141,21 +166,21 @@ a = Analysis(
     datas=[(str(ROOT / "packaging" / "app.ico"), "."),
            (str(ROOT / "packaging" / "pdf.ico"), "."),
            # 只选择应用资源，不把目录内的其他本机文件一起打包。
-           (str(ROOT / "app" / "assets" / "app.png"), "app/assets"),
+           (bundled_png("app.png"), "app/assets"),
            (str(ROOT / "app" / "assets" / "pdf.svg"), "app/assets"),
            (str(ROOT / "docs" / "features.html"), "docs"),
            (str(ROOT / "packaging" / "licenses"), "licenses")]
-          + [(str(ROOT / "app" / "assets" / "quickstart" / name), "app/assets/quickstart")
+          + [(bundled_png("quickstart/" + name), "app/assets/quickstart")
              for name in ("home.png", "zoom.png", "reading.png", "arrange.png", "sidebar.png", "ocr-install.png", "ocr-run.png",
                           "crop-select.png", "crop-place.png")]
-          + [(str(path), 'app/locales') for path in sorted((ROOT / 'app' / 'locales').glob('*.json'))
-             if path.stem in ('en', 'zh-TW', 'ja', 'ko', 'de', 'fr', 'es')]
+          + list(bundled_catalogues())
           + [(str(Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name), 'PyQt6/Qt6/translations')
              for name in sorted(QT_TRANSLATIONS)
              if (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name).is_file()]
           + collect_license_data(ROOT)
           + ([(str(DONATION_IMAGE), "app/assets")] if DONATION_IMAGE.is_file() else []),
-    hiddenimports=collect_submodules("app")
+    # Worker-only code and its optional dependencies stay in the OCR package.
+    hiddenimports=collect_submodules("app", filter=lambda name: name not in ("app.ocr.worker", "app.ocr.field_reader"))
     + [
         "PyQt6.QtCore",
         "PyQt6.QtGui",
@@ -190,6 +215,9 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        # Python's interactive help topics aren't used by this GUI. Keep
+        # pydoc itself for packages that need introspection.
+        "pydoc_data.topics",
         "pytest",
         "tkinter",
         "unittest",
@@ -240,6 +268,9 @@ a = Analysis(
 a.binaries = [b for b in a.binaries if keep_binary(b)]
 a.datas = [d for d in a.datas if keep_data(d)]
 
+# Keep the naming changes within the existing size budget. Only change the
+# compression of bundled Python modules, retaining assertions and resources.
+ZlibArchiveWriter._COMPRESSION_LEVEL = 9
 pyz = PYZ(a.pure)
 
 exe = EXE(

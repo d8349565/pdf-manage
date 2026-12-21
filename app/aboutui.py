@@ -1,22 +1,36 @@
-"""Product information and optional support, opened from the About menu."""
+"""Product information, suggestions and optional support, opened from the About menu."""
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import set_theme_style
 
 from pathlib import Path
+from urllib.parse import urlencode
 
-from PyQt6.QtCore import QSettings, QSize, Qt
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtCore import QSettings, QSize, Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (
-    QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_NAME, APP_PROJECT_URL, APP_SLUG, __version__
 from app.icons import brand_icon, toolbar_icon
 from app.updates import UpdateChecker
-from app.updateui import LANZOU_PASSWORD, open_lanzou_download, show_update_dialog
+from app.updateui import LANZOU_PASSWORD, open_lanzou_download, show_update_dialog, update_action_row
 from app.runtime import portable_root, preferences
+
+
+def suggestion_url() -> QUrl:
+    """Open an editable draft using only translated prompts and the public app version."""
+    body = (
+        f"<!-- {tr('请在标题中概括建议。内容公开，请勿附上含隐私的文件或截图。')} -->\n\n"
+        f"### {tr('你想完成什么操作？')}\n\n\n"
+        f"### {tr('目前哪一步不方便？')}\n\n\n"
+        f"### {tr('希望新增或改进什么？')}\n\n\n"
+        f"---\n{tr(APP_NAME)} v{__version__}"
+    )
+    query = urlencode({'title': tr('[建议]') + ' ', 'body': body})
+    return QUrl(f'{APP_PROJECT_URL}/issues/new?{query}')
 
 
 class AboutDialog(QDialog):
@@ -72,6 +86,11 @@ class AboutDialog(QDialog):
                 background: #0F766E; color: white; border-color: #0F766E;
             }
             QDialog#aboutDialog QPushButton#aboutViewUpdates:hover { background: #0D9488; }
+            QDialog#aboutDialog QPushButton#aboutSuggest {
+                background: transparent; color: #0F766E; border-color: #99B2AC; padding: 4px 12px;
+            }
+            QDialog#aboutDialog QPushButton#aboutSuggest:hover { background: #E6F1EB; }
+            QDialog#aboutDialog QPushButton#aboutSuggest:focus { border-color: #0F766E; }
         """)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -163,6 +182,35 @@ class AboutDialog(QDialog):
         else:
             content.addWidget(self._build_update_card())
 
+        feedback = QGridLayout()
+        feedback.setContentsMargins(0, 4, 0, 4)
+        feedback.setHorizontalSpacing(16)
+        feedback.setVerticalSpacing(6)
+        feedback.setColumnStretch(0, 1)
+        heading = QLabel(tr('欢迎提建议'))
+        heading.setObjectName("aboutSection")
+        feedback.addWidget(heading, 0, 0)
+        self.suggestion_text = tr('想加什么功能，或改进哪一步？按模板告诉我们。')
+        self.suggestion_hint = QLabel(self.suggestion_text)
+        self.suggestion_hint.setObjectName("aboutMuted")
+        self.suggestion_hint.setWordWrap(True)
+        self.suggestion_hint.linkActivated.connect(self._copy_suggestion_link)
+        feedback.addWidget(self.suggestion_hint, 1, 0)
+        suggest = QPushButton(tr('前往 GitHub Issues'))
+        suggest.setObjectName("aboutSuggest")
+        suggest.setIcon(toolbar_icon("arrow-up-right"))
+        suggest.setIconSize(QSize(16, 16))
+        suggest.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        suggest.setToolTip(tr('在浏览器中打开建议模板，填写后由你提交。'))
+        suggest.setAccessibleDescription(suggest.toolTip())
+        suggest.clicked.connect(self._open_suggestion)
+        feedback.addWidget(suggest, 0, 1, 2, 1, Qt.AlignmentFlag.AlignVCenter)
+        content.addLayout(feedback)
+
+        support_divider = QFrame()
+        support_divider.setObjectName("aboutDivider")
+        support_divider.setFixedHeight(1)
+        content.addWidget(support_divider)
         support = QVBoxLayout()
         support.setSpacing(8)
         heading = QLabel(tr('♡  赞赏项目'))
@@ -200,6 +248,7 @@ class AboutDialog(QDialog):
         content.addWidget(donation, 0, Qt.AlignmentFlag.AlignHCenter)
         # 私人赞赏图片不随源码发布；缺少图片时隐藏整块，不显示空白卡片。
         if pixmap.isNull():
+            support_divider.hide()
             heading.hide()
             note.hide()
             donation.hide()
@@ -221,9 +270,21 @@ class AboutDialog(QDialog):
         layout.addLayout(footer)
         close_button.setFocus()
         height = 365 if self.updates.managed_by_store else 480
-        if not pixmap.isNull():
-            height += 340
+        height += 340 if not pixmap.isNull() else 72
         self.resize(620, min(height, self.screen().availableGeometry().height() - 48))
+
+    def _open_suggestion(self) -> None:
+        if QDesktopServices.openUrl(suggestion_url()):
+            self.suggestion_hint.setText(self.suggestion_text)
+        else:
+            self.suggestion_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            self.suggestion_hint.setText(
+                f"{tr('无法打开浏览器。')} <a href='copy'>{tr('复制建议链接')}</a>"
+            )
+
+    def _copy_suggestion_link(self) -> None:
+        QApplication.clipboard().setText(suggestion_url().toString(QUrl.ComponentFormattingOption.FullyEncoded))
+        self.suggestion_hint.setText(tr('链接已复制，请粘贴到浏览器中打开。'))
 
     def _build_update_card(self) -> QFrame:
         self.installed_updates = self.updates.can_self_update
@@ -250,7 +311,9 @@ class AboutDialog(QDialog):
         self.get_update_button = QPushButton(tr('打开绿色版发布页') if portable_root() else tr('打开发布页'))
         self.get_update_button.setObjectName("aboutGetUpdate")
         self.get_update_button.clicked.connect(self._get_update)
-        update_buttons.addWidget(self.get_update_button)
+        downloads = QHBoxLayout()
+        downloads.setSpacing(8)
+        downloads.addWidget(self.get_update_button)
         self.lanzou_button = QPushButton(tr('蓝奏云 ↗'))
         self.lanzou_button.setObjectName("aboutLanzouDownload")
         self.lanzou_button.setIcon(toolbar_icon("cloud-download", "#0F766E"))
@@ -258,12 +321,12 @@ class AboutDialog(QDialog):
         self.lanzou_button.setToolTip(tr('打开蓝奏云下载，自动复制密码 {p0}', p0=f'{LANZOU_PASSWORD}'))
         self.lanzou_button.setAccessibleName(tr('蓝奏云下载，复制密码并打开网盘'))
         self.lanzou_button.clicked.connect(self._open_lanzou_download)
-        update_buttons.addWidget(self.lanzou_button)
+        downloads.addWidget(self.lanzou_button)
         for button in (self.view_updates_button, self.check_update_button,
                        self.get_update_button, self.lanzou_button):
             button.setProperty("aboutUpdateAction", True)
-        update_buttons.addStretch()
-        updates_layout.addLayout(update_buttons)
+        downloads.addStretch()
+        updates_layout.addLayout(update_action_row(update_buttons, downloads))
         self.lanzou_status = QLabel(tr('蓝奏云密码：{p0}（点击“蓝奏云”自动复制）', p0=f'{LANZOU_PASSWORD}'))
         self.lanzou_status.setObjectName("aboutUpdateHint")
         self.lanzou_status.setTextFormat(Qt.TextFormat.PlainText)

@@ -293,6 +293,8 @@ class HomeTask(QPushButton):
         elif host.open_files_in_tabs(paths):
             if self.task == 'compress':
                 host.compress_pdf()
+            elif self.task == 'named_split':
+                host.open_naming_studio()
             else:
                 host.open_ocr()
 
@@ -366,6 +368,8 @@ class ReadingHome(QWidget):
                 row.addWidget(button, 1)
             self.task_rows.addLayout(row, 1)
         layout.addWidget(self.shortcuts)
+        self.named_split = HomeTask(host, 'named_split', 'text-edit', tr('识别命名并拆分'))
+        layout.addWidget(self.named_split)
         self.recent = RecentFiles(host)
         layout.addWidget(self.recent, 1)
         links = QHBoxLayout()
@@ -400,7 +404,7 @@ class ReadingHome(QWidget):
         self.layout().setAlignment(content, Qt.AlignmentFlag.AlignVCenter if empty else Qt.AlignmentFlag(0))
         margins = (24, 32, 24, 16) if empty else (0, 0, 0, 0)
         content.layout().setContentsMargins(*margins)
-        content.layout().setSpacing(16 if empty else 22)
+        content.layout().setSpacing(12 if empty else 16)
         self.header.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
         self.header.setSpacing(22 if empty else 24)
         self.open_button.setIcon(toolbar_icon('document-open' if empty else 'folder-open', '#FFFFFF', 18))

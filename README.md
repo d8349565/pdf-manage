@@ -22,7 +22,7 @@ In the installed edition, open the update notice and choose **Update now** to do
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
-**To recognize text in scans**, download the separate [OCR add-on](https://github.com/d8349565/pdf-manage/releases/download/v1.3.4/ZhiXuPDF-OCR-win-x64.zip). Open a scanned PDF, choose **Tools → Text Recognition (OCR) → Install Local OCR Add-on…**, and select the ZIP file. Compatible components can be reused when updating the main app. [OCR setup and usage (中文)](docs/OCR.md)
+**To recognize text in scans**, download the separate [OCR add-on](https://github.com/d8349565/pdf-manage/releases/download/v1.6.0/ZhiXuPDF-OCR-win-x64.zip). Open a scanned PDF, choose **Tools → Text Recognition (OCR) → Install Local OCR Add-on…**, and select the ZIP file. Older add-ons still support basic recognition. Install the new add-on for automatic page rotation and faster recognition of selected fields. [OCR setup and usage (中文)](docs/OCR.md)
 
 This page describes the current source code. For a downloaded build, check its corresponding [release notes](https://github.com/d8349565/pdf-manage/releases).
 
@@ -43,6 +43,7 @@ Translations are stored in shared text catalogues with checks for new messages a
 | --- | --- |
 | Reading | Open PDF and OFD files in tabs, resume recent documents, and switch between one-, two-, and four-page layouts. Search, navigate bookmarks, open and save PDF attachments, adjust reading colors, or use full-screen and borderless modes. |
 | Page organization | Merge files or open tabs. Split, extract, insert, reorder, copy and paste pages. Crop or split multiple pages, fine-tune cuts per page, split into a custom grid and resize paper |
+| Name and split | Match a rule to each document, review field boxes and save named PDFs together. Install the latest offline OCR add-on to rotate scans automatically. [Guide in Chinese](docs/OCR.md#识别命名并拆分) |
 | Review and extraction | Highlight, add sticky notes, draw ink and shapes; insert text boxes and images; correct single-line text and styles; obscure areas, share annotated images, and extract page regions |
 | PDF translation | Translate the current page, selected text, or a boxed region. Read side by side or in the page, and use the offline OCR add-on for scanned text. |
 | PDF comparison (experimental) | Compare two saved PDFs, inspect text changes, and jump to the original pages; optionally check layout and graphics, with offline OCR available for scanned pages |

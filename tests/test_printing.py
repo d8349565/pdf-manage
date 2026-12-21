@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import pymupdf
 import pytest
-from PyQt6.QtCore import QThreadPool
+from PyQt6.QtCore import QCoreApplication, QEvent, QThreadPool, QTimer
 from PyQt6.QtGui import QFontDatabase, QImage, QPageSize
 from PyQt6.QtPrintSupport import QPrinter
 from PyQt6.QtWidgets import QApplication
@@ -714,6 +714,25 @@ def test_main_window_print_document_empty_workspace(qapp):
     win.print_document()
     assert "工作区没有页面可供打印" in win.statusBar().currentMessage()
     win.close()
+
+
+def test_main_window_releases_finished_print_previews(qapp, tmp_path):
+    src = tmp_path / 'print-preview.pdf'
+    _make_pdf(src, [(300, 400)])
+    win = MainWindow()
+    try:
+        win.ws.open_replace(win.store.load(str(src)), str(src))
+        for result in (PrintDialog.DialogCode.Rejected, PrintDialog.DialogCode.Accepted):
+            QTimer.singleShot(0, lambda: qapp.activeModalWidget().done(result))
+            win.print_document()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            assert not win.findChildren(PrintDialog)
+            assert not win.store.render_qimage(win.ws.pages[0], 200).isNull()
+    finally:
+        QThreadPool.globalInstance().waitForDone(10000)
+        win.ws.reset()
+        win.store.close_all()
+        win.close()
 
 
 def test_print_dialog_defaults_to_fit_window_state(qapp, tmp_path):

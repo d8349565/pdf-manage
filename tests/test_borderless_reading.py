@@ -131,7 +131,9 @@ def test_dialog_escape_does_not_exit_and_last_document_close_restores_home(reade
     reader.close_current_file()
     qapp.processEvents()
     assert not reader.immersive.borderless
-    assert reader.menuWidget().isVisible() and reader.workbench_bar.isVisible()
+    assert reader.menuWidget().isVisible() and not reader.workbench_bar.isVisible()
+    assert not reader.ws.pages and reader.preview_stack.currentWidget() is reader.preview_empty
+    assert reader.preview_empty.isVisible()
     assert not reader.immersive.borderless_action.isEnabled()
 
 

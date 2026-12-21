@@ -1597,7 +1597,6 @@ def test_toolbar_icon_not_clipped_to_top_left(qapp):
 
 
 def test_menu_selected_item_shows_highlight(window, qapp, tmp_path):
-    from app.themes import current_theme
     source = tmp_path / 'menu.pdf'
     _make_pdf(source, 1, 'menu')
     assert window._load_one(str(source))
@@ -1606,18 +1605,23 @@ def test_menu_selected_item_shows_highlight(window, qapp, tmp_path):
     action = next(a for a in menu.actions() if a.text() == "放大")
     menu.popup(QPoint(80, 80))
     qapp.processEvents()
+    # The hover fill is blended from the theme accent, independent of the
+    # selected-page color. Compare this row before and after activation.
+    menu.setActiveAction(None)
+    row = menu.actionGeometry(action)
+    plain = menu.grab(row).toImage()
     menu.setActiveAction(action)
     qapp.processEvents()
-    img = menu.grab().toImage()
+    assert menu.activeAction() is action
+    img = menu.grab(row).toImage()
     menu.hide()
     hits = 0
-    selected = QColor(current_theme().colors['selected'])
     for y in range(img.height()):
         for x in range(img.width()):
-            c = img.pixelColor(x, y)
-            if abs(c.red() - selected.red()) < 15 and abs(c.green() - selected.green()) < 15 and abs(c.blue() - selected.blue()) < 15:
+            before, after = plain.pixelColor(x, y), img.pixelColor(x, y)
+            if max(abs(a - b) for a, b in zip(before.getRgb(), after.getRgb())) >= 10:
                 hits += 1
-    assert hits > 40, "菜单当前项应当有青色底，鼠标划过才看得出选中"
+    assert hits > img.width() * img.height() // 2, "当前菜单项应有整行高亮"
 
 
 def test_pages_and_tools_can_hide(window, qapp, tmp_path):

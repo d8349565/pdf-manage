@@ -146,7 +146,8 @@ def test_split_reuses_one_worker_and_one_source_snapshot(tmp_path, monkeypatch):
         store.close_all()
 
 
-def test_cancel_split_keeps_only_committed_outputs(tmp_path, monkeypatch):
+@pytest.mark.parametrize('create_only', [False, True])
+def test_cancel_split_keeps_only_committed_outputs(tmp_path, monkeypatch, create_only):
     from app import pdfworker
     source = tmp_path / "source.pdf"
     source_pdf(source)
@@ -162,7 +163,8 @@ def test_cancel_split_keeps_only_committed_outputs(tmp_path, monkeypatch):
     store = PdfStore()
     try:
         with pytest.raises(OperationCancelled, match="已完整写出 1 个文件"):
-            write_pdf_groups(store, store.load(str(source)), [[0], [1]], targets, cancel=stop.is_set)
+            write_pdf_groups(store, store.load(str(source)), [[0], [1]], targets, cancel=stop.is_set,
+                             create_only=create_only)
         with p.open(targets[0]) as doc:
             assert "Alpha" in doc[0].get_text()
         assert not Path(targets[1]).exists()

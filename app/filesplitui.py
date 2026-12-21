@@ -10,7 +10,7 @@ from app.workspace import parse_range_segments
 class SplitOptions(QWidget):
     changed = pyqtSignal()
 
-    def __init__(self, button):
+    def __init__(self, button, host=None):
         super().__init__()
         self._page_count, self._reason = 0, ''
         layout = QVBoxLayout(self)
@@ -53,11 +53,29 @@ class SplitOptions(QWidget):
         layout.addWidget(self.feedback)
         self.button = button
         layout.addWidget(button)
+        self.host = host
+        if host is not None:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            self.named = host._btn(tr('识别命名并拆分'), self._named_split)
+            self.more = host._btn('', lambda: self._named_split(True), icon='more-horizontal')
+            self.more.setFixedWidth(46)
+            self.more.setAccessibleName(tr('命名设置'))
+            self.more.setToolTip(tr('命名设置'))
+            row.addWidget(self.named, 1)
+            row.addWidget(self.more)
+            layout.addLayout(row)
         for radio in self.mode_group.buttons():
             radio.toggled.connect(self._changed)
         self.count.valueChanged.connect(self._changed)
         self.range.textChanged.connect(self._changed)
         self._validate()
+
+    def _named_split(self, settings=False):
+        from app.namedsplitui import open_named_split
+        if getattr(self.host, '_split_popup_options', None) is self:
+            self.host._split_menu.close()
+        open_named_split(self.host, settings=settings)
 
     def copy_from(self, other):
         # Keep a settings copy from feeding partial radio/field changes back.
@@ -98,5 +116,8 @@ class SplitOptions(QWidget):
             error = str(exc)
         self.button.setEnabled(not error)
         self.button.setToolTip(error)
+        if self.host is not None:
+            self.named.setEnabled(not error)
+            self.named.setToolTip(error or tr('按 MTO 配置命名，保存到原文件旁的新文件夹'))
         self.feedback.setText(error or summary)
         self.feedback.setVisible(bool(error or summary))

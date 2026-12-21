@@ -23,8 +23,8 @@ from app.updates import (
 MAX_INSTALLER = 512 * 1024 * 1024
 CDN_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'}
 # Location and digest of the official package for OCR_COMPATIBILITY, independent of the app version.
-OCR_PACKAGE = InstallerAsset('v1.3.4', mirror.OCR_NAME, 95_934_171,
-                             'b0a2028e0ea2620975b975a5013a7d7e4f6aeced5715da625d2399bad5c6d2f6')
+OCR_PACKAGE = InstallerAsset('v1.6.0', mirror.OCR_NAME, 89_676_079,
+                             '5d0cbe2931e3cef9ec4c6b96c3cdad75bfda7b9850571563bd6dd5838c314235')
 
 
 def asset_url(tag, name, source=GITHUB_SOURCE):

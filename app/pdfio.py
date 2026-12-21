@@ -1096,21 +1096,34 @@ class PdfStore:
         zoom = max(int(width), 1) / (base or 1)
         return pymupdf.Matrix(zoom, zoom).prerotate(rotation)
 
-    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False) -> QImage:
+    def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False,
+                      for_print=False) -> QImage:
         with self._render_page(ref) as page:
             matrix = self._page_matrix(page, ref.rotation, width)
             display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
             pix = display.get_pixmap(matrix=matrix, alpha=False)
-            try:
-                if prepare_annotations:
+            if for_print:
+                # Annotations are already painted by the display list. Printing
+                # needs no hit-test metadata. Trim before allocating RGB32.
+                self.trim_raster_cache()
+            elif prepare_annotations:
+                try:
                     self._cache_annotations(ref, page)
-            except Exception:
-                # A malformed annotation must not prevent the page image loading.
-                pass
+                except Exception:
+                    # A malformed annotation must not prevent the page image loading.
+                    pass
         image = _to_qimage(pix)
         if image.isNull():
             raise PdfError("无法渲染页面")
         return image
+
+    def trim_raster_cache(self, cancel=None) -> None:
+        """Release decoded images after a one-pass scan or print render."""
+        import pymupdf
+        # MuPDF's store is shared across documents. Leave room for small
+        # reusable resources such as fonts. Reader/thumbnail caches stay intact.
+        with cancellable_lock(self._native_lock, cancel):
+            pymupdf.TOOLS.store_shrink(90)
 
     def _display_for_page(self, ref, page):
         if self._active_render_key is not None and ref.render_key != self._active_render_key:

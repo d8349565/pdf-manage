@@ -33,7 +33,7 @@ def safe_member(name):
                     and not PureWindowsPath(part).is_reserved() for part in name.split('/')))
 
 
-def validate_runtime(directory=None, *, cancel=None):
+def validate_runtime(directory=None, *, cancel=None, parallel=False):
     root = Path(directory) if directory else default_runtime_dir()
     try:
         manifest_path = root / 'manifest.json'
@@ -56,8 +56,8 @@ def validate_runtime(directory=None, *, cancel=None):
         actual_files = {path.relative_to(root).as_posix() for path in root.rglob('*') if path.is_file()}
         if actual_files != set(files) | {'manifest.json'}:
             raise OCRError('OCR 增强包存在未登记文件或文件缺失，请重新安装。')
-        for name, digest in files.items():
-            check_cancel(cancel)
+        def verify(entry):
+            name, digest = entry
             if not safe_member(name):
                 raise OCRError('OCR 增强包包含不安全路径，已停止加载。')
             path = (root / name).resolve()
@@ -67,6 +67,22 @@ def validate_runtime(directory=None, *, cancel=None):
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()
             if actual != digest:
                 raise OCRError('OCR 组件校验失败，请重新安装增强包。')
+
+        # Naming starts on demand. Overlap independent file checks, but wait
+        # for every digest before allowing a new executable to start.
+        if parallel and len(files) > 8 and (os.cpu_count() or 1) >= 4:
+            from concurrent.futures import ThreadPoolExecutor
+            check_cancel(cancel)
+            pool = ThreadPoolExecutor(3)
+            try:
+                for _ in pool.map(verify, files.items()):
+                    check_cancel(cancel)
+            finally:
+                pool.shutdown(cancel_futures=True)
+        else:
+            for entry in files.items():
+                check_cancel(cancel)
+                verify(entry)
         return root.resolve(), manifest
     except (OSError, KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, OCRError):
@@ -87,6 +103,23 @@ def _rename_directory(source, destination, cancel=None):
             time.sleep(.1)
 
 
+def _path_too_long(target):
+    return OCRError('OCR 组件安装路径过长，展开后的文件超出 Windows 路径长度限制。\n'
+                    '请选择更靠近磁盘根目录的文件夹，例如 D:\\ZhiXuPDF；中文和空格可以保留。\n'
+                    f'安装位置：{target}')
+
+
+def _runtime_staging(target, cancel):
+    try:
+        return Path(output_mkdtemp(target.parent.resolve(), prefix='.ocr-install-', cancel=cancel))
+    except OSError as exc:
+        # The staging directory itself can exceed MAX_PATH before the
+        # archive's individual paths are available for validation.
+        if getattr(exc, 'winerror', None) == 206:
+            raise _path_too_long(target) from None
+        raise
+
+
 def _check_runtime_paths(target, names, *temporary_roots):
     if os.name != 'nt':
         return
@@ -97,9 +130,7 @@ def _check_runtime_paths(target, names, *temporary_roots):
             length = len(str(path).encode('utf-16-le')) // 2
             parent_length = len(str(path.parent).encode('utf-16-le')) // 2
             if length >= (248 if name.endswith('/') else 260) or parent_length >= 248:
-                raise OCRError('OCR 组件安装路径过长，展开后的文件超出 Windows 路径长度限制。\n'
-                               '请选择更靠近磁盘根目录的文件夹，例如 D:\\ZhiXuPDF；中文和空格可以保留。\n'
-                               f'安装位置：{target}')
+                raise _path_too_long(target)
 
 
 def _open_archive(archive, expected_sha256):
@@ -111,8 +142,10 @@ def _open_archive(archive, expected_sha256):
 
 def install_runtime(archive, *, directory=None, progress=None, cancel=None, expected_sha256=None):
     """Stage and validate a trusted local ZIP. Keep the previous installation as backup."""
+    from app.ocr.engine import release_idle
     from app.storage import runtime_in_use
     target = Path(directory) if directory else default_runtime_dir()
+    release_idle(target.resolve())
     if runtime_in_use(target):
         raise OCRError('OCR 组件正在使用，请等待识别结束后再安装。')
     if Path(archive).resolve().is_relative_to(target.resolve()):
@@ -123,7 +156,7 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
     moved_old = False
     installed = False
     try:
-        staging = Path(output_mkdtemp(parent, prefix='.ocr-install-', cancel=cancel))
+        staging = _runtime_staging(target, cancel)
         with _open_archive(archive, expected_sha256) as stream, zipfile.ZipFile(stream) as bundle:
             if expected_sha256 is not None:
                 stream.seek(0)
@@ -165,7 +198,8 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
     except zipfile.BadZipFile:
         raise OCRError('OCR 增强包不是有效的 ZIP，或下载不完整，请重新下载完整的离线增强包。') from None
     except OSError as exc:
-        raise OCRError(f'OCR 安装失败。\n安装位置：{target}\n系统提示：{exc}\n'
+        reason = exc.__cause__ or exc
+        raise OCRError(f'OCR 安装失败。\n安装位置：{target}\n系统提示：{reason}\n'
                        '请确认安装位置允许写入、磁盘空间充足，且组件未被其他程序占用。') from None
     finally:
         if not installed and moved_old:
@@ -179,10 +213,13 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
 
 def relocate_runtime(source, destination, progress=None, cancel=None):
     """Copy, verify, then publish. The old installation is kept for recovery."""
+    from app.ocr.engine import release_idle
     from app.storage import tree_files, writable_directory
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination:
         return str(destination)
+    release_idle(source)
+    release_idle(destination)
     if source.is_relative_to(destination) or destination.is_relative_to(source):
         raise OCRError('新位置不能包含原组件目录，也不能位于原组件目录内。')
     if destination.exists() and any(destination.iterdir()):
@@ -201,7 +238,7 @@ def relocate_runtime(source, destination, progress=None, cancel=None):
         return str(destination)
     validate_runtime(source, cancel=cancel)
     paths = list(tree_files(source, cancel))
-    staging = Path(output_mkdtemp(destination.parent, prefix='.ocr-install-', cancel=cancel))
+    staging = _runtime_staging(destination, cancel)
     try:
         _check_runtime_paths(destination, [path.relative_to(source).as_posix() for path in paths], staging)
         for index, path in enumerate(paths):

@@ -1,5 +1,7 @@
 """Page consensus avoids rotating symmetric numeric fields independently."""
 from types import SimpleNamespace
+
+import pytest
 from app.ocr.worker import refine_numeric_directions, stabilize_short_directions
 
 
@@ -68,3 +70,29 @@ def test_ambiguous_rotated_number_is_not_exposed_as_certain():
     refine_numeric_directions(crops, classified, recognized, .9, read)
     assert recognized.scores[-1] < .65
     assert recognized.txts[-1] == '86000'
+
+
+@pytest.mark.parametrize('rotation,label,turn', [
+    (0, '0', 0), (1, '0', 90), (2, '180', 180), (3, '180', 270)])
+def test_page_turn_uses_text_axis_and_consensus_not_paper_size(tmp_path, rotation, label, turn):
+    cv = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('rapidocr')
+    from app.ocr.field_reader import page_turn
+    # A square page cannot be oriented from its dimensions.
+    image = np.full((800, 800), 255, np.uint8)
+    for row in range(6):
+        cv.putText(image, 'Sample text', (80, 110+row*88), cv.FONT_HERSHEY_SIMPLEX, 1.2, 0, 2)
+    path = tmp_path / '方向.png'
+    cv.imencode('.png', np.rot90(image, rotation))[1].tofile(str(path))
+    def classify(crops):
+        assert 3 <= len(crops) <= 7
+        assert all(c.shape[1] > 2*c.shape[0] for c in crops)
+        return SimpleNamespace(cls_res=[(label, .99)]*len(crops))
+    assert page_turn(SimpleNamespace(text_cls=classify), path) == turn
+    def disagree(crops):
+        return SimpleNamespace(cls_res=[('0' if i%2 else '180', .99) for i in range(len(crops))])
+    assert page_turn(SimpleNamespace(text_cls=disagree), path) is None
+    image.fill(255)
+    cv.imencode('.png', image)[1].tofile(str(path))
+    assert page_turn(SimpleNamespace(), path) is None

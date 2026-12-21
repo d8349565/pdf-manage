@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import APP_IS_PRERELEASE, APP_NAME, APP_EXE_NAME, APP_SLUG, APP_VERSION_PARTS, __version__
 from license_bundle import verify_license_bundle
+from build_assets import compact_catalogue, packed_png
 
 
 def main() -> None:
@@ -90,18 +91,20 @@ def main() -> None:
                      "app.imagecompress", "app.imagequick", "app.runtime", "app.contextmenus", "app.contextmenuui",
                      "app.themes", "app.updateui", "app.immersivereading", "app.signatureinfo", "app.signatureui",
                      "app.quickstartui", "app.contributionui", "app.filesplitui",
+                     "app.namedsplitui", "app.namingstudio", "app.ocr.named_split", "app.ocr.naming",
                      "app.readingcache", "app.annotcrop", "app.annotcropui",
                      "app.colorcleanup", "app.colorcleanupui", "app.replacementui",
                      "app.translation.config", "app.translation.client", "app.translation.extractor",
                      "app.translation.keystore", "app.translation.ui",
                      "PIL.WebPImagePlugin", "PIL.TiffImagePlugin"):
         assert required in python_modules, f"Missing module: {required}"
+    assert (internal / 'app/assets/app.png').read_bytes() == packed_png(ROOT / 'app/assets/app.png')
     for filename in ('home.png', 'zoom.png', 'reading.png', 'arrange.png', 'sidebar.png', 'ocr-install.png', 'ocr-run.png',
                      'crop-select.png', 'crop-place.png'):
         relative = Path('app/assets/quickstart') / filename
         captured = internal / relative
         assert captured.is_file(), f'Missing operation-guide image: {relative}'
-        assert hashlib.sha256(captured.read_bytes()).digest() == hashlib.sha256((ROOT / relative).read_bytes()).digest(), (
+        assert captured.read_bytes() == packed_png(ROOT / relative), (
             f'Operation-guide image differs from the current source: {relative}')
     overview = Path('docs/features.html')
     assert (internal / overview).is_file(), f'Missing feature overview: {overview}'
@@ -114,7 +117,7 @@ def main() -> None:
         relative = Path('app/locales') / f'{language}.json'
         catalogue = internal / relative
         assert catalogue.is_file(), f'Missing language catalogue: {relative}'
-        assert hashlib.sha256(catalogue.read_bytes()).digest() == hashlib.sha256((ROOT / relative).read_bytes()).digest(), (
+        assert catalogue.read_bytes() == compact_catalogue(ROOT / relative), (
             f'Language catalogue differs from the current source: {relative}')
         if language != 'en':
             qt_name = 'qtbase_' + language.replace('-', '_') + '.qm'

@@ -407,7 +407,8 @@ def apply_sheet_layout(
     )
 
 
-def _image_for_color_mode(image: QImage, color_mode: str) -> QImage:
+def _render_print_image(store: PdfStore, ref: PageRef, width: int, color_mode: str) -> QImage:
+    image = store.render_qimage(ref, width, for_print=True)
     return image.convertToFormat(QImage.Format.Format_Grayscale8) if color_mode == "grayscale" else image
 
 
@@ -590,8 +591,7 @@ def render_pages_to_printer(
                     if progress_callback:
                         progress_callback(position, len(faces),
                                           f"正在渲染第 {position + 1} / {len(faces)} 面（工作区第 {page_index + 1} 页）")
-                    image = store.render_qimage(pages[page_index], render_w)
-                    image = _image_for_color_mode(image, options.color_mode)
+                    image = _render_print_image(store, pages[page_index], render_w, options.color_mode)
                 except Exception as exc:
                     raise PdfError(f"工作区第 {page_index + 1} 页渲染失败：{exc}") from exc
                 if image.isNull():
@@ -640,8 +640,7 @@ class _PreviewJob(QRunnable):
         if self.key not in self.pending:
             return
         try:
-            image = self.store.render_qimage(self.ref, self.key[-1])
-            image = _image_for_color_mode(image, self.color_mode)
+            image = _render_print_image(self.store, self.ref, self.key[-1], self.color_mode)
             error = "" if not image.isNull() else "页面图像为空"
         except Exception as exc:
             image, error = QImage(), str(exc)
@@ -2565,8 +2564,9 @@ class PrintDialog(QDialog):
             QMessageBox.critical(self, tr('打印失败'), tr('发送打印任务时出错：{p0}\n\n任务可能已经部分发送，请检查系统打印队列后再重试。', p0=f'{exc}'))
         finally:
             self._printing = False
-            self.canvas.resume_rendering()
-            self._refresh()
+            if self.result() != QDialog.DialogCode.Accepted:
+                self.canvas.resume_rendering()
+                self._refresh()
 
     def _print_batch(self, options: PrintOptions) -> None:
         if not self.btn_print.isEnabled():

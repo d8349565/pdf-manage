@@ -562,6 +562,24 @@ def test_runtime_missing_corrupt_or_unlisted_files(tmp_path):
         validate_runtime(runtime)
 
 
+def test_naming_parallel_validation_checks_every_file_and_cancellation(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, 'cpu_count', lambda: 8)
+    runtime = make_runtime(tmp_path / 'runtime')
+    manifest = runtime / 'manifest.json'
+    data = json.loads(manifest.read_text(encoding='utf8'))
+    for index in range(6):
+        part = runtime / f'part{index}'
+        part.write_bytes(bytes([index]))
+        data['files'][part.name] = hashlib.sha256(part.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(data), encoding='utf8')
+    assert validate_runtime(runtime, parallel=True) == validate_runtime(runtime)
+    with pytest.raises(OperationCancelled):
+        validate_runtime(runtime, parallel=True, cancel=lambda: True)
+    part.write_bytes(b'changed')
+    with pytest.raises(OCRError, match='校验'):
+        validate_runtime(runtime, parallel=True)
+
+
 def test_install_validates_before_replacing_and_retains_backup(tmp_path):
     source = make_runtime(tmp_path / 'source')
     archive = tmp_path / 'package.zip'

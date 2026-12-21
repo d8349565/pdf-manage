@@ -114,6 +114,8 @@ def test_outline_width_follows_user_across_restart_and_auto_hide(windows, qapp, 
         document.set_toc([[1, 'A long chapter title', 1]])
         document.save(source)
     window = windows()
+    # Leave room for both the requested width and the reading controls.
+    window.resize(1350, 850)
     assert window.open_files_in_tabs([str(source)])
     window.open_outline()
     window.immersive.pin.click()
@@ -124,6 +126,7 @@ def test_outline_width_follows_user_across_restart_and_auto_hide(windows, qapp, 
     window.close()
     qapp.processEvents()
     restored = windows()
+    restored.resize(1350, 850)
     assert restored.open_files_in_tabs([str(source)])
     restored.open_outline()
     qapp.processEvents()
@@ -147,6 +150,8 @@ def test_right_sidebar_reopens_at_readable_width(windows, qapp, tmp_path, layout
         document.new_page()
         document.save(source)
     window = windows()
+    # Leave room for both the requested width and the reading controls.
+    window.resize(1350, 850)
     assert window.open_files_in_tabs([str(source)])
     action = window.act_tools if panel_name == 'tools' else window.act_translation
     action.trigger()

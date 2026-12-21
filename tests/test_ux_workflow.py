@@ -169,7 +169,7 @@ def test_required_copy_rejects_reselecting_source(arranged, source, monkeypatch)
 
 def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     tasks = {b.task: b for b in window.findChildren(HomeTask)}
-    assert set(tasks) == {'merge', 'split', 'images', 'print', 'compress', 'ocr', 'more'}
+    assert set(tasks) == {'merge', 'split', 'images', 'print', 'compress', 'ocr', 'more', 'named_split'}
     assert not window.workbench_bar.isVisible()
     calls = []
     monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: calls.append(a[1]) or ('', ''))
@@ -195,6 +195,23 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     bindings['app.find_command'] = []
     assert not window.shortcut_manager.apply(bindings)
     assert tasks['more'].text() == tasks['more'].accessibleName()
+
+
+def test_naming_studio_opens_from_home_search_and_tools(window, source, monkeypatch, qapp):
+    from app import namedsplitui
+    calls = []
+    monkeypatch.setattr(namedsplitui, 'open_studio', lambda host: calls.append(len(host.ws.pages)))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: (str(source), 'PDF'))
+    window.show_command_search()
+    search = window.command_search
+    search.query.setText('MTO')
+    assert search.list.currentItem().data(Qt.ItemDataRole.UserRole) == 'scan.named_split'
+    QTest.keyClick(search.query, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert window.ws.pages and calls == [len(window.ws.pages)]
+    assert window._shortcut_actions['scan.named_split'] == window.named_split_action
+    window.named_split_action.trigger()
+    assert calls == [len(window.ws.pages)] * 2
 
 
 def test_command_search_respects_conversion_direction(window):

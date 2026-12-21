@@ -1,0 +1,1274 @@
+"""Locally constructed sheets, independent of installed OCR and personal configurations."""
+import json
+
+import pymupdf as pdf
+import pytest
+from PyQt6.QtCore import QThreadPool, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+from app.namedsplitui import NamingSettings, ReviewNames, open_named_split
+from app.ocr.contracts import OCRLine
+from app.ocr.named_split import recognize_groups, unique_stems
+from app.ocr.naming import Line, load_profiles, match_profile, safe_stem, suggest
+from app.output import OperationCancelled
+from app.pdfio import PdfError, PdfStore
+from app.pdfworker import write_pdf_groups
+from app.ui import MainWindow
+
+
+def profile():
+    return dict(name='入库单', keywords=['入库单'], pages='1', dpi=200, threshold=.75,
+                filenamePattern='清单（{日期}）_{客户名称}_{产品名称}',
+                fields=[
+                    dict(key='客户名称', anchors=['客户：', '买方:'], pattern='([^:：]{2,45})'),
+                    dict(key='日期', kind='date', anchors=['日期', '登记日期'], format='%Y%m%d',
+                         pattern=r'(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)'),
+                    dict(key='产品名称', anchors=['品名', '产品名称'], multiple=True, maxItems=3),
+                ],
+                regions=[dict(fieldKey='客户名称', page=1, x=0, y=0, width=.55, height=.4),
+                         dict(fieldKey='日期', page=1, x=.56, y=0, width=.44, height=.3),
+                         dict(fieldKey='产品名称', page=1, x=0, y=.24, width=.55, height=.62)],
+                noiseMarkers=['建议总结'])
+
+
+def save_config(tmp_path, *profiles):
+    path = tmp_path / 'rules.json'
+    path.write_text(json.dumps(profiles, ensure_ascii=False), encoding='utf-8-sig')
+    return path
+
+
+def line(text, x, y, score=1, page=1):
+    return Line(text, x-.03, y-.01, x+.03, y+.01, score, page)
+
+
+def sheet():
+    result = [line('入库单', .5, .07), line('供应商:红星工厂', .12, .1),
+              line('客户:', .08, .17), line('小春机械厂', .26, .168),
+              line('截止日期:2024-06-01', .78, .1), line('登记日期:2024-2-29', .78, .16),
+              line('打印时间:2024-03-04', .78, .24), line('序号', .05, .3),
+              line('产品名称', .18, .3), line('规格型号', .4, .3)]
+    for i, item in enumerate(('螺钉', '螺钉', '螺母', '弹簧', '夹具')):
+        y = .34+i*.04
+        result.extend([line(str(i), .05, y), line(item, .17, y), line('大号', .39, y)])
+    return result
+
+
+def test_table_column_and_role_priority_do_not_depend_on_ocr_order(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    result = suggest(p, reversed(sheet()), '样例')
+    assert result.stem == '清单（20240229）_小春机械厂_螺钉、螺母、弹簧'
+    assert not result.review
+
+
+def test_merged_sequence_heading_never_consumes_an_item_slot(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    lines = [line('序号品名', .15, .3), line('甲件', .15, .38),
+             line('乙件', .15, .45), line('丙件', .15, .52)]
+    item = suggest(p, lines, 'example')
+    assert item.stem.endswith('_甲件、乙件、丙件')
+    assert '产品名称' in item.review
+
+
+@pytest.mark.parametrize('prefix', ['1.客户：', '（一）买方:', ''])
+@pytest.mark.parametrize('price_x', [.05, .35])
+def test_analysis_form_keeps_pricing_headers_out_of_the_product_column(tmp_path, prefix, price_x):
+    rule = profile()
+    rule['fields'][0]['pattern'] = r'([^\s：:]{2,60})'
+    p, = load_profiles(save_config(tmp_path, rule))
+    lines = [line(prefix+'示例制造有限公司', .19, .12), line('日期:2026-03-18', .79, .1),
+             line('折扣', price_x, .3), line('产品名称', .18, .3),
+             line('甲零件', .18, .4), line('乙零件', .18, .5), line('丙零件', .18, .6)]
+    item = suggest(p, lines, 'example')
+    assert item.stem == '清单（20260318）_示例制造有限公司_甲零件、乙零件、丙零件'
+    assert not item.review
+
+
+def test_region_confirmation_does_not_trust_competing_names_or_a_supplier(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    data = [v for v in sheet() if v.y > .2 or '日期' in v.text]
+    one = line('示例商贸有限公司', .18, .12)
+    other = line('另一家商贸有限公司', .19, .18)
+    assert '客户名称' in suggest(p, data+[one, other], '').review
+    supplier = suggest(p, data+[line('供方：', .15, .09), one], '')
+    assert '客户名称' in supplier.review
+    assert one.text not in supplier.stem
+
+
+def test_field_retry_repairs_only_the_bad_values_and_keeps_conflicts_flagged(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    data = [v for v in sheet() if '日期' not in v.text and '打印' not in v.text]
+    calls = []
+    def retry(field):
+        calls.append(field.key)
+        yield [line('日期:2024-02-29', .78, .15)]
+    assert suggest(p, data, 'x', recheck=retry).stem == '清单（20240229）_小春机械厂_螺钉、螺母、弹簧'
+    assert calls == ['日期']
+    item = suggest(p, data + [line('日期:2024-03-09', .78, .15, .6)], 'x', recheck=retry)
+    assert item.review == '日期'
+    assert ('日期', 'conflict') in item.issues
+    invalid = suggest(p, data+[line('日期:2024-02-30', .78, .15)], 'x')
+    assert ('日期', 'missing') in invalid.issues
+
+
+def test_header_above_box_sets_column_but_low_score_requires_review(tmp_path):
+    p, = load_profiles(save_config(tmp_path, profile()))
+    lines = [v for v in sheet() if v.text not in ('序号', '规格型号', '产品名称')]
+    lines += [line('序号', .05, .23), line('产品名称', .18, .23, .55), line('规格型号', .4, .23)]
+    result = suggest(p, lines, '样例')
+    assert result.stem.endswith('螺钉、螺母、弹簧')
+    assert result.review == '产品名称'
+
+
+def test_hard_regions_calendar_confidence_and_ambiguous_titles(tmp_path):
+    p, q = load_profiles(save_config(tmp_path, profile(), dict(profile(), name='其他', keywords=['出库单'])))
+    text = [line('入库单', .5, .1, .5)]
+    assert match_profile([p, q], text) is None
+    assert match_profile([p, q], sheet()+[line('出库单', .4, .09)]) is None
+    assert match_profile([p, q], sheet()) == p
+    changed = [v for v in sheet() if not v.text.startswith('登记日期')]
+    changed += [line('日期:2023-02-29', .83, .18), line('日期:2024-01-18', .35, .18),
+                line('日期:2024-02-20', .8, .05, page=2)]
+    assert suggest(p, changed, '').review == '日期'
+    changed += [line('日期:2024-3-10', .78, .18, .6)]
+    assert suggest(p, changed, '').review == '日期'
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('打印时间：2025/04/17', '20250417'), ('打印时间: 2026/3/8 15:30:00', '20260308'),
+    ('2026-03-1 14:20', '20260301'), ('打印日期：2024年2月29日', '20240229')])
+def test_boxed_footer_print_date_is_a_fallback_and_time_cannot_change_the_day(tmp_path, text, expected):
+    rule = profile()
+    rule['regions'][1].update(y=.88, height=.12)
+    p, = load_profiles(save_config(tmp_path, rule))
+    lines = sheet() + [line(text, .87, .95)]
+    item = suggest(p, lines, '')
+    assert expected in item.stem and not item.review
+    assert '20241125' in suggest(p, lines+[line('登记日期:2024-11-25', .82, .90)], '').stem
+    assert suggest(p, sheet()+[line('截止日期:2025-02-10', .81, .91)], '').review == '日期'
+    rule['regions'].pop(1)
+    unscoped, = load_profiles(save_config(tmp_path, rule))
+    assert '日期' in suggest(unscoped, [line('打印时间：2025/04/17', .88, .95)], '').review.split('、')
+
+
+def test_invalid_json_and_rules_never_silently_change_the_template(tmp_path):
+    for invalid in (dict(profile(), filenamePattern='{未知}'), dict(profile(), dpi=1),
+                    dict(profile(), regions=[dict(x=.9, y=0, width=.2, height=.5)]),
+                    dict(profile(), fields=[dict(key='字段', pattern='(')])):
+        with pytest.raises(ValueError):
+            load_profiles(save_config(tmp_path, invalid))
+
+
+def test_names_are_windows_safe_and_duplicates_do_not_overwrite():
+    assert safe_stem('../COM1.pdf') == '_COM1'
+    assert safe_stem('NUL.txt') == '_NUL.txt'
+    assert safe_stem('资料:一/二?') == '资料_一_二_'
+    assert len(safe_stem('🎵'*200)) == 70
+    assert unique_stems(['a', 'A (2)', 'A', 'a.pdf']) == ['a', 'A (2)', 'A (3)', 'a (4)']
+
+
+def _native_source(tmp_path):
+    path = tmp_path / 'mixed.pdf'
+    with pdf.open() as doc:
+        for title in ['SHEET', 'FORM', 'SHEET']:
+            page = doc.new_page(width=400, height=550)
+            page.insert_text((40, 50), title)
+            page.insert_text((40, 120), 'Ref:ZX-1')
+            page.insert_text((40, 300), f'page-{page.number}')
+            page.set_rotation(90)
+        doc.save(path)
+    return path
+
+
+def _native_rules(tmp_path):
+    def rule(name):
+        return dict(name=name, keywords=[name], filenamePattern=name+'_{编号}',
+                    fields=[dict(key='编号', anchors=['Ref:'], pattern=r'(ZX-\d+)')],
+                    regions=[dict(fieldKey='编号', page=1, x=0, y=.1, width=.5, height=.2)])
+    return save_config(tmp_path, rule('FORM'), rule('SHEET'))
+
+
+def test_scan_follows_both_rotations_and_reuses_one_ocr_process(tmp_path, monkeypatch):
+    from app.ocr import engine, model_manager
+    source = tmp_path / 'scan.pdf'
+    with pdf.open() as doc:
+        page = doc.new_page(width=400, height=550)
+        for rect in ((30, 20, 99, 45), (30, 95, 120, 113)):
+            page.draw_rect(rect, fill=(0, 0, 0))
+        page.set_rotation(90)
+        doc.save(source)
+    events = []
+    class LocalOCR:
+        def __init__(self, *args):
+            events.append('start')
+
+        def recognize(self, path, index, **kwargs):
+            from PIL import Image
+            with Image.open(path) as image:
+                w, h = image.size
+            events.append('page')
+            return [OCRLine(text, (w*.2, h*y, w*.6, h*y+10), (), .96, index)
+                    for text, y in [('SHEET', .18), ('Ref:ZX-1', .8)]]
+
+        def close(self):
+            events.append('close')
+
+    monkeypatch.setattr(engine, 'OCREngine', LocalOCR)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    store = PdfStore()
+    pages = [store.load(str(source))[0].rotated(270)]
+    result = recognize_groups(store, pages, [[0], [0]], load_profiles(_native_rules(tmp_path)))
+    assert [r.stem for r in result] == ['SHEET_ZX-1'] * 2
+    assert events == ['start', 'page', 'page', 'close']
+    store.close_except(set())
+
+
+def test_direct_reader_auto_selects_each_group_and_retries_untrusted_fields(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import engine, model_manager, service
+    from app.ocr.contracts import OCRError
+    source = tmp_path / 'raster.pdf'
+    with pdf.open() as doc:
+        for i in range(7):
+            doc.new_page(width=400, height=550).draw_rect((30, 30, 120, 80), fill=(0, 0, 0))
+        doc.save(source)
+    store = PdfStore()
+    pages = store.load(str(source))
+    events = []
+    headings = ['FORM', 'SHEET', 'FORM', 'SHEET', 'FORM', 'SHEET', 'FORM']
+
+    class Reader:
+        field_reader = True
+
+        def __init__(self, *args):
+            self.index = -1
+
+        def recognize(self, path, index, *, word_boxes, fields=None):
+            assert not word_boxes
+            with Image.open(path) as image:
+                w, h = image.size
+
+            def item(text, y, score=.99):
+                return OCRLine(text, (w*.1, h*y, w*.22, h*(y+.02)), (), score, index)
+
+            if fields == []:
+                self.index += 1
+                events.append('title')
+                if self.index == 3:
+                    return [item('FORM', .04), item('SHEET', .06)]
+                return [item(headings[self.index], .04, .75 if self.index == 4 else .999)]
+            if fields is None:
+                events.append(self.index)
+                return [item(headings[self.index], .04), item('Ref:ZX-7', .19)]
+            events.append('boxes')
+            assert fields[0][0][0] == (0 if headings[self.index] == 'FORM' else .05)
+            if self.index == 5:
+                raise OCRError('Unreadable crop')
+            if self.index == 6:
+                return [item('Ref:ZX-8', .8)]
+            return [item('Ref:ZX-1', .19, .72 if self.index == 2 else .99)]
+
+        def close(self):
+            pass
+
+    path = _native_rules(tmp_path)
+    rules = json.loads(path.read_text(encoding='utf-8-sig'))
+    rules[1]['regions'][0]['x'] = .05
+    profiles = load_profiles(save_config(tmp_path, *reversed(rules)))
+    monkeypatch.setattr(engine, 'OCREngine', Reader)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    monkeypatch.setattr(service, '_can_parallelize', lambda: False)
+    items = recognize_groups(store, pages, [[i] for i in range(7)], profiles)
+    assert [i.profile for i in items] == headings
+    assert [i.stem for i in items] == [f'{t}_ZX-{1 if n < 2 else 7}' for n, t in enumerate(headings)]
+    assert events.count('title') == 7 and events.count('boxes') == 5
+    # The fallback may retry a second time on the uncropped page.
+    assert {v for v in events if isinstance(v, int)} == {2, 3, 4, 5, 6}
+    store.close_except(set())
+
+
+def test_boxed_table_fails_closed_on_gaps_or_disagreeing_recognition():
+    from types import SimpleNamespace
+
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('rapidocr')
+    from app.ocr import field_reader
+
+    ink = np.zeros((360, 600), dtype='uint8')
+    for x in (40, 180, 320):
+        ink[50:291, x:x+2] = 255
+    for y in (50, 110, 170, 230, 290):
+        ink[y:y+2, 40:322] = 255
+    for y in (65, 125, 185, 245):
+        ink[y:y+25, 65:145] = 255
+    image = 255-ink
+    fields = [((.04, .1, .52, .85), 3, ['品名'])]
+
+    def run(last):
+        predictions = iter([['品名'], ['甲件', '乙件', '丙件'], ['品名', '甲件', '乙件', last]])
+        def recognize(request):
+            labels = next(predictions)
+            assert len(request.img) == len(labels)
+            return SimpleNamespace(txts=labels, scores=[.999]*len(labels))
+        return field_reader._fields(SimpleNamespace(text_rec=recognize), image, ink, fields)
+
+    assert [r[1] for r in run('丙件')] == ['品名', '甲件', '乙件', '丙件']
+    assert run('丁件') == []
+    ink[185:210, 65:145] = 0
+    assert run('丙件') == []
+
+
+def test_group_relative_pages_and_cancel(tmp_path):
+    p = dict(name='form', keywords=['SHEET'], filenamePattern='{原文件名}_{页号}',
+             pages='2', fields=[dict(key='页号', kind='number', anchors=['page-'], format='2')])
+    profiles = load_profiles(save_config(tmp_path, p))
+    store = PdfStore()
+    pages = [r.rotated(-90) for r in store.load(str(_native_source(tmp_path)))]
+    result = recognize_groups(store, pages, [[0, 1], [2, 0]], profiles)
+    assert [r.stem for r in result] == ['mixed_1.00', 'mixed_0.00']
+    with pytest.raises(OperationCancelled):
+        recognize_groups(store, pages, [[0]], profiles, cancel=lambda: True)
+    store.close_except(set())
+
+
+def test_parallel_names_stay_in_group_order_and_never_start_ocr_for_text(tmp_path, monkeypatch):
+    from app.ocr import service, model_manager
+    monkeypatch.setattr(service, '_can_parallelize', lambda: True)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: pytest.fail('text only'))
+    store = PdfStore()
+    pages = [r.rotated(270) for r in store.load(str(_native_source(tmp_path)))]
+    groups = [[i] for i in [1, 0, 2, 0, 1, 2, 1, 2, 1, 1]]
+    ticks = []
+    results = recognize_groups(store, pages, groups, load_profiles(_native_rules(tmp_path)),
+                               lambda n, *_: ticks.append(n))
+    assert [r.profile for r in results] == ['FORM' if g == [1] else 'SHEET' for g in groups]
+    assert ticks == sorted(ticks) and ticks[-1] == len(groups)
+    store.close_except(set())
+
+
+def test_prefetched_scans_keep_their_own_pixels_and_order(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import engine, model_manager, service
+    source = tmp_path / 'pages.pdf'
+    with pdf.open() as doc:
+        for shade in (20, 40, 60, 80, 100, 120):
+            page = doc.new_page(width=240, height=320)
+            page.draw_rect(page.rect, fill=(shade/255,), color=None)
+        doc.save(source)
+    store = PdfStore()
+    pages = store.load(str(source))
+    visits = []
+
+    class Reader:
+        def __init__(self, directory, cancel):
+            self.path = None
+
+        def recognize(self, path, index, **kwargs):
+            with Image.open(path) as image:
+                shade = round(image.getpixel((image.width//2, image.height//2))/20)
+            self.path = path
+            return [OCRLine(f'ID:{shade}', (10, 10, 50, 30), (), .97, index)]
+
+        def close(self):
+            visits.append(self.path)
+
+    monkeypatch.setattr(service, '_can_parallelize', lambda: True)
+    monkeypatch.setattr(engine, 'OCREngine', Reader)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    rule = dict(name='Test', keywords=['ID'], filenamePattern='{id}',
+                fields=[dict(key='id', anchors=['ID:'])])
+    order = [4, 0, 3, 5, 2, 1]
+    items = recognize_groups(store, pages, [[i] for i in order], load_profiles(save_config(tmp_path, rule)))
+    assert [item.stem for item in items] == [str(i+1) for i in order]
+    assert visits and len(set(visits)) == len(visits)
+    assert all(not path.exists() for path in visits)
+    store.close_except(set())
+
+
+def test_restricted_copy_permission_blocks_reading_before_ocr(tmp_path):
+    source = tmp_path / 'protected.pdf'
+    with pdf.open() as doc:
+        doc.new_page()
+        doc.save(source, encryption=pdf.PDF_ENCRYPT_AES_256, owner_pw='owner',
+                 user_pw='', permissions=pdf.PDF_PERM_MODIFY)
+    store = PdfStore()
+    pages = store.load(str(source))
+    with pytest.raises(PdfError):
+        recognize_groups(store, pages, [[0]], load_profiles(_native_rules(tmp_path)))
+    store.close_except(set())
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tmp_path, monkeypatch):
+    win = MainWindow(resume_last=False)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: pytest.fail(str(args[2])))
+    assert win.open_shell_files([str(_native_source(tmp_path))], 'split')
+    win.ws.set_selection({0, 1, 2}, 0)
+    win.ws.rotate(-90)
+    win.ws.move_page(2, 0)
+    yield win
+    win.ws.reset()
+    win.close()
+    QThreadPool.globalInstance().waitForDone(10000)
+    qapp.processEvents()
+
+
+def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_path, monkeypatch):
+    setup = NamingSettings(window)
+    setup.set_path(str(_native_rules(tmp_path)))
+    assert setup.rules.rowCount() == 2
+    assert setup.rules.item(0, 1).text() == 'FORM'
+    assert setup.rules.item(1, 1).text() == 'SHEET'
+    setup.accept()
+    original = (tmp_path / 'mixed.pdf').read_bytes()
+    previous = tmp_path / 'mixed_拆分'
+    previous.mkdir()
+    opened = []
+    monkeypatch.setattr(window, '_open_output_folder', opened.append)
+    monkeypatch.setattr(ReviewNames, 'exec', lambda self: pytest.fail('reliable results need no review'))
+    before = list(window.ws.pages)
+    window.open_split_popup()
+    window._split_popup_options.named.click()
+    target = tmp_path / 'mixed_拆分 (2)'
+    assert opened == [str(target)]
+    assert not list(previous.iterdir())
+    assert len(list(target.iterdir())) == 3
+    for name, index in [('SHEET_ZX-1', 2), ('SHEET_ZX-1 (2)', 0), ('FORM_ZX-1', 1)]:
+        with pdf.open(target / f'{name}.pdf') as doc:
+            assert len(doc) == 1 and doc[0].rotation == 0
+            assert f'page-{index}' in doc[0].get_text()
+    assert window.ws.pages == before and window.ws.dirty
+    assert (tmp_path / 'mixed.pdf').read_bytes() == original
+
+
+def test_review_filter_edit_and_cancel_leave_no_output(window, tmp_path, monkeypatch):
+    cfg = _native_rules(tmp_path)
+    cfg.write_text(json.dumps(json.loads(cfg.read_text(encoding='utf-8-sig'))[1]), encoding='utf-8')
+    window._window_settings.setValue('split/profile', str(cfg))
+    viewed = []
+    def review(dialog):
+        assert dialog.model.data(dialog.model.index(0, 3), Qt.ItemDataRole.DisplayRole) == 'SHEET'
+        dialog.only_pending.setChecked(True)
+        assert dialog.model.rowCount() == 1
+        assert dialog.preview.rows == [2]
+        index = dialog.model.index(0, 1)
+        assert dialog.model.setData(index, '手动/确认.pdf', Qt.ItemDataRole.EditRole)
+        viewed.extend(dialog.model.names)
+        dialog.reject()
+        return 0
+    monkeypatch.setattr(ReviewNames, 'exec', review)
+    open_named_split(window)
+    assert viewed == ['SHEET_ZX-1', 'SHEET_ZX-1 (2)', '手动_确认']
+    assert not list(tmp_path.glob('mixed_拆分*'))
+
+
+def test_exclusive_writer_refuses_an_existing_pdf(tmp_path):
+    store = PdfStore()
+    pages = store.load(str(_native_source(tmp_path)))
+    target = tmp_path / 'reserved.pdf'
+    with pdf.open() as doc:
+        doc.new_page()
+        doc.save(target)
+    previous = target.read_bytes()
+    with pytest.raises(PdfError):
+        write_pdf_groups(store, pages, [[0]], [str(target)], create_only=True)
+    assert target.read_bytes() == previous
+    store.close_except(set())
+
+
+def test_visual_edit_preview_and_save_copy_preserve_source(window, tmp_path, monkeypatch, qapp):
+    from app.namingstudio import NamingStudio, save_copy
+    from app.ocr.naming import read_config
+    original = _native_rules(tmp_path)
+    parsed = json.loads(original.read_text(encoding='utf-8-sig'))
+    parsed[1]['fields'][0]['prompt'] = 'preserve this original metadata'
+    original.write_text(json.dumps(parsed), encoding='utf8')
+    raw = original.read_bytes()
+    window._window_settings.setValue('split/profile', str(original))
+    editor = NamingStudio(window)
+    editor.resize(1020, 730)
+    editor.show()
+    editor.page.setValue(1)
+    QTest.qWait(100)
+    editor.try_read()
+    _wait_for(lambda: editor.sample is not None)
+    assert editor.profile['name'] == 'SHEET'
+    assert editor.table.item(0, 1).text() == 'ZX-1'
+    assert editor.sample.stem == 'SHEET_ZX-1'
+    assert not list(tmp_path.glob('*_拆分*'))
+    assert editor.zoom.geometry().right() < editor.preview.width()+10
+    assert editor.mode.geometry().right() < editor.count.geometry().left()
+    assert editor.region == 0
+    editor.coords[0].setValue(2.5)
+    assert editor.profile['regions'][0]['x'] == pytest.approx(.025)
+    assert editor.sample is None
+    editor.undo.click()
+    assert editor.profile['regions'][0]['x'] == 0
+    editor.redo.click()
+    editor.draw.click()
+    area = editor.preview.paper()
+    center = area.center().toPoint()
+    QTest.mouseClick(editor.preview.viewport(), Qt.MouseButton.LeftButton, pos=center)
+    assert len(editor.profile['regions']) == 2
+    assert editor.profile['regions'][1]['fieldKey'] == '编号'
+    editor.erase.click()
+    assert len(editor.profile['regions']) == 1
+    destination = tmp_path / 'edited.json'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kw: (str(destination), ''))
+    editor.save()
+    copy, single, profiles = read_config(destination)
+    assert not single and len(profiles) == 2
+    assert copy[1]['regions'][0]['x'] == pytest.approx(.025)
+    assert copy[1]['fields'][0]['prompt'] == parsed[1]['fields'][0]['prompt']
+    with pytest.raises(FileExistsError):
+        save_copy(original, copy, False)
+    assert original.read_bytes() == raw
+    editor.reject()
+    qapp.processEvents()
+
+
+def test_studio_field_rename_updates_references_and_invalid_regex_stays_open(window, tmp_path):
+    from app.namingstudio import NamingStudio, RuleDialog
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    editor = NamingStudio(window)
+    field = RuleDialog(editor, editor.profile, 0)
+    field.name.setText('新编号')
+    field.pattern.setText('(')
+    field.accept()
+    assert field.result() == 0 and not field.error.isHidden()
+    field.pattern.setText('(ZX-[0-9]+)')
+    field.accept()
+    assert field.result() == 1
+    assert field.profile['regions'][0]['fieldKey'] == '新编号'
+    assert '{新编号}' in field.profile['filenamePattern']
+    assert editor.profile['fields'][0]['key'] == '编号'
+    editor.mode.setCurrentIndex(2)
+    editor.ranges.setText('1-2,3')
+    editor.page.setValue(2)
+    assert editor.relative == 2 and editor.preview.boxes == []
+    editor.ranges.setText('9')
+    assert not editor.try_button.isEnabled() and not editor.run_button.isEnabled()
+    editor.reject()
+
+
+def _wait_for(check):
+    for _ in range(120):
+        if check():
+            return
+        QTest.qWait(20)
+    assert check()
+
+
+def test_studio_matches_on_open_and_page_change_without_try_button(window, tmp_path):
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.profile == editor.profiles_box.currentText() == 'SHEET'
+        assert editor.table.item(0, 1).text() == 'ZX-1'
+        assert editor.preview.boxes[0][2] == '编号'
+        editor.page.setValue(3)
+        if editor.sample is None:
+            assert not editor.preview.boxes and editor.profiles_box.currentIndex() == -1
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.profile == editor.profiles_box.currentText() == 'FORM'
+        assert editor.name_preview.fullText() == 'FORM_ZX-1.pdf'
+        editor.page.setValue(1)
+        assert editor.sample.profile == 'SHEET'
+        assert not list(tmp_path.glob('mixed_拆分*'))
+        editor.mode.setCurrentIndex(2)
+        editor.ranges.setText('1,2-3')
+        editor.page.setValue(3)
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.profile == 'SHEET' and editor.relative == 2
+        assert not editor.preview.boxes
+        editor.page.setValue(2)
+        assert editor.sample.profile == 'SHEET' and editor.relative == 1
+        assert editor.preview.boxes
+    finally:
+        editor.reject()
+
+
+def test_studio_does_not_reuse_a_match_for_unknown_page_or_after_import(window, tmp_path):
+    from app.namingstudio import NamingStudio
+    config = _native_rules(tmp_path)
+    window._window_settings.setValue('split/profile', str(config))
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(lambda: editor.sample is not None)
+        rules = json.loads(config.read_text(encoding='utf-8-sig'))
+        editor.load(str(save_config(tmp_path, rules[0])))
+        _wait_for(lambda: editor.sample is not None and not editor.sample.profile)
+        assert editor.profiles_box.currentIndex() == -1
+        assert not editor.preview.boxes and editor.sample.review
+        assert editor.table.rowCount() == 0
+        editor.page.setValue(3)
+        _wait_for(lambda: editor.sample is not None and editor.sample.profile == 'FORM')
+        assert editor.profiles_box.currentText() == 'FORM'
+    finally:
+        editor.reject()
+
+
+def test_studio_auto_match_rejects_late_results_and_respects_manual_edits(window, tmp_path, monkeypatch):
+    from threading import Event
+    from app.namingstudio import NamingStudio
+    from app.ocr import named_split
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    started, release = Event(), Event()
+    original = named_split._Reader.group
+    seen = []
+
+    def slow(self, pages, group, *args):
+        result = original(self, pages, group, *args)
+        seen.append(tuple(group))
+        if len(seen) == 1:
+            started.set()
+            release.wait(3)
+        return result
+
+    monkeypatch.setattr(named_split._Reader, 'group', slow)
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(started.is_set)
+        editor.page.setValue(2)
+        editor.page.setValue(3)
+        release.set()
+        _wait_for(lambda: len(editor.matches) == 3)
+        assert seen == [(0,), (2,), (1,)]
+        assert editor.profiles_box.currentText() == 'FORM'
+        editor.page.setValue(2)
+        editor.select_profile(0)
+        QTest.qWait(200)
+        assert editor.sample is None and editor.profiles_box.currentText() == 'FORM'
+        assert seen == [(0,), (2,), (1,)]
+        editor.try_read(force=True)
+        assert editor.sample.profile == 'FORM'
+        assert editor.matches[(1,)].profile == 'SHEET'
+        editor.page.setValue(3)
+        assert editor.sample.profile == 'FORM'
+        editor.coords[0].setValue(3)
+        assert not editor.matches and not editor.sample
+        editor.undo.click()
+    finally:
+        release.set()
+        editor.reject()
+    assert not editor._matcher.isRunning()
+
+
+def test_studio_error_then_retry_and_duplicate_profile_names(window, tmp_path, monkeypatch):
+    from app.namingstudio import NamingStudio
+    from app.ocr import named_split
+    from app.ocr.contracts import OCRError
+    config = _native_rules(tmp_path)
+    rules = json.loads(config.read_text(encoding='utf-8-sig'))
+    for rule in rules:
+        rule['name'] = 'Same name'
+    window._window_settings.setValue('split/profile', str(save_config(tmp_path, *rules)))
+    original = named_split._Reader.group
+    def offline(*args):
+        raise OCRError('test reader offline')
+    monkeypatch.setattr(named_split._Reader, 'group', offline)
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(lambda: editor.notice.text() == 'test reader offline')
+        assert editor.profiles_box.currentIndex() == -1
+        assert editor.try_button.isEnabled() and not editor.preview.boxes
+        assert not editor.matches
+        monkeypatch.setattr(named_split._Reader, 'group', original)
+        editor.try_button.click()
+        assert editor.profiles_box.currentIndex() == 1
+        assert editor.keywords.text() == 'SHEET'
+        editor.page.setValue(3)
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.profiles_box.currentIndex() == 0
+        assert editor.keywords.text() == 'FORM'
+    finally:
+        editor.reject()
+
+
+def test_studio_reuses_only_matching_groups_when_writing(window, tmp_path, monkeypatch):
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    original = named_split._Reader.group
+    read = []
+
+    def track(self, pages, group, *args):
+        read.append(tuple(group))
+        return original(self, pages, group, *args)
+
+    monkeypatch.setattr(named_split._Reader, 'group', track)
+    def use_studio(editor):
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(lambda: editor.sample is not None)
+        editor.page.setValue(3)
+        _wait_for(lambda: editor.sample is not None)
+        editor.run_button.click()
+        return editor.result()
+
+    opened = []
+    monkeypatch.setattr(NamingStudio, 'exec', use_studio)
+    monkeypatch.setattr(window, '_open_output_folder', opened.append)
+    window.named_split_action.trigger()
+    assert read == [(0,), (1,), (2,)]
+    assert len(opened) == 1
+    assert {p.name for p in (tmp_path/'mixed_拆分').glob('*.pdf')} == {
+        'SHEET_ZX-1.pdf', 'SHEET_ZX-1 (2).pdf', 'FORM_ZX-1.pdf'}
+
+
+@pytest.mark.parametrize('ranges,expected', [('', [0, 1, 2]), ('2,3', [1, 2])])
+def test_studio_starts_at_first_output_despite_last_workspace_preview(
+        window, tmp_path, monkeypatch, ranges, expected):
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    if ranges:
+        window.split_options.range_mode.setChecked(True)
+        window.split_options.range.setText(ranges)
+    window.ws.set_selection({2}, 2)
+    calls = []
+    read = named_split._Reader.group
+
+    def track(self, pages, group, *args):
+        calls.append(group[0])
+        return read(self, pages, group, *args)
+
+    monkeypatch.setattr(named_split._Reader, 'group', track)
+    editor = NamingStudio(window)
+    try:
+        editor.show()
+        _wait_for(lambda: len(editor.matches) == len(expected))
+        assert editor.page.value() == expected[0]+1
+        assert editor.sample == editor.matches[(expected[0],)]
+        assert calls == expected
+        assert window.ws.last_preview_index == 2
+    finally:
+        editor.reject()
+
+
+def test_prefetch_current_first_then_wraps_and_handles_duplicate_ranges(window, tmp_path, monkeypatch):
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    calls = []
+    real = named_split._Reader.group
+    def track(self, pages, group, *a):
+        calls.append(tuple(group))
+        return real(self, pages, group, *a)
+    monkeypatch.setattr(named_split._Reader, 'group', track)
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(2)
+        editor.show()
+        _wait_for(lambda: len(editor.matches) == 3)
+        assert calls == [(1,), (2,), (0,)]
+        assert editor.sample == editor.matches[(1,)]
+        editor.mode.setCurrentIndex(2)
+        editor.ranges.setText('1-2,3,1-2')
+        _wait_for(lambda: editor._completed == 3)
+        assert calls == [(1,), (2,), (0,), (0, 1)]
+        assert set(editor.matches) == {(0, 1), (2,)}
+        assert editor.current_group == [0, 1] and editor.relative == 2
+        assert not list(tmp_path.glob('mixed_拆分*'))
+    finally:
+        editor.reject()
+
+
+def test_recognition_keeps_the_whole_batch_and_does_not_redo_work(window, tmp_path, monkeypatch):
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    window.ws.pages = list(window.ws.pages) * 25
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(7)
+        editor.show()
+        _wait_for(lambda: len(editor.matches) == 75)
+        assert editor._completed == 75
+        monkeypatch.setattr(named_split._Reader, 'group', lambda *a: pytest.fail('unexpected second read'))
+        editor.page.setValue(1)
+        assert editor.sample.profile == 'SHEET'
+        assert editor.validate()
+        assert recognize_groups(window.store, editor.pages, editor._groups, editor.profiles,
+                                previews=editor.matches) == [editor.matches[(i,)] for i in range(75)]
+    finally:
+        editor.reject()
+
+
+@pytest.mark.parametrize('abort', [False, True])
+def test_start_during_prefetch_joins_the_same_job(window, tmp_path, monkeypatch, abort):
+    from threading import Event
+    from PyQt6.QtCore import QTimer
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    real = named_split._Reader.group
+    calls = []
+    waiting, release = Event(), Event()
+    def block(self, pages, group, *a):
+        calls.append(tuple(group))
+        if len(calls) == 2:
+            waiting.set()
+            release.wait(3)
+        return real(self, pages, group, *a)
+    monkeypatch.setattr(named_split._Reader, 'group', block)
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(waiting.is_set)
+        def proceed():
+            if abort:
+                editor._finishing.request_cancel()
+            release.set()
+        QTimer.singleShot(40, proceed)
+        editor.run_button.click()
+        if abort:
+            assert editor.isVisible() and list(editor.matches) == [(0,)]
+        else:
+            assert editor.result() == 1 and len(editor.matches) == 3
+            assert calls == [(0,), (1,), (2,)]
+        assert not list(tmp_path.glob('mixed_拆分*'))
+    finally:
+        release.set()
+        editor.reject()
+
+
+def test_manual_turn_invalidates_only_the_current_file(window, tmp_path):
+    from app.namingstudio import NamingStudio
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    before = tuple(window.ws.pages)
+    editor = NamingStudio(window)
+    try:
+        editor.page.setValue(1)
+        editor.show()
+        _wait_for(lambda: len(editor.matches) == 3)
+        other = editor.matches[(1,)]
+        editor.turn_right.click()
+        assert editor.preview.pages[0].rotation == (before[0].rotation+90) % 360
+        assert (0,) not in editor.matches and editor.matches[(1,)] is other
+        editor.turn_left.click()
+        _wait_for(lambda: len(editor.matches) == 3)
+        assert editor.matches[(1,)] is other
+        assert tuple(window.ws.pages) == before
+        assert editor.preview.pages[0] == before[0]
+    finally:
+        editor.reject()
+
+
+def test_orientation_toggle_reuses_upright_and_keeps_corrected_result_in_its_mode(
+        window, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    window._window_settings.setValue('split/autoRotate', False)
+    original = named_split._Reader.group
+    read = []
+
+    def track(self, pages, group, *args):
+        read.append((group[0], self.auto_rotate))
+        item = original(self, pages, group, *args)
+        if group[0] != 1 or 1 in self.manual_turns:
+            return item
+        if self.auto_rotate:
+            return replace(item, turns=((1, 90),), orientation_independent=False)
+        return replace(item, review='方向待核对', orientation_independent=False)
+
+    monkeypatch.setattr(named_split._Reader, 'group', track)
+    editor = NamingStudio(window)
+    try:
+        editor.show()
+        _wait_for(lambda: len(editor.matches) == 3)
+        upright = editor.sample
+        editor.auto_rotate.click()
+        assert editor._completed == 2 and editor.sample is upright
+        _wait_for(lambda: len(editor.matches) == 3)
+        assert read == [(0, False), (1, False), (2, False), (1, True)]
+        editor.page.setValue(2)
+        corrected = editor.sample
+        assert editor.preview.pages[1] == editor.pages[1].rotated(90)
+        editor.auto_rotate.click()
+        assert editor.sample.review and editor.preview.pages[1] == editor.pages[1]
+        editor.auto_rotate.click()
+        assert editor.sample is corrected and editor.output_turns[1] == 90
+        assert len(read) == 4 and not editor._pending
+        editor.turn_left.click()
+        assert editor.output_turns[1] == 0 and (1,) not in editor._other_matches
+        _wait_for(lambda: editor._completed == 3)
+        editor.auto_rotate.click()
+        assert editor.preview.pages[1] == editor.pages[1] and editor.output_turns[1] == 0
+        assert len(read) == 5
+        editor.remember()
+        assert not editor.matches and not editor._other_matches and not editor._turns
+    finally:
+        editor.reject()
+
+
+def test_turn_while_switch_is_pending_requeues_changed_cached_page(window, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from app.ocr import named_split
+    from app.namingstudio import NamingStudio
+
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    window._window_settings.setValue('split/autoRotate', False)
+    original = named_split._Reader.group
+    seen = []
+
+    def read(self, pages, group, *args):
+        seen.append(group[0])
+        item = original(self, pages, group, *args)
+        return replace(item, orientation_independent=False) if group[0] == 1 else item
+
+    monkeypatch.setattr(named_split._Reader, 'group', read)
+    editor = NamingStudio(window)
+    try:
+        editor.show()
+        _wait_for(lambda: editor._completed == 3)
+        editor.auto_rotate.click()
+        assert list(editor._pending) == [(1,)]
+        editor.turn_right.click()
+        assert list(editor._pending) == [(0,), (1,)]
+        _wait_for(lambda: editor._completed == 3)
+        assert seen == [0, 1, 2, 0, 1] and editor.output_turns[0] == 90
+    finally:
+        editor.reject()
+
+
+def test_export_uses_final_preview_for_overlapping_groups_and_explicit_zero(
+        window, tmp_path, monkeypatch):
+    from app.ocr.naming import Suggestion
+
+    groups = [[0, 1], [1, 2], [0, 1]]
+    items = {(0, 1): Suggestion('one', 'FORM', turns=((0, 90), (1, 90))),
+             (1, 2): Suggestion('two', 'FORM', turns=((1, 90), (2, 270)))}
+    original = tuple(window.ws.pages)
+    opened = []
+    monkeypatch.setattr(window, '_open_output_folder', opened.append)
+    monkeypatch.setattr('app.namedsplitui.recognize_groups', lambda *a, **k: pytest.fail('cache miss'))
+    open_named_split(window, profiles=load_profiles(_native_rules(tmp_path)), groups=groups,
+                     previews=items, manual_turns={0: 0, 1: 180})
+    assert len(opened) == 1 and tuple(window.ws.pages) == original
+    for filename, angles in [('one', [0, 180]), ('two', [180, 270]), ('one (2)', [0, 180])]:
+        with pdf.open(tmp_path / 'mixed_拆分' / (filename+'.pdf')) as doc:
+            assert [page.rotation for page in doc] == angles
+
+
+def test_rule_editor_orientation_toggle_reads_only_visible_sheet_and_keeps_selection(
+        window, tmp_path, monkeypatch):
+    from app.namingstudio import NamingStudio
+    from app.ocr import named_split
+
+    settings = NamingSettings(window)
+    settings.set_path(str(_native_rules(tmp_path)))
+    settings.auto_rotate.setChecked(False)
+    settings.rules.selectRow(1)
+    calls = []
+    original = named_split._Reader.group
+
+    def track(self, pages, group, *args):
+        calls.append(tuple(group))
+        return original(self, pages, group, *args)
+
+    monkeypatch.setattr(named_split._Reader, 'group', track)
+    editor = NamingStudio(window, settings=settings)
+    try:
+        editor.show()
+        assert editor.profile['name'] == 'SHEET' and not calls
+        editor.auto_rotate.click()
+        _wait_for(lambda: editor.sample is not None)
+        assert calls == [(0,)] and editor.sample.stem == 'SHEET_ZX-1'
+        editor.page.setValue(3)  # The third sheet uses a different template.
+        _wait_for(lambda: len(calls) == 2 and editor.try_button.isEnabled())
+        assert calls == [(0,), (2,)] and editor.profile['name'] == 'SHEET'
+        assert editor.sample is None
+        editor.auto_rotate.click()
+        assert not editor._pending and editor._request is None
+    finally:
+        editor.reject()
+        settings.reject()
+
+
+@pytest.mark.parametrize('angle,box', [
+    (90, (.03, .50, .08, .82)),
+    (180, (.32, .89, .64, .95)),
+    (270, (.91, .21, .96, .49)),
+])
+@pytest.mark.parametrize('initial', [0, None, 90])
+def test_edge_title_retries_original_pixels_and_combines_relative_turns(
+        tmp_path, monkeypatch, angle, box, initial):
+    from types import SimpleNamespace
+    from PIL import Image
+    from app.ocr import named_split
+
+    rules = load_profiles(save_config(tmp_path, profile()))
+    pages = [SimpleNamespace(rotation=0, source_path='s.pdf')]
+    reader = named_split._Reader(None, None, None, None)
+    image = Image.new('L', (800, 1000), 255)
+    image.paste(0, (50, 30, 120, 60))
+    first = named_split._Scan(image)
+    seen = []
+
+    def read(scan, *args):
+        seen.append(scan.original)
+        if len(seen) == 1:
+            return rules[0], [Line('入库单（副本）', *box)]
+        assert scan.title is None and scan.full is None
+        return rules[0], sheet()
+
+    monkeypatch.setattr(reader, '_turn', lambda *args: initial)
+    monkeypatch.setattr(reader, 'read', read)
+    result = reader.group(pages, [0], rules, lambda _: None, first)
+    net = ((initial or 0)+angle) % 360
+    assert len(seen) == 2 and seen[1] == image.rotate(-net, expand=True)
+    assert result.turns == ((0, net),) and not result.review
+    assert result.stem == '清单（20240229）_小春机械厂_螺钉、螺母、弹簧'
+
+
+def test_edge_probe_rejects_conflicts_and_unverified_reread(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import named_split
+
+    profiles = load_profiles(save_config(tmp_path, profile()))
+    reader = named_split._Reader(None, None, None, None)
+    scan = named_split._Scan(Image.new('L', (1000, 1000), 255))
+    headings = [line('入库单', .5, .36)]
+    monkeypatch.setattr(reader, 'scan', lambda *args: headings)
+    assert reader._edge_probe(scan.original, profiles) == 90
+    headings.append(line('入库单', .5, .91))
+    assert reader._edge_probe(scan.original, profiles) is None
+    headings.pop()
+    monkeypatch.setattr(reader, 'read', lambda *args: (profiles[0], [line('入库单', .5, .08)]))
+    monkeypatch.setattr(reader, '_rechecks', lambda *args: None)
+    assert reader._retry_cover(scan, profiles, None, [], 'sample') is None
+
+
+def test_rotated_cover_is_read_upright_and_continuation_only_checks_direction(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import engine, model_manager
+    path = tmp_path / 'sideways.pdf'
+    with pdf.open() as doc:
+        tile = pdf.Pixmap(pdf.csGRAY, pdf.IRect(0, 0, 40, 25), False)
+        tile.clear_with(120)
+        for _ in range(2):
+            page = doc.new_page(width=550, height=400)
+            page.insert_image(page.rect, stream=tile.tobytes('png'), keep_proportion=False)
+        doc.save(path)
+
+    calls = []
+    class Reader:
+        supports_turn = field_reader = True
+
+        def __init__(self, *args):
+            pass
+
+        def page_turn(self, path):
+            calls.append('turn')
+            return 90
+
+        def recognize(self, path, index, *, word_boxes, fields=None):
+            assert index == 0  # Only the first page supplies a name.
+            with Image.open(path) as image:
+                w, h = image.size
+            if w > h:
+                calls.append('sideways')
+                return []
+            calls.append('value' if fields else 'title')
+            label, y = ('Ref:ZX-8', .19) if fields else ('SHEET', .04)
+            return [OCRLine(label, (.1*w, y*h, .3*w, (y+.02)*h), (), .999, index)]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(engine, 'OCREngine', Reader)
+    monkeypatch.setattr(model_manager, 'validate_runtime', lambda *a, **k: (tmp_path, {}))
+    store = PdfStore()
+    pages = store.load(str(path))
+    rules = load_profiles(_native_rules(tmp_path))
+    result, = recognize_groups(store, pages, [[0, 1]], rules)
+    assert result.stem == 'SHEET_ZX-8' and dict(result.turns) == {0: 90, 1: 90}
+    assert not result.orientation_independent
+    assert calls == ['sideways', 'turn', 'title', 'value', 'turn']
+    assert [page.rotation for page in pages] == [0, 0]
+    calls.clear()
+    fixed = [p.rotated(90) for p in pages]
+    result, = recognize_groups(store, fixed, [[0, 1]], rules)
+    assert not result.turns and calls == ['title', 'value']
+    calls.clear()
+    result, = recognize_groups(store, pages, [[0, 1]], rules, auto_rotate=False, manual_turns={0: 90})
+    assert dict(result.turns) == {0: 90} and calls == ['title', 'value']
+    assert not result.orientation_independent  # Unchecked continuation.
+    monkeypatch.setattr(Reader, 'page_turn', lambda *args: None)
+    result, = recognize_groups(store, pages, [[0, 1]], rules, manual_turns={0: 90})
+    assert dict(result.turns) == {0: 90, 1: None} and '页面方向' in result.review
+    assert ('第 2 页', 'direction') in result.issues
+    store.close_except(set())
+
+
+def test_layout_resolves_only_the_uncertain_cover_without_another_ocr(tmp_path, monkeypatch):
+    from PIL import Image
+    from types import SimpleNamespace
+    from app.ocr import named_split
+
+    profiles = load_profiles(save_config(tmp_path, profile()))
+    reader = named_split._Reader(None, None, None, None)
+    first = named_split._Scan(Image.new('L', (800, 1000)))
+    calls = []
+
+    def read(*args):
+        calls.append('read')
+        return profiles[0], sheet()
+
+    monkeypatch.setattr(reader, '_turn', lambda *args: None)
+    monkeypatch.setattr(reader, '_continuation_turn', lambda *args: None)
+    monkeypatch.setattr(reader, 'read', read)
+    pages = [SimpleNamespace(source_path='test.pdf', rotation=0)] * 2
+    result = reader.group(pages, [0], profiles, lambda _: None, first)
+    assert result.stem == '清单（20240229）_小春机械厂_螺钉、螺母、弹簧'
+    assert result.turns == ((0, 0),) and not result.review and calls == ['read']
+    result = reader.group(pages, [0, 1], profiles, lambda _: None, first)
+    assert result.turns == ((0, 0), (1, None))
+    assert result.issues == (('第 2 页', 'direction'),)
+
+
+def test_correct_name_alone_cannot_clear_an_uncertain_direction(tmp_path):
+    from dataclasses import replace
+    from app.ocr.naming import confirms_upright
+
+    p, = load_profiles(save_config(tmp_path, profile()))
+    source = sheet()
+    item = suggest(p, source, 'sample')
+    size = (800, 1000)
+    assert not item.review and confirms_upright([p], p, source, item, size)
+    for title in (line('入库单', .5, .89), line('入库单', .5, .07, .80),
+                  Line('入库单', .48, .01, .50, .12), line('入库单', .5, .07, page=2)):
+        assert not confirms_upright([p], p, [title]+source[1:], item, size)
+    assert not confirms_upright([p], p, source, replace(item, review='日期'), size)
+    # These boxes overlap. Two field names are insufficient without two
+    # independent locations, even when both values can be read correctly.
+    overlap = replace(p, fields=tuple(replace(f, regions=((1, 0, 0, 1, 1),)) for f in p.fields))
+    assert not confirms_upright([overlap], overlap, source, item, size)
+    assert not confirms_upright([p], p, [source[0]]+[replace(l, score=.88) for l in source[1:]], item, size)
+
+
+def test_naming_workers_are_exclusive_rebound_and_retired(tmp_path, monkeypatch):
+    from queue import Queue
+    from types import SimpleNamespace
+    from app.ocr import engine
+
+    class Worker:
+        reusable = True
+        closed = False
+
+        def __init__(self, root, cancel):
+            self.root, self.cancel = root, cancel
+            self.process = SimpleNamespace(poll=lambda: 0 if self.closed else None)
+            self.messages = Queue()
+
+        def close(self):
+            self.closed = True
+
+    timers = []
+
+    def timer(delay, expire):
+        timers.append(expire)
+        return SimpleNamespace(start=lambda: None, cancel=lambda: None)
+
+    monkeypatch.setattr(engine, 'Timer', timer)
+    monkeypatch.setattr(engine, 'OCREngine', Worker)
+    monkeypatch.setattr(engine, '_idle', {})
+    root = tmp_path.resolve()
+    calls = []
+
+    def borrow(directory=root, cancel=None):
+        def validate():
+            calls.append(directory)
+            return directory
+        return engine.naming_engine(directory, validate, cancel)
+
+    with borrow(cancel=lambda: True) as first:
+        pass
+    assert first.cancel is None
+    current = lambda: False
+    with borrow(cancel=current) as second:
+        assert first is second and second.cancel is current and calls == [root]
+        with borrow() as simultaneous:
+            assert simultaneous is not first
+    timers[0]()  # An expired timer from the previous loan cannot close this loan.
+    assert not first.closed
+    engine.release_idle(root)
+    assert first.closed and simultaneous.closed
+    with borrow() as other:
+        pass
+    with borrow(root / 'other') as different:
+        assert different is not other
+    timers[-1]()
+    assert different.closed and not other.closed
+    other.messages.put('late reply')
+    with borrow() as fresh:
+        assert fresh is not other and other.closed
+    fresh.closed = True
+    with pytest.raises(OperationCancelled):
+        with borrow() as failed:
+            assert failed is not fresh
+            raise OperationCancelled()
+    assert failed.closed and not engine._idle
+
+
+def test_interrupted_naming_request_cannot_consume_a_late_reply():
+    from queue import Queue
+    from app.ocr.engine import OCREngine
+    from app.ocr.contracts import OCRError
+
+    worker = object.__new__(OCREngine)
+    worker.messages = Queue()
+    worker.cancel = lambda: True
+    with pytest.raises(OperationCancelled):
+        worker._receive()
+    worker.messages.put('{"turn":90}')
+    worker.cancel = None
+    with pytest.raises(OCRError):
+        worker.page_turn('next.png')
+    assert not worker.reusable and worker.messages.qsize() == 1
+
+
+def test_unmatched_header_and_field_recheck_share_one_upright_fallback(tmp_path, monkeypatch):
+    from PIL import Image
+    from app.ocr import named_split
+
+    profiles = load_profiles(_native_rules(tmp_path))
+    reader = named_split._Reader(None, None, None, None)
+    reader.engine = object()
+    image = Image.new('L', (800, 1000), 255)
+    image.paste(0, (260, 13, 459, 40))
+    prepared = named_split._Scan(image)
+    calls = []
+
+    def scan(png, size, number):
+        calls.append(size)
+        if size == image.size:
+            return [Line('FORM', .3, .01, .6, .05)]
+        return []
+
+    monkeypatch.setattr(reader, 'scan', scan)
+    profile, lines = reader.read(prepared, 1, profiles, 'source')
+    retry = reader._rechecks(prepared, profiles, profile)
+    result = suggest(profile, lines, 'source', recheck=retry)
+    assert result.review == '编号'
+    assert calls.count(image.size) == 1

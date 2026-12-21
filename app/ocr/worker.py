@@ -4,6 +4,7 @@ from collections import Counter
 import contextlib
 import json
 import math
+import os
 import re
 from importlib.metadata import version
 import socket
@@ -83,12 +84,72 @@ def refine_numeric_directions(crops, classified, recognized, threshold, reread):
     recognized.scores = scores
 
 
+def _performance_cpus(data):
+    """Select the top efficiency class only on hybrid, single-group machines."""
+    import struct
+    groups = {}
+    offset = 0
+    while offset < len(data):
+        size, kind = struct.unpack_from('<II', data, offset)
+        if size < 8 or size > len(data) - offset:
+            return ()
+        if kind == 0:
+            if size < 20:
+                return ()
+            cpu, group, logical, core, _, _, efficiency, flags = struct.unpack_from('<IH6B', data, offset + 8)
+            if group or flags & 2:  # Multiple processor groups or CPU sets reserved by another task.
+                return ()
+            groups.setdefault(efficiency, []).append((cpu, core))
+        offset += size
+    if len(groups) < 2:
+        return ()
+    fast = groups[max(groups)]
+    return fast if len({core for _, core in fast}) >= 4 else ()
+
+
+def _worker_threads():
+    """Hint only this child process. Respect explicit CPU restrictions and older Windows."""
+    default = min(4, os.cpu_count() or 1)
+    if sys.platform != 'win32':
+        return default
+    import ctypes as c
+    import struct
+    try:
+        kernel = c.WinDLL('kernel32')
+        process = c.c_void_p(-1)  # GetCurrentProcess pseudo-handle
+        allowed, system = c.c_size_t(), c.c_size_t()
+        if (not kernel.GetProcessAffinityMask(process, c.byref(allowed), c.byref(system))
+                or allowed.value != system.value):
+            return default
+        size = c.c_ulong()
+        if not kernel.GetProcessDefaultCpuSets(process, None, 0, c.byref(size)) or size.value:
+            return default
+        query = kernel.GetSystemCpuSetInformation
+        query(None, 0, c.byref(size), process, 0)
+        if not 0 < size.value <= 1024 * 1024:
+            return default
+        buf = c.create_string_buffer(size.value)
+        if not query(buf, len(buf), c.byref(size), process, 0):
+            return default
+        fast = _performance_cpus(buf.raw[:size.value])
+        if fast:
+            ids = (c.c_ulong * len(fast))(*(cpu for cpu, _ in fast))
+            if kernel.SetProcessDefaultCpuSets(process, ids, len(ids)):
+                return min(6, len({core for _, core in fast}))
+    except (AttributeError, OSError, struct.error):
+        pass
+    return default
+
+
 def load_engine(models):
     socket.create_connection = deny_network
     socket.socket.connect = deny_network
     socket.socket.connect_ex = deny_network
+    threads = _worker_threads()
     from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
     from rapidocr.utils.download_file import DownloadFile
+    from omegaconf import flag_override
+    import cv2
     import onnxruntime
     import requests
     requests.sessions.Session.request = deny_network
@@ -101,10 +162,8 @@ def load_engine(models):
         ('Cls', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx'))}
     if not all(path.is_file() for path in paths.values()):
         raise RuntimeError('OCR 模型缺失，请重新安装增强包。')
-    params = {'Global.log_level': 'critical', 'Global.use_cls': True,
-              'Det.max_candidates': 10000,
-              'EngineConfig.onnxruntime.intra_op_num_threads': 4,
-              'EngineConfig.onnxruntime.inter_op_num_threads': 1}
+    cv2.setNumThreads(1)
+    params = {'Global.log_level': 'critical', 'Global.use_cls': True, 'Det.max_candidates': 10000}
     for key, path in paths.items():
         params[f'{key}.model_path'] = str(path)
         params[f'{key}.engine_type'] = EngineType.ONNXRUNTIME
@@ -113,6 +172,23 @@ def load_engine(models):
         params[f'{key}.model_type'] = ModelType.SMALL
     params['Rec.rec_keys_path'] = str(models / 'characters.txt')
     class StableDirectionOCR(RapidOCR):
+        def _initialize(self, cfg):
+            # The detector, orientation and recognizer run in sequence. Don't let
+            # each idle ORT pool compete with the next stage or the second worker.
+            options = onnxruntime.SessionOptions()
+            options.log_severity_level = 4
+            options.intra_op_num_threads = threads
+            options.inter_op_num_threads = 1
+            options.enable_cpu_mem_arena = True
+            options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+            options.add_session_config_entry('session.inter_op.allow_spinning', '0')
+            providers = [('CPUExecutionProvider', {'arena_extend_strategy': 'kSameAsRequested'})]
+            for stage, path in paths.items():
+                with flag_override(cfg[stage], 'allow_objects', True):
+                    cfg[stage].session = onnxruntime.InferenceSession(
+                        str(path), sess_options=options, providers=providers)
+            super()._initialize(cfg)
+
         def cls_and_rotate(self, crops):
             _,result=super().cls_and_rotate(crops)
             stabilize_short_directions(crops,result,self.text_cls.cls_thresh)
@@ -247,7 +323,7 @@ def main():
     try:
         with contextlib.redirect_stdout(sys.stderr):
             engine = load_engine(args.models)
-        print(json.dumps({'ready': True}), flush=True)
+        print(json.dumps({'ready': True, 'field_reader': 1, 'page_turn': 1}), flush=True)
     except Exception:
         print(json.dumps({'error': 'OCR 组件加载失败，请检查版本和模型，重新安装离线增强包。'}), flush=True)
         return 1
@@ -258,9 +334,16 @@ def main():
             if not image.is_file() or image.suffix.lower() != '.png':
                 raise ValueError('Only local PNG input is accepted')
             with contextlib.redirect_stdout(sys.stderr):
-                lines = recognize(engine, image, data['page_index'], word_boxes=data.get('word_boxes') is True,
-                                  stabilize_numeric=data.get('stabilize_numeric') is True)
-            response = {'lines': lines}
+                if data.get('page_turn') is True:
+                    from app.ocr.field_reader import page_turn
+                    response = {'turn': page_turn(engine, image)}
+                elif 'fields' in data:
+                    from app.ocr.field_reader import read_fields
+                    response = {'lines': read_fields(engine, image, data['page_index'], data['fields'])}
+                else:
+                    lines = recognize(engine, image, data['page_index'], word_boxes=data.get('word_boxes') is True,
+                                      stabilize_numeric=data.get('stabilize_numeric') is True)
+                    response = {'lines': lines}
         except Exception:
             response = {'error': '此页 OCR 推理失败，可重新尝试或更换扫描件。'}
         print(json.dumps(response, ensure_ascii=False), flush=True)

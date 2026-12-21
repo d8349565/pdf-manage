@@ -1,6 +1,6 @@
 """In-app release notes with literal text and user-activated HTTPS links."""
 from __future__ import annotations
-from app.i18n import tr
+from app.i18n import mark_text, tr
 
 from datetime import datetime
 from html import escape
@@ -9,7 +9,7 @@ import re
 from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -23,6 +23,12 @@ LANZOU_URL = "https://leezfy.lanzouq.com/b02qtfd77g"
 LANZOU_PASSWORD = "atxq"
 _NOTE_LINK = re.compile(r'(?<![!\\])\[([^\[\]\r\n]+)\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)')
 _MIRROR_FOOTER_LABELS = {'下载本版兼容的 OCR 增强包', 'GitHub 正式发布'}
+# Display order, icon, then foreground/background pairs for light and dark themes.
+_NOTE_SECTIONS = {
+    mark_text('新增'): ("plus", ("#126E5B", "#E0F2EB"), ("#A5E1CC", "#28433F")),
+    mark_text('优化'): ("sliders", ("#435F99", "#E7EDF9"), ("#BBCFF5", "#303E55")),
+    mark_text('修复'): ("check", ("#905425", "#F9EDE0"), ("#EBCAAA", "#483B32")),
+}
 
 
 def open_lanzou_download() -> str:
@@ -73,6 +79,21 @@ def _note_parts(text: str):
             yield match[1], url
             start = match.end()
     yield text[start:], None
+
+
+def update_action_row(leading: QHBoxLayout, trailing: QHBoxLayout) -> QFormLayout:
+    """Keep each group together when longer translations need a second line."""
+    row = QFormLayout()
+    # Include the gap in the leading group's minimum width for Qt's wrap calculation.
+    leading.setContentsMargins(0, 0, 8, 0)
+    row.setHorizontalSpacing(0)
+    row.setVerticalSpacing(8)
+    row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    row.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    row.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    row.setLayout(0, QFormLayout.ItemRole.LabelRole, leading)
+    row.setLayout(0, QFormLayout.ItemRole.FieldRole, trailing)
+    return row
 
 
 def show_update_dialog(parent, updates: UpdateChecker, *, confirm=False, check_now=False) -> None:
@@ -210,8 +231,8 @@ class UpdateDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         # Use the application's source palette so open dialogs follow theme switches.
         colors = dict(
-            paper="#FBFCFA", ink="#173C36", muted="#65796E", edge="#DCE5DF",
-            soft="#F0F4EF", accent="#0F766E", hover="#0D9488", on_accent="#FFFFFF", error="#B91C1C",
+            paper="#FBFCFA", ink="#173C36", muted="#536762", edge="#DCE5DF",
+            soft="#F0F4EF", accent="#0F766E", hover="#0E8076", on_accent="#FFFFFF", error="#B91C1C",
         )
         set_theme_style(self, f"""
             QDialog#releaseDialog, QDialog#releaseDialog QWidget {{
@@ -224,14 +245,13 @@ class UpdateDialog(QDialog):
             QDialog#releaseDialog QLabel#releaseTitle {{ font-size: 24px; font-weight: 600; }}
             QDialog#releaseDialog QLabel#releaseState {{ color: {colors['accent']}; font-size: 12px; }}
             QDialog#releaseDialog QLabel[muted="true"] {{ color: {colors['muted']}; font-size: 12px; }}
-            QDialog#releaseDialog QLabel#releaseLatest {{ font-size: 14px; font-weight: 600; }}
-            QDialog#releaseDialog QLabel#releaseSection {{ font-size: 15px; font-weight: 600; }}
+            QDialog#releaseDialog QLabel#releaseLatest {{ font-size: 16px; font-weight: 600; }}
+            QDialog#releaseDialog QLabel#releaseSection {{ font-size: 16px; font-weight: 600; }}
             QDialog#releaseDialog QLabel#releaseEntry {{
-                color: {colors['ink']}; font-size: 13px; font-weight: 400;
+                color: {colors['ink']}; font-size: 14px; font-weight: 400;
             }}
-            QDialog#releaseDialog QLabel#releaseBadge {{
-                border-radius: 5px; font-size: 12px; font-weight: 500;
-            }}
+            QDialog#releaseDialog QLabel#releaseBadge {{ border-radius: 6px; }}
+            QDialog#releaseDialog QLabel#releaseBullet {{ color: {colors['muted']}; }}
             QDialog#releaseDialog QLabel#releaseError {{ color: {colors['error']}; font-size: 12px; }}
             QDialog#releaseDialog QFrame#releaseDivider {{ background: {colors['edge']}; }}
             QDialog#releaseDialog QFrame#releasePrecautions {{
@@ -247,14 +267,16 @@ class UpdateDialog(QDialog):
             QDialog#releaseDialog QScrollBar::sub-page:vertical {{ background: transparent; }}
             QDialog#releaseDialog QPushButton {{
                 background: {colors['paper']}; border: 1px solid {colors['edge']};
-                border-radius: 8px; padding: 7px 17px; min-height: 24px; font-size: 13px; font-weight: 600;
+                border-radius: 7px; padding: 5px 16px; min-height: 24px; font-size: 13px; font-weight: 500;
             }}
             QDialog#releaseDialog QPushButton:hover {{ background: {colors['soft']}; }}
             QDialog#releaseDialog QPushButton:pressed {{ border-color: {colors['accent']}; }}
-            QDialog#releaseDialog QPushButton#releaseDownload {{
+            QDialog#releaseDialog QPushButton#releaseDownload,
+            QDialog#releaseDialog QPushButton#releaseClose {{
                 background: {colors['accent']}; color: {colors['on_accent']}; border-color: {colors['accent']};
             }}
-            QDialog#releaseDialog QPushButton#releaseDownload:hover {{ background: {colors['hover']}; }}
+            QDialog#releaseDialog QPushButton#releaseDownload:hover,
+            QDialog#releaseDialog QPushButton#releaseClose:hover {{ background: {colors['hover']}; }}
             QDialog#releaseDialog QPushButton#releaseDownload:disabled {{
                 color: {colors['muted']}; background: {colors['soft']}; border-color: {colors['edge']};
             }}
@@ -265,8 +287,9 @@ class UpdateDialog(QDialog):
                 color: {colors['muted']}; border-color: transparent; background: transparent; font-weight: 400;
             }}
             QDialog#releaseDialog QToolButton {{
-                color: {colors['accent']}; padding: 5px 7px; min-height: 24px; border-radius: 6px; font-size: 12px;
+                color: {colors['accent']}; padding: 3px 6px; min-height: 24px; border-radius: 6px; font-size: 12px;
             }}
+            QDialog#releaseDialog QToolButton#releaseAction {{ min-width: 0; padding: 3px 0; }}
             QDialog#releaseDialog QToolButton:hover {{ background: {colors['soft']}; }}
             QDialog#releaseDialog QToolButton:disabled {{ color: {colors['muted']}; }}
             QDialog#releaseDialog QToolButton#releasePrecautionsToggle {{ padding: 0; }}
@@ -279,17 +302,20 @@ class UpdateDialog(QDialog):
         panel.setObjectName("releasePanel")
         root.addWidget(panel)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(28, 16, 28, 22)
+        layout.setContentsMargins(24, 18, 24, 16)
         layout.setSpacing(0)
 
         header = QHBoxLayout()
-        header.setSpacing(9)
+        header.setSpacing(12)
         logo = QLabel()
-        logo.setPixmap(brand_icon().pixmap(QSize(24, 24), self.devicePixelRatioF()))
+        logo.setPixmap(brand_icon().pixmap(QSize(32, 32), self.devicePixelRatioF()))
         header.addWidget(logo)
-        header.addWidget(self._label(tr(APP_NAME), muted=True), 1)
+        self.title_label = self._label(tr('正式版更新') if APP_IS_PRERELEASE else tr('更新内容'), "releaseTitle")
+        self.title_label.setWordWrap(False)
+        header.addWidget(self.title_label)
         self.state_label = self._label("", "releaseState")
-        header.addWidget(self.state_label)
+        self.state_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.state_label, 1)
         close = QToolButton()
         close.setIcon(toolbar_icon("win-close", colors["muted"]))
         close.setIconSize(QSize(18, 18))
@@ -298,31 +324,35 @@ class UpdateDialog(QDialog):
         close.clicked.connect(self.reject)
         header.addWidget(close)
         layout.addLayout(header)
-        layout.addSpacing(17)
-        heading = QHBoxLayout()
-        self.title_label = self._label(tr('正式版更新') if APP_IS_PRERELEASE else tr('更新内容'), "releaseTitle")
-        heading.addWidget(self.title_label, 1)
-        self.date_label = self._label("", muted=True)
-        heading.addWidget(self.date_label, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addLayout(heading)
-        layout.addSpacing(7)
+        layout.addSpacing(8)
         versions = QHBoxLayout()
-        versions.setSpacing(12)
+        versions.setSpacing(8)
         self.current_label = self._label(tr('当前 v{p0}', p0=f'{__version__}'), muted=True)
         versions.addWidget(self.current_label)
         self.version_arrow = self._label("→", muted=True)
         versions.addWidget(self.version_arrow)
         self.latest_label = self._label("", "releaseLatest")
         versions.addWidget(self.latest_label)
-        versions.addStretch()
+        self.date_label = self._label("", muted=True)
+        versions.addWidget(self.date_label)
+        for label in (self.current_label, self.version_arrow, self.latest_label, self.date_label):
+            label.setWordWrap(False)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        tools.addStretch()
         self.refresh_button = QToolButton()
         self.refresh_button.clicked.connect(self.updates.check)
-        versions.addWidget(self.refresh_button)
         full_notes = QToolButton()
         full_notes.setText(tr('完整发布说明'))
+        full_notes.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         full_notes.clicked.connect(self.updates.open_release_page)
-        versions.addWidget(full_notes)
-        layout.addLayout(versions)
+        for button, icon in ((self.refresh_button, "refresh-cw"), (full_notes, "arrow-up-right")):
+            button.setObjectName("releaseAction")
+            button.setIcon(toolbar_icon(icon))
+            button.setIconSize(QSize(16, 16))
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            tools.addWidget(button)
+        layout.addLayout(update_action_row(versions, tools))
         layout.addSpacing(12)
         self._divider(layout)
 
@@ -331,12 +361,12 @@ class UpdateDialog(QDialog):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(0, 18, 10, 18)
-        body_layout.setSpacing(21)
+        body_layout.setContentsMargins(0, 16, 8, 16)
+        body_layout.setSpacing(20)
         entries_widget = QWidget()
         self.entries_layout = QVBoxLayout(entries_widget)
         self.entries_layout.setContentsMargins(0, 0, 0, 0)
-        self.entries_layout.setSpacing(22)
+        self.entries_layout.setSpacing(20)
         body_layout.addWidget(entries_widget)
         self.precautions = QFrame()
         self.precautions.setObjectName("releasePrecautions")
@@ -380,21 +410,23 @@ class UpdateDialog(QDialog):
 
         self.error_label = self._label("", "releaseError")
         layout.addWidget(self.error_label)
-        layout.addSpacing(11)
+        layout.addSpacing(8)
         self._divider(layout)
-        layout.addSpacing(14)
+        footer = QVBoxLayout()
+        footer.setContentsMargins(0, 14, 0, 0)
+        footer.setSpacing(10)
         portable = portable_root() is not None
         footer_note = (tr('校验通过后，由你确认是否安装。') if self.installed else
                        tr('绿色版 · 下载 ZIP，退出软件后解压到新文件夹。') if portable
                        else tr('安装版 · 下载完成后，请关闭软件再运行安装包。'))
-        layout.addWidget(self._label(footer_note, muted=True))
-        layout.addSpacing(12)
+        self.footer_note = self._label(footer_note, muted=True)
+        footer.addWidget(self.footer_note)
         actions = QHBoxLayout()
         actions.setSpacing(10)
-        later = QPushButton(tr('稍后再说'))
-        later.setObjectName("releaseLater")
-        later.clicked.connect(self.reject)
-        actions.addWidget(later)
+        self.later_button = QPushButton(tr('稍后再说'))
+        self.later_button.setObjectName("releaseLater")
+        self.later_button.clicked.connect(self.reject)
+        actions.addWidget(self.later_button)
         actions.addStretch()
         self.github_button = QPushButton(tr('确定更新') if self.installed else tr('GitHub 下载'))
         self.github_button.setAccessibleName(tr('确定更新') if self.installed else
@@ -409,7 +441,12 @@ class UpdateDialog(QDialog):
         for button in ((self.gitee_button, self.github_button) if self.installed else
                        (self.github_button, self.gitee_button)):
             actions.addWidget(button)
-        layout.addLayout(actions)
+        self.close_button = QPushButton(tr('关闭'))
+        self.close_button.setObjectName("releaseClose")
+        self.close_button.clicked.connect(self.reject)
+        actions.addWidget(self.close_button)
+        footer.addLayout(actions)
+        layout.addLayout(footer)
         theme_manager().changed.connect(self._refresh_badge_colors)
         self.updates.changed.connect(self._refresh)
         self._refresh()
@@ -468,7 +505,7 @@ class UpdateDialog(QDialog):
                 if item.widget() is not None:
                     item.widget().deleteLater()
         precautions = []
-        groups = {kind: [] for kind in ('新增', '优化', '修复')}
+        groups = {kind: [] for kind in _NOTE_SECTIONS}
         for kind, text in release_entries(notes):
             if kind == "说明":
                 precautions.append(text)
@@ -478,22 +515,8 @@ class UpdateDialog(QDialog):
             else:
                 self.entries_layout.addWidget(self._entry_label(text))
         for kind, texts in groups.items():
-            if not texts:
-                continue
-            row = QWidget()
-            row_layout = QVBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(9)
-            badge = self._label(tr(kind), "releaseBadge")
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setFixedHeight(28)
-            badge.setMinimumWidth(50)
-            row_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
-            for text in texts:
-                label = self._entry_label(text)
-                label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-                row_layout.addWidget(label)
-            self.entries_layout.addWidget(row)
+            if texts:
+                self.entries_layout.addWidget(self._notes_section(kind, texts))
         self._refresh_badge_colors()
         self.precautions.setVisible(bool(precautions))
         if precautions:
@@ -505,21 +528,40 @@ class UpdateDialog(QDialog):
         self._toggle_precautions(False)
         self.scroll.verticalScrollBar().setValue(0)
 
+    def _notes_section(self, kind: str, texts: list[str]) -> QWidget:
+        section = QWidget()
+        grid = QGridLayout(section)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(9)
+        grid.setColumnStretch(1, 1)
+        badge = QLabel()
+        badge.setObjectName("releaseBadge")
+        badge.setProperty("kind", kind)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(22, 22)
+        grid.addWidget(badge, 0, 0)
+        heading = QHBoxLayout()
+        heading.setSpacing(8)
+        heading.addWidget(self._label(tr(kind), "releaseSection"))
+        heading.addWidget(self._label(f"({len(texts)})", muted=True))
+        heading.addStretch()
+        grid.addLayout(heading, 0, 1)
+        for row, text in enumerate(texts, 1):
+            bullet = QLabel("•")
+            bullet.setObjectName("releaseBullet")
+            grid.addWidget(bullet, row, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(self._entry_label(text), row, 1)
+        return section
+
     def _refresh_badge_colors(self, *_args) -> None:
         dark = QColor(current_theme().colors["surface"]).lightness() < 128
-        colors = {
-            tr('新增'): ("#B3C7BE", "#2E3D37"),
-            tr('优化'): ("#BCC6D8", "#313B4B"),
-            tr('修复'): ("#CEBDB3", "#403731"),
-        } if dark else {
-            tr('新增'): ("#4E6D63", "#EDF3F0"),
-            tr('优化'): ("#5B6C88", "#EEF1F6"),
-            tr('修复'): ("#786258", "#F4EFEC"),
-        }
         for badge in self.findChildren(QLabel, "releaseBadge"):
-            foreground, background = colors[badge.text()]
-            # Category colors carry meaning and stay distinct across application themes.
-            badge.setStyleSheet(f"QLabel#releaseBadge {{ color: {foreground}; background: {background}; }}")
+            icon, light_colors, dark_colors = _NOTE_SECTIONS[badge.property("kind")]
+            foreground, background = dark_colors if dark else light_colors
+            graphic = toolbar_icon(icon, foreground, themed=False)
+            badge.setPixmap(graphic.pixmap(QSize(16, 16), self.devicePixelRatioF()))
+            badge.setStyleSheet(f"QLabel#releaseBadge {{ background: {background}; }}")
 
     def _toggle_precautions(self, expanded: bool) -> None:
         self.precautions_button.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
@@ -552,7 +594,7 @@ class UpdateDialog(QDialog):
                                  if updates.latest_tag else tr('当前 v{p0}', p0=f'{__version__}'))
         try:
             date = datetime.fromisoformat(updates.published_at.replace("Z", "+00:00"))
-            self.date_label.setText(date.astimezone().strftime("%Y-%m-%d"))
+            self.date_label.setText(date.astimezone().strftime("·  %Y-%m-%d"))
             self.date_label.show()
         except (ValueError, OverflowError, OSError):
             self.date_label.hide()
@@ -572,6 +614,11 @@ class UpdateDialog(QDialog):
             self.empty_detail.setText(tr('可点击“重新获取”，或打开“完整发布说明”查看。'))
         self.error_label.setText(updates.error + tr('\n当前显示已保存的同版更新说明。') if updates.error and has_notes else "")
         self.error_label.setVisible(bool(updates.error and has_notes))
+        reading = self.installed and not updates.update_available
+        self.footer_note.setVisible(not reading)
+        self.later_button.setVisible(not reading)
+        self.close_button.setVisible(reading)
+        self.close_button.setDefault(reading)
         if self.installed:
             if updates.busy:
                 self.download_error = ''

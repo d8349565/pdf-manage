@@ -12,10 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def prune_runtime(runtime):
-    """Trim only unused video plugins and byte-identical wheel DLL copies."""
+    """Keep the CPU Python binding, without the separate C API or video decoder."""
     internal = Path(runtime).resolve() / '_internal'
     removed = []
     candidates = [(path, 'unused video decoder') for path in (internal / 'cv2').glob('opencv_videoio_ffmpeg*.dll')]
+    # In the pinned CPU wheel the pybind extension embeds ORT. The standalone
+    # C API library is for native clients and is not imported by the Python worker.
+    capi = internal / 'onnxruntime' / 'capi'
+    if (capi / 'onnxruntime_pybind11_state.pyd').is_file() and (capi / 'onnxruntime.dll').is_file():
+        candidates.append((capi / 'onnxruntime.dll', 'unused standalone C API for ORT 1.23.2 CPU'))
     # NumPy / Shapely register their own .libs directory before native imports.
     for name in ('numpy.libs', 'Shapely.libs'):
         for library in (internal / name).glob('*.dll'):
@@ -57,7 +62,8 @@ def main():
                '--add-data', str(Path(rapidocr.__file__).parent / 'config.yaml') + ';rapidocr',
                '--add-data', str(Path(rapidocr.__file__).parent / 'default_models.yaml') + ';rapidocr',
                '--collect-binaries', 'onnxruntime', '--copy-metadata', 'rapidocr',
-               '--hidden-import', 'rapidocr.inference_engine.onnxruntime',
+               '--paths', str(ROOT), '--hidden-import', 'rapidocr.inference_engine.onnxruntime',
+               '--exclude-module', 'readline', '--exclude-module', 'pyreadline3',
                '--exclude-module', 'PyQt6', '--exclude-module', 'pymupdf',
                '--exclude-module', 'torch', '--exclude-module', 'paddle', '--exclude-module', 'openvino',
                '--exclude-module', 'tensorrt', '--exclude-module', 'MNN', '--exclude-module', 'pytest',

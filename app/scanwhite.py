@@ -13,6 +13,9 @@ from app.workspace import PageRef
 
 FULL_PAGE = ((0., 0.), (1., 0.), (1., 1.), (0., 1.))
 SHOW_THROUGH_THRESHOLD = 60
+# ImageMath promotes each channel to 32 bits. Keep the temporary planes
+# bounded independently of the scan's resolution.
+_CORRECTION_PIXELS = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -278,6 +281,18 @@ def _paper_max(gray, radius):
     return gray.crop((radius, radius, w - radius, h - radius))
 
 
+def _correction_strips(size):
+    width, height = size
+    rows = max(1, _CORRECTION_PIXELS // width)
+    for top in range(0, height, rows):
+        yield 0, top, width, min(top + rows, height)
+
+
+def _correct_channel(channel, background):
+    return ImageMath.lambda_eval(
+        lambda d: d['convert'](d['a'] * 255 / d['b'], 'L'), a=channel, b=background)
+
+
 def _print_luminance(image, cancel):
     """Correct illumination before clipping any faint strokes to white."""
     gray = image.convert('L')
@@ -295,8 +310,10 @@ def _print_luminance(image, cancel):
         return gray.point(lambda v: min(255, v * 255 // max(32, hi))), paper
     paper = paper.filter(ImageFilter.GaussianBlur(radius + .5)).point(lambda v: max(32, v))
     bg = paper.resize(gray.size, Image.Resampling.BILINEAR) if small is not gray else paper
-    normalized = ImageMath.lambda_eval(
-        lambda d: d['convert'](d['gray'] * 255 / d['bg'], 'L'), gray=gray, bg=bg)
+    normalized = Image.new('L', gray.size)
+    for box in _correction_strips(gray.size):
+        check_cancel(cancel)
+        normalized.paste(_correct_channel(gray.crop(box), bg.crop(box)), box)
     return normalized, paper
 
 
@@ -558,9 +575,15 @@ def whiten_image(image, *, mode='color', strength=45, quad=FULL_PAGE, straighten
 
 
 def _whiten_standard(image, mode, strength, quad, cancel):
-    rgba=image.convert('RGBA')
-    rgb=Image.new('RGB',rgba.size,'white'); rgb.paste(rgba,mask=rgba.getchannel('A'))
-    rgb=crop_paper(rgb,quad)
+    if image.mode == 'RGB' and 'transparency' not in image.info:
+        rgb = image
+    else:
+        rgba = image.convert('RGBA')
+        rgb = Image.new('RGB', rgba.size, 'white')
+        rgb.paste(rgba, mask=rgba.getchannel('A'))
+        del rgba
+    if tuple(quad) != FULL_PAGE:
+        rgb = crop_paper(rgb, quad)
     small=rgb.copy(); small.thumbnail((1100,1100))
     radius=max(3,round(max(small.size)/90)) | 1
     paper_mask, has_ink = _neutral_paper_mask(small, cancel)
@@ -595,6 +618,25 @@ def _whiten_standard(image, mode, strength, quad, cancel):
             bg_ch = _paper_max(small_channel, radius // 2)
         background = bg_ch.filter(ImageFilter.GaussianBlur(radius / 2))
         backgrounds.append(background.resize(rgb.size, Image.Resampling.BILINEAR).point(lambda value: max(32, value)))
+    # Resize the backgrounds once for the whole page. Only the pointwise
+    # operations below can be split without changing interpolation at seams.
+    black, white = 28 + strength * .2, 252 - strength * .15
+    levels = [max(0, min(255, round((v - black) * 255 / (white - black)))) for v in range(256)] * 3
+    result = Image.new('L' if mode == 'bw' else 'RGB', rgb.size)
+    for box in _correction_strips(rgb.size):
+        check_cancel(cancel)
+        strip = _correct_strip(rgb.crop(box), [bg.crop(box) for bg in backgrounds], has_ink)
+        strip = strip.point(levels)
+        result.paste(ImageOps.grayscale(strip) if mode == 'bw' else strip, box)
+    if mode == 'bw' and strength > SHOW_THROUGH_THRESHOLD:
+        # Neighbourhood filters need the entire image, including adjacent strips.
+        del backgrounds, rgb
+        check_cancel(cancel)
+        result = _fade_show_through(result, strength, cancel)
+    return result
+
+
+def _correct_strip(rgb, backgrounds, has_ink):
     r, g, b = rgb.split()
     br, bg, bb = backgrounds
     if has_ink:
@@ -612,20 +654,8 @@ def _whiten_standard(image, mode, strength, quad, cancel):
             for ch in (rn, gn, bn)
         ]
     else:
-        corrected = [
-            ImageMath.lambda_eval(lambda d: d['convert'](d['a'] * 255 / d['b'], 'L'), a=ch, b=bg_ch)
-            for ch, bg_ch in zip((r, g, b), backgrounds)
-        ]
-    normalized=Image.merge('RGB',corrected)
-    black,white=28+strength*.2,252-strength*.15
-    result=normalized.point([max(0,min(255,round((value-black)*255/(white-black)))) for value in range(256)]*3)
-    if mode=='bw':
-        # Keep gray pencil strokes instead of turning paper texture into binary ink blobs.
-        result=ImageOps.grayscale(result)
-        if strength>SHOW_THROUGH_THRESHOLD:
-            check_cancel(cancel)
-            result=_fade_show_through(result,strength,cancel)
-    return result
+        corrected = [_correct_channel(ch, bg_ch) for ch, bg_ch in zip((r, g, b), backgrounds)]
+    return Image.merge('RGB', corrected)
 
 
 def render_scan(store, ref, cancel=None, *, max_side=4200):
@@ -637,7 +667,8 @@ def render_scan(store, ref, cancel=None, *, max_side=4200):
         width,height=store.page_size(ref)
         scale=min(300/72,max_side/max(width,height),sqrt(24_000_000/(width*height)))
         pix=page.get_pixmap(matrix=p.Matrix(scale,scale).prerotate(ref.rotation),colorspace=p.csRGB,alpha=False,annots=False)
-        return Image.frombytes('RGB',(pix.width,pix.height),pix.samples),(width,height)
+        store.trim_raster_cache()
+        return Image.frombytes('RGB',(pix.width,pix.height),pix.samples_mv),(width,height)
 
 
 @dataclass(frozen=True)
@@ -692,10 +723,13 @@ def prepare_whitening(store, pages, indices, *, mode='color', strength=45, regio
             result=whiten_image(image,mode=mode,strength=strength,quad=region,straighten=straighten,
                                 strong_cleanup=strong_cleanup,cancel=cancel)
             width, height = width * result.width / image.width, height * result.height / image.height
+            del image
             out=BytesIO()
-            result.save(out, format='PNG', compress_level=1 if mode == 'bw' and strong_cleanup else 6)
+            # This lossless PNG is only the hand-off to insert_image. MuPDF
+            # encodes the PDF image stream again when saving the document.
+            result.save(out, format='PNG', compress_level=1)
             png=out.getvalue()
-            del image, result, out
+            del result, out
         origin=store._source(ref.source_id)
         from app.pdfstructure import copy_document_properties
         with cancellable_lock(store._native_lock,cancel):
@@ -704,6 +738,7 @@ def prepare_whitening(store, pages, indices, *, mode='color', strength=45, regio
                     copy_document_properties(doc,{ref.source_id:origin.doc_locked()},[])
                 page=doc.new_page(width=width,height=height)
                 page.insert_image(page.rect,stream=png)
+                del png
                 label=store.page_label(ref)
                 if label is not None:
                     doc.set_page_labels([dict(startpage=0,prefix=label,style='')])

@@ -23,7 +23,8 @@ def _png(image: QImage) -> bytes:
     blob = QByteArray()
     buf = QBuffer(blob)
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buf, "PNG")
+    # For lossless PNG, Qt's lowest quality setting means maximum compression.
+    image.save(buf, "PNG", 0)
     buf.close()
     return bytes(blob)
 

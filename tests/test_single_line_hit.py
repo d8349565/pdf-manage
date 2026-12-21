@@ -44,6 +44,14 @@ def click(raw, point, *, zoom=1.0, scroll=(0, 0), drag_to=None):
         width=SimpleNamespace(value=lambda: 1),
     )
     fake._stroke_is_current = lambda state: True
+    fake.tool = SimpleNamespace(currentData=lambda: 'replace')
+    checked = []
+
+    def check_source(ref, rect, data):
+        assert ref is fake.stroke_page[1] and data is raw
+        checked.append(tuple(rect))
+
+    fake.host.store = SimpleNamespace(check_replacement_source=check_source)
     # canonical(): scene point -> PDF coordinates, as AnnotationTools.canonical does.
     fake.canonical = lambda pos, index=None, matrix_=None: p.Point(
         (pos.x - top.x()) , (pos.y - top.y())) * ~matrix
@@ -53,15 +61,14 @@ def click(raw, point, *, zoom=1.0, scroll=(0, 0), drag_to=None):
     end = to_scene(p.Point(drag_to)) if drag_to else start
     from app import editingui
     shown = []
-    old = editingui.QMessageBox.information
-    editingui.QMessageBox.information = staticmethod(lambda *a, **k: shown.append(a[2]))
-    try:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(editingui.QMessageBox, 'information', staticmethod(lambda *a, **k: shown.append(a[2])))
+        patch.setattr(editingui, 'run_operation', lambda host, title, work: work(None))
         try:
             AnnotationTools.finish(fake, 'replace', [start, end], fake.stroke_page)
-        except ValueError as exc:  # the caller (eventFilter) turns this into a modal prompt
+        except ValueError as exc:
             shown.append(str(exc))
-    finally:
-        editingui.QMessageBox.information = old
+    assert checked == [area for _, area in started]
     return started, shown
 
 
