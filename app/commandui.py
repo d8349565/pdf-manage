@@ -84,6 +84,7 @@ class CommandSearch(QDialog):
         query = self.query.text().casefold().split()
         phrase = ''.join(query)
         aliases = {'document.watermark': tr('去水印 删除水印 加水印'), 'scan.ocr': tr('OCR 扫描识别'),
+                   'pages.split_page': ' '.join((tr('分割单页'), tr('网格分割'))),
                    'convert.pdf_images': tr('转图片 长图'), 'pages.resize': tr('纸张大小'),
                    'document.seam_stamp': tr('骑缝章 印章'), 'pages.split': tr('拆分PDF')}
         records = []

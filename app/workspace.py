@@ -391,17 +391,29 @@ class Workspace:
         self._push(pages, None if as_copy else self.path, text, outline=outline)
 
     def replace_page_with(self, index, incoming, *, outline=None):
-        if not 0 <= index < len(self.pages) or not incoming:
+        self.replace_pages_with({index: incoming}, outline=outline)
+
+    def replace_pages_with(self, replacements, *, outline=None):
+        """Replace any set of original rows in document order with one undo command."""
+        if not replacements or any(not 0 <= row < len(self.pages) or not parts
+                                   for row, parts in replacements.items()):
             raise ValueError("请先选择一页进行分割。")
-        old = self.pages[index]
-        incoming = self._unique_pages(incoming, self.pages)
-        pages = [*self.pages[:index], *incoming, *self.pages[index + 1:]]
+        pages, first, selected = [], {}, set()
+        for row, page in enumerate(self.pages):
+            if row not in replacements:
+                pages.append(page)
+                continue
+            parts = replacements[row]
+            first[page.page_id] = len(pages)
+            selected.update(range(len(pages), len(pages) + len(parts)))
+            pages.extend(parts)
+        pages = self._unique_pages(pages)
         entries = self.outline if outline is None else outline
         if entries is not None:
-            entries = tuple(replace(entry, target_id=incoming[0].page_id)
-                            if entry.target_id == old.page_id else entry for entry in entries)
+            entries = tuple(replace(entry, target_id=pages[first[entry.target_id]].page_id)
+                            if entry.target_id in first else entry for entry in entries)
         self._push(pages, self.path, "分割页面", outline=entries)
-        self.set_selection(set(range(index, index + len(incoming))), index)
+        self.set_selection(selected, min(selected))
 
     def set_outline(self, entries):
         previous = 0

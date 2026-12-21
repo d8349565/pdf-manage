@@ -1,62 +1,239 @@
-"""Small preview dialog for dividing one PDF page into two or three pages."""
+"""Batch page splitting, with per-page cuts in displayed-page coordinates."""
+from dataclasses import replace
+
+from PyQt6.QtCore import QSignalBlocker, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QPen
+from PyQt6.QtWidgets import (
+    QBoxLayout, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
+    QMessageBox, QScrollArea, QVBoxLayout, QWidget,
+)
+
 from app.i18n import tr
+from app.output import OperationCancelled, check_cancel
+from app.pagegeometry import PT_PER_MM, SplitGrid
+from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
+from app.pagetoolsui import (
+    ClearDoubleSpinBox, ClearSpinBox, ElidedButton, ElidedComboBox, PAPER_SIZES, PageScope, spin_mm,
+)
+from app.pdfio import PdfError
+from app.progress import run_operation
+from app.workspace import preferred_scope
 
-from PyQt6.QtCore import QEvent, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout,
-                             QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget)
 
-from app.pagegeometry import PT_PER_MM
-from app.pagetoolsui import ClearComboBox, PAPER_SIZES, spin_mm
+class SplitPreview(ScrollablePagePreview):
+    cut_moved = pyqtSignal(int, str, int, float)
+
+    def __init__(self, store, pages, grid_for, caption):
+        super().__init__(store, pages, draw_content=self.draw_split, page_caption=caption)
+        self.grid_for = grid_for
+        self.drag = None
+        self.set_fit_page(True)
+        self.viewport().setMouseTracking(True)
+        self.setAccessibleName(tr('页面分割线预览'))
+        self.setToolTip(tr('拖动橙色分割线调整位置，也可输入百分比。'))
+
+    def paper_rect(self, row, rectangle):
+        area = super().paper_rect(row, rectangle)
+        area.translate(0, max(0, (rectangle.height() - 58 - area.height()) / 2))
+        return area
+
+    def draw_split(self, painter, area, row, image):
+        draw_fitted_page(painter, area, image)
+        grid = self.grid_for(row)
+        painter.save()
+        painter.translate(area.topLeft())
+        painter.setPen(QPen(QColor('#D97706'), 2))
+        w, h = area.width(), area.height()
+        for x in grid.x:
+            painter.drawLine(round(x * w), 0, round(x * w), round(h))
+        for y in grid.y:
+            painter.drawLine(0, round(y * h), round(w), round(y * h))
+        painter.setPen(QColor('white'))
+        fm = painter.fontMetrics()
+        for number, (left, top, right, bottom) in enumerate(grid.cells(), 1):
+            label = str(number)
+            width = fm.horizontalAdvance(label) + 10
+            height = fm.height() + 4
+            if width + 6 <= (right - left) * w and height + 6 <= (bottom - top) * h:
+                box = QRectF(left * w + 3, top * h + 3, width, height)
+                painter.fillRect(box, QColor(28, 40, 52, 195))
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
+
+    def hit_test(self, pos):
+        index = self.indexAt(pos.toPoint())
+        if not index.isValid():
+            return None
+        row = self.rows[index.row()]
+        area = self.paper_rect(row, self.visualRect(index))
+        if not area.contains(pos):
+            return None
+        grid = self.grid_for(row)
+        hits = []
+        for axis, coord, start, length, cuts in (
+                ('x', pos.x(), area.left(), area.width(), grid.x),
+                ('y', pos.y(), area.top(), area.height(), grid.y)):
+            for i, value in enumerate(cuts):
+                offset = coord - start - value * length
+                if abs(offset) <= 9:
+                    hits.append((abs(offset), row, axis, i, start + offset, length))
+        return min(hits)[1:] if hits else None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag = self.hit_test(event.position())
+            if self.drag:
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag:
+            self.drag_to(event.position())
+            event.accept()
+            return
+        hit = self.hit_test(event.position())
+        if hit:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if hit[1] == 'x' else Qt.CursorShape.SizeVerCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def drag_to(self, pos):
+        row, axis, i, origin, length = self.drag
+        self.cut_moved.emit(row, axis, i, ((pos.x() if axis == 'x' else pos.y()) - origin) / length)
+
+    def mouseReleaseEvent(self, event):
+        if self.drag and event.button() == Qt.MouseButton.LeftButton:
+            self.drag_to(event.position())
+            self.drag = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class _SinglePage:
+    """Support a standalone dialog initialized with a single rendered page."""
+    def __init__(self, image, size):
+        self.image = image
+        self.size = size or (image.width(), image.height())
+
+    def page_size(self, ref):
+        return self.size
+
+    def render_qimage(self, ref, width):
+        return self.image
 
 
 class PageSplitDialog(QDialog):
-    def __init__(self, parent, image, page_size=None):
+    def __init__(self, parent, image=None, page_size=None):
         super().__init__(parent)
-        self.setWindowTitle(tr('分割单页'))
-        self.setMinimumWidth(560)
-        self.page_size = page_size
-        self.base = QPixmap.fromImage(image).scaled(
-            520, 440, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
-        self._drag_cut = None
+        if image is None:
+            self.pages = tuple(parent.ws.pages)
+            store = parent.store
+            selected = parent.ws.target_indices()
+            current = parent.ws.preview_index()
+        else:
+            self.pages = (0,)
+            store = _SinglePage(image, page_size)
+            selected, current = [0], 0
+        self.row = current if not selected or current in selected else selected[0]
+        self.page_size = store.page_size(self.pages[self.row])
+        self.setWindowTitle(tr('分割页面'))
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1000, round(screen.width() * .93)), min(800, round(screen.height() * .9)))
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr('将选中的一页切成新页面；拖动橙色分割线调整位置。')))
-        if page_size is not None:
-            layout.addWidget(QLabel(tr('原页：{p0}', p0=f'{self.size_text(page_size)}')))
-        controls = QHBoxLayout()
-        self.direction = QComboBox()
-        self.direction.addItem(tr('左右分割'), "vertical")
-        self.direction.addItem(tr('上下分割'), "horizontal")
-        width, height = page_size or (image.width(), image.height())
-        self.direction.setCurrentIndex(0 if width >= height else 1)
+        layout.setContentsMargins(14, 12, 14, 12)
+        body = QHBoxLayout()
+        layout.addLayout(body, 1)
+        sidebar = QScrollArea()
+        sidebar.setFrameShape(QScrollArea.Shape.NoFrame)
+        sidebar.setWidgetResizable(True)
+        sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel = QWidget()
+        controls = QVBoxLayout(panel)
+        controls.setContentsMargins(0, 0, 10, 0)
+        controls.setSpacing(10)
+        sidebar.setWidget(panel)
+        sidebar.setFixedWidth(350)
+        settings = QVBoxLayout()
+        settings.addWidget(sidebar, 1)
+        body.addLayout(settings)
+        self.preview = SplitPreview(store, self.pages, self.grid_for, self.caption)
+        body.addWidget(self.preview, 1)
+
+        def label(text, style='caption'):
+            item = QLabel(text)
+            item.setObjectName(style)
+            item.setWordWrap(True)
+            controls.addWidget(item)
+            return item
+
+        label(tr('处理范围'))
+        self.scope = PageScope(self.pages, selected)
+        self.scope.layout().setDirection(QBoxLayout.Direction.TopToBottom)
+        mode = preferred_scope(selected, len(self.pages), default='selected')
+        self.scope.mode.setCurrentIndex(self.scope.mode.findData(mode))
+        controls.addWidget(self.scope)
+
+        label(tr('分割方式'))
+        self.direction = ElidedComboBox()
+        self.direction.addItem(tr('左右分割'), 'vertical')
+        self.direction.addItem(tr('上下分割'), 'horizontal')
+        self.direction.addItem(tr('网格分割'), 'grid')
+        self.direction.setCurrentIndex(0 if self.page_size[0] >= self.page_size[1] else 1)
         self.direction.setAccessibleName(tr('分割方向'))
-        self.parts = QComboBox()
+        self.parts = ElidedComboBox()
         self.parts.addItem(tr('分成 2 页'), 2)
         self.parts.addItem(tr('分成 3 页'), 3)
         self.parts.setAccessibleName(tr('分割后页数'))
-        controls.addWidget(self.direction)
-        controls.addWidget(self.parts)
-        layout.addLayout(controls)
+        modes = QHBoxLayout()
+        modes.addWidget(self.direction, 1)
+        modes.addWidget(self.parts, 1)
+        controls.addLayout(modes)
+        self.grid_fields = QWidget()
+        form = QGridLayout(self.grid_fields)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.rows, self.columns = ClearSpinBox(), ClearSpinBox()
+        for i, (name, spin) in enumerate(((tr('行数'), self.rows), (tr('列数'), self.columns))):
+            spin.setRange(1, 20)
+            spin.setValue(2)
+            spin.setKeyboardTracking(False)
+            spin.setAccessibleName(name)
+            form.addWidget(QLabel(name), 0, 2 * i)
+            form.addWidget(spin, 0, 2 * i + 1)
+        self.order = ElidedComboBox()
+        self.order.setAccessibleName(tr('出页顺序'))
+        self.order.addItem(tr('先横向，后纵向'), False)
+        self.order.addItem(tr('先纵向，后横向'), True)
+        form.addWidget(self.order, 1, 0, 1, 4)
+        controls.addWidget(self.grid_fields)
+        label(tr('分割线位置'))
         cuts = QHBoxLayout()
-        self.cut1 = QSpinBox()
-        self.cut1.setRange(5, 95)
-        self.cut1.setValue(50)
-        self.cut1.setSuffix("%")
-        self.cut1.setAccessibleName(tr('第一条分割线的位置'))
-        self.cut2 = QSpinBox()
-        self.cut2.setRange(10, 95)
-        self.cut2.setValue(67)
-        self.cut2.setSuffix("%")
-        self.cut2.setAccessibleName(tr('第二条分割线的位置'))
-        cuts.addWidget(QLabel(tr('分割线位置')))
-        cuts.addWidget(self.cut1)
-        self.second_label = QLabel(tr('第二条'))
-        cuts.addWidget(self.second_label)
-        cuts.addWidget(self.cut2)
-        cuts.addStretch()
-        layout.addLayout(cuts)
-        self.paper = ClearComboBox()
+        self.line = ElidedComboBox()
+        self.line.setAccessibleName(tr('分割线位置'))
+        cuts.addWidget(self.line, 1)
+        self.cut1, self.cut2 = ClearDoubleSpinBox(), ClearDoubleSpinBox()
+        for spin, name in ((self.cut1, tr('第一条分割线的位置')), (self.cut2, tr('第二条分割线的位置'))):
+            spin.setSuffix(' %')
+            spin.setDecimals(1)
+            spin.setSingleStep(.5)
+            spin.setKeyboardTracking(False)
+            spin.setAccessibleName(name)
+            cuts.addWidget(spin, 1)
+        controls.addLayout(cuts)
+        self.help = label(tr('拖动橙色分割线微调本页。'), 'hint')
+        actions = QHBoxLayout()
+        self.share = ElidedButton(tr('应用到其他页'))
+        self.reset = ElidedButton(tr('还原本页'))
+        actions.addWidget(self.share, 1)
+        actions.addWidget(self.reset, 1)
+        controls.addLayout(actions)
+        self.share.clicked.connect(self.apply_common)
+        self.reset.clicked.connect(self.reset_page)
+        self.paper = ElidedComboBox()
         self.paper.setAccessibleName(tr('分割后的纸张大小'))
         self.paper.setMaxVisibleItems(10)
         self.paper.addItem(tr('保持切后实际尺寸（不缩放）'), "original")
@@ -64,7 +241,7 @@ class PageSplitDialog(QDialog):
             self.paper.addItem(f"{name} · {width:g} × {height:g} mm", key)
         self.paper.insertSeparator(self.paper.count())
         self.paper.addItem(tr('自定义尺寸'), "custom")
-        self.orientation = ClearComboBox()
+        self.orientation = ElidedComboBox()
         self.orientation.setAccessibleName(tr('分割后的纸张方向'))
         self.orientation.addItem(tr('自动（按切后形状）'), "auto")
         self.orientation.addItem(tr('纵向'), "portrait")
@@ -72,60 +249,245 @@ class PageSplitDialog(QDialog):
         self.width_input, self.height_input = spin_mm(), spin_mm(297)
         self.width_input.setAccessibleName(tr('分割后页面宽度'))
         self.height_input.setAccessibleName(tr('分割后页面高度'))
-        self.dimensions = QWidget()
-        dimensions = QHBoxLayout(self.dimensions)
-        dimensions.setContentsMargins(0, 0, 0, 0)
-        dimensions.addWidget(QLabel(tr('宽')))
-        dimensions.addWidget(self.width_input)
-        dimensions.addWidget(QLabel(tr('高')))
-        dimensions.addWidget(self.height_input)
         self.size_form = QGridLayout()
         self.size_form.setColumnStretch(1, 1)
-        self.size_labels = tuple(QLabel(text) for text in ("分割后尺寸", "纸张方向", "实际宽高"))
-        self.size_fields = (self.paper, self.orientation, self.dimensions)
-        for row, (label, field) in enumerate(zip(self.size_labels, self.size_fields)):
-            self.size_form.addWidget(label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.size_labels = (QLabel(tr('分割后尺寸')), QLabel(tr('纸张方向')), QLabel(tr('宽')), QLabel(tr('高')))
+        self.size_fields = (self.paper, self.orientation, self.width_input, self.height_input)
+        for row, (caption, field) in enumerate(zip(self.size_labels, self.size_fields)):
+            self.size_form.addWidget(caption, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             self.size_form.addWidget(field, row, 1)
-        layout.addLayout(self.size_form)
-        self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(self.base.height() + 12)
-        self.preview.setAccessibleName(tr('页面分割线预览'))
-        self.preview.setToolTip(tr('拖动橙色分割线调整位置，也可输入百分比。'))
-        self.preview.setMouseTracking(True)
-        self.preview.installEventFilter(self)
-        layout.addWidget(self.preview)
-        self.result_summary = QLabel()
-        self.result_summary.setWordWrap(True)
+        controls.addLayout(self.size_form)
+        self.result_summary = label('', '')
         self.result_summary.setAccessibleName(tr('分割后的页面尺寸'))
-        layout.addWidget(self.result_summary)
-        self.size_hint = QLabel()
-        self.size_hint.setWordWrap(True)
-        layout.addWidget(self.size_hint)
-        hint = QLabel(tr('可撤销。原有批注和表单保留可见外观，链接与表单不再可点击或填写；原 PDF 在保存前不变。'))
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.size_hint = label('', 'hint')
+        controls.addStretch()
+        nav = QHBoxLayout()
+        self.previous = ElidedButton(tr('上一页'))
+        self.next = ElidedButton(tr('下一页'))
+        self.previous.clicked.connect(lambda: self.step(-1))
+        self.next.clicked.connect(lambda: self.step(1))
+        nav.addWidget(self.previous)
+        nav.addWidget(self.next)
+        settings.addLayout(nav)
+        footer = QHBoxLayout()
+        summary = QVBoxLayout()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        summary.addWidget(self.status)
+        note = QLabel(tr('可撤销。原有批注和表单保留可见外观，链接与表单不再可点击或填写；原 PDF 在保存前不变。'))
+        note.setObjectName('hint')
+        note.setWordWrap(True)
+        summary.addWidget(note)
+        footer.addLayout(summary, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr('分割页面'))
+        self.apply = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.apply.setText(tr('分割页面'))
+        self.apply.setObjectName('primary')
+        self.apply.setDefault(True)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr('取消'))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.direction.currentIndexChanged.connect(self.update_preview)
-        self.parts.currentIndexChanged.connect(self._parts_changed)
-        self.cut1.valueChanged.connect(self.update_preview)
-        self.cut2.valueChanged.connect(self.update_preview)
-        self.paper.currentIndexChanged.connect(self.update_preview)
-        self.orientation.currentIndexChanged.connect(self.update_preview)
-        self.width_input.valueChanged.connect(self.update_preview)
-        self.height_input.valueChanged.connect(self.update_preview)
-        self._parts_changed()
+        footer.addWidget(buttons)
+        layout.addLayout(footer)
+
+        # Keep edits by original workspace row, even across range and layout changes.
+        self.templates = {}
+        self.adjustments = {}
+        self.scope.mode.currentIndexChanged.connect(self.reset_rows)
+        self.scope.range.textChanged.connect(self.reset_rows)
+        for control in (self.direction, self.parts):
+            control.currentIndexChanged.connect(self.shape_changed)
+        for spin in (self.rows, self.columns):
+            spin.valueChanged.connect(self.shape_changed)
+        self.line.currentIndexChanged.connect(self.sync_positions)
+        self.cut1.valueChanged.connect(lambda value: self.input_cut(0, value))
+        self.cut2.valueChanged.connect(lambda value: self.input_cut(1, value))
+        for control in (self.order, self.paper, self.orientation):
+            control.currentIndexChanged.connect(self.update_preview)
+        for spin in (self.width_input, self.height_input):
+            spin.valueChanged.connect(self.update_preview)
+        self.preview.cut_moved.connect(self.move_cut)
+        self.preview.page_changed.connect(self.change_page)
+        self.preview.verticalScrollBar().valueChanged.connect(self.position_changed)
+        self.shape_changed()
+        self.reset_rows()
+
+    def reset_rows(self):
+        self.preview.drag = None
+        try:
+            rows = self.scope.indices()
+        except ValueError as exc:
+            self.preview.set_rows([])
+            self.status.setText(str(exc))
+            self.update_preview()
+            return
+        row = self.row if self.row in rows else rows[0] if rows else self.row
+        self.preview.set_rows(rows)
+        self.change_page(row)
+        if rows:
+            self.preview.scroll_to_page(row)
+
+    def step(self, delta):
+        bar = self.preview.verticalScrollBar()
+        bar.setValue(bar.value() + delta)
+
+    def position_changed(self, position):
+        if 0 <= position < len(self.preview.rows):
+            self.change_page(self.preview.rows[position])
+
+    def change_page(self, row):
+        if row != self.row:
+            self.preview.drag = None
+        self.row = row
+        self.page_size = self.preview.paper_size(row)
+        self.sync_positions()
+
+    def shape_changed(self):
+        self.preview.drag = None
+        mode = self.direction.currentData()
+        grid = mode == 'grid'
+        self.parts.setVisible(not grid)
+        self.grid_fields.setVisible(grid)
+        if self.rows.value() == self.columns.value() == 1:
+            other = self.columns if self.sender() is self.rows else self.rows
+            with QSignalBlocker(other):
+                other.setValue(2)
+        rows, cols = self.rows.value(), self.columns.value()
+        if not grid:
+            rows, cols = ((1, self.parts.currentData()) if mode == 'vertical'
+                          else (self.parts.currentData(), 1))
+        self.shape = rows, cols
+        self.equal = SplitGrid(tuple(i / cols for i in range(1, cols)),
+                               tuple(i / rows for i in range(1, rows)))
+        self.common = self.templates.setdefault(self.shape, {})
+        self.overrides = self.adjustments.setdefault(self.shape, {})
+        self.order.setEnabled(rows > 1 and cols > 1)
+        self.line.setVisible(grid)
+        self.cut2.setVisible(not grid and self.parts.currentData() == 3)
+        with QSignalBlocker(self.line):
+            self.line.clear()
+            for i in range(cols - 1):
+                self.line.addItem(tr('竖线 {p0}', p0=i + 1), ('x', i))
+            for i in range(rows - 1):
+                self.line.addItem(tr('横线 {p0}', p0=i + 1), ('y', i))
+        self.sync_positions()
+
+    def grid_for(self, row):
+        grid = self.overrides.get(row, self.common.get(row, self.equal))
+        return replace(grid, column_first=self.order.currentData())
 
     @property
     def cuts(self):
-        return ((self.cut1.value(), self.cut2.value()) if self.parts.currentData() == 3
-                else (self.cut1.value(),))
+        grid = self.grid_for(self.row)
+        return tuple(value * 100 for value in grid.x + grid.y)
+
+    def caption(self, row):
+        text = tr('第 {p0} 页', p0=row + 1) + '  ·  ' + self.size_text(self.preview.paper_size(row))
+        if row in self.overrides:
+            text += '  ·  ' + tr('本页已微调')
+        return text
+
+    def sync_positions(self):
+        grid = self.grid_for(self.row)
+        fields = [(self.cut1, self.line.currentData())]
+        if not self.cut2.isHidden():
+            fields.append((self.cut2, self.line.itemData(1)))
+        for spin, (axis, i) in fields:
+            stops = (0., *getattr(grid, axis), 1.)
+            with QSignalBlocker(spin):
+                spin.setRange(stops[i] * 100 + 5, stops[i + 2] * 100 - 5)
+                spin.setValue(stops[i + 1] * 100)
+        self.update_preview()
+
+    def input_cut(self, field, percent):
+        axis, i = self.line.itemData(1) if field else self.line.currentData()
+        self.move_cut(self.row, axis, i, percent / 100)
+
+    def move_cut(self, row, axis, index, value):
+        if row != self.row or not self.preview.rows:
+            return
+        grid = self.grid_for(row)
+        cuts = list(getattr(grid, axis))
+        stops = [0., *cuts, 1.]
+        value = max(stops[index] + .05, min(stops[index + 2] - .05, round(value, 3)))
+        if abs(value - cuts[index]) < .0005:
+            return
+        cuts[index] = value
+        changed = replace(grid, **{axis: tuple(cuts)}, column_first=False)
+        if changed == self.common.get(row, self.equal):
+            self.overrides.pop(row, None)
+        else:
+            self.overrides[row] = changed
+        if self.direction.currentData() == 'grid':
+            with QSignalBlocker(self.line):
+                self.line.setCurrentIndex(index if axis == 'x' else len(grid.x) + index)
+        self.sync_positions()
+
+    def apply_common(self):
+        grid = replace(self.grid_for(self.row), column_first=False)
+        self.overrides.pop(self.row, None)
+        kept = 0
+        for row in self.preview.rows:
+            if row in self.overrides:
+                kept += 1
+            else:
+                self.common[row] = grid
+        self.update_preview()
+        self.help.setText(tr('已应用到 {p0} 页，保留 {p1} 页微调。', p0=len(self.preview.rows) - kept, p1=kept))
+
+    def reset_page(self):
+        self.overrides.pop(self.row, None)
+        self.sync_positions()
+
+    def update_preview(self):
+        rows = self.preview.rows
+        self.preview.viewport().update()
+        self.apply.setEnabled(bool(rows))
+        self.share.setVisible(len(rows) > 1)
+        current = self.overrides.get(self.row, self.common.get(self.row, self.equal))
+        self.share.setEnabled(any(row != self.row and row not in self.overrides
+                                  and self.common.get(row, self.equal) != current for row in rows))
+        self.reset.setEnabled(self.row in self.overrides)
+        self.help.setText(tr('拖动只调整本页。应用到其他页时，保留已微调的页面。')
+                          if len(rows) > 1 else tr('拖动橙色分割线微调本页。'))
+        self.previous.setEnabled(bool(rows) and self.row != rows[0])
+        self.next.setEnabled(bool(rows) and self.row != rows[-1])
+        if rows:
+            self.status.setText(tr('选中 {p0} 页，分割为 {p1} 页', p0=len(rows), p1=len(rows) * self.equal.count))
+        preset = self.paper.currentData()
+        for i, visible in ((1, preset in PAPER_SIZES), (2, preset == 'custom'), (3, preset == 'custom')):
+            self.size_labels[i].setVisible(visible)
+            self.size_fields[i].setVisible(visible)
+        target = self.target_size()
+        self.size_hint.setText(tr('保持内容实际大小，不缩放；打印时选择“实际大小”或“100%”。')
+                               if target is None else tr('每部分内容等比缩放、居中到所选纸张，可能留白。'))
+        self.result_summary.setVisible(bool(rows))
+        width, height = self.page_size
+        sizes = []
+        for left, top, right, bottom in self.grid_for(self.row).cells():
+            content = (width * (right - left), height * (bottom - top))
+            size = target or content
+            if self.auto_orient and (size[0] > size[1]) != (content[0] > content[1]):
+                size = size[::-1]
+            sizes.append(self.size_text(size))
+        if len(set(sizes)) == 1:
+            text = tr('分割后：{p0} 张 · 每张 {p1}', p0=len(sizes), p1=sizes[0])
+        else:
+            text = '\n'.join(tr('第 {p0} 张 · {p1}', p0=i, p1=size)
+                             for i, size in enumerate(sizes[:3], 1))
+            if len(sizes) > 3:
+                text += '\n…'
+        self.result_summary.setText(text)
+        self.result_summary.setToolTip('\n'.join(f'{i}  {size}' for i, size in enumerate(sizes, 1)))
+
+    def accept(self):
+        if self.apply.isEnabled():
+            super().accept()
+
+    def done(self, result):
+        self.preview.shutdown()
+        super().done(result)
 
     @staticmethod
     def size_text(size):
@@ -135,8 +497,8 @@ class PageSplitDialog(QDialog):
                       if abs(ordered[0] - w) <= .75 and abs(ordered[1] - h) <= .75), None)
         name = match[0] if match else ""
         if match and max(abs(ordered[0] - match[1]), abs(ordered[1] - match[2])) > .1:
-            name = f"约 {name}"
-        shape = "横向" if width > height else "纵向"
+            name = f'≈ {name}'
+        shape = tr('横向') if width > height else tr('纵向')
         prefix = f"{name}（{shape}）· " if name else ""
         return f"{prefix}{width:.1f} × {height:.1f} mm"
 
@@ -155,106 +517,47 @@ class PageSplitDialog(QDialog):
     def auto_orient(self):
         return self.paper.currentData() in PAPER_SIZES and self.orientation.currentData() == "auto"
 
-    def eventFilter(self, watched, event):
-        if watched is not self.preview:
-            return super().eventFilter(watched, event)
-        kind = event.type()
-        if kind == QEvent.Type.Leave and self._drag_cut is None:
-            self.preview.unsetCursor()
-        if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove,
-                        QEvent.Type.MouseButtonRelease):
-            return super().eventFilter(watched, event)
 
-        size = self.base.deviceIndependentSize()
-        page = QRectF(0, 0, size.width(), size.height())
-        page.moveCenter(QRectF(self.preview.contentsRect()).center())
-        vertical = self.direction.currentData() == "vertical"
-        origin = page.left() if vertical else page.top()
-        pixels = self.base.width() - 1 if vertical else self.base.height() - 1
-        scale = self.base.devicePixelRatioF()
-        span = pixels / scale
-        if span <= 0:
-            return super().eventFilter(watched, event)
-        coordinate = event.position().x() if vertical else event.position().y()
-        handled = False
-        if self._drag_cut is not None and (
-                kind == QEvent.Type.MouseMove or
-                kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton):
-            control, offset = self._drag_cut
-            control.setValue(round((coordinate - origin - offset) / span * 100))
-            handled = True
-            if kind == QEvent.Type.MouseButtonRelease:
-                self._drag_cut = None
+def split_pages(host):
+    ws = host.ws
+    if not ws.target_indices() or not host._allow_operation('modify') or not host._allow_operation('copy'):
+        return
+    before, outline = tuple(ws.pages), ws.outline
+    try:
+        dialog = PageSplitDialog(host)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            plan = {row: dialog.grid_for(row) for row in dialog.scope.indices()}
+            size, orient = dialog.target_size(), dialog.auto_orient
+        finally:
+            dialog.preview.shutdown()
+            dialog.deleteLater()
 
-        positions = [origin + round(pixels * value / 100) / scale for value in self.cuts]
-        nearest = min(range(len(positions)), key=lambda i: abs(coordinate - positions[i]))
-        hit = page.contains(event.position()) and abs(coordinate - positions[nearest]) <= 10
-        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton and hit:
-            control = (self.cut1, self.cut2)[nearest]
-            self._drag_cut = (control, coordinate - positions[nearest])
-            control.setFocus(Qt.FocusReason.MouseFocusReason)
-            handled = True
-        if self._drag_cut is not None or hit:
-            self.preview.setCursor(Qt.CursorShape.SizeHorCursor if vertical else Qt.CursorShape.SizeVerCursor)
-        else:
-            self.preview.unsetCursor()
-        return handled or super().eventFilter(watched, event)
+        def work(progress, cancel):
+            entries = outline if outline is not None else host.store.outline_entries(before)
+            changes = {}
+            for step, (row, grid) in enumerate(plan.items(), 1):
+                check_cancel(cancel)
+                progress(step - 1, len(plan), tr('第 {p0} 页 · {p1}', p0=row + 1, p1=f'{step} / {len(plan)}'))
+                try:
+                    changes[row] = host.store.split_grid(before[row], grid, target_size=size,
+                                                         auto_orient=orient, cancel=cancel)
+                except (ValueError, PdfError, RuntimeError, OSError) as exc:
+                    raise ValueError(tr('第 {p0} 页：{p1}', p0=row + 1, p1=str(exc))) from exc
+            check_cancel(cancel)
+            return changes, entries
 
-    def _parts_changed(self):
-        triple = self.parts.currentData() == 3
-        self.second_label.setVisible(triple)
-        self.cut2.setVisible(triple)
-        self.cut1.blockSignals(True)
-        self.cut2.blockSignals(True)
-        self.cut1.setRange(5, 95)
-        self.cut2.setRange(10, 95)
-        self.cut1.setValue(33 if triple else 50)
-        self.cut2.setValue(67)
-        self.cut1.blockSignals(False)
-        self.cut2.blockSignals(False)
-        self.update_preview()
-
-    def update_preview(self):
-        triple = self.parts.currentData() == 3
-        if triple:
-            self.cut1.setMaximum(self.cut2.value() - 5)
-            self.cut2.setMinimum(self.cut1.value() + 5)
-        else:
-            self.cut1.setMaximum(95)
-        pixmap = QPixmap(self.base)
-        painter = QPainter(pixmap)
-        painter.setPen(QPen(QColor("#D97706"), 3))
-        for value in self.cuts:
-            ratio = value / 100
-            if self.direction.currentData() == "vertical":
-                x = round((pixmap.width() - 1) * ratio)
-                painter.drawLine(x, 0, x, pixmap.height() - 1)
-            else:
-                y = round((pixmap.height() - 1) * ratio)
-                painter.drawLine(0, y, pixmap.width() - 1, y)
-        painter.end()
-        self.preview.setPixmap(pixmap)
-        preset = self.paper.currentData()
-        for row, visible in ((1, preset in PAPER_SIZES), (2, preset == "custom")):
-            self.size_labels[row].setVisible(visible)
-            self.size_fields[row].setVisible(visible)
-        target_size = self.target_size()
-        self.size_hint.setText(
-            tr('保持内容实际大小，不缩放；打印时选择“实际大小”或“100%”。') if target_size is None
-            else tr('每部分内容等比缩放、居中到所选纸张，可能留白。'))
-        self.result_summary.setVisible(self.page_size is not None)
-        if self.page_size is not None:
-            width, height = self.page_size
-            vertical = self.direction.currentData() == "vertical"
-            stops = (0, *self.cuts, 100)
-            sizes = []
-            for start, end in zip(stops, stops[1:]):
-                fraction = (end - start) / 100
-                content = (width * fraction, height) if vertical else (width, height * fraction)
-                size = target_size or content
-                if self.auto_orient and (size[0] > size[1]) != (content[0] > content[1]):
-                    size = size[::-1]
-                sizes.append(self.size_text(size))
-            text = (f"分割后：{len(sizes)} 张 · 每张 {sizes[0]}" if len(set(sizes)) == 1
-                    else "分割后：" + "；".join(f"第 {i} 张 {size}" for i, size in enumerate(sizes, 1)))
-            self.result_summary.setText(text)
+        changes, entries = run_operation(host, tr('分割页面'), work, cancellable=True)
+        if host.ws is not ws or tuple(ws.pages) != before or ws.outline != outline:
+            raise ValueError(tr('工作区已改变，请重新选择页面。'))
+        ws.replace_pages_with(changes, outline=entries)
+        host.refresh()
+        host.statusBar().showMessage(host.shortcut_manager.hint(
+            'edit.undo', tr('已分割为 {p0} 页；可撤销。', p0=sum(map(len, changes.values())))), 6000)
+    except OperationCancelled:
+        host._release_unused_docs()
+        host.statusBar().showMessage(tr('已取消，页面未修改。'), 5000)
+    except (ValueError, PdfError, RuntimeError, OSError) as exc:
+        host._release_unused_docs()
+        QMessageBox.warning(host, tr('分割失败'), str(exc))

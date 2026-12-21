@@ -8,6 +8,57 @@ from app.pdfworker import write_pdf
 from app.workspace import Workspace
 
 
+@pytest.mark.parametrize("column_first,order", [(False, "ABCDEF"), (True, "ADBECF")])
+def test_grid_split_non_adjacent_rows_order_bookmarks_and_undo(tmp_path, column_first, order):
+    from app.pagegeometry import SplitGrid
+
+    path = tmp_path / 'sheets.pdf'
+    with p.open() as doc:
+        for n in range(3):
+            page = doc.new_page(width=600, height=400)
+            for i, letter in enumerate('ABCDEF'):
+                page.insert_text((60 + 200 * (i % 3), 70 + 200 * (i // 3)), f'{n}{letter}')
+        doc.set_toc([[1, key, i + 1] for i, key in enumerate(('first', 'middle', 'last'))])
+        doc.save(path)
+    original = path.read_bytes()
+    store = PdfStore()
+    try:
+        refs = store.load(str(path))
+        ws = Workspace()
+        ws.open_replace(refs, str(path))
+        changes = {
+            2: store.split_grid(refs[2], SplitGrid((.4, .65), (.55,), column_first)),
+            0: store.split_grid(refs[0], SplitGrid((.3, .65), (.5,), column_first)),
+        }
+        ws.replace_pages_with(changes, outline=store.outline_entries(refs))
+        assert ws.pages == changes[0] + [refs[1]] + changes[2]
+        assert ws.selected == set(range(13)) - {6}
+        assert store.page_size(ws.pages[0]) == pytest.approx((180, 200))
+        assert store.page_size(ws.pages[7]) == pytest.approx((240, 220))
+        dest = tmp_path / 'grid.pdf'
+        store.write(ws.pages, str(dest), options=WriteOptions(outline=ws.outline))
+        with p.open(dest) as doc:
+            assert [item[2] for item in doc.get_toc()] == [1, 7, 8]
+            for i, letter in enumerate(order):
+                assert doc[i].get_text().strip() == '0' + letter
+                assert doc[7 + i].get_text().strip() == '2' + letter
+        ws.undo_stack.undo()
+        assert ws.pages == refs and ws.outline is None
+        ws.undo_stack.redo()
+        assert ws.pages == changes[0] + [refs[1]] + changes[2]
+        assert path.read_bytes() == original
+    finally:
+        store.close_all()
+
+
+@pytest.mark.parametrize("cuts", [(), (-.1,), (.04,), (.3, .34), (.8, .2), (float("nan"),)])
+def test_grid_rejects_empty_or_unsafe_cells(cuts):
+    from app.pagegeometry import SplitGrid
+
+    with pytest.raises(ValueError):
+        SplitGrid(y=cuts)
+
+
 def test_split_keeps_visible_content_and_undo(tmp_path):
     source = tmp_path / "source.pdf"
     with p.open() as doc:

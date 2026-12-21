@@ -293,14 +293,17 @@ class InstanceRouter(QObject):
                     valid, identifier = False, ''
                 if valid and identifier not in self.seen:
                     self.seen.append(identifier)
-                    self.pending.append(paths)
-                    if not self.timer.isActive():
-                        self.timer.start(0)
+                    self.enqueue(paths)
                 sock.write(json.dumps(dict(id=identifier, accepted=valid, pid=os.getpid())).encode() + b'\n')
                 sock.disconnectFromServer()
             socket.readyRead.connect(read)
             socket.disconnected.connect(socket.deleteLater)
             read()
+
+    def enqueue(self, paths):
+        self.pending.append(paths)
+        if not self.timer.isActive():
+            self.timer.start(0)
 
     def _drain(self):
         window = self.window

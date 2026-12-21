@@ -442,7 +442,11 @@ def test_export_tools_flow_without_stretching_the_open_form(loaded_window):
             QApplication.processEvents()
         tools = window.export_tools
         bottom = window.split_button.mapTo(tools.widget(), window.split_button.rect().bottomLeft()).y()
-        following = tools.headers[2].mapTo(tools.widget(), QPoint()).y()
+        word = window.word_tool_button
+        following = word.mapTo(tools.widget(), QPoint()).y()
+        excel = tools.headers[2].mapTo(tools.widget(), QPoint()).y()
+        assert word.isVisible() and word.height() == tools.headers[2].height()
+        assert 0 <= excel - following - word.height() <= 8
         gaps.append(following - bottom)
         assert 0 < gaps[-1] <= 32, '下一项应紧跟设置，不能被空白推到底部'
     assert abs(gaps[0] - gaps[1]) <= 2

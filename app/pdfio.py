@@ -483,17 +483,21 @@ class PdfStore:
 
     def split_page(self, ref: PageRef, direction: str, cuts: tuple[float, ...], *, fit_a4=False,
                    target_size: tuple[float, float] | None = None, auto_orient=False):
-        """Create vector-preserving split pages in memory; the original source stays untouched."""
+        from app.pagegeometry import SplitGrid
+
+        if direction not in ("vertical", "horizontal") or len(cuts) not in (1, 2):
+            raise ValueError(tr('请至少分成两页。'))
+        grid = SplitGrid(x=cuts) if direction == "vertical" else SplitGrid(y=cuts)
+        return self.split_grid(ref, grid, fit_a4=fit_a4, target_size=target_size, auto_orient=auto_orient)
+
+    def split_grid(self, ref, grid, *, fit_a4=False, target_size=None, auto_orient=False, cancel=None):
+        """Clip each cell directly from the same normalized, vector-preserving page."""
         import pymupdf as p
         from app.pdfstructure import copy_document_properties
 
+        check_cancel(cancel)
         self.require_operation([ref], "modify")
         self.require_operation([ref], "copy")
-        stops = (0.0, *cuts, 1.0)
-        if (direction not in ("vertical", "horizontal") or len(cuts) not in (1, 2)
-                or any(not math.isfinite(v) for v in cuts)
-                or any(b - a < .05 - 1e-9 for a, b in zip(stops, stops[1:]))):
-            raise ValueError("分割位置无效，每一部分至少保留页面的 5%。")
         if fit_a4 and target_size is None:
             target_size, auto_orient = p.paper_size("a4"), True
         if target_size is not None and (len(target_size) != 2 or any(
@@ -503,7 +507,7 @@ class PdfStore:
         with p.open() as source, p.open() as normalized, p.open() as result:
             with origin.lock:
                 copy_document_properties(result, {ref.source_id: origin.doc_locked()}, [])
-            with self._render_page(ref) as page:
+            with self._render_page(ref, cancel) as page:
                 source.insert_pdf(page.parent, from_page=page.number, to_page=page.number,
                                   links=False, annots=True, widgets=True)
                 rotation = (page.rotation + ref.rotation) % 360
@@ -515,9 +519,9 @@ class PdfStore:
             # Import the visible CropBox without changing its origin or extent.
             if source[0].get_contents():
                 visible.show_pdf_page(visible.rect, source, 0, rotate=-rotation)
-            for start, end in zip(stops, stops[1:]):
-                clip = (p.Rect(start * width, 0, end * width, height) if direction == "vertical"
-                        else p.Rect(0, start * height, width, end * height))
+            for left, top, right, bottom in grid.cells():
+                check_cancel(cancel)
+                clip = p.Rect(left * width, top * height, right * width, bottom * height)
                 with p.open() as cropped:
                     cropped.insert_pdf(normalized, from_page=0, to_page=0, links=False,
                                        annots=False, widgets=False)
@@ -542,7 +546,7 @@ class PdfStore:
         except Exception:
             doc.close()
             raise
-        return [PageRef(sid, ref.source_path, i) for i in range(len(stops) - 1)]
+        return [PageRef(sid, ref.source_path, i) for i in range(grid.count)]
 
     def source_rotation(self, ref: PageRef) -> int:
         """页面在源文件里自带的 /Rotate（0/90/180/270）。同样只查表，UI 线程可放心调用。"""

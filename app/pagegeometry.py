@@ -1,4 +1,6 @@
 """Lossless, reversible page geometry edits in visible-page coordinates."""
+from dataclasses import dataclass
+from itertools import pairwise, product
 import json
 import math
 import re
@@ -10,6 +12,36 @@ from app.workspace import PageEdit
 
 PT_PER_MM = 72 / 25.4
 _NUMBER = re.compile(r'[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?')
+
+
+@dataclass(frozen=True)
+class SplitGrid:
+    """Interior cuts in visible-page coordinates, shared by preview and PDF output."""
+    x: tuple[float, ...] = ()
+    y: tuple[float, ...] = ()
+    column_first: bool = False
+
+    def __post_init__(self):
+        if not (self.x or self.y):
+            raise ValueError(tr('请至少分成两页。'))
+        for cuts in (self.x, self.y):
+            if (any(not math.isfinite(v) for v in cuts)
+                    or any(b - a < .05 - 1e-9 for a, b in pairwise((0., *cuts, 1.)))):
+                raise ValueError(tr('宽和高都要至少保留 5%。'))
+
+    @property
+    def count(self):
+        return (len(self.x) + 1) * (len(self.y) + 1)
+
+    def cells(self):
+        columns = pairwise((0., *self.x, 1.))
+        rows = pairwise((0., *self.y, 1.))
+        if self.column_first:
+            for (left, right), (top, bottom) in product(columns, rows):
+                yield left, top, right, bottom
+        else:
+            for (top, bottom), (left, right) in product(rows, columns):
+                yield left, top, right, bottom
 
 
 def geometry_edit(store, ref, size=None, angle=0):

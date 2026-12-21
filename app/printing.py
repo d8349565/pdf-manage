@@ -7,7 +7,6 @@ from bisect import bisect_left
 import base64
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from html import escape
 import math
 import os
 import sys
@@ -19,7 +18,6 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QColor,
     QFont,
-    QFontMetrics,
     QImage,
     QPageLayout,
     QPageSize,
@@ -47,16 +45,14 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QStyle,
-    QStyleOptionComboBox,
     QStyledItemDelegate,
     QToolButton,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from app.icons import toolbar_icon
-from app.pagetoolsui import ClearComboBox, ClearSpinBox
+from app.pagetoolsui import ElidedComboBox, ClearSpinBox, ElidedButton
 from app.pdfio import NeedPassword, PdfError, PdfStore
 from app.output import OperationCancelled, check_cancel
 from app.progress import OperationThread, run_operation
@@ -1055,50 +1051,45 @@ class SheetPreview(QWidget):
         self.update()
 
 
-class _PrintCombo(ClearComboBox):
+class _OrientationButtons(QWidget):
+    """One exclusive choice shared by preview, printer properties and output."""
+    currentIndexChanged = pyqtSignal(int)
+    values = ("auto", "portrait", "landscape")
+
     def __init__(self):
         super().__init__()
-        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setAccessibleName(tr('纸张方向'))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.group = QButtonGroup(self)
+        for index, text in enumerate((tr('自动'), tr('纵向'), tr('横向'))):
+            button = ElidedButton(text)
+            button.setToolTip(text if index else tr('自动时，单页跟随原页方向；两页根据上下或左右排布决定纸张方向。'))
+            button.setCheckable(True)
+            button.setChecked(index == 0)
+            self.group.addButton(button, index)
+            layout.addWidget(button, 1)
+        self.group.idToggled.connect(self._toggled)
+        set_theme_style(self, """
+            QPushButton {
+                background: #FFFFFF; border: 1px solid #D7E8E4; color: #33483F;
+                border-radius: 6px; padding: 5px 2px; min-width: 0;
+            }
+            QPushButton:hover { background: #F0FDFA; border-color: #5EEAD4; }
+            QPushButton:checked { background: #CCFBF1; border-color: #0F766E; color: #115E59; }
+            QPushButton:focus { border-color: #0F766E; }
+        """)
 
-    def initStyleOption(self, option):  # noqa: N802 - Qt 回调
-        super().initStyleOption(option)
-        option.currentText = self._elided(option, option.currentText)
+    def _toggled(self, index, checked):
+        if checked:
+            self.currentIndexChanged.emit(index)
 
-    def _elided(self, option, text):
-        text_rect = self.style().subControlRect(
-            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self)
-        return option.fontMetrics.elidedText(
-            " ".join(text.splitlines()), Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
+    def currentData(self):
+        return self.values[self.group.checkedId()]
 
-    def resizeEvent(self, event):  # noqa: N802 - Qt 回调
-        super().resizeEvent(event)
-        if not self.count() and self.placeholderText() and self.toolTip():
-            option = QStyleOptionComboBox()
-            super().initStyleOption(option)
-            self.setPlaceholderText(self._elided(option, self.toolTip()))
-
-    def event(self, event):
-        if event.type() == QEvent.Type.ToolTip and (value := self.currentText()):
-            option = QStyleOptionComboBox()
-            self.initStyleOption(option)
-            if option.currentText != value:
-                parts = [escape(value)]
-                if self.toolTip():
-                    parts.append(escape(self.toolTip()))
-                QToolTip.showText(event.globalPos(), "<qt>" + "<br>".join(parts) + "</qt>", self)
-                return True
-        return super().event(event)
-
-    def showPopup(self):  # noqa: N802 - Qt 回调
-        view = self.view()
-        selected_font = QFont(view.font())
-        selected_font.setWeight(max(selected_font.weight(), QFont.Weight.DemiBold))
-        metrics = QFontMetrics(selected_font)
-        widest = max((metrics.horizontalAdvance(self.itemText(row)) for row in range(self.count())), default=0)
-        # 选中项加粗，右侧还要为勾选标记、边框和滚动条预留空间。
-        width = widest + 46 + view.verticalScrollBar().sizeHint().width()
-        view.setMinimumWidth(min(width, self.screen().availableGeometry().width()))
-        super().showPopup()
+    def setCurrentIndex(self, index):
+        self.group.button(index).setChecked(True)
 
 
 class _BatchFileDelegate(QStyledItemDelegate):
@@ -1598,7 +1589,7 @@ class PrintDialog(QDialog):
                 jobs.append((file, replace(options, page_indices=indices)))
         return jobs
 
-    def _update_batch_controls(self, options: PrintOptions, preview_sheets: int) -> None:
+    def _update_batch_controls(self, options: PrintOptions, preview_sheets: list[Sheet]) -> None:
         row = self.batch_list.currentRow()
         selected = self._selected_batch_file()
         reading = self._batch_read_on_show or self._batch_reader is not None
@@ -1624,8 +1615,12 @@ class PrintDialog(QDialog):
                 message = f"{selected.issue}\n{message}"
         elif jobs:
             pages = sum(len(job.page_indices) for _, job in jobs)
-            sheets = sum(preview_sheets if file is selected else len(build_sheets(file.pages, job, self.store))
-                         for file, job in jobs)
+            sheets = 0
+            for file, job in jobs:
+                batch = preview_sheets if file is selected else build_sheets(file.pages, job, self.store)
+                sheets += len(batch)
+                if file is not selected:
+                    self._collect_directions(batch)
             message = tr('{p0} 个文件 · {p1} 页 · 预计 {p2} 张纸',
                          p0=len(jobs), p1=pages, p2=sheets * options.copies)
         else:
@@ -1652,7 +1647,7 @@ class PrintDialog(QDialog):
     def _build_sidebar(self) -> QWidget:
         batch = self.ws is None
         # Every field shares the scroll area's minimum width, including paper names.
-        combo_type = _PrintCombo
+        combo_type = ElidedComboBox
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(312 if batch else 356)
@@ -1762,17 +1757,12 @@ class PrintDialog(QDialog):
         self.combo_paper = combo_type()
         self.combo_paper.setAccessibleName(tr('纸张大小'))
         self.combo_paper.currentIndexChanged.connect(self._on_paper_changed)
-        self.combo_orient = combo_type()
-        self.combo_orient.setAccessibleName(tr('纸张方向'))
-        for text, value in ((tr('自动'), "auto"), (tr('纵向'), "portrait"), (tr('横向'), "landscape")):
-            self.combo_orient.addItem(text, value)
-        self.combo_orient.setToolTip(tr('自动时，单页跟随原页方向；两页根据上下或左右排布决定纸张方向。'))
+        self.combo_orient = _OrientationButtons()
+        self.orientation_caption = self._caption(tr('纸张方向'))
+        self.orientation_caption.setWordWrap(True)
         self.combo_orient.currentIndexChanged.connect(self._on_paper_changed)
-        paper_row = QHBoxLayout()
-        paper_row.setSpacing(10)
-        paper_row.addWidget(self._field(tr('纸张大小'), self.combo_paper), 1)
-        paper_row.addWidget(self._field(tr('纸张方向'), self.combo_orient), 1)
-        lay.addLayout(paper_row)
+        lay.addWidget(self._field(tr('纸张大小'), self.combo_paper))
+        lay.addWidget(self._field(self.orientation_caption, self.combo_orient))
 
         self.combo_scale = combo_type()
         self.combo_scale.setAccessibleName(tr('页面缩放'))
@@ -2071,6 +2061,12 @@ class PrintDialog(QDialog):
         middle = self.scroll.verticalScrollBar().value() + self.scroll.viewport().height() // 2
         self._set_sheet_counter(self.canvas.sheet_at(middle))
 
+    def _collect_directions(self, sheets):
+        for sheet in sheets:
+            self._directions.update((sheet.front_portrait, sheet.back_portrait))
+            if len(self._directions) == 2:
+                break
+
     def _set_sheet_counter(self, index: int) -> None:
         total = len(self.canvas.sheets)
         self._sheet_index = max(0, min(index, total - 1)) if total else 0
@@ -2080,6 +2076,18 @@ class PrintDialog(QDialog):
         )
         self.btn_prev.setEnabled(current > 1)
         self.btn_next.setEnabled(0 < current < total)
+        caption = tr('纸张方向')
+        if total and self.combo_orient.currentData() == 'auto':
+            sheet = self.canvas.sheets[self._sheet_index]
+            if not sheet.mixed and len(self._directions) > 1:
+                caption += ' · ' + tr('横竖混排')
+            front = tr('纵向') if sheet.front_portrait else tr('横向')
+            if sheet.mixed:
+                back = tr('纵向') if sheet.back_portrait else tr('横向')
+                caption += ' · ' + tr('正面{p0}，背面{p1}', p0=front, p1=back)
+            else:
+                caption += ' · ' + tr('当前{p0}', p0=front)
+        self.orientation_caption.setText(caption)
 
     def _active_devmode(self) -> bytes | None:
         name = self.combo_printer.currentText()
@@ -2178,9 +2186,7 @@ class PrintDialog(QDialog):
             if after.orientation in ("portrait", "landscape") and (
                 previous_options.orientation != "auto" or after.orientation != before.orientation
             ):
-                index = self.combo_orient.findData(after.orientation)
-                if index >= 0:
-                    self.combo_orient.setCurrentIndex(index)
+                self.combo_orient.setCurrentIndex(self.combo_orient.values.index(after.orientation))
 
             if after.copies is not None and after.copies >= 1:
                 self.spin_copies.setValue(max(1, min(999, after.copies)))
@@ -2402,6 +2408,8 @@ class PrintDialog(QDialog):
         geometries = self._geometries(options)
         sheets = build_sheets(self.pages, options, self.store)
         preview_duplex = ("long_edge" if options.orientation == "portrait" else "short_edge") if options.booklet else duplex
+        self._directions = set()
+        self._collect_directions(sheets)
         self.canvas.set_data(self.pages, sheets, geometries, preview_duplex, options)
         self.cell_order_field.setVisible(options.pages_per_face > 2 and not options.booklet)
         self.combo_cell_order.setVisible(options.pages_per_face > 2 and not options.booklet)
@@ -2411,7 +2419,7 @@ class PrintDialog(QDialog):
 
         self.btn_printer_props.setEnabled(bool(options.printer_name) and winprint.is_supported() and not self._printing)
         if self.ws is None:
-            self._update_batch_controls(options, len(sheets))
+            self._update_batch_controls(options, sheets)
         else:
             self._update_print_summary(options, sheets, geometries)
             self.btn_print.setEnabled(bool(options.printer_name) and bool(sheets) and not self._printing)

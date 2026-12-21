@@ -1394,6 +1394,115 @@ def test_split_page_action_replaces_one_page_and_undoes(reader, monkeypatch):
     assert tuple(reader.ws.pages) == before
 
 
+def test_split_batch_tuning_and_scope_preserve_exceptions(reader, qapp):
+    from app.pagesplitui import PageSplitDialog
+    reader.stack.setCurrentIndex(1)
+    reader.ws.insert_pages([reader.ws.pages[0]], at_index=2)
+    reader.ws.set_selection({0, 1, 2}, 0)
+    reader._sync_controls()
+    assert reader.split_page_action.isEnabled() and reader.arrange_split_button.isEnabled()
+    dialog = PageSplitDialog(reader)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.preview.rows == [0, 1, 2]
+        dialog.direction.setCurrentIndex(dialog.direction.findData("grid"))
+        dialog.columns.setValue(3)
+        dialog.order.setCurrentIndex(1)
+        dialog.cut1.setValue(31.5)
+        dialog.share.click()
+        dialog.next.click()
+        qapp.processEvents()
+        assert dialog.row == 1 and dialog.cut1.value() == 31.5
+        dialog.line.setCurrentIndex(2)
+        dialog.cut1.setValue(48)
+        assert dialog.grid_for(1).y == (.48,)
+        dialog.previous.click()
+        qapp.processEvents()
+        dialog.cut1.setValue(55)
+        dialog.share.click()
+        assert dialog.grid_for(0).y == (.55,)
+        assert dialog.grid_for(1).y == (.48,)
+        assert dialog.grid_for(1).column_first
+        assert dialog.grid_for(2).y == (.55,)
+        assert '18' in dialog.status.text()
+        dialog.scope.mode.setCurrentIndex(dialog.scope.mode.findData('range'))
+        assert not dialog.apply.isEnabled()
+        dialog.scope.range.setText('2,2')
+        assert dialog.preview.rows == [1] and dialog.apply.isEnabled()
+        assert dialog.cut1.value() == 48
+        dialog.reset.click()
+        assert dialog.grid_for(1).y == (.5,)
+        assert not dialog.overrides
+    finally:
+        dialog.reject()
+
+
+def test_split_grid_drag_changes_only_the_visible_page_and_applies_once(reader, monkeypatch, qapp):
+    from app.pagesplitui import PageSplitDialog
+    before = list(reader.ws.pages)
+    reader.ws.set_selection({0, 1}, 1)
+
+    def edit(dialog):
+        dialog.show()
+        dialog.direction.setCurrentIndex(dialog.direction.findData('grid'))
+        qapp.processEvents()
+        view = dialog.preview
+        assert dialog.row == 1
+        area = view.paper_rect(1, view.visualRect(view.model().index(1)))
+        start = QPoint(round(area.center().x()), round(area.top() + area.height() * .25))
+        end = start + QPoint(round(area.width() * .1), 0)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(view.viewport(), end)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        assert dialog.grid_for(1).x[0] == pytest.approx(.6, abs=.005)
+        assert dialog.grid_for(0).x == (.5,)
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(PageSplitDialog, 'exec', edit)
+    reader.split_selected_page()
+    assert len(reader.ws.pages) == 8
+    assert reader.store.page_size(reader.ws.pages[4])[0] == pytest.approx(595 * .6, abs=3)
+    reader.ws.undo_stack.undo()
+    assert reader.ws.pages == before
+
+
+def test_split_batch_cancel_keeps_workspace_and_releases_partial_results(reader, monkeypatch):
+    from app.output import OperationCancelled
+    from app.pagesplitui import PageSplitDialog
+
+    reader.ws.set_selection({0, 1}, 0)
+    before = list(reader.ws.pages)
+    retained = set(reader.store._sources)
+    original = reader.store.split_grid
+    calls = []
+
+    def cancel_second(ref, *args, **kwargs):
+        calls.append(ref)
+        if len(calls) == 2:
+            raise OperationCancelled()
+        return original(ref, *args, **kwargs)
+
+    monkeypatch.setattr(PageSplitDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(reader.store, 'split_grid', cancel_second)
+    reader.split_selected_page()
+    assert calls == before and reader.ws.pages == before
+    assert set(reader.store._sources) == retained
+    assert not reader.ws.undo_stack.canUndo()
+
+
+def test_word_shortcut_uses_menu_command_and_preserves_tool_indices(reader, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reader, 'open_word_converter', lambda **kw: calls.append(kw))
+    reader.open_export_tool(2)
+    reader.word_tool_button.click()
+    reader.pdf_word_action.trigger()
+    assert calls == [{'direction': 'pdf_to_word'}] * 2
+    assert reader.export_tools.currentIndex() == 2
+    assert reader.export_tools.headers[2].text() == 'PDF 转 Excel'
+
+
 def test_split_dialog_resets_cut_when_switching_page_count(reader):
     from PyQt6.QtGui import QImage
     from app.pagesplitui import PageSplitDialog
@@ -1459,7 +1568,7 @@ def test_split_form_labels_are_vertically_centered(qapp, tmp_path):
             qapp.processEvents()
             labels = {label.text(): label for label in dialog.findChildren(QLabel)}
             for text, control in (("分割后尺寸", dialog.paper), ("纸张方向", dialog.orientation),
-                                  ("实际宽高", dialog.width_input)):
+                                  ("宽", dialog.width_input), ("高", dialog.height_input)):
                 label = labels[text]
                 if not label.isVisible():
                     continue

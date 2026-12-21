@@ -50,6 +50,37 @@ def printing_case(qapp, tmp_path, monkeypatch):
     store.close_all()
 
 
+@pytest.mark.parametrize('batch', [False, True])
+def test_orientation_buttons_follow_current_sheet_and_manual_override(printing_case, qapp, batch):
+    from app.printing import _BatchPrintFile
+
+    ws, store, source, _ = printing_case
+    ws.pages[1] = ws.pages[1].rotated(90)
+    files = [_BatchPrintFile(str(source), list(ws.pages))] if batch else None
+    dialog = PrintDialog(None, None if batch else ws, store, files=files)
+    try:
+        if batch:
+            dialog._batch_read_on_show = False
+            dialog.batch_list.setCurrentRow(0)
+            dialog._select_batch_file()
+        dialog.radio_double.setChecked(True)
+        dialog._set_sheet_counter(0)
+        assert dialog.canvas.sheets[0].mixed
+        assert '正面横向，背面纵向' in dialog.orientation_caption.text()
+        buttons = dialog.combo_orient.group
+        buttons.button(1).click()
+        assert dialog._collect_options().orientation == 'portrait'
+        assert all(s.front_portrait and s.back_portrait for s in dialog.canvas.sheets)
+        buttons.button(2).click()
+        assert all(not s.front_portrait and not s.back_portrait for s in dialog.canvas.sheets)
+        buttons.button(0).click()
+        dialog._set_sheet_counter(1)
+        assert '当前横向' in dialog.orientation_caption.text()
+        assert dialog.canvas.sheets[0].mixed
+    finally:
+        dialog.close()
+
+
 def send_wheel(widget, delta):
     point = widget.rect().center()
     event = QWheelEvent(QPointF(point), QPointF(widget.mapToGlobal(point)), QPoint(), QPoint(0, delta),

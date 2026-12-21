@@ -39,7 +39,7 @@ class ContextMenuWidget(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        description = QLabel(tr('图片转 PDF、图片压缩、PDF 拆分／合并、Word 与 Markdown 转 PDF。\n仅管理这份程序的菜单，其他版本独立；Windows 11 中可能在“显示更多选项”内。'))
+        description = QLabel(tr('打开、拆分、合并或批量打印 PDF，压缩图片，将图片、Word 或 Markdown 转为 PDF。\n仅管理这份程序的菜单，其他版本独立；Windows 11 中可能在“显示更多选项”内。'))
         description.setObjectName('detail')
         description.setWordWrap(True)
         layout.addWidget(description)
