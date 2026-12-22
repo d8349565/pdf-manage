@@ -228,7 +228,7 @@ def test_guide_shows_real_ui_images_finishes_once_and_can_be_replayed(windows, q
         assert dialog.feature_overview_button.isVisible()
         if index == 5:
             assert '工具 → 文字识别（OCR）' in dialog.description.text()
-            assert '安装本地 OCR 增强包' in dialog.description.text()
+            assert '安装本地 OCR 包' in dialog.description.text()
             assert not dialog.ocr_download.openExternalLinks()
             assert 'ZhiXuPDF-OCR-win-x64.zip' in dialog.ocr_download.text()
             assert dialog.ocr_download.text().index('GitHub') < dialog.ocr_download.text().index('Gitee')
@@ -319,7 +319,7 @@ def test_guide_opens_ocr_zip_picker_without_a_document(windows, monkeypatch, ste
 
     monkeypatch.setattr(QFileDialog, 'getOpenFileName', cancel_picker)
     guide.import_ocr_button.click()
-    assert opened == [(guide, 'OCR 增强包 (*.zip)')]
+    assert opened == [(guide, 'OCR 包 (*.zip)')]
     assert guide.step == step and guide.isVisible()
     monkeypatch.setattr(ocrui, 'install_local_runtime', lambda parent: True)
     guide.import_ocr_button.click()

@@ -38,35 +38,35 @@ def validate_runtime(directory=None, *, cancel=None, parallel=False):
     try:
         manifest_path = root / 'manifest.json'
         if not manifest_path.is_file():
-            raise OCRError('尚未安装 OCR 增强包，请选择本地离线增强包安装。')
+            raise OCRError('尚未安装 OCR 包，请选择本地离线 OCR 包安装。')
         if manifest_path.stat().st_size > 1024 * 1024:
-            raise OCRError('OCR 增强包清单异常，请重新安装。')
+            raise OCRError('OCR 包清单异常，请重新安装。')
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         try:
             compatibility = ocr_compatibility(manifest)
         except (AttributeError, ValueError):
             compatibility = None
         if compatibility != OCR_COMPATIBILITY:
-            raise OCRError('OCR 增强包与当前程序不兼容，请安装对应版本。')
+            raise OCRError('OCR 包与当前程序不兼容，请安装对应版本。')
         files = manifest['files']
         required = {'runtime/ZhiXuOCR.exe', *(f'models/{name}' for name in MODEL_NAMES)}
         if not required.issubset(files) or not isinstance(files, dict) or len(files) > 10000:
-            raise OCRError('OCR 增强包清单不完整，请重新安装。')
+            raise OCRError('OCR 包清单不完整，请重新安装。')
         base = root.resolve()
         actual_files = {path.relative_to(root).as_posix() for path in root.rglob('*') if path.is_file()}
         if actual_files != set(files) | {'manifest.json'}:
-            raise OCRError('OCR 增强包存在未登记文件或文件缺失，请重新安装。')
+            raise OCRError('OCR 包存在未登记文件或文件缺失，请重新安装。')
         def verify(entry):
             name, digest = entry
             if not safe_member(name):
-                raise OCRError('OCR 增强包包含不安全路径，已停止加载。')
+                raise OCRError('OCR 包中存在不安全路径，已停止加载。')
             path = (root / name).resolve()
             if not path.is_relative_to(base) or not path.is_file():
-                raise OCRError('OCR 组件缺失或路径异常，请重新安装增强包。')
+                raise OCRError('OCR 组件缺失或路径异常，请重新安装 OCR 包。')
             with path.open('rb') as stream:
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()
             if actual != digest:
-                raise OCRError('OCR 组件校验失败，请重新安装增强包。')
+                raise OCRError('OCR 组件校验失败，请重新安装 OCR 包。')
 
         # Naming starts on demand. Overlap independent file checks, but wait
         # for every digest before allowing a new executable to start.
@@ -87,7 +87,7 @@ def validate_runtime(directory=None, *, cancel=None, parallel=False):
     except (OSError, KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, OCRError):
             raise
-        raise OCRError('OCR 增强包损坏或无法读取，请重新安装。') from None
+        raise OCRError('OCR 包损坏或无法读取，请重新安装。') from None
 
 
 def _rename_directory(source, destination, cancel=None):
@@ -149,7 +149,7 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
     if runtime_in_use(target):
         raise OCRError('OCR 组件正在使用，请等待识别结束后再安装。')
     if Path(archive).resolve().is_relative_to(target.resolve()):
-        raise OCRError('请从组件目录之外选择增强包，避免重装时移动原 ZIP 文件。')
+        raise OCRError('请从组件目录之外选择 OCR 包，避免重装时移动原 ZIP 文件。')
     parent = target.parent.resolve()
     staging = None
     backup = parent / f'.ocr-backup-{uuid.uuid4().hex}'
@@ -161,19 +161,19 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
             if expected_sha256 is not None:
                 stream.seek(0)
                 if hashlib.file_digest(stream, 'sha256').hexdigest() != expected_sha256:
-                    raise OCRError('OCR 增强包校验失败，请重新下载。')
+                    raise OCRError('OCR 包校验失败，请重新下载。')
                 check_cancel(cancel)
             entries = bundle.infolist()
             if (len(entries) > 10000 or sum(item.file_size for item in entries) > 1024 ** 3
                     or len({item.filename.casefold() for item in entries}) != len(entries)):
-                raise OCRError('增强包体积、文件数量或重复路径异常。')
+                raise OCRError('OCR 包体积、文件数量或重复路径异常。')
             _check_runtime_paths(target, [item.filename for item in entries], staging,
                                  *([backup] if target.exists() else []))
             for current, entry in enumerate(entries):
                 check_cancel(cancel)
                 name = entry.filename.rstrip('/') if entry.is_dir() else entry.filename
                 if not safe_member(name) or (entry.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise OCRError('增强包含不安全路径或符号链接，已停止安装。')
+                    raise OCRError('OCR 包中存在不安全路径或符号链接，已停止安装。')
                 path = staging / name
                 if entry.is_dir():
                     path.mkdir(parents=True, exist_ok=True)
@@ -184,7 +184,7 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
                             check_cancel(cancel)
                             destination.write(block)
                 if progress:
-                    progress(current + 1, len(entries), '正在安装本地 OCR 增强包')
+                    progress(current + 1, len(entries), '正在安装本地 OCR 包')
         validate_runtime(staging, cancel=cancel)
         check_cancel(cancel)
         if runtime_in_use(target):
@@ -196,7 +196,7 @@ def install_runtime(archive, *, directory=None, progress=None, cancel=None, expe
         installed = True
         return str(target)
     except zipfile.BadZipFile:
-        raise OCRError('OCR 增强包不是有效的 ZIP，或下载不完整，请重新下载完整的离线增强包。') from None
+        raise OCRError('OCR 包不是有效的 ZIP，或下载不完整，请重新下载完整的离线 OCR 包。') from None
     except OSError as exc:
         reason = exc.__cause__ or exc
         raise OCRError(f'OCR 安装失败。\n安装位置：{target}\n系统提示：{reason}\n'

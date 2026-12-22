@@ -670,6 +670,7 @@ def test_update_dialog_hides_mirror_shortcuts_and_renders_other_links_safely(che
     page = f"{APP_PROJECT_URL}/releases/tag/v1.5.3"
     ocr_url = gitee_download_url("v1.3.4", OCR_NAME)
     mirror_shortcuts = (
+        f"[下载本版兼容的 OCR 包]({ocr_url})\n\n"
         f"[下载本版兼容的 OCR 增强包]({ocr_url})\n\n"
         f"[GitHub 正式发布]({page})\n\n"
     )

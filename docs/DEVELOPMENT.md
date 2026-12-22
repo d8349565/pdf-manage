@@ -27,7 +27,7 @@ python -m venv .venv
 | 绿色版 | `dist-portable/` |
 | 静态检查报告 | `build/build-report.json` |
 
-打包随程序提供 `_internal/licenses/` 和 `SOURCES.txt`，记录实际依赖和对应源码。更改核心依赖时核对上游许可。OCR 增强包独立构建和分发，组件兼容性及构建方法见 [OCR 说明](OCR.md)。发版和镜像同步见 [仓库维护](REPOSITORY.md)。
+打包随程序提供 `_internal/licenses/` 和 `SOURCES.txt`，记录实际依赖和对应源码。更改核心依赖时核对上游许可。OCR 包独立构建和分发，组件兼容性及构建方法见 [OCR 说明](OCR.md)。发版和镜像同步见 [仓库维护](REPOSITORY.md)。
 
 ## 验证
 

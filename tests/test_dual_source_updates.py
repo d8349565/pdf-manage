@@ -612,7 +612,7 @@ def test_publisher_notes_render_as_plain_update_entries(publisher):
     notes = publisher.gitee_release_notes(candidate)
     assert release_entries(notes) == [
         ('新增', '优化发布流程。'),
-        ('说明', f'兼容的离线 OCR 增强包可从 Gitee 的 {publisher.OCR_COMPATIBILITY_TAG} 发行版下载。'),
+        ('说明', f'兼容的离线 OCR 包可从 Gitee 的 {publisher.OCR_COMPATIBILITY_TAG} 发行版下载。'),
     ]
     candidate.ocr.tag = candidate.tag
     assert publisher.gitee_release_notes(candidate) == candidate.notes.rstrip()

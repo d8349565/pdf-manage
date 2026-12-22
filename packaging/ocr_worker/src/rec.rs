@@ -40,7 +40,7 @@ pub struct RecDecoded {
     pub text: String,
     pub score: f32,
     // A conflicting amount is different from a weak reading that direction consensus can fix.
-    numeric_conflict: bool,
+    pub(crate) numeric_conflict: bool,
     /// Per-character CTC spans: (char_str, char_score, frac_start, frac_end) in [0, 1].
     pub char_spans: Vec<(String, f32, f32, f32)>,
 }
@@ -251,11 +251,15 @@ pub fn recognize_crops(
         .collect())
 }
 
-fn char_half_reach(ch: &str) -> (f32, f32) {
-    if ch.bytes().all(|b| b < 0x80) {
-        (0.9, 0.9)
+fn char_half_reach(ch: &str, adjacent: &str) -> f32 {
+    // Wide Latin letters can be four CTC steps apart inside one word.
+    // Explicit spaces and wider column gutters still bound the projection.
+    if ch.bytes().chain(adjacent.bytes()).all(|b| b.is_ascii_alphabetic()) {
+        1.5
+    } else if ch.is_ascii() {
+        0.9
     } else {
-        (1.6, 1.6)
+        1.6
     }
 }
 
@@ -278,20 +282,19 @@ fn spans_from_tokens(
         if ch.trim().is_empty() {
             continue;
         }
-        let (half_l, half_r) = char_half_reach(ch);
         let ts = *t_start as f32;
         let te = *t_end as f32;
         let left_t = if i > 0 && !tokens[i - 1].0.trim().is_empty() {
             let prev_end = tokens[i - 1].3 as f32;
             let mid = (prev_end + 1.0 + ts) * 0.5;
-            mid.max(ts - half_l).max(0.0)
+            mid.max(ts - char_half_reach(ch, &tokens[i - 1].0)).max(0.0)
         } else {
             (ts - 0.25).max(0.0)
         };
         let right_t = if i + 1 < tokens.len() && !tokens[i + 1].0.trim().is_empty() {
             let next_start = tokens[i + 1].2 as f32;
             let mid = (te + 1.0 + next_start) * 0.5;
-            mid.min(te + 1.0 + half_r).min(valid_t)
+            mid.min(te + 1.0 + char_half_reach(ch, &tokens[i + 1].0)).min(valid_t)
         } else {
             (te + 1.25).min(valid_t)
         };
@@ -943,10 +946,7 @@ pub fn recognize_page(
     word_boxes: bool,
     stabilize_numeric: bool,
 ) -> Result<Vec<OutputLine>, String> {
-    let boxes = crate::det::detect_text_boxes(det_session, page)?;
-    if boxes.is_empty() {
-        return Ok(Vec::new());
-    }
+    let mut boxes = crate::det::detect_text_boxes(det_session, page)?;
 
     let orig_crops: Vec<RgbImage> = boxes
         .iter()
@@ -1000,6 +1000,8 @@ pub fn recognize_page(
             &mut rec_res,
         )?;
     }
+
+    crate::decimal::recover(rec_session, chars, page, &mut boxes, &mut rec_res, &mut actual_dirs)?;
 
     // 5. Filter by text score and build line objects
     let mut kept_lines: Vec<OutputLine> = Vec::with_capacity(boxes.len());
@@ -1261,6 +1263,19 @@ mod tests {
         assert_eq!(evaluate_reread("含税全额", 0.81, "含税金额", 0.97), RereadDecision::Accept);
         assert_eq!(evaluate_reread("￥827.50", 0.82, "¥827.50", 0.96), RereadDecision::Accept);
         assert_eq!(evaluate_reread("12.34", 0.95, "12.34", 0.96), RereadDecision::Keep);
+    }
+
+    #[test]
+    fn latin_word_spans_keep_wide_letter_pairs_but_respect_spaces_and_columns() {
+        let tokens = [("A", 2), ("m", 6), ("o", 10), (" ", 13), ("A", 16), ("B", 28)]
+            .map(|(ch, t)| (ch.to_string(), 0.99, t, t));
+        let spans = spans_from_tokens(&tokens, 32.0).char_spans;
+        assert_eq!(spans[0].3, spans[1].2);
+        assert_eq!(spans[1].3, spans[2].2);
+        assert!(spans[2].3 < spans[3].2);
+        assert!(spans[4].2 - spans[3].3 > 0.2);
+        assert_eq!(char_half_reach("A", "号"), 0.9);
+        assert_eq!(char_half_reach("A", "2"), 0.9);
     }
 
     #[test]

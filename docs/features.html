@@ -766,8 +766,8 @@
           '校正扫描时放歪的页面，使文字行和纸边更平直。', () => showScan('deskew'), { sample: 'scan', keywords: '旋转 校正 倾斜' }),
         lesson('scan.ocr', '文字识别（OCR）',
           '识别扫描页中的文字，生成可以搜索和复制文字的 PDF 副本。', showOCR, { sample: 'scan', keywords: '离线 OCR 文字层 可搜索 PDF' }),
-        lesson('scan.install', '安装本地 OCR 增强包',
-          '从已下载的 OCR 增强包 ZIP 安装本地识别组件，供扫描件文字识别使用。', showOCRInstall, { sample: 'scan', entry: 'scan.ocr', path: '工具 → 文字识别（OCR） → 安装本地 OCR 增强包', keywords: '导入 增强包 ZIP' })
+        lesson('scan.install', '安装本地 OCR 包',
+          '选择已下载的 OCR 包 ZIP，在本机安装。', showOCRInstall, { sample: 'scan', entry: 'scan.ocr', path: '工具 → 文字识别（OCR） → 安装本地 OCR 包', keywords: '导入 OCR 包 ZIP' })
       ]],
       ['转换与压缩', [
         lesson('convert.word_pdf', 'Word 转 PDF',
@@ -829,7 +829,7 @@
         lesson('app.save_settings', '保存设置',
           '规定首次保存时另存新文件或覆盖源文件，也可设置覆盖前是否确认。', showSaveSettings, { keywords: '覆盖源文件 首次保存 确认' }),
         lesson('app.storage', '存储管理',
-          '查看或调整默认输出、任务缓存和 OCR 增强包的位置，也可清理缓存。', showStorage, { keywords: '缓存 默认输出 OCR 组件 迁移' }),
+          '查看或调整默认输出、任务缓存和 OCR 包的位置，也可清理缓存。', showStorage, { keywords: '缓存 默认输出 OCR 组件 迁移' }),
         lesson('app.translation_settings', '翻译设置',
           '选择翻译所用的本机或在线服务，并设置模型和译文显示偏好。', showTranslationSettings, { keywords: '本机服务 在线服务 API Key' }),
         lesson('app.shortcuts', '快捷键管理',
@@ -2763,9 +2763,9 @@
         }, { extra: featureButton('scan.install') });
     }
     function showOCRInstall() {
-      showDialog('安装本地 OCR 增强包', resultBox('ZhiXuPDF-OCR-win-x64.zip', '内置的增强包示例') +
+      showDialog('安装本地 OCR 包', resultBox('ZhiXuPDF-OCR-win-x64.zip', '示例 ZIP 文件') +
         textField('location', '安装位置', '示例组件目录', 'readonly'), '安装到此位置', () => {
-          resultDialog('增强包已就绪', '离线 OCR 增强包', '示例安装完成', { label: '返回文字识别', run: showOCR });
+          resultDialog('OCR 包已就绪', '离线 OCR 包', '示例安装完成', { label: '返回文字识别', run: showOCR });
         });
     }
 
@@ -3108,7 +3108,7 @@
     }
     function showStorage() {
       showDialog('存储管理', '<div class="field-list">' +
-        textField('components', 'OCR 增强包', '示例组件目录', 'readonly') +
+        textField('components', 'OCR 包', '示例组件目录', 'readonly') +
         textField('cache', '任务缓存', '示例缓存目录', 'readonly') +
         textField('output', '默认输出', session.storage || '示例文档目录', 'maxlength="35"') +
         resultBox('可清理任务缓存', session.cacheCleaned ? '0 MB' : '24 MB · 示例空间') + '</div>',
@@ -3206,7 +3206,7 @@
       const instructions = [
         ['打开示例文件', '拖入 PDF、OFD 或图片开始阅读。', 'file.open'],
         ['拖动缩略图调整页序', '切换“整理页面”，拖动缩略图。', 'pages.reorder'],
-        ['识别扫描件', '导入 OCR 增强包后，可为扫描页生成可搜索的副本。', 'scan.ocr'],
+        ['识别扫描件', '导入 OCR 包后，可为扫描页生成可搜索的副本。', 'scan.ocr'],
         ['区域摘录', '框选证件正反面，拖动摆到一张 A4 上。', 'document.crop']
       ];
       const [title, text, target] = instructions[step];

@@ -155,7 +155,7 @@ class OCREngine:
             self.reader.start()
             hello = self._receive()
             if hello.get('ready') is not True:
-                raise OCRError('OCR 运行组件未就绪，请重新安装增强包。')
+                raise OCRError('OCR 运行组件未就绪，请重新安装 OCR 包。')
             self.field_reader = hello.get('field_reader') == 1
             self.supports_turn = hello.get('page_turn') == 1
             self.supports_raw = hello.get('raw_input') == 1
@@ -182,16 +182,22 @@ class OCREngine:
             except Empty:
                 continue
             if not line:
-                raise OCRError('OCR 推理进程意外退出，请检查增强包。')
+                raise OCRError('OCR 推理进程意外退出，请检查 OCR 包。')
             try:
                 data = json.loads(line)
             except (ValueError, TypeError):
-                raise OCRError('OCR 推理结果无效，请重新安装增强包。') from None
+                raise OCRError('OCR 推理结果无效，请重新安装 OCR 包。') from None
             if not isinstance(data, dict):
                 raise OCRError('OCR 推理结果格式不兼容。')
             self.reusable = True
             if data.get('error'):
-                raise OCRError(data['error'])
+                message = data['error']
+                if isinstance(message, str):
+                    # Installed workers from earlier releases can still use the old package name.
+                    message = (message.replace('OCR 增强包', 'OCR 包')
+                               .replace('离线增强包', '离线 OCR 包')
+                               .replace('增强包', ' OCR 包').lstrip())
+                raise OCRError(message)
             return data
         raise OCRError('OCR 单页处理超过 5 分钟，已停止任务。')
 
@@ -200,7 +206,7 @@ class OCREngine:
         if not self.reusable:
             # The previous call was interrupted before consuming its response.
             # A fallback on that pipe could pair the old text with a new page.
-            raise OCRError('OCR 组件通信失败，请重新安装增强包。')
+            raise OCRError('OCR 组件通信失败，请重新安装 OCR 包。')
         self.reusable = False
         self.process.stdin.write(json.dumps(request) + '\n')
         self.process.stdin.flush()
@@ -211,7 +217,7 @@ class OCREngine:
             turn = self._request({'image': str(image), 'page_turn': True}).get('turn')
             return turn if type(turn) is int and turn in (0, 90, 180, 270) else None
         except (OSError, TypeError):
-            raise OCRError('OCR 组件通信失败，请重新安装增强包。') from None
+            raise OCRError('OCR 组件通信失败，请重新安装 OCR 包。') from None
 
     def recognize(self, image, page_index, *, word_boxes=True, stabilize_numeric=False, fields=None):
         check_cancel(self.cancel)
@@ -228,7 +234,7 @@ class OCREngine:
                             item['confidence'], item['page_index'], item.get('word_box', False))
                     for item in result['lines']]
         except (OSError, KeyError, TypeError):
-            raise OCRError('OCR 组件通信失败，请重新安装增强包。') from None
+            raise OCRError('OCR 组件通信失败，请重新安装 OCR 包。') from None
 
     def close(self):
         self.reusable = False

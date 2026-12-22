@@ -260,7 +260,7 @@ def upload_file(release_id, path, token):
 def gitee_release_notes(release):
     notes = release.notes.rstrip()
     if release.ocr.tag != release.tag:
-        notes += f'\n\n- 说明：兼容的离线 OCR 增强包可从 Gitee 的 {release.ocr.tag} 发行版下载。'
+        notes += f'\n\n- 说明：兼容的离线 OCR 包可从 Gitee 的 {release.ocr.tag} 发行版下载。'
     return notes
 
 

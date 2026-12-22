@@ -320,7 +320,7 @@ pub fn page_turn(cls_session: &OrtSession, rgb: &RgbImage) -> Result<Option<i32>
     Ok(Some((if vertical { 90 } else { 0 }) + winner))
 }
 
-fn runs(active: &[bool], gap: usize) -> Vec<(usize, usize)> {
+pub(crate) fn runs(active: &[bool], gap: usize) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < active.len() {
@@ -621,7 +621,7 @@ fn column_cells(
     found
 }
 
-fn recognize_field_boxes(
+pub(crate) fn recognize_field_boxes(
     rec_session: &OrtSession,
     chars: &[String],
     gray: &GrayImage,

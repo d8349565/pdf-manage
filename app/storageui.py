@@ -90,7 +90,7 @@ def _open_folder(parent, path):
 class RuntimeInstallDialog(QDialog):
     def __init__(self, archive, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(tr('安装 OCR 增强包'))
+        self.setWindowTitle(tr('安装 OCR 包'))
         self.setObjectName('ocrInstaller')
         set_theme_style(self, SETTINGS_QSS)
         self.setMinimumWidth(620)
@@ -99,7 +99,7 @@ class RuntimeInstallDialog(QDialog):
         layout.setSpacing(12)
         hint(layout, tr('完整校验后安装到以下位置；原 ZIP 保留，已有组件会保留一份备份。'))
         form = settings_form()
-        form.addRow(tr('本地 ZIP'), _path_field(archive, 'OCR 增强包 ZIP 路径'))
+        form.addRow(tr('本地 ZIP'), _path_field(archive, 'OCR 包 ZIP 路径'))
         self.target = _path_field(self.directory, 'OCR 组件安装目录')
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -183,7 +183,7 @@ class StorageSettingsWidget(QWidget):
                 row.addWidget(button)
             row.addStretch()
             if kind == 'ocr':
-                install = QPushButton(tr('安装增强包…'))
+                install = QPushButton(tr('安装 OCR 包…'))
                 install.setAutoDefault(False)
                 install.clicked.connect(self.install_package)
                 row.addWidget(install)
@@ -332,7 +332,7 @@ class StorageSettingsWidget(QWidget):
         from app.ocrui import install_local_runtime
         if install_local_runtime(self):
             self.refresh_paths()
-            self.feedback.setText(tr('OCR 增强包已安装。'))
+            self.feedback.setText(tr('OCR 包已安装。'))
 
     def refresh_usage(self):
         try:

@@ -115,7 +115,7 @@
       <text class="items">
         <tspan x="0" y="36">去底色、裁纸与拉正</tspan>
         <tspan x="0" y="66">扫描纠偏、去除彩色笔迹</tspan>
-        <tspan x="0" y="96">离线 OCR（需增强包）</tspan>
+        <tspan x="0" y="96">扫描识别（需 OCR 包）</tspan>
         <tspan x="0" y="126">可搜索 PDF、可编辑 Word</tspan>
       </text>
     </g>

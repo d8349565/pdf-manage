@@ -1253,7 +1253,7 @@ class TranslationBubble(QFrame):
         self.settings_btn.hide()
         foot.addWidget(self.settings_btn)
 
-        self.ocr_install_btn = QPushButton(tr('安装 OCR 增强包'), self._foot_bar)
+        self.ocr_install_btn = QPushButton(tr('安装 OCR 包'), self._foot_bar)
         self.ocr_install_btn.setProperty('primary', True)
         self.ocr_install_btn.clicked.connect(self.ocr_install_requested.emit)
         self.ocr_install_btn.hide()
@@ -2573,7 +2573,7 @@ class TranslationPanel(QFrame):
         if ocr_ready:
             self.set_primary_label(tr('OCR 并译本页'), self.ocr_translate_page_requested)
         else:
-            self.set_primary_label(tr('安装 OCR 增强包…'), self.ocr_install_requested)
+            self.set_primary_label(tr('安装 OCR 包…'), self.ocr_install_requested)
         self.copy_all_btn.setEnabled(False)
         self._show_empty_hint(tr('第 {p0} 页为扫描图片页', p0=str(page_number)), title=tr('需要先识别页面文字'))
 

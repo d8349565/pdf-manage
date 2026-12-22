@@ -172,7 +172,7 @@ class WordConverterWindow(QWidget):
         seg_layout.addWidget(self.btn_word_to_pdf)
         seg_layout.addWidget(self.btn_pdf_to_word)
         top_row.addWidget(seg_frame)
-        self.ocr_install = QPushButton(tr('安装识别组件…'))
+        self.ocr_install = QPushButton(tr('安装 OCR 包…'))
         self.ocr_install.setFixedHeight(28)
         self.ocr_install.clicked.connect(self.install_ocr)
         top_row.addWidget(self.ocr_install)

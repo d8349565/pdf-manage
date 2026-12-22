@@ -1,4 +1,4 @@
-"""Build a self-contained native Windows x64 CPU OCR enhancement package.
+"""Build a self-contained native Windows x64 CPU OCR package.
 Downloads require --download-models."""
 import argparse
 import hashlib

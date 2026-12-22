@@ -47,7 +47,7 @@ def test_compatible_runtime_is_independent_of_main_program_version(tmp_path,monk
 
 def test_install_supports_chinese_archive_and_directory_names(tmp_path):
     source = make_runtime(tmp_path / 'source')
-    archive = tmp_path / '文字识别 增强包.zip'
+    archive = tmp_path / '文字识别 OCR 包.zip'
     with zipfile.ZipFile(archive, 'w') as bundle:
         for path in source.rglob('*'):
             if path.is_file():
@@ -91,7 +91,7 @@ def test_long_relocation_path_preserves_original_components(tmp_path):
 
 
 def test_invalid_download_has_an_actionable_install_error(tmp_path):
-    archive = tmp_path / '增强包.zip'
+    archive = tmp_path / 'OCR 包.zip'
     archive.write_bytes(b'incomplete download')
     target = tmp_path / 'installed'
     with pytest.raises(OCRError, match='下载不完整'):

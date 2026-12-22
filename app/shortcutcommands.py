@@ -270,7 +270,7 @@ _window('word', 'WordConverterWindow', 'Word 转换窗口', [
     ('choose_output', '选择输出目录', 'attr:btn_choose_dir'),
     ('source_output', '使用源目录', 'attr:btn_reset_dir'),
     ('convert', '开始转换', 'attr:start'),
-    ('install_ocr', '安装识别组件', 'attr:ocr_install'),
+    ('install_ocr', '安装 OCR 包', 'attr:ocr_install'),
 ])
 _window('markdown', 'MarkdownDialog', 'Markdown 转换窗口', [
     ('add', '添加文件', 'text:添加文件'),
@@ -296,7 +296,7 @@ _window('compare', 'PdfContentCompareDialog', '内容对比窗口', [
     ('start', '开始比较', 'attr:start'), ('previous', '上一项差异', 'attr:previous'),
     ('next', '下一项差异', 'attr:next'), ('whole', '查看整页／差异', 'attr:whole'),
     ('visual', '版式与图形检查', 'attr:visual'), ('more', '更多设置', 'attr:advanced'),
-    ('ocr', '安装 OCR 增强包', 'attr:install'), ('help', '使用说明', 'text:使用说明'),
+    ('ocr', '安装 OCR 包', 'attr:install'), ('help', '使用说明', 'text:使用说明'),
     ('zoom_in', '放大原页', 'text:放大'), ('zoom_out', '缩小原页', 'text:缩小'),
 ])
 _window('visual_compare', 'PdfCompareDialog', '版式对比窗口', [
@@ -337,7 +337,7 @@ _window('history', 'ReadingHistoryDialog', '最近阅读记录窗口', [
 _window('deskew', 'DeskewDialog', '扫描纠偏窗口', [('analyze', '自动分析角度', 'text:自动分析角度')])
 _window('seam', 'SeamStampDialog', '盖章窗口', [('image', '选择印章图片', 'attr:choose')])
 _window('ocr', 'OCRDialog', '文字识别窗口', [
-    ('install', '安装本地 OCR 增强包', 'text:安装本地 OCR 增强包'),
+    ('install', '安装本地 OCR 包', 'text:安装本地 OCR 包'),
     ('storage', '存储位置', 'text:存储位置'), ('output', '选择输出位置', 'text:选择位置'),
 ])
 _window('raster', 'RasterDialog', '图片版 PDF 窗口', [('output', '选择输出位置', 'text:选择位置')])
@@ -360,7 +360,7 @@ _window('storage', 'StorageDialog', '存储管理窗口', [
     ('usage', '统计用量', 'text:统计用量'), ('backups', '查看旧备份', 'text:查看旧备份'),
     ('clean_backups', '清理旧备份', 'text:清理旧备份'),
     ('clean_runtime', '清理以前组件', 'text:清理以前组件'),
-    ('install', '安装增强包', 'text:安装增强包'), ('clean_cache', '清理缓存', 'text:清理缓存'),
+    ('install', '安装 OCR 包', 'text:安装 OCR 包'), ('clean_cache', '清理缓存', 'text:清理缓存'),
     ('previous', '打开所选旧组件目录', 'text:打开'), ('details', '其他文件位置', 'prefix:其他文件位置'),
 ])
 for _kind, _title in (('ocr', 'OCR 组件'), ('cache', '任务缓存'), ('output', '默认输出')):

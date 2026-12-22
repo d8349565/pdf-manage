@@ -80,8 +80,8 @@ class QuickStartDialog(QDialog):
              tr('点击顶部的“整理页面”图标，再拖动页面调整顺序；左侧缩略图也支持拖动。操作有误时，可从“编辑”菜单撤销。')),
             (tr('固定还是自动收起，由你选择'), 'sidebar.png',
              tr('鼠标靠近左侧箭头可展开侧栏。点击顶部的“固定”保持展开，再点一次恢复自动收起；下次打开软件会沿用你的选择。')),
-            (tr('首次使用，安装 OCR 增强包'), 'ocr-install.png',
-             tr('可在这里下载增强包，或用“导入 OCR 增强包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 增强包…”。')),
+            (tr('首次使用，安装 OCR 包'), 'ocr-install.png',
+             tr('可在这里下载 OCR 包，或用“导入 OCR 包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 包…”。')),
             (tr('识别扫描件，让文字可以搜索和复制'), 'ocr-run.png',
              tr('打开扫描 PDF，点“工具 → 文字识别（OCR）”。选好“识别范围”和副本的保存位置，点“开始识别”。完成后点“打开识别后的 PDF”，即可搜索和复制文字，原 PDF 会保留。')),
             (tr('分别框选身份证正反面'), 'crop-select.png',
@@ -132,7 +132,7 @@ class QuickStartDialog(QDialog):
         self.progress = QLabel()
         self.progress.setObjectName('quickStartHint')
         footer.addWidget(self.progress)
-        self.import_ocr_button = QPushButton(tr('导入 OCR 增强包…'))
+        self.import_ocr_button = QPushButton(tr('导入 OCR 包…'))
         self.import_ocr_button.clicked.connect(self._import_ocr)
         footer.addWidget(self.import_ocr_button)
         footer.addStretch(1)

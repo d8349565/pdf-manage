@@ -13,7 +13,7 @@
     "app/ui.py:8523"
   ],
   "\n当前显示已保存的同版更新说明。": [
-    "app/updateui.py:615"
+    "app/updateui.py:617"
   ],
   "\n所选内容需要另存副本，暂不支持覆盖。": [
     "app/mergeopenui.py:432"
@@ -28,8 +28,8 @@
     "app/signatureui.py:106"
   ],
   "\n无法打开浏览器，请手动访问：{p0}": [
-    "app/updateui.py:42",
-    "app/updateui.py:680"
+    "app/updateui.py:44",
+    "app/updateui.py:682"
   ],
   "\n无法打开：": [
     "app/ui.py:7459"
@@ -190,19 +190,19 @@
   "GitHub 下载": [
     "app/ocrui.py:135",
     "app/quickstartui.py:106",
-    "app/updateui.py:431",
+    "app/updateui.py:433",
     "app/shortcutcommands.py:updates.github"
   ],
   "Gitee 下载": [
     "app/ocrui.py:138",
     "app/quickstartui.py:107",
-    "app/updateui.py:438"
+    "app/updateui.py:440"
   ],
   "Gitee 尚未同步已发现的新版。": [
     "app/updates.py:636"
   ],
   "Gitee 手动更新": [
-    "app/updateui.py:438"
+    "app/updateui.py:440"
   ],
   "Gitee 的正式版下载附件尚未就绪。": [
     "app/updates.py:271"
@@ -228,26 +228,26 @@
     "app/shortcutcommands.py:markdown.open_folder",
     "app/shortcutcommands.py:markdown.open_folder"
   ],
-  "OCR 后转换（推荐）": [
-    "app/ui.py:8599"
-  ],
-  "OCR 增强包 (*.zip)": [
+  "OCR 包 (*.zip)": [
     "app/ocrui.py:33"
   ],
-  "OCR 增强包与当前程序不兼容，请安装对应版本。": [
+  "OCR 包与当前程序不兼容，请安装对应版本。": [
     "app/installerupdate.py:319"
   ],
-  "OCR 增强包已安装": [
+  "OCR 包已安装": [
     "app/ocrui.py:81"
   ],
-  "OCR 增强包已安装 · 开始前自动检查完整性": [
+  "OCR 包已安装 · 开始前自动检查完整性": [
     "app/ocrui.py:203"
   ],
-  "OCR 增强包已安装。": [
+  "OCR 包已安装。": [
     "app/storageui.py:335"
   ],
-  "OCR 增强包未安装": [
+  "OCR 包未安装": [
     "app/ocrui.py:86"
+  ],
+  "OCR 后转换（推荐）": [
+    "app/ui.py:8599"
   ],
   "OCR 已取消，原 PDF 保留，临时文件已清理。": [
     "app/ocrui.py:343"
@@ -522,7 +522,7 @@
     "app/quickstartui.py:60"
   ],
   "{p0} · 版本更新": [
-    "app/updateui.py:228"
+    "app/updateui.py:230"
   ],
   "{p0} × {p1} mm · 保持原图比例": [
     "app/seamstampui.py:607"
@@ -655,7 +655,7 @@
     "app/signatureui.py:107"
   ],
   "{tag} 已下载并通过校验。\n安装完成后，软件会自动重新打开。": [
-    "app/updateui.py:195"
+    "app/updateui.py:197"
   ],
   "–{p0} / {p1} 页": [
     "app/ui.py:4373"
@@ -852,7 +852,7 @@
   "下移书签（含子项）": [
     "app/shortcutcommands.py:outline.move_down"
   ],
-  "下载 OCR 增强包": [
+  "下载 OCR 包": [
     "app/ocrui.py:60",
     "app/ocrui.py:134"
   ],
@@ -1201,13 +1201,13 @@
   ],
   "优先从所选来源检查和下载更新，失败时尝试另一来源。": [
     "app/settingsui.py:955",
-    "app/updateui.py:709"
+    "app/updateui.py:711"
   ],
   "优先保留原画质，必要时自动降低图片质量和分辨率。按 1 MB = 1,000,000 字节计算。": [
     "app/compression.py:473"
   ],
   "优化": [
-    "app/updateui.py:29"
+    "app/updateui.py:31"
   ],
   "会记住上次确认的加密格式，下次无需重新选择。": [
     "app/exportdialogs.py:109"
@@ -1236,9 +1236,9 @@
     "app/translation/config.py:175"
   ],
   "使用前须知": [
-    "app/updateui.py:378"
+    "app/updateui.py:380"
   ],
-  "使用已安装的离线 OCR 增强包；未识别页面会明确提示，不能当作无修改。": [
+  "使用已安装的离线 OCR 包；未识别页面会明确提示，不能当作无修改。": [
     "app/pdfcontentcompareui.py:100"
   ],
   "使用当前完成结果的文件和比较设置，不读取标签页未保存的修改。": [
@@ -1475,7 +1475,7 @@
     "app/storageui.py:227"
   ],
   "修复": [
-    "app/updateui.py:30"
+    "app/updateui.py:32"
   ],
   "修复此版本右键菜单": [
     "app/contextmenuui.py:52",
@@ -1696,11 +1696,11 @@
     "app/ui.py:2564",
     "app/ui.py:8161",
     "app/ui.py:8162",
-    "app/updateui.py:188",
-    "app/updateui.py:189",
-    "app/updateui.py:322",
-    "app/updateui.py:444",
-    "app/updateui.py:728",
+    "app/updateui.py:190",
+    "app/updateui.py:191",
+    "app/updateui.py:324",
+    "app/updateui.py:446",
+    "app/updateui.py:730",
     "app/watermarkui.py:316"
   ],
   "关闭关于窗口": [
@@ -1741,7 +1741,7 @@
     "app/ui.py:2716"
   ],
   "关闭版本更新窗口": [
-    "app/updateui.py:323"
+    "app/updateui.py:325"
   ],
   "关闭译文详情": [
     "app/translation/ui.py:1185"
@@ -2742,7 +2742,7 @@
   "可同时勾选红色、蓝色并多次取色，连续叠加清除多种彩色笔迹；点选已取颜色标签可单独移除，也可全部取消后仅使用手工擦除。操作时按住 Alt 键可临时取色并显示像素放大镜，松开后直接继续当前操作。\n\n擦除：画笔可直接涂抹，矩形或圆形拖出范围后填补形状内部；大小按纸面毫米计算。默认涂白，也可匹配纸面。保留内容：在原图上标记不允许改动的内容。保护区始终优先。每一笔和颜色调整均可撤销、重做，换页保留修改。手工擦除只作用于当前页，不复制到其他页。\n\n调整效果中可改颜色容差、浅色识别、清除残影和局部范围。原生批注须逐项勾选，链接和表单保留。复杂图片/矢量页可能不支持，转图片须明确选择，会失去处理页的原生正文和矢量，其他页保留。\n\n有旧 OCR 文字时必须选择保留或移除；保留可能仍能搜索旧答案，移除不会自动重做 OCR。近黑笔尾与正文无法可靠区分，可手工补擦。被完全遮挡的内容无法恢复，同色印刷字和印章需保护。\n\n全程本机处理，另存新的 PDF。取消或保存失败时修改仍留在窗口，原件不变。此功能不是安全脱敏工具。": [
     "app/colorcleanupui.py:1635"
   ],
-  "可在这里下载增强包，或用“导入 OCR 增强包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 增强包…”。": [
+  "可在这里下载 OCR 包，或用“导入 OCR 包…”选择已有 ZIP。打开 PDF 后，也可从“工具 → 文字识别（OCR）”选择“安装本地 OCR 包…”。": [
     "app/quickstartui.py:84"
   ],
   "可复制后粘贴到聊天窗口，或保存为 PNG 图片。": [
@@ -2766,7 +2766,7 @@
     "app/ocrui.py:42"
   ],
   "可点击“重新获取”，或打开“完整发布说明”查看。": [
-    "app/updateui.py:614"
+    "app/updateui.py:616"
   ],
   "可直接操作，修改将另存为副本。": [
     "app/signatureui.py:98"
@@ -2790,7 +2790,7 @@
     "app/namingstudio.py:772"
   ],
   "可重试，或前往 Gitee 手动更新。": [
-    "app/updateui.py:640"
+    "app/updateui.py:642"
   ],
   "可重试，或前往蓝奏云手动更新。": [
     "app/aboutui.py:354",
@@ -3182,7 +3182,7 @@
   ],
   "在主窗口显示「查看更新」，关闭后仍可手动检查。": [
     "app/settingsui.py:972",
-    "app/updateui.py:721"
+    "app/updateui.py:723"
   ],
   "在原图上标记要保留的内容，保护区优先；按住 Alt 可临时取色": [
     "app/colorcleanupui.py:1279"
@@ -3550,14 +3550,19 @@
   "安全连接（TLS）验证失败，请检查系统时间、网络或代理设置。": [
     "app/translation/client.py:171"
   ],
-  "安装 OCR 增强包": [
+  "安装 OCR 包": [
     "app/pdfcontentcompareui.py:108",
     "app/storageui.py:93",
     "app/translation/ui.py:1256",
-    "app/shortcutcommands.py:compare.ocr"
+    "app/shortcutcommands.py:word.install_ocr",
+    "app/shortcutcommands.py:compare.ocr",
+    "app/shortcutcommands.py:storage.install",
+    "app/shortcutcommands.py:storage.install"
   ],
-  "安装 OCR 增强包…": [
-    "app/translation/ui.py:2576"
+  "安装 OCR 包…": [
+    "app/storageui.py:186",
+    "app/translation/ui.py:2576",
+    "app/wordui.py:175"
   ],
   "安装与备份": [
     "app/storageui.py:222"
@@ -3583,25 +3588,18 @@
     "app/installerupdate.py:304",
     "app/installerupdate.py:237"
   ],
-  "安装增强包": [
-    "app/shortcutcommands.py:storage.install",
-    "app/shortcutcommands.py:storage.install"
-  ],
-  "安装增强包…": [
-    "app/storageui.py:186"
-  ],
   "安装已取消": [
     "app/ocrui.py:84"
   ],
   "安装更新": [
-    "app/updateui.py:132",
-    "app/updateui.py:180"
+    "app/updateui.py:134",
+    "app/updateui.py:182"
   ],
-  "安装本地 OCR 增强包": [
+  "安装本地 OCR 包": [
     "app/shortcutcommands.py:ocr.install",
     "app/shortcutcommands.py:ocr.install"
   ],
-  "安装本地 OCR 增强包…": [
+  "安装本地 OCR 包…": [
     "app/ocrui.py:125",
     "app/ocrui.py:210"
   ],
@@ -3609,13 +3607,7 @@
     "app/contextmenuui.py:30"
   ],
   "安装版 · 下载完成后，请关闭软件再运行安装包。": [
-    "app/updateui.py:421"
-  ],
-  "安装识别组件": [
-    "app/shortcutcommands.py:word.install_ocr"
-  ],
-  "安装识别组件…": [
-    "app/wordui.py:175"
+    "app/updateui.py:423"
   ],
   "完成": [
     "app/annotcropui.py:602",
@@ -3650,7 +3642,7 @@
     "app/stampimagesui.py:49"
   ],
   "完整发布说明": [
-    "app/updateui.py:346"
+    "app/updateui.py:348"
   ],
   "完整校验后安装到以下位置；原 ZIP 保留，已有组件会保留一份备份。": [
     "app/storageui.py:100"
@@ -3750,7 +3742,7 @@
     "app/seamstampui.py:610"
   ],
   "密码 {p0} 已复制，可在蓝奏云网页中粘贴。": [
-    "app/updateui.py:38"
+    "app/updateui.py:40"
   ],
   "密码仅用于本次输出，不会保存。请妥善保管，本软件无法找回。": [
     "app/exportdialogs.py:77"
@@ -3773,7 +3765,7 @@
   "对齐": [
     "app/watermarkui.py:188"
   ],
-  "导入 OCR 增强包…": [
+  "导入 OCR 包…": [
     "app/namedsplitui.py:98",
     "app/namedsplitui.py:418",
     "app/quickstartui.py:135"
@@ -3892,10 +3884,10 @@
   "尚有页面未识别，请先完成识别。": [
     "app/pdfcontentcompareui.py:221"
   ],
-  "尚未安装 OCR 增强包，可下载或导入本地 ZIP。": [
+  "尚未安装 OCR 包，可下载或导入本地 ZIP。": [
     "app/ocrui.py:204"
   ],
-  "尚未安装本地 OCR 增强包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。": [
+  "尚未安装本地 OCR 包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。": [
     "app/ui.py:8620"
   ],
   "尚未打开文档": [
@@ -3922,7 +3914,7 @@
     "app/shortcutcommands.py:outline.expand"
   ],
   "展开完整使用说明": [
-    "app/updateui.py:568"
+    "app/updateui.py:570"
   ],
   "展开更多打印设置": [
     "app/printing.py:1904",
@@ -4093,7 +4085,7 @@
     "app/ui.py:7957"
   ],
   "已保存的发布说明": [
-    "app/updateui.py:587"
+    "app/updateui.py:589"
   ],
   "已保存：{p0}": [
     "app/regioncapture.py:374"
@@ -4354,9 +4346,6 @@
   ],
   "已有同名印章，请换一个名称。": [
     "app/stampimagesui.py:107"
-  ],
-  "已有文字直接读取，纯扫描页需要离线 OCR 增强包。": [
-    "app/namedsplitui.py:97"
   ],
   "已有水印未能读取，可关闭后重新打开设置重试。": [
     "app/watermarkui.py:393"
@@ -4631,8 +4620,8 @@
     "app/scanwhiteui.py:271"
   ],
   "当前 v{p0}": [
-    "app/updateui.py:330",
-    "app/updateui.py:594"
+    "app/updateui.py:332",
+    "app/updateui.py:596"
   ],
   "当前{p0}": [
     "app/printing.py:2108"
@@ -4650,7 +4639,7 @@
     "app/ui.py:6812"
   ],
   "当前已是最新版本": [
-    "app/updateui.py:587"
+    "app/updateui.py:589"
   ],
   "当前快捷键": [
     "app/shortcutui.py:180"
@@ -4692,7 +4681,7 @@
     "app/ui.py:4352"
   ],
   "当前显示已保存的更新说明": [
-    "app/updateui.py:581"
+    "app/updateui.py:583"
   ],
   "当前标签页有未保存修改，请先保存后再移至新窗口。": [
     "app/ui.py:3833"
@@ -5179,10 +5168,10 @@
     "app/shortcutcommands.py:storage.previous"
   ],
   "打开 GitHub 安装版发布页": [
-    "app/updateui.py:433"
+    "app/updateui.py:435"
   ],
   "打开 GitHub 绿色版发布页": [
-    "app/updateui.py:433"
+    "app/updateui.py:435"
   ],
   "打开 OFD": [
     "app/ui.py:7591"
@@ -5921,7 +5910,7 @@
     "app/exportdialogs.py:212"
   ],
   "收起使用说明": [
-    "app/updateui.py:568"
+    "app/updateui.py:570"
   ],
   "收起侧栏": [
     "app/immersivereading.py:350"
@@ -6249,7 +6238,7 @@
     "app/namingpreview.py:74"
   ],
   "新增": [
-    "app/updateui.py:28"
+    "app/updateui.py:30"
   ],
   "新增条款": [
     "app/pdfcontentcompareui.py:29"
@@ -6285,7 +6274,7 @@
     "app/pdfcontentcompareui.py:255"
   ],
   "新版 ": [
-    "app/updateui.py:593"
+    "app/updateui.py:595"
   ],
   "新版内容": [
     "app/pdfcontentcompareui.py:298"
@@ -6308,7 +6297,7 @@
   ],
   "新版本提醒": [
     "app/settingsui.py:972",
-    "app/updateui.py:721"
+    "app/updateui.py:723"
   ],
   "新版页码": [
     "app/pdfcompareui.py:170",
@@ -6658,14 +6647,14 @@
     "app/editingui.py:759"
   ],
   "暂时无法获取更新内容": [
-    "app/updateui.py:610"
+    "app/updateui.py:612"
   ],
   "暂时无法读取已保存的 API Key，请重试。": [
     "app/translation/client.py:246",
     "app/translation/ui.py:780"
   ],
   "暂未获取到更新说明": [
-    "app/updateui.py:613"
+    "app/updateui.py:615"
   ],
   "暖灰底色，陶红点缀": [
     "app/themes.py:terracotta"
@@ -6716,10 +6705,10 @@
     "app/shortcutcommands.py:app.default_pdf"
   ],
   "更新内容": [
-    "app/updateui.py:313"
+    "app/updateui.py:315"
   ],
   "更新内容尚未获取": [
-    "app/updateui.py:581"
+    "app/updateui.py:583"
   ],
   "更新内容窗口": [
     "app/shortcutcommands.py:updates.github",
@@ -6732,7 +6721,7 @@
   ],
   "更新设置": [
     "app/settingsui.py:950",
-    "app/updateui.py:699",
+    "app/updateui.py:701",
     "app/shortcutcommands.py:app.update_settings",
     "app/shortcutcommands.py:app.update_settings"
   ],
@@ -6799,8 +6788,11 @@
   "有差异": [
     "app/pdfcompareui.py:50"
   ],
+  "有文字直接读取。扫描页需 OCR 包。": [
+    "app/namedsplitui.py:97"
+  ],
   "有新版本可下载": [
-    "app/updateui.py:583"
+    "app/updateui.py:585"
   ],
   "有未保存的设置。": [
     "app/settingsui.py:420"
@@ -6826,7 +6818,7 @@
   "服务要求身份验证，请在“翻译设置”中填写 API Key。": [
     "app/translation/client.py:154"
   ],
-  "未下载 OCR 增强包": [
+  "未下载 OCR 包": [
     "app/ocrui.py:41",
     "app/ocrui.py:62"
   ],
@@ -6874,7 +6866,7 @@
     "app/ui.py:2670",
     "app/ui.py:4317"
   ],
-  "未安装 OCR 增强包，本次转换未开始。": [
+  "未安装 OCR 包，本次转换未开始。": [
     "app/ui.py:8623"
   ],
   "未完成：{p0}": [
@@ -6953,7 +6945,7 @@
     "app/editingui.py:2280"
   ],
   "未能复制密码，请手动输入：{p0}。": [
-    "app/updateui.py:40"
+    "app/updateui.py:42"
   ],
   "未能完成合并": [
     "app/mergeopenui.py:574"
@@ -7142,7 +7134,7 @@
     "app/signatureui.py:39"
   ],
   "查看正式版更新": [
-    "app/updateui.py:589"
+    "app/updateui.py:591"
   ],
   "查看清理效果": [
     "app/shortcutcommands.py:cleanup.cleaned"
@@ -7174,8 +7166,8 @@
     "app/ocrui.py:60"
   ],
   "校验通过后，由你确认是否安装。": [
-    "app/updateui.py:419",
-    "app/updateui.py:667"
+    "app/updateui.py:421",
+    "app/updateui.py:669"
   ],
   "样式": [
     "app/editingui.py:1235"
@@ -7273,7 +7265,7 @@
     "app/aboutui.py:307",
     "app/aboutui.py:348",
     "app/settingsui.py:980",
-    "app/updateui.py:603",
+    "app/updateui.py:605",
     "app/shortcutcommands.py:about.check",
     "app/shortcutcommands.py:about.check"
   ],
@@ -7525,10 +7517,10 @@
     "app/translation/ui.py:3592"
   ],
   "正在获取…": [
-    "app/updateui.py:602"
+    "app/updateui.py:604"
   ],
   "正在获取更新内容": [
-    "app/updateui.py:607"
+    "app/updateui.py:609"
   ],
   "正在补识别图片文字 · 第 {p0}/{p1} 页": [
     "app/ocr/word_scan.py:329"
@@ -7550,7 +7542,7 @@
     "app/ocr/word_export.py:775"
   ],
   "正在远程下载更新包": [
-    "app/updateui.py:667"
+    "app/updateui.py:669"
   ],
   "正在连接 {site}…": [
     "app/installerupdate.py:333"
@@ -7563,7 +7555,7 @@
     "app/outputui.py:412"
   ],
   "正式版更新": [
-    "app/updateui.py:313"
+    "app/updateui.py:315"
   ],
   "正数顺时针、负数逆时针，支持 ±10°。右侧滚动查看上下页；不可靠建议需勾选确认。": [
     "app/deskewui.py:48"
@@ -7663,7 +7655,7 @@
   ],
   "每天后台检查一次，连接失败后最多重试一次。": [
     "app/settingsui.py:965",
-    "app/updateui.py:717"
+    "app/updateui.py:719"
   ],
   "每次在新窗口中打开": [
     "app/settingsui.py:632",
@@ -8298,8 +8290,8 @@
   ],
   "确定更新": [
     "app/aboutui.py:350",
-    "app/updateui.py:431",
-    "app/updateui.py:432"
+    "app/updateui.py:433",
+    "app/updateui.py:434"
   ],
   "确认并保存副本": [
     "app/savesettings.py:208"
@@ -8355,7 +8347,7 @@
   "离线排版标题、列表、表格、代码块和中文。仅加载 Markdown 目录内图片；公式和 Mermaid 按源码显示。": [
     "app/outputui.py:36"
   ],
-  "离线识别组件不可用。请点击“安装识别组件…”导入本地安装包。": [
+  "离线识别组件不可用。请点击“安装 OCR 包…”导入本地安装包。": [
     "app/ocr/word_scan.py:276"
   ],
   "离线识别返回了无效的位置，未保存 Word。": [
@@ -8427,8 +8419,8 @@
     "app/storageui.py:219"
   ],
   "稍后再说": [
-    "app/updateui.py:205",
-    "app/updateui.py:426"
+    "app/updateui.py:207",
+    "app/updateui.py:428"
   ],
   "窄边距 5 毫米": [
     "app/printing.py:131"
@@ -8437,7 +8429,7 @@
     "app/settingsui.py:624"
   ],
   "立即安装": [
-    "app/updateui.py:208"
+    "app/updateui.py:210"
   ],
   "竖线 {p0}": [
     "app/pagesplitui.py:409"
@@ -8750,7 +8742,7 @@
     "app/contextmenuui.py:30"
   ],
   "绿色版 · 下载 ZIP，退出软件后解压到新文件夹。": [
-    "app/updateui.py:420"
+    "app/updateui.py:422"
   ],
   "编辑": [
     "app/quickstartui.py:70",
@@ -8986,7 +8978,7 @@
   ],
   "自动检查更新": [
     "app/settingsui.py:965",
-    "app/updateui.py:717"
+    "app/updateui.py:719"
   ],
   "自动识别扫描页文字": [
     "app/pdfcontentcompareui.py:99"
@@ -9504,7 +9496,7 @@
   "请处理或移除不可打印的文件。": [
     "app/printing.py:1632"
   ],
-  "请安装 OCR 增强包后重新比较。": [
+  "请安装 OCR 包后重新比较。": [
     "app/pdfcontentcompareui.py:257"
   ],
   "请完成当前选区后导出；按 Esc 可取消当前绘制。": [
@@ -9628,7 +9620,7 @@
     "app/ui.py:4343"
   ],
   "请重新检查更新，或前往 Gitee 手动更新。": [
-    "app/updateui.py:638"
+    "app/updateui.py:640"
   ],
   "请重新比较来源文件": [
     "app/pdfcontentcompareui.py:372"
@@ -10086,7 +10078,7 @@
     "app/seamstampui.py:437",
     "app/shortcutcommands.py:seam.image"
   ],
-  "选择可信来源的离线 OCR 增强包": [
+  "选择可信来源的离线 OCR 包": [
     "app/ocrui.py:33"
   ],
   "选择图片输出文件夹": [
@@ -10127,7 +10119,7 @@
     "app/pdfcompareui.py:293",
     "app/pdfcontentcompareui.py:80"
   ],
-  "选择或拖入旧版和新版 PDF，点击“开始比较”。分别拖到对应文件框可指定版本；一次拖入两份时，按拖放顺序填入，请先核对旧、新顺序。结果先列出具体文字修改、增删和位置调整；选中一项查看原文和两边页码。\n\n右侧可以放大、缩小或拖动原页，Ctrl+滚轮也可缩放。点击“查看整页”可回到页面上下文。\n\n扫描页使用已安装的离线 OCR 增强包。未识别页面和无法唯一对应的重复条款会提示核对，不能当成确定修改。\n\n每份限 200 页、512 MiB。只比较已保存文件，原文件保留。复杂多栏、表格和文字识别结果仍需核对。遇到容量或条款长度上限时，可先用页面工具提取需要核对的部分。需要核对颜色、图形或排版外观时，从“更多设置 → 版式与图形检查”进入。": [
+  "选择或拖入旧版和新版 PDF，点击“开始比较”。分别拖到对应文件框可指定版本；一次拖入两份时，按拖放顺序填入，请先核对旧、新顺序。结果先列出具体文字修改、增删和位置调整；选中一项查看原文和两边页码。\n\n右侧可以放大、缩小或拖动原页，Ctrl+滚轮也可缩放。点击“查看整页”可回到页面上下文。\n\n扫描页使用已安装的离线 OCR 包。未识别页面和无法唯一对应的重复条款会提示核对，不能当成确定修改。\n\n每份限 200 页、512 MiB。只比较已保存文件，原文件保留。复杂多栏、表格和文字识别结果仍需核对。遇到容量或条款长度上限时，可先用页面工具提取需要核对的部分。需要核对颜色、图形或排版外观时，从“更多设置 → 版式与图形检查”进入。": [
     "app/pdfcontentcompareui.py:446"
   ],
   "选择或拖入磁盘上的旧版与新版 PDF，点击“开始比较”。一次拖入两份时请核对版本顺序。原文件只读，不包含标签页未保存的修改。\n\n每份最多 200 页、512 MiB。红色表示旧版独有像素，青色表示新版独有像素，橙色表示其他变化；颜色不是文字增删或业务含义的判断。未配对页只表示可能新增或删除。\n\n页面对应不正确时，可在“调整页面配对”中指定有序页对。使用“上一处／下一处差异”逐项核对，也可切换原页；Ctrl+滚轮缩放，拖动画布平移。\n\n更多设置可调整配对方式、批注范围、严格模式和文件密码。默认过滤噪点可能漏掉细小变化；严格模式关闭过滤但不提高比较分辨率，缩放也不会增加检测精度。重要细节请核对原文件。": [
@@ -10318,7 +10310,7 @@
   "重命名书签": [
     "app/shortcutcommands.py:outline.rename"
   ],
-  "重新安装本地 OCR 增强包…": [
+  "重新安装本地 OCR 包…": [
     "app/ocrui.py:210"
   ],
   "重新开启覆盖提醒": [
@@ -10343,7 +10335,7 @@
     "app/translation/ui.py:2623"
   ],
   "重新获取": [
-    "app/updateui.py:603"
+    "app/updateui.py:605"
   ],
   "重新识别纸边": [
     "app/scanwhiteui.py:289",
@@ -10495,7 +10487,7 @@
   "需要 Microsoft Word": [
     "app/wordui.py:725"
   ],
-  "需要 OCR 增强包": [
+  "需要 OCR 包": [
     "app/ui.py:8619"
   ],
   "需要先识别页面文字": [
@@ -10761,7 +10753,7 @@
     "app/mosaicui.py:176"
   ],
   "预览版：仅检查正式版更新": [
-    "app/updateui.py:585"
+    "app/updateui.py:587"
   ],
   "预览页码": [
     "app/namingstudio.py:364"
@@ -10792,7 +10784,7 @@
     "app/printing.py:1802",
     "app/printing.py:1813"
   ],
-  "首次使用，安装 OCR 增强包": [
+  "首次使用，安装 OCR 包": [
     "app/quickstartui.py:83"
   ],
   "首次启用 PDF 转 Word": [
@@ -10915,7 +10907,7 @@
   ],
   "默认更新来源": [
     "app/settingsui.py:952",
-    "app/updateui.py:706"
+    "app/updateui.py:708"
   ],
   "默认目标语言": [
     "app/translation/ui.py:651",

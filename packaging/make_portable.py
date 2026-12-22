@@ -20,7 +20,7 @@ README = '''纸序 PDF 绿色版
 4. 移动整个文件夹后可点“修复”。删除绿色版前，请先移除已启用的右键菜单。
 5. 安装版和绿色版可分别启用菜单，绿色版菜单名称带“绿色版”。
 6. “转换 → 压缩图片”无需右键菜单；图片转 PDF、Word 与 Markdown 转 PDF 也有程序内入口。
-7. Word 转换依赖本机 Microsoft Word；离线 OCR 增强包仍需另行导入。
+7. Word 转换依赖本机 Microsoft Word；离线 OCR 包仍需另行导入。
 8. 更新时完整解压新版，按需保留自己的 Data；不要覆盖正在运行的程序。
 '''
 if APP_IS_PRERELEASE:

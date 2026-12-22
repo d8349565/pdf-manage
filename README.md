@@ -22,7 +22,7 @@ In the installed edition, open the update notice and choose **Update now** to do
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
-**To recognize text in scans**, download the separate [OCR add-on](https://github.com/d8349565/pdf-manage/releases/download/v1.6.0/ZhiXuPDF-OCR-win-x64.zip). Open a scanned PDF, choose **Tools → Text Recognition (OCR) → Install Local OCR Add-on…**, and select the ZIP file. Older add-ons still support basic recognition. Install the new add-on for automatic page rotation and faster recognition of selected fields. [OCR setup and usage (中文)](docs/OCR.md)
+**To recognize text in scans**, download the [OCR package](https://github.com/d8349565/pdf-manage/releases/download/v1.6.0/ZhiXuPDF-OCR-win-x64.zip). Open a scanned PDF, choose **Tools → Text Recognition (OCR) → Install Local OCR Package…**, and select the ZIP file. If you already have the OCR package from the v1.3.4 or v1.6.0 release, you can keep using it after updating the app. The package from v1.6.0 adds automatic page rotation and faster recognition of selected fields. [OCR setup and usage (中文)](docs/OCR.md)
 
 This page describes the current source code. For a downloaded build, check its corresponding [release notes](https://github.com/d8349565/pdf-manage/releases).
 
@@ -43,9 +43,9 @@ Translations are stored in shared text catalogues with checks for new messages a
 | --- | --- |
 | Reading | Open PDF and OFD files in tabs, resume recent documents, and switch between one-, two-, and four-page layouts. Search, navigate bookmarks, open and save PDF attachments, adjust reading colors, or use full-screen and borderless modes. |
 | Page organization | Merge files or open tabs. Split, extract, insert, reorder, copy and paste pages. Crop or split multiple pages, fine-tune cuts per page, split into a custom grid and resize paper |
-| Name and split | Match a rule to each document, review field boxes and save named PDFs together. Install the latest offline OCR add-on to rotate scans automatically. [Guide in Chinese](docs/OCR.md#识别命名并拆分) |
+| Name and split | Match a rule to each document, review field boxes and save named PDFs together. Automatic rotation requires an OCR package that detects page orientation. [Guide in Chinese](docs/OCR.md#识别命名并拆分) |
 | Review and extraction | Highlight, add sticky notes, draw ink and shapes; insert text boxes and images; correct single-line text and styles; obscure areas, share annotated images, and extract page regions |
-| PDF translation | Translate the current page, selected text, or a boxed region. Read side by side or in the page, and use the offline OCR add-on for scanned text. |
+| PDF translation | Translate the current page, selected text, or a boxed region. Read side by side or in the page, and use the offline OCR package for scanned text. |
 | PDF comparison (experimental) | Compare two saved PDFs, inspect text changes, and jump to the original pages; optionally check layout and graphics, with offline OCR available for scanned pages |
 | Scanning | Clean backgrounds, reduce print showing through from the other side, crop paper, straighten pages, deskew scans, and remove colored handwriting. Install offline OCR to search, copy text, and export editable documents |
 | Conversion | Convert Word, images, and Markdown to PDF; export PDF to Word, Excel, TXT, and images |
@@ -67,7 +67,7 @@ The current source shows a tab close button even for a single PDF and returns to
   - For a model on this computer, select **OpenAI-compatible**. For example, if LM Studio uses port 1234, enter `http://127.0.0.1:1234/v1` and the model name. Leave the API key blank unless authentication is enabled.
   - To reuse a key after restarting, select **Save in Windows Credential Manager for next time** and save your settings. Otherwise the key lasts only for this session. HTTP connections to private network IPs support keyless access only. Use HTTPS to send a key to another computer.
 - To **export a tall image**, open **PDF to images**, choose **Combine into one tall image**, and select pages to stack at the same width. Save edits to the selected pages before exporting.
-- **Remove colored handwriting from worksheets:** From **Tools → Remove colored handwriting…**, select red, blue, or a sampled color, mark content to protect, review the preview, and save a cleaned copy. No OCR add-on is required. [Instructions and limitations (中文)](docs/USAGE.md#去除彩色笔迹)
+- **Remove colored handwriting from worksheets:** From **Tools → Remove colored handwriting…**, select red, blue, or a sampled color, mark content to protect, review the preview, and save a cleaned copy. No OCR package is required. [Instructions and limitations (中文)](docs/USAGE.md#去除彩色笔迹)
 - **Extract parts of pages:** Press **Ctrl+Shift+R** to open **Edit → Extract regions…** and draw boxes or use existing rectangle annotations or page margins. With A4 output, drag each region into position in the thumbnail or enlarged preview. Save a copy or confirm **Overwrite current PDF**. You can also put each region on a separate page and choose whether to open a saved copy. Steps 8 and 9 of the in-app guide show how to arrange and save both sides of an ID on one sheet.
 - **Adjust reading and app preferences:** Choose **View → Reading layout and fit** or **View → Reading colors**. In **File → App settings**, choose **Shortcuts** to open the shortcut manager, **Storage management** to change file locations, or **Updates & System** for Explorer context-menu tools. In **Saving & Backup**, choose whether the first save creates a new file (the default) or overwrites the source. After saving a copy, subsequent saves continue using that copy.
 
@@ -119,7 +119,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m app
 ```
 
-The ZhiXu PDF home screen should open. Choose the open-file action to begin. Installing dependencies for the first time requires an internet connection; the OCR add-on is still installed separately.
+The ZhiXu PDF home screen should open. Choose the open-file action to begin. Installing dependencies for the first time requires an internet connection; the OCR package is still installed separately.
 
 See the [development guide (中文)](docs/DEVELOPMENT.md) for building and checks, and the [repository maintenance guide (中文)](docs/REPOSITORY.md) for contribution scope. Issues and pull requests for fixes, documentation, and features are welcome. Keep real business documents, passwords, and personal settings out of public submissions.
 

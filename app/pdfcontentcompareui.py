@@ -97,7 +97,7 @@ class PdfContentCompareDialog(QDialog):
         grid.setContentsMargins(0, 4, 0, 0); grid.setHorizontalSpacing(14)
         grid.addWidget(self.password_inputs[0], 0, 0); grid.addWidget(self.password_inputs[1], 0, 1)
         self.use_ocr = QCheckBox(tr('自动识别扫描页文字')); self.use_ocr.setChecked(True)
-        self.use_ocr.setToolTip(tr('使用已安装的离线 OCR 增强包；未识别页面会明确提示，不能当作无修改。'))
+        self.use_ocr.setToolTip(tr('使用已安装的离线 OCR 包；未识别页面会明确提示，不能当作无修改。'))
         grid.addWidget(self.use_ocr, 1, 0)
         self.visual = QPushButton(tr('版式与图形检查')); self.visual.clicked.connect(self.open_visual); grid.addWidget(self.visual, 1, 1)
         self.options.hide(); self.advanced.toggled.connect(self.options.setVisible); source_layout.addWidget(self.options)
@@ -105,7 +105,7 @@ class PdfContentCompareDialog(QDialog):
         self.result_summary = QLabel(tr('选择两份文件后，点击“开始比较”'))
         self.result_summary.setObjectName('contentSummary'); self.result_summary.setWordWrap(True); layout.addWidget(self.result_summary)
         notice_row = QHBoxLayout(); self.notice = QLabel(); self.notice.setObjectName('contentNotice'); self.notice.setWordWrap(True)
-        self.install = QPushButton(tr('安装 OCR 增强包')); self.install.clicked.connect(self.install_ocr)
+        self.install = QPushButton(tr('安装 OCR 包')); self.install.clicked.connect(self.install_ocr)
         notice_row.addWidget(self.notice, 1); notice_row.addWidget(self.install)
         self.notice.hide(); self.install.hide(); layout.addLayout(notice_row)
         splitter = QSplitter(); splitter.setChildrenCollapsible(False); splitter.setHandleWidth(12)
@@ -254,7 +254,7 @@ class PdfContentCompareDialog(QDialog):
             if info['unread_pages']:
                 messages.append(tr('{p0}第 {p1} 页尚未识别', p0=tr('旧版') if index == 0 else tr('新版'), p1=', '.join(map(str, info['unread_pages']))))
         if messages:
-            action = tr('请在更多设置开启扫描页文字识别后重新比较。') if not self.summary.get('ocr_enabled') else tr('请安装 OCR 增强包后重新比较。')
+            action = tr('请在更多设置开启扫描页文字识别后重新比较。') if not self.summary.get('ocr_enabled') else tr('请安装 OCR 包后重新比较。')
             messages.insert(0, tr('比较未完成，不能确认整份文件的修改。') + action)
         for info in self.summary.get('quality_review', []):
             messages.append(tr('{p0}第 {p1} 页有低质量识别文字，需要复核', p0=tr('旧版') if info['side'] == 'old' else tr('新版'), p1=', '.join(map(str, info['pages']))))
@@ -443,7 +443,7 @@ class PdfContentCompareDialog(QDialog):
 
     def show_help(self):
         QMessageBox.information(self, tr('内容核对说明'),
-            tr('选择或拖入旧版和新版 PDF，点击“开始比较”。分别拖到对应文件框可指定版本；一次拖入两份时，按拖放顺序填入，请先核对旧、新顺序。结果先列出具体文字修改、增删和位置调整；选中一项查看原文和两边页码。\n\n右侧可以放大、缩小或拖动原页，Ctrl+滚轮也可缩放。点击“查看整页”可回到页面上下文。\n\n扫描页使用已安装的离线 OCR 增强包。未识别页面和无法唯一对应的重复条款会提示核对，不能当成确定修改。\n\n每份限 200 页、512 MiB。只比较已保存文件，原文件保留。复杂多栏、表格和文字识别结果仍需核对。遇到容量或条款长度上限时，可先用页面工具提取需要核对的部分。需要核对颜色、图形或排版外观时，从“更多设置 → 版式与图形检查”进入。'))
+            tr('选择或拖入旧版和新版 PDF，点击“开始比较”。分别拖到对应文件框可指定版本；一次拖入两份时，按拖放顺序填入，请先核对旧、新顺序。结果先列出具体文字修改、增删和位置调整；选中一项查看原文和两边页码。\n\n右侧可以放大、缩小或拖动原页，Ctrl+滚轮也可缩放。点击“查看整页”可回到页面上下文。\n\n扫描页使用已安装的离线 OCR 包。未识别页面和无法唯一对应的重复条款会提示核对，不能当成确定修改。\n\n每份限 200 页、512 MiB。只比较已保存文件，原文件保留。复杂多栏、表格和文字识别结果仍需核对。遇到容量或条款长度上限时，可先用页面工具提取需要核对的部分。需要核对颜色、图形或排版外观时，从“更多设置 → 版式与图形检查”进入。'))
 
     def done(self, result):
         if self.busy:

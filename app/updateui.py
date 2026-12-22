@@ -22,7 +22,9 @@ from app.updates import GITEE_SOURCE, GITHUB_SOURCE, UPDATE_APIS, UpdateChecker,
 LANZOU_URL = "https://leezfy.lanzouq.com/b02qtfd77g"
 LANZOU_PASSWORD = "atxq"
 _NOTE_LINK = re.compile(r'(?<![!\\])\[([^\[\]\r\n]+)\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)')
-_MIRROR_FOOTER_LABELS = {'下载本版兼容的 OCR 增强包', 'GitHub 正式发布'}
+_MIRROR_FOOTER_LABELS = {
+    '下载本版兼容的 OCR 包', '下载本版兼容的 OCR 增强包', 'GitHub 正式发布',
+}
 # Display order, icon, then foreground/background pairs for light and dark themes.
 _NOTE_SECTIONS = {
     mark_text('新增'): ("plus", ("#126E5B", "#E0F2EB"), ("#A5E1CC", "#28433F")),

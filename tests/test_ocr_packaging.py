@@ -202,12 +202,12 @@ def test_parallel_worker_crash_retires_dead_worker_and_recovers_remaining_pages(
 
             def recognize(self, image, index, **kwargs):
                 if not self.reusable or self.dead:
-                    raise OCRError('OCR 组件通信失败，请重新安装增强包。')
+                    raise OCRError('OCR 组件通信失败，请重新安装 OCR 包。')
                 self.pages.append(index)
                 if index == crash_page:
                     self.reusable = False
                     self.dead = True
-                    raise OCRError('OCR 推理进程意外退出，请检查增强包。')
+                    raise OCRError('OCR 推理进程意外退出，请检查 OCR 包。')
                 return [OCRLine(f'恢复第{index + 1}页', (100, 100, 420, 145),
                                 (100, 100, 420, 100, 420, 145, 100, 145), .99, index)]
 
@@ -231,7 +231,7 @@ def test_parallel_worker_crash_retires_dead_worker_and_recovers_remaining_pages(
             assert len(instances) == 2 and instances[0].pages == [0]
             assert instances[1].pages == [1, 2, 3, 4]
         else:
-            assert result.failed_pages == ((crash_page, 'OCR 推理进程意外退出，请检查增强包。'),)
+            assert result.failed_pages == ((crash_page, 'OCR 推理进程意外退出，请检查 OCR 包。'),)
         assert all(w.closed for w in instances)
         with p.open(output) as doc:
             for idx in expected_ok:

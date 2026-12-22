@@ -51,6 +51,40 @@ def _painted_rules(fills):
             yield dict(bbox=(mid, top, mid, bottom), width=min(.65, width), color=fill['color'])
 
 
+def _refines_scan_grid(frame, aligned, spans):
+    """Require a shared outline, stable extra rows, and actual whitespace at measured dividers."""
+    if (aligned.row_count < max(4, frame.row_count + 1) or aligned.col_count <= frame.col_count
+            or any(abs(a - b) > EPSILON for a, b in zip(frame.bbox, aligned.bbox))):
+        return False
+    # A missing cell indicates an intentional merge. Do not split it by inference.
+    for grid in (frame, aligned):
+        if len(grid.cells) != grid.row_count * grid.col_count or any(cell is None for cell in grid.cells):
+            return False
+    xs, ys = _build_grid(frame.cells, frame.bbox)
+    cols, rows = _build_grid(aligned.cells, aligned.bbox)
+    if len(rows) != aligned.row_count + 1 or len(cols) != aligned.col_count + 1:
+        return False
+    if any(not any(abs(y - row) <= EPSILON for row in rows) for y in ys):
+        return False
+    steps = [b - a for a, b in zip(rows[1:], rows[2:])]
+    pitch = median(steps)
+    if any(abs(step - pitch) > pitch * .25 for step in steps):
+        return False
+    # Existing column rules may lie off-centre in wide gutters. Verify that moving
+    # each divider to the inferred position would keep every glyph on its own side.
+    box = pymupdf.Rect(frame.bbox)
+    glyphs = [char['bbox'] for span in spans if box.intersects(span['bbox'])
+              for char in span.get('chars', ()) if char['c'].strip() and box.intersects(char['bbox'])]
+    if not glyphs:
+        return False
+    for x in xs[1:-1]:
+        col = min(cols[1:-1], key=lambda value: abs(value - x))
+        if any(right > min(x, col) + EPSILON and left < max(x, col) - EPSILON
+               for left, _, right, _ in glyphs):
+            return False
+    return True
+
+
 def detect_tables(
     page: pymupdf.Page,
     spans: list[dict],
@@ -75,6 +109,7 @@ def detect_tables(
     best_tables = []
     best_strategy_name = "lines"
     raster_lines = []
+    horizontal_rules = []
     incomplete_grids = []
     has_images = bool(page.get_images())
     hidden = any(span.get('alpha', 255) == 0 for span in spans)
@@ -90,7 +125,7 @@ def detect_tables(
     for name, strategy in strategies:
         if name == 'text' and is_scan:
             from app.pdf2excel.raster_grid import raster_grid_lines
-            raster_lines = raster_grid_lines(page, incomplete=incomplete_grids)
+            raster_lines = raster_grid_lines(page, incomplete=incomplete_grids, horizontal_support=horizontal_rules)
             if raster_lines:
                 detected = page.find_tables(use_layout=False, vertical_strategy='lines_strict', horizontal_strategy='lines_strict',
                                             add_lines=raster_lines)
@@ -147,12 +182,13 @@ def detect_tables(
             best_strategy_name = name
             break
 
-    # A valid local ruled grid does not prove that the surrounding OCR table
-    # has been covered. Refine only when a stable aligned region materially
-    # contains that grid; retain measured merges for already complete tables.
+    # An incomplete scan can have a closed outer frame but only a few inner rules.
+    # Refine that frame only when the text grid respects the measured dividers.
     if best_tables and best_strategy_name!='alignment_grid' and has_images and hidden:
         from app.pdf2excel.alignment_grid import alignment_grid_lines
-        aligned_lines,header_fills=alignment_grid_lines(page,spans)
+        scan_grid = best_strategy_name == 'raster_grid' and not page.rotation
+        aligned_lines,header_fills=alignment_grid_lines(
+            page, spans, scan_columns=scan_grid, horizontal_rules=horizontal_rules if scan_grid else ())
         if aligned_lines:
             detected=page.find_tables(use_layout=False,vertical_strategy='lines_strict',horizontal_strategy='lines_strict',add_lines=aligned_lines)
             for candidate in detected.tables:
@@ -161,7 +197,8 @@ def detect_tables(
                 area=pymupdf.Rect(candidate.bbox)
                 contained=[table for table in best_tables
                            if (area&pymupdf.Rect(table.bbox)).get_area()>=pymupdf.Rect(table.bbox).get_area()*.95
-                           and area.get_area()>=pymupdf.Rect(table.bbox).get_area()*1.25]
+                           and (area.get_area()>=pymupdf.Rect(table.bbox).get_area()*1.25
+                                or scan_grid and _refines_scan_grid(table, candidate, spans))]
                 # Never join two separately measured tables merely because
                 # their fields line up across a page gutter.
                 if len(contained)==1:
@@ -169,7 +206,7 @@ def detect_tables(
                     fills=[*fills,*header_fills]
                     lines=[*lines,*[{'bbox':(*start,*end),'width':.5,'color':'#808080'} for start,end in aligned_lines]]
                     if warnings is not None:
-                        warning=f'第 {page.number+1} 页局部线框已结合重复对齐及表头底色补全，请核对行列。'
+                        warning=f'第 {page.number+1} 页局部线框已结合文字对齐位置补全，请核对行列。'
                         if warning not in warnings:warnings.append(warning)
 
     page_no = page.number + 1  # 1-based 人类可读页码

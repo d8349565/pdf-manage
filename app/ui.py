@@ -8616,11 +8616,11 @@ class MainWindow(QMainWindow):
                     ocr_runtime = default_runtime_dir()
                     if not (ocr_runtime / 'manifest.json').is_file():
                         if QMessageBox.question(
-                                self, tr('需要 OCR 增强包'),
-                                tr('尚未安装本地 OCR 增强包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。'),
+                                self, tr('需要 OCR 包'),
+                                tr('尚未安装本地 OCR 包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。'),
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                                 QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes or not install_local_runtime(self):
-                            self.statusBar().showMessage(tr('未安装 OCR 增强包，本次转换未开始。'), 6000)
+                            self.statusBar().showMessage(tr('未安装 OCR 包，本次转换未开始。'), 6000)
                             return
                         ocr_runtime = default_runtime_dir()
                 except OCRError as exc:

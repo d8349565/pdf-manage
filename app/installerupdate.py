@@ -1,4 +1,4 @@
-"""Download and verify a Windows installer or OCR add-on using Qt's TLS backend."""
+"""Download and verify a Windows installer or OCR package using Qt's TLS backend."""
 import hashlib
 import os
 import re
@@ -316,7 +316,7 @@ class OcrTransfer(PackageTransfer):
             if mirror.zip_ocr_compatibility(self.partial) != mirror.OCR_COMPATIBILITY:
                 raise ValueError('Unexpected OCR protocol')
         except ValueError:
-            raise ValueError(tr('OCR 增强包与当前程序不兼容，请安装对应版本。')) from None
+            raise ValueError(tr('OCR 包与当前程序不兼容，请安装对应版本。')) from None
         target = self.folder / mirror.OCR_NAME
         self.partial.replace(target)
         return target

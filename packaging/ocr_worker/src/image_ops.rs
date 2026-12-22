@@ -695,6 +695,7 @@ impl DeskewTransform {
 }
 
 pub struct PreprocessedPage {
+    pub(crate) decimal_candidates: Vec<crate::decimal::Candidate>,
     /// Working image for detection & recognition (may be cleaned / deskewed).
     pub working: RgbImage,
     /// Exact inverse transform from `working` coordinates back to original page coordinates.
@@ -791,6 +792,7 @@ pub fn preprocess_for_ocr(orig: &RgbImage, allow_deskew: bool) -> PreprocessedPa
     let (ink_roi, median_line_height) = analyze_ink_geometry(&final_gray);
 
     PreprocessedPage {
+        decimal_candidates: crate::decimal::candidates(&final_gray),
         working,
         deskew,
         ink_roi,

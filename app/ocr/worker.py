@@ -17,7 +17,7 @@ SHORT_NUMBER = re.compile(r'(?=[^0-9]*[0-9])[0-9.,+\-−%％¥￥$()（）]{1,16
 
 
 def deny_network(*args, **kwargs):
-    raise RuntimeError('OCR 增强包禁止网络访问，请重新安装完整的离线组件。')
+    raise RuntimeError('OCR 包禁止网络访问，请重新安装完整的离线组件。')
 
 
 def stabilize_short_directions(crops, result, threshold):
@@ -155,13 +155,13 @@ def load_engine(models):
     requests.sessions.Session.request = deny_network
     DownloadFile.run = deny_network
     if version('rapidocr') != RAPIDOCR_VERSION or onnxruntime.__version__ != ORT_VERSION:
-        raise RuntimeError('OCR 运行库版本不兼容，请重新安装增强包。')
+        raise RuntimeError('OCR 运行库版本不兼容，请重新安装 OCR 包。')
     models = Path(models).resolve()
     paths = {key: models / name for key, name in (
         ('Det', 'PP-OCRv6_det_small.onnx'), ('Rec', 'PP-OCRv6_rec_small.onnx'),
         ('Cls', 'ch_ppocr_mobile_v2.0_cls_mobile.onnx'))}
     if not all(path.is_file() for path in paths.values()):
-        raise RuntimeError('OCR 模型缺失，请重新安装增强包。')
+        raise RuntimeError('OCR 模型缺失，请重新安装 OCR 包。')
     cv2.setNumThreads(1)
     params = {'Global.log_level': 'critical', 'Global.use_cls': True, 'Det.max_candidates': 10000}
     for key, path in paths.items():
@@ -325,7 +325,7 @@ def main():
             engine = load_engine(args.models)
         print(json.dumps({'ready': True, 'field_reader': 1, 'page_turn': 1}), flush=True)
     except Exception:
-        print(json.dumps({'error': 'OCR 组件加载失败，请检查版本和模型，重新安装离线增强包。'}), flush=True)
+        print(json.dumps({'error': 'OCR 组件加载失败，请检查版本和模型，重新安装离线 OCR 包。'}), flush=True)
         return 1
     for request in sys.stdin:
         try:

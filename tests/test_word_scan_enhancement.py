@@ -308,7 +308,7 @@ def test_enhanced_scan_protects_source_and_target(tmp_path, monkeypatch, failure
     fields, _ = make_pdf(source)
     before = source.read_bytes()
     if failure == 'runtime missing':
-        with pytest.raises(ValueError, match='安装识别组件'):
+        with pytest.raises(ValueError, match='安装 OCR 包'):
             export(source, target, enhance_scan=True, runtime_dir=tmp_path / 'unavailable')
         assert not target.exists()
     else:

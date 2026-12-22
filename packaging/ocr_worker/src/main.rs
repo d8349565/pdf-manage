@@ -2,6 +2,7 @@
 //! Protocol-1 compatible stdin/stdout JSON IPC with optional zero-overhead ZXRAW input.
 
 mod det;
+mod decimal;
 mod field_reader;
 mod image_ops;
 mod ort_api;
@@ -53,7 +54,7 @@ fn validate_char_dict(file_chars: &str, meta_chars: &str) -> Result<Vec<String>,
         || chars.len() != meta_lines.len()
         || chars.iter().zip(meta_lines.iter()).any(|(a, b)| a.as_str() != *b)
     {
-        return Err("识别模型字典与本地字典不一致，请重新安装增强包。".into());
+        return Err("识别模型字典与本地字典不一致，请重新安装 OCR 包。".into());
     }
     Ok(chars)
 }
@@ -78,7 +79,7 @@ fn load_engine(models_dir: &Path) -> Result<Engine, String> {
     let chars_path = models.join("characters.txt");
     for p in [&det_path, &rec_path, &cls_path, &chars_path] {
         if !p.is_file() {
-            return Err("OCR 模型缺失，请重新安装增强包。".into());
+            return Err("OCR 模型缺失，请重新安装 OCR 包。".into());
         }
     }
 
@@ -133,7 +134,7 @@ fn main() {
         Err(_) => {
             write_json_line(
                 &mut stdout,
-                &json!({"error": "OCR 组件加载失败，请检查版本和模型，重新安装离线增强包。"}),
+                &json!({"error": "OCR 组件加载失败，请检查版本和模型，重新安装离线 OCR 包。"}),
             );
             std::process::exit(1);
         }

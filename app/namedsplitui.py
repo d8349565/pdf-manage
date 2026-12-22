@@ -94,8 +94,8 @@ class NamingSettings(QDialog):
         self.choose_parent.setChecked(self.prefs.value('split/chooseParent', False, type=bool))
         layout.addWidget(self.choose_parent)
         components = QHBoxLayout()
-        hint(components, tr('已有文字直接读取，纯扫描页需要离线 OCR 增强包。'))
-        install = QPushButton(tr('导入 OCR 增强包…'))
+        hint(components, tr('有文字直接读取。扫描页需 OCR 包。'))
+        install = QPushButton(tr('导入 OCR 包…'))
         install.clicked.connect(lambda: install_local_runtime(self))
         components.addWidget(install)
         layout.addLayout(components)
@@ -415,7 +415,7 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
     except OCRError as exc:
         from app.ocrui import install_local_runtime
         box = QMessageBox(QMessageBox.Icon.Warning, tr('文字识别（OCR）'), str(exc), parent=host)
-        install = box.addButton(tr('导入 OCR 增强包…'), QMessageBox.ButtonRole.ActionRole)
+        install = box.addButton(tr('导入 OCR 包…'), QMessageBox.ButtonRole.ActionRole)
         box.addButton(tr('取消'), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is install:

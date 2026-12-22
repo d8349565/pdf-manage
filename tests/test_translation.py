@@ -723,7 +723,7 @@ def test_region_extraction_native_vs_ocr_fallback(tmp_path, monkeypatch):
         assert 'Clause 1 Lead Time' in ocr_res.text
 
         def raise_missing(*_a, **_kw):
-            raise OCRError('尚未安装 OCR 增强包，请选择本地离线增强包安装。')
+            raise OCRError('尚未安装 OCR 包，请选择本地离线 OCR 包安装。')
         monkeypatch.setattr(extractor, '_run_local_ocr_on_image', raise_missing)
         missing_res = extract_region_for_translation(store, scan_pages[0], 0, (20, 20, 300, 200))
         assert missing_res.ocr_missing
@@ -1369,7 +1369,7 @@ def test_scan_without_ocr_primary_opens_installer(translation_window, tmp_path, 
     monkeypatch.setattr(ocrui, 'install_local_runtime', install_preview)
     controller.panel.primary_btn.click()
     _wait_until(lambda: not controller.panel._busy)
-    assert '安装 OCR 增强包' in controller.panel.primary_btn.text()
+    assert '安装 OCR 包' in controller.panel.primary_btn.text()
     controller.panel.primary_btn.click()
     assert installs == [window]
     assert controller.panel.primary_btn.text() == 'OCR 并译本页'

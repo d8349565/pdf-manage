@@ -20,6 +20,61 @@ def read_document(path):
         return ET.fromstring(archive.read('word/document.xml'))
 
 
+def test_inferred_scan_columns_respect_existing_rules_and_merged_cells():
+    from app.pdf2excel.detector import _refines_scan_grid
+
+    def grid(xs, ys):
+        cells = [(x, y, right, bottom) for x, right in zip(xs, xs[1:])
+                 for y, bottom in zip(ys, ys[1:])]
+        return SimpleNamespace(bbox=(0, 0, 400, 160), row_count=len(ys)-1,
+                               col_count=len(xs)-1, cells=cells)
+
+    frame = grid([0, 220, 400], [0, 40, 160])
+    fine = grid([0, 100, 200, 300, 400], [0, 40, 80, 120, 160])
+    def ink(x):
+        box = (x, 50, x+8, 61)
+        return [dict(bbox=box, chars=[dict(c='1', bbox=box)])]
+
+    assert _refines_scan_grid(frame, fine, ink(170))
+    assert not _refines_scan_grid(frame, fine, ink(207))
+    assert not _refines_scan_grid(frame, frame, ink(170))
+    assert not _refines_scan_grid(grid([0, 220, 400], [0, 55, 160]), fine, ink(170))
+    frame.cells[1] = None
+    assert not _refines_scan_grid(frame, fine, ink(170))
+
+
+def test_weak_raster_frame_keeps_separate_amount_columns_and_rows(tmp_path):
+    from app.pdf2excel.converter import convert_pdf_to_excel
+    from openpyxl import load_workbook
+
+    source, target = tmp_path / 'weak.pdf', tmp_path / 'weak.xlsx'
+    rows = [('Code', 'Part', 'Unit', 'Paid'), ('0017', 'Clips', '98.70', '3.25'),
+            ('0051', 'Tape', '15.50', '10.20'), ('0093', 'Paper', '42.75', '8.10')]
+    with p.open() as paper, p.open() as doc:
+        artwork = paper.new_page(width=460, height=280)
+        for x in (30, 225, 430):
+            artwork.draw_line((x, 50), (x, 190), width=.9)
+        for y in (50, 85, 190):
+            artwork.draw_line((30, y), (430, y), width=.9)
+        for i, row in enumerate(rows):
+            for x, text in zip((42, 134, 240, 340), row):
+                artwork.insert_text((x, 72 + i * 35), text, fontsize=12)
+        page = doc.new_page(width=460, height=280)
+        page.insert_image(page.rect, pixmap=artwork.get_pixmap(dpi=144))
+        for i, row in enumerate(rows):
+            for x, text in zip((42, 134, 240, 340), row):
+                page.insert_text((x, 72 + i * 35), text, fontsize=12, render_mode=3)
+        doc.save(source)
+
+    convert_pdf_to_excel(str(source), str(target), content_mode='editable')
+    workbook = load_workbook(target)
+    try:
+        assert list(workbook.active.values) == [rows[0], *[
+            (code, part, float(price), float(paid)) for code, part, price, paid in rows[1:]]]
+    finally:
+        workbook.close()
+
+
 @pytest.mark.parametrize('offset', [2, 5, -5])
 def test_detached_symbol_keeps_left_to_right_order_without_merging_next_line(offset):
     spans=[dict(text='872.40',bbox=(80,20,120,34)),

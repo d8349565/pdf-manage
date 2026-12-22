@@ -273,7 +273,7 @@ class ScanWordEnhancer:
                 self.engine = self.resources.enter_context(
                     acquire_engine(self.runtime_dir, lambda: root, self.cancel, engine_cls=OCREngine))
             except (OCRError, OSError) as exc:
-                raise OCRError(tr('离线识别组件不可用。请点击“安装识别组件…”导入本地安装包。')) from exc
+                raise OCRError(tr('离线识别组件不可用。请点击“安装 OCR 包…”导入本地安装包。')) from exc
             scratch = Path(self.resources.enter_context(TemporaryWorkspace('wordscan')))
             self.image_path = scratch / ('region.zxraw' if getattr(self.engine, 'supports_raw', False) else 'region.png')
         image, pix, scale = _recognition_image(page, area, existing)
