@@ -22,7 +22,7 @@
 
 绿色版请保留 `_internal` 和 `portable.ini`，解压到独立且可写的目录。设置、缓存与默认 OCR 组件保存在自己的 `Data` 中；右键菜单按需启用，移动或删除前的处理见[绿色版说明](docs/USAGE.md#安装版与绿色版)。
 
-**需要识别扫描文字时**，另行下载 [OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.0/ZhiXuPDF-OCR-win-x64.zip)。打开扫描 PDF，点“工具 → 文字识别（OCR）→ 安装本地 OCR 包…”，选择 ZIP 安装。已安装 v1.3.4 或 v1.6.0 发行版所附 OCR 包的用户，升级主程序后可继续使用。自动转正和框选字段加速需要 v1.6.0 所附的 OCR 包或支持相应功能的更新版本。[安装与使用说明](docs/OCR.md)
+**使用 OCR 的用户请在升级主程序后单独安装 [v1.6.1 新版 OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip)**，启用原生识别加速、金额复核和逐字定位。打开 PDF，进入“工具 → 文字识别（OCR）”。已装旧包的用户先点“管理组件”，再点“GitHub 下载”或选择本地 ZIP 安装。升级主程序不会自动替换旧包。[安装与使用说明](docs/OCR.md)
 
 本页按当前源码说明功能，下载版以对应的 [Release 说明](https://github.com/d8349565/pdf-manage/releases)为准。
 

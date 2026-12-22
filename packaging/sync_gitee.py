@@ -22,8 +22,8 @@ GITHUB_CDN = {'release-assets.githubusercontent.com', 'objects.githubusercontent
               'github-releases.githubusercontent.com'}
 MAX_API_RESPONSE = 4 * 1024 * 1024
 # New installations use this shared add-on. Older clients pin their own URL.
-OCR_COMPATIBILITY_TAG = 'v1.6.0'
-LEGACY_OCR_TAGS = ('v1.3.4',)
+OCR_COMPATIBILITY_TAG = 'v1.6.1'
+LEGACY_OCR_TAGS = ('v1.3.4', 'v1.6.0')
 
 
 def protected_ocr_tags(target):

@@ -629,7 +629,7 @@ def test_publisher_only_prunes_after_verifying_the_new_release(publisher, monkey
     ))
     monkeypatch.setattr(publisher, 'require_matching_tag', lambda _: 'candidate-commit')
     monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: [
-        dict(tag_name=publisher.LEGACY_OCR_TAGS[0], prerelease=False),
+        dict(tag_name=tag, prerelease=False) for tag in publisher.LEGACY_OCR_TAGS
     ])
     monkeypatch.setattr(publisher, 'existing_ocr', lambda *_: pytest.fail('new OCR must be published here'))
     monkeypatch.setattr(publisher, 'public_gitee_release', lambda *_, **__: None)
@@ -659,9 +659,10 @@ def test_publisher_only_prunes_after_verifying_the_new_release(publisher, monkey
 
 def test_gitee_pruning_preserves_the_verified_release_and_legacy_ocr(publisher, monkeypatch):
     tag = publisher.OCR_COMPATIBILITY_TAG
-    compatibility, = publisher.LEGACY_OCR_TAGS
+    compatibility, previous = publisher.LEGACY_OCR_TAGS
     rows = [dict(tag_name=name, id=identifier, prerelease=preview) for name, identifier, preview in (
         (compatibility, 3, False), ('v1.5.2', 4, False), (tag, 5, False), ('v1.5.5-preview', 6, True),
+        (previous, 7, False),
     )]
     uploads = [dict(name=name, id=identifier) for name, identifier in (
         (mirror.OCR_NAME, 11), (mirror.INSTALLER_NAME, 12), (mirror.portable_name(compatibility), 13),
@@ -672,6 +673,8 @@ def test_gitee_pruning_preserves_the_verified_release_and_legacy_ocr(publisher, 
     def api(url, *, method='GET', **kwargs):
         path = url.split('?', 1)[0]
         if method == 'GET':
+            if path.endswith('/releases/7/attach_files'):
+                return [dict(name=mirror.OCR_NAME, id=14)], None
             assert path.endswith('/releases/3/attach_files')
             return uploads.copy(), None
         assert method == 'DELETE'
@@ -686,7 +689,7 @@ def test_gitee_pruning_preserves_the_verified_release_and_legacy_ocr(publisher, 
     monkeypatch.setattr(publisher, 'api', api)
     publisher.prune_old_releases(tag, 5, 'test-token')
     assert deleted == ['4', '3/attach_files/12', '3/attach_files/13']
-    assert {row['tag_name'] for row in rows} == {tag, compatibility, 'v1.5.5-preview'}
+    assert {row['tag_name'] for row in rows} == {tag, compatibility, previous, 'v1.5.5-preview'}
     assert uploads == [dict(name=mirror.OCR_NAME, id=11)]
     publisher.prune_old_releases(tag, 5, 'test-token')
     assert deleted == ['4', '3/attach_files/12', '3/attach_files/13']
@@ -695,8 +698,8 @@ def test_gitee_pruning_preserves_the_verified_release_and_legacy_ocr(publisher, 
 def test_gitee_pruning_refuses_a_stale_target(publisher, monkeypatch):
     monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: [
         dict(tag_name=publisher.OCR_COMPATIBILITY_TAG, id=3, prerelease=False),
-        dict(tag_name='v1.6.1', id=4, prerelease=False),
-        dict(tag_name='v1.6.2', id=5, prerelease=False),
+        dict(tag_name='v1.6.2', id=4, prerelease=False),
+        dict(tag_name='v1.6.3', id=5, prerelease=False),
     ])
 
     def forbidden(*args, **kwargs):
@@ -704,13 +707,13 @@ def test_gitee_pruning_refuses_a_stale_target(publisher, monkeypatch):
 
     monkeypatch.setattr(publisher, 'api', forbidden)
     with pytest.raises(publisher.ReleaseError, match='newer Gitee'):
-        publisher.prune_old_releases('v1.6.1', 4, 'test-token')
+        publisher.prune_old_releases('v1.6.2', 4, 'test-token')
 
 
-def test_future_release_preserves_both_ocr_downloads(publisher, monkeypatch):
-    tags = ('v1.3.4', 'v1.6.0', 'v1.6.1')
+def test_future_release_preserves_all_ocr_downloads(publisher, monkeypatch):
+    tags = ('v1.3.4', 'v1.6.0', 'v1.6.1', 'v1.6.2')
     rows = [dict(tag_name=tag, id=i, prerelease=False) for i, tag in enumerate(tags, 1)]
-    assert publisher.protected_ocr_tags(tags[-1]) == set(tags[:2])
+    assert publisher.protected_ocr_tags(tags[-1]) == set(tags[:-1])
     monkeypatch.setattr(publisher, 'public_gitee_releases', lambda: rows.copy())
     seen = []
 
@@ -720,8 +723,8 @@ def test_future_release_preserves_both_ocr_downloads(publisher, monkeypatch):
         return [dict(name=mirror.OCR_NAME, id=1)], None
 
     monkeypatch.setattr(publisher, 'api', api)
-    publisher.prune_old_releases(tags[-1], 3, 'test-token')
-    assert sorted(seen) == ['1/attach_files'] * 2 + ['2/attach_files'] * 2
+    publisher.prune_old_releases(tags[-1], 4, 'test-token')
+    assert sorted(seen) == ['1/attach_files'] * 2 + ['2/attach_files'] * 2 + ['3/attach_files'] * 2
     rows.pop(0)
     with pytest.raises(publisher.ReleaseError, match='missing the protected'):
-        publisher.prune_old_releases(tags[-1], 3, 'test-token')
+        publisher.prune_old_releases(tags[-1], 4, 'test-token')

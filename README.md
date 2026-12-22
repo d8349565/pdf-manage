@@ -22,7 +22,7 @@ In the installed edition, open the update notice and choose **Update now** to do
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
-**To recognize text in scans**, download the [OCR package](https://github.com/d8349565/pdf-manage/releases/download/v1.6.0/ZhiXuPDF-OCR-win-x64.zip). Open a scanned PDF, choose **Tools → Text Recognition (OCR) → Install Local OCR Package…**, and select the ZIP file. If you already have the OCR package from the v1.3.4 or v1.6.0 release, you can keep using it after updating the app. The package from v1.6.0 adds automatic page rotation and faster recognition of selected fields. [OCR setup and usage (中文)](docs/OCR.md)
+**If you use OCR, install the [new v1.6.1 OCR package](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip) separately after updating the app** to enable faster native recognition, checks for monetary amounts and character-level positioning. Open a PDF and choose **Tools → Text Recognition (OCR)**. If an older package is installed, click **Manage OCR** first. Choose **Download from GitHub** or install the local ZIP. Updating the app leaves the previous OCR package in place. [OCR setup and usage (中文)](docs/OCR.md)
 
 This page describes the current source code. For a downloaded build, check its corresponding [release notes](https://github.com/d8349565/pdf-manage/releases).
 
