@@ -178,7 +178,8 @@ def test_parallel_worker_crash_retires_dead_worker_and_recovers_remaining_pages(
         encoding='utf-8',
     )
 
-    for crash_page in (0, 1):
+    # None covers exit after a successful reply, before the next page is dispatched.
+    for crash_page in (0, 1, None):
         source = tmp_path / f'crash-{crash_page}.pdf'
         output = tmp_path / f'crash-{crash_page}_OCR.pdf'
         with p.open() as doc:
@@ -216,10 +217,21 @@ def test_parallel_worker_crash_retires_dead_worker_and_recovers_remaining_pages(
 
         monkeypatch.setattr('app.ocr.service._can_parallelize', lambda: True)
         monkeypatch.setattr('app.ocr.service.OCREngine', CrashingWorker)
-        result = run_ocr(source, output, [0, 1, 2, 3, 4], OCROptions(runtime_dir=str(runtime)))
+
+        def exit_between_pages(current, total, message):
+            if crash_page is None and current == 1:
+                instances[0].dead = True
+
+        result = run_ocr(source, output, [0, 1, 2, 3, 4], OCROptions(runtime_dir=str(runtime)),
+                         progress_callback=exit_between_pages)
         expected_ok = tuple(i for i in range(5) if i != crash_page)
         assert result.processed_pages == expected_ok
-        assert result.failed_pages == ((crash_page, 'OCR 推理进程意外退出，请检查增强包。'),)
+        if crash_page is None:
+            assert not result.failed_pages
+            assert len(instances) == 2 and instances[0].pages == [0]
+            assert instances[1].pages == [1, 2, 3, 4]
+        else:
+            assert result.failed_pages == ((crash_page, 'OCR 推理进程意外退出，请检查增强包。'),)
         assert all(w.closed for w in instances)
         with p.open(output) as doc:
             for idx in expected_ok:

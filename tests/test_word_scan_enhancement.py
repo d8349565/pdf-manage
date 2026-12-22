@@ -54,7 +54,7 @@ def make_pdf(path, *, weak=False, merge=False, known=0, compact=False):
     return fields, expected
 
 
-def recognition_from_fields(monkeypatch, fields, *, during_ocr=None):
+def recognition_from_fields(monkeypatch, fields, *, during_ocr=None, amount_score=.99):
     """Stub the external recognizer, using the production crop and mapping."""
     calls = []
     render = word_scan._recognition_image
@@ -78,7 +78,8 @@ def recognition_from_fields(monkeypatch, fields, *, during_ocr=None):
                 if crop.contains(bounds):
                     box = bounds * matrix
                     polygon = tuple(value for point in (box.tl, box.tr, box.br, box.bl) for value in point)
-                    result.append(OCRLine(text, tuple(box), polygon, .99, page_index))
+                    score = amount_score if text == '18.50' else .99
+                    result.append(OCRLine(text, tuple(box), polygon, score, page_index))
             return result
 
         def close(self):
@@ -121,6 +122,18 @@ def test_mixed_page_only_enhanced_path_fills_native_cells(tmp_path, monkeypatch,
     assert len(calls) == 1 and IMAGE.contains(calls[0][0])
     if merge:
         assert xml.find('.//w:gridSpan', NS).attrib[f'{{{W}}}val'] == '3'
+
+
+@pytest.mark.parametrize('score', [.49, .64])
+def test_conflicting_amount_keeps_original_table_image(tmp_path, monkeypatch, score):
+    source, target = tmp_path / 'amount.pdf', tmp_path / 'amount.docx'
+    fields, _ = make_pdf(source)
+    recognition_from_fields(monkeypatch, fields, amount_score=score)
+    status, message, _ = export(source, target, enhance_scan=True)
+    assert status == 'success' and '待核对' in message
+    xml, text, tables = read_docx(target)
+    assert not tables and '18.50' not in text
+    assert 'Electronic folio 8' in text and xml.find('.//w:drawing', NS) is not None
 
 
 def test_complete_layer_and_electronic_page_do_not_start_ocr(tmp_path, monkeypatch):

@@ -957,8 +957,10 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
     // Real 1px decimal points sit at the bottom baseline of tiny text; strokes do not continue below them.
     let by0 = (y + 2).min(h - 1);
     let by1 = (y + 3).min(h - 1);
-    let bx0 = x.saturating_sub(4);
-    let bx1 = (x + 4).min(w - 1);
+    // Check the same width above and below the baseline, including wide leading dots.
+    const REACH: usize = 7;
+    let bx0 = x.saturating_sub(REACH);
+    let bx1 = (x + REACH).min(w - 1);
     if y + 2 < h {
         let mut below_strokes = 0u32;
         for ny in by0..=by1 {
@@ -977,12 +979,8 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
     // OR directly to its right with open left margin (leading decimal `.50`).
     let y0 = y.saturating_sub(5);
     let y1 = y;
-    let x0 = x.saturating_sub(7);
-    let x1 = (x + 7).min(w - 1);
     let mut left_strokes = 0u32;
     let mut right_strokes = 0u32;
-    let mut left_near = 0u32;
-    let mut right_near = 0u32;
     let mut left_base = 0u32;
     let mut right_base = 0u32;
     let mut left_upper = 0u32;
@@ -990,7 +988,7 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
 
     for ny in y0..=y1 {
         let dy = ny as isize - y as isize;
-        for nx in x0..=x1 {
+        for nx in bx0..=bx1 {
             let dx = nx as isize - x as isize;
             if dx.abs() <= 1 {
                 continue;
@@ -1000,9 +998,6 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
             }
             if dx <= -2 {
                 left_strokes += 1;
-                if dx >= -5 {
-                    left_near += 1;
-                }
                 if dy >= -1 {
                     left_base += 1;
                 } else {
@@ -1010,9 +1005,6 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
                 }
             } else if dx >= 2 {
                 right_strokes += 1;
-                if dx <= 5 {
-                    right_near += 1;
-                }
                 if dy >= -1 {
                     right_base += 1;
                 } else {
@@ -1025,8 +1017,7 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
         && right_strokes >= 2
         && (left_base >= 1 || right_base >= 1)
         && (left_upper >= 1 || right_upper >= 1);
-    let leading_decimal =
-        left_near == 0 && right_near >= 3 && right_base >= 1 && right_upper >= 2;
+    let leading_decimal = left_strokes == 0 && right_base >= 1 && right_upper >= 2;
     flanked_decimal || leading_decimal
 }
 
@@ -1525,9 +1516,9 @@ mod tests {
     #[test]
     fn impulse_denoise_preserves_flanked_wide_and_leading_decimals_while_removing_speckle() {
         let mut img = RgbImage {
-            width: 80,
+            width: 100,
             height: 24,
-            data: vec![255u8; 80 * 24 * 3],
+            data: vec![255u8; 100 * 24 * 3],
         };
         // 1. Tight flanked decimal (`12.34`): strokes at x=17..18 and x=24..25, dot at (21, 15)
         for y in 8..=15 {
@@ -1556,6 +1547,14 @@ mod tests {
         }
         set_px(&mut img, 61, 15, 10);
 
+        // Leading decimal with the next stroke six or seven pixels away.
+        for y in 8..=15 {
+            set_px(&mut img, 88, y, 10);
+            set_px(&mut img, 89, y, 10);
+        }
+        set_px(&mut img, 82, 15, 10);
+        set_px(&mut img, 81, 10, 10);
+
         // 4. Distant isolated dark noise speckle in empty background at (4, 4) -> must be removed
         set_px(&mut img, 4, 4, 10);
 
@@ -1563,6 +1562,8 @@ mod tests {
         assert!(get_px(&cleaned, 21, 15) < 40, "tight decimal point erased");
         assert!(get_px(&cleaned, 41, 15) < 40, "wide-spaced decimal point erased");
         assert!(get_px(&cleaned, 61, 15) < 40, "leading decimal point (.50) erased");
+        assert!(get_px(&cleaned, 82, 15) < 40, "wide leading decimal point erased");
+        assert!(get_px(&cleaned, 81, 10) > 220, "wide mid-height speckle not removed");
         assert!(get_px(&cleaned, 21, 10) > 220, "mid-height speckle was not removed");
         assert!(get_px(&cleaned, 4, 4) > 220, "background speckle was not removed");
     }

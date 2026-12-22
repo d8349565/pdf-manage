@@ -17,6 +17,8 @@ const CLS_BATCH: usize = 16;
 const REC_BATCH: usize = 8;
 const REC_HEIGHT: usize = 48;
 const MAX_REREAD_CANDIDATES: usize = 16;
+// PDF comparison requires 0.97 for every character of a changed amount.
+const DIGIT_CONFIRMATION: f32 = 0.97;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct OutputLine {
@@ -37,8 +39,23 @@ fn is_false(v: &bool) -> bool {
 pub struct RecDecoded {
     pub text: String,
     pub score: f32,
+    // A conflicting amount is different from a weak reading that direction consensus can fix.
+    numeric_conflict: bool,
     /// Per-character CTC spans: (char_str, char_score, frac_start, frac_end) in [0, 1].
     pub char_spans: Vec<(String, f32, f32, f32)>,
+}
+
+impl RecDecoded {
+    fn has_weak_digit(&self) -> bool {
+        self.score >= DIGIT_CONFIRMATION && self.char_spans.iter().any(|(ch, score, _, _)| {
+            *score < DIGIT_CONFIRMATION && ch.bytes().any(|b| b.is_ascii_digit())
+        })
+    }
+
+    fn flag_numeric_conflict(&mut self) {
+        self.numeric_conflict = true;
+        self.score = self.score.min(0.64);
+    }
 }
 
 /// Run batched 0/180 orientation classification on a slice of RGB crops.
@@ -227,6 +244,7 @@ pub fn recognize_crops(
             o.unwrap_or(RecDecoded {
                 text: String::new(),
                 score: 0.0,
+                numeric_conflict: false,
                 char_spans: Vec::new(),
             })
         })
@@ -291,6 +309,7 @@ fn spans_from_tokens(
     RecDecoded {
         text,
         score,
+        numeric_conflict: false,
         char_spans,
     }
 }
@@ -420,7 +439,7 @@ where
     for (idx, ((&(w, h), rec), &actual)) in
         crop_dims.iter().zip(rec_res.iter()).zip(actual_dirs.iter()).enumerate()
     {
-        if w >= 4 * h || !is_short_number(&rec.text) {
+        if rec.numeric_conflict || w >= 4 * h || !is_short_number(&rec.text) {
             continue;
         }
         if preferred.is_none() && actual != "180" {
@@ -439,15 +458,21 @@ where
         if rep.score < 0.9 || !is_short_number(&rep.text) {
             continue;
         }
+        let old = &mut rec_res[idx];
         if preferred.is_none() {
-            if rep.text != rec_res[idx].text {
-                rec_res[idx].score = rec_res[idx].score.min(0.64);
+            if rep.text != old.text {
+                old.flag_numeric_conflict();
             }
-            continue;
+        } else if evaluate_reread(&old.text, old.score, &rep.text, rep.score)
+            == RereadDecision::ConflictDowngrade
+        {
+            // Consensus establishes the reading direction, not the sign or decimal position.
+            old.flag_numeric_conflict();
+        } else {
+            *old = rep;
+            cls_res[idx].0 = label;
+            actual_dirs[idx] = label;
         }
-        rec_res[idx] = rep;
-        cls_res[idx].0 = label;
-        actual_dirs[idx] = label;
     }
     Ok(())
 }
@@ -523,37 +548,46 @@ enum RereadDecision {
     ConflictDowngrade,
 }
 
-/// Extract single-decimal numeric tokens as `(normalized_token, int_digits, frac_digits)`.
-/// Ignores multi-dot tokens such as dates/versions (`2026.12.22`, `1.2.3`).
-fn extract_decimal_tokens(chars: &[char]) -> Vec<(String, usize, usize)> {
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < chars.len() {
-        if chars[i].is_ascii_digit() || chars[i] == '.' {
-            let start = i;
-            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == ',') {
-                i += 1;
-            }
-            let slice = &chars[start..i];
-            let dot_positions: Vec<usize> = slice
-                .iter()
-                .enumerate()
-                .filter_map(|(k, &c)| if c == '.' { Some(k) } else { None })
-                .collect();
-            if dot_positions.len() == 1 {
-                let d = dot_positions[0];
-                let int_digits = slice[..d].iter().filter(|c| c.is_ascii_digit()).count();
-                let frac_digits = slice[d + 1..].iter().filter(|c| c.is_ascii_digit()).count();
-                if frac_digits > 0 {
-                    let norm: String = slice.iter().copied().filter(|&c| c != ',').collect();
-                    out.push((norm, int_digits, frac_digits));
+// Keep number boundaries before removing whitespace. A single crop may span several cells.
+#[derive(Default)]
+struct AmountLayout {
+    symbols: Vec<(usize, char)>,
+    decimals: Vec<(usize, String)>,
+}
+
+fn amount_layout(text: &str) -> AmountLayout {
+    let mut layout = AmountLayout::default();
+    let mut number = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() || ch == '.' {
+            let mut token = String::from(ch);
+            while let Some(c) = chars.next_if(|&c| c.is_ascii_digit() || c == '.' || c == ',') {
+                if c != ',' {
+                    token.push(c);
                 }
             }
+            if !token.bytes().any(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            // Dates and versions such as 2026.12.22 are not decimal amounts.
+            if let Some((_, fraction)) = token.split_once('.') {
+                if !fraction.is_empty() && !fraction.contains('.') {
+                    layout.decimals.push((number, token));
+                }
+            }
+            number += 1;
         } else {
-            i += 1;
+            let symbol = match ch {
+                '−' => '-',
+                '￥' => '¥',
+                '+' | '-' | '¥' | '$' | '€' | '£' => ch,
+                _ => continue,
+            };
+            layout.symbols.push((number, symbol));
         }
     }
-    out
+    layout
 }
 
 /// Evaluate whether a padded high-res re-read candidate may replace an initial recognition result.
@@ -564,7 +598,9 @@ fn evaluate_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f3
     if new_text.trim().is_empty() {
         return RereadDecision::Keep;
     }
-    if !(new_score >= old_score + 0.03 || (old_score < 0.85 && new_score >= 0.90)) {
+    // Disagreement is useful evidence even if the new result is not strong enough to replace the old one.
+    let improves = new_score >= old_score + 0.03 || (old_score < 0.85 && new_score >= 0.90);
+    if !improves && new_score < 0.90 {
         return RereadDecision::Keep;
     }
     let old_compact: Vec<char> = old_text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -578,43 +614,26 @@ fn evaluate_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f3
         }
     };
 
-    // 1. Arithmetic sign polarity must never flip (`+` vs `-`/`−`) or silently drop.
-    let old_plus = count_in(&old_compact, &['+']);
-    let new_plus = count_in(&new_compact, &['+']);
-    let old_minus = count_in(&old_compact, &['-', '−']);
-    let new_minus = count_in(&new_compact, &['-', '−']);
-    if new_plus < old_plus || new_minus < old_minus {
+    let old = amount_layout(old_text);
+    let new = amount_layout(new_text);
+    if old.symbols != new.symbols || count_in(&new_compact, &['.']) < count_in(&old_compact, &['.']) {
         return high_conf_conflict();
     }
-
-    // 2. Currency identity must never switch across distinct currencies (`$` vs `¥`/`￥` vs `€` vs `£`) or drop.
-    for currency in [&['¥', '￥'][..], &['$'][..], &['€'][..], &['£'][..]] {
-        if count_in(&new_compact, currency) < count_in(&old_compact, currency) {
+    if !old.decimals.is_empty() {
+        if old.decimals.len() != new.decimals.len() {
             return high_conf_conflict();
         }
-    }
-
-    // 3. Decimal point must never drop or shift decimal places (`12.34` -> `123.4` / `1.234` / `1234`).
-    if count_in(&new_compact, &['.']) < count_in(&old_compact, &['.']) {
-        return high_conf_conflict();
-    }
-    let old_dec = extract_decimal_tokens(&old_compact);
-    let new_dec = extract_decimal_tokens(&new_compact);
-    if !old_dec.is_empty() {
-        if new_dec.len() < old_dec.len() {
-            return high_conf_conflict();
-        }
-        if new_dec.len() == old_dec.len() {
-            for ((otok, oi, of_), (ntok, ni, nf)) in old_dec.iter().zip(new_dec.iter()) {
-                if (oi != ni || of_ != nf) && !ntok.contains(otok.as_str()) {
-                    return high_conf_conflict();
-                }
+        for ((i, first), (j, second)) in old.decimals.iter().zip(&new.decimals) {
+            // Allow a clipped edge digit to be recovered, but never move a point between cells.
+            let same_format = first.len() == second.len() && first.find('.') == second.find('.');
+            if i != j || (!same_format && !second.contains(first.as_str())) {
+                return high_conf_conflict();
             }
         }
     }
 
-    // 4. Reject character truncation, digit loss, or loss of separators/percent/slash.
-    if new_compact.len() < old_compact.len() {
+    // Reject character truncation, digit loss, or loss of separators/percent/slash.
+    if !improves || new_compact.len() < old_compact.len() {
         return RereadDecision::Keep;
     }
     let count_digits = |chars: &[char]| chars.iter().filter(|c| c.is_ascii_digit()).count();
@@ -629,6 +648,30 @@ fn evaluate_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f3
     RereadDecision::Accept
 }
 
+fn apply_reread(original: &mut RecDecoded, candidate: RecDecoded) {
+    // A strong line average can hide one uncertain digit. Keep the original geometry
+    // and use the second crop's evidence only when the entire reading agrees.
+    if original.score >= DIGIT_CONFIRMATION && candidate.score >= DIGIT_CONFIRMATION
+        && original.text == candidate.text
+    {
+        for ((ch, score, _, _), (other, verified, _, _)) in
+            original.char_spans.iter_mut().zip(&candidate.char_spans)
+        {
+            if ch == other && ch.bytes().any(|b| b.is_ascii_digit())
+                && *score < DIGIT_CONFIRMATION && *verified >= DIGIT_CONFIRMATION
+            {
+                *score = verified.min(candidate.score);
+            }
+        }
+        return;
+    }
+    match evaluate_reread(&original.text, original.score, &candidate.text, candidate.score) {
+        RereadDecision::Accept => *original = candidate,
+        RereadDecision::Keep => {}
+        RereadDecision::ConflictDowngrade => original.flag_numeric_conflict(),
+    }
+}
+
 /// Re-read uncertain or tiny crops with padded bicubic upscaling + local contrast/sharpening
 /// in ONE single batched rec call (keeps overhead to ~8-15 ms while boosting hard-scan accuracy).
 fn refine_uncertain_crops(
@@ -637,6 +680,7 @@ fn refine_uncertain_crops(
     working: &RgbImage,
     boxes: &[DetectedBox],
     actual_dirs: &[&'static str],
+    word_boxes: bool,
     rec_res: &mut [RecDecoded],
 ) -> Result<(), String> {
     let mut candidates: Vec<(usize, RgbImage)> = Vec::new();
@@ -658,7 +702,8 @@ fn refine_uncertain_crops(
         });
         let uncertain = rec.score < 0.90
             || (box_h < 22.0 && rec.score < 0.96)
-            || (has_num_or_punct && rec.score < 0.94);
+            || (has_num_or_punct && rec.score < 0.94)
+            || (word_boxes && rec.has_weak_digit());
         if !uncertain {
             continue;
         }
@@ -700,14 +745,7 @@ fn refine_uncertain_crops(
     let probe_imgs: Vec<RgbImage> = candidates.iter().map(|(_, c)| c.clone()).collect();
     let reread = recognize_crops(rec_session, chars, &probe_imgs, true)?;
     for ((idx, _), cand) in candidates.into_iter().zip(reread.into_iter()) {
-        let old = &rec_res[idx];
-        match evaluate_reread(&old.text, old.score, &cand.text, cand.score) {
-            RereadDecision::Accept => rec_res[idx] = cand,
-            RereadDecision::Keep => {}
-            RereadDecision::ConflictDowngrade => {
-                rec_res[idx].score = rec_res[idx].score.min(0.64);
-            }
-        }
+        apply_reread(&mut rec_res[idx], cand);
     }
     Ok(())
 }
@@ -945,6 +983,7 @@ pub fn recognize_page(
         &page.working,
         &boxes,
         &actual_dirs,
+        word_boxes,
         &mut rec_res,
     )?;
 
@@ -969,7 +1008,9 @@ pub fn recognize_page(
     let mut kept_work_quads: Vec<[[f32; 2]; 4]> = Vec::with_capacity(boxes.len());
 
     for ((det, rec), &dir) in boxes.iter().zip(rec_res.into_iter()).zip(actual_dirs.iter()) {
-        if rec.text.trim().is_empty() || rec.score < TEXT_SCORE_THRESH {
+        // Word needs even a very weak conflicting box to retain that area as an image.
+        let review_in_word = stabilize_numeric && !word_boxes && rec.numeric_conflict;
+        if rec.text.trim().is_empty() || (rec.score < TEXT_SCORE_THRESH && !review_in_word) {
             continue;
         }
         let q = det.orig_quad;
@@ -1036,6 +1077,7 @@ mod tests {
         RecDecoded {
             text: text.to_string(),
             score,
+            numeric_conflict: false,
             char_spans: Vec::new(),
         }
     }
@@ -1129,6 +1171,66 @@ mod tests {
         assert_eq!(rec2[3].text, "00098");
         assert_eq!(cls2[3].0, "180");
         assert_eq!(actual_dirs2[3], "180");
+    }
+
+    #[test]
+    fn weak_digit_needs_a_matching_confident_reread_and_keeps_its_box() {
+        let mut first = mk_rec("金额50", 0.99);
+        first.char_spans.push(("0".into(), 0.87, 0.7, 0.9));
+        assert!(first.has_weak_digit());
+        for (text, score, digit_score) in [("金额60", 0.99, 0.99), ("金额50", 0.91, 0.99), ("金额50", 0.99, 0.9)] {
+            let mut probe = mk_rec(text, score);
+            probe.char_spans.push(("0".into(), digit_score, 0.6, 0.8));
+            apply_reread(&mut first, probe);
+            assert_eq!(first.char_spans[0].1, 0.87);
+        }
+        let mut probe = mk_rec("金额50", 0.98);
+        probe.char_spans.push(("0".into(), 0.99, 0.6, 0.8));
+        apply_reread(&mut first, probe);
+        assert_eq!(first.char_spans[0], ("0".into(), 0.98, 0.7, 0.9));
+    }
+
+    #[test]
+    fn direction_consensus_cannot_clear_an_amount_conflict() {
+        // Short labels establish a consensus only after the first recognition pass.
+        let mut cls = [("0", 0.99), ("0", 0.99), ("0", 0.99), ("180", 0.99), ("180", 0.99)];
+        let mut dirs = ["0", "0", "0", "180", "180"];
+        let mut rec = [
+            mk_rec("编号", 0.99), mk_rec("项目", 0.99), mk_rec("金额", 0.99),
+            mk_rec("12.34", 0.80), mk_rec("-120", 0.92),
+        ];
+        apply_reread(&mut rec[3], mk_rec("1234", 0.98));
+        assert!(rec[3].score <= 0.64);
+        apply_numeric_direction_refinement(&[(40, 20); 5], &mut cls, &mut dirs, &mut rec, |cands| {
+            assert_eq!(cands, &[(4, "0")]);
+            Ok(vec![mk_rec("+120", 0.93)])
+        }).unwrap();
+        assert!(rec[3..].iter().all(|r| r.numeric_conflict && r.score <= 0.64));
+        assert_eq!(rec[3].text, "12.34");
+        assert_eq!(rec[4].text, "-120");
+    }
+
+    #[test]
+    fn financial_conflicts_are_checked_even_when_scores_are_close() {
+        for (first, second) in [("-120", "+120"), ("$827", "¥827"), ("12.34", "123.4")] {
+            assert_eq!(evaluate_reread(first, 0.92, second, 0.93), RereadDecision::ConflictDowngrade);
+        }
+        assert_eq!(evaluate_reread("12.34", 0.92, "12.34", 0.93), RereadDecision::Keep);
+        assert_eq!(evaluate_reread("12.34", 0.92, "123.4", 0.84), RereadDecision::Keep);
+    }
+
+    #[test]
+    fn financial_conflicts_are_checked_per_amount() {
+        for (first, second) in [
+            ("12.34 56.78", "123.4 56.78"),
+            ("12.34 56.78", "12.34 5.678"),
+            ("-120 +350", "+120 -350"),
+            ("$12.34 ¥56.78", "￥12.34 $56.78"),
+        ] {
+            assert_eq!(evaluate_reread(first, 0.80, second, 0.98), RereadDecision::ConflictDowngrade);
+        }
+        assert_eq!(evaluate_reread("￥12.34 56.78", 0.80, "¥12.34 56.78", 0.98), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("2026.12.22", 0.80, "2026.12.23", 0.98), RereadDecision::Accept);
     }
 
     #[test]

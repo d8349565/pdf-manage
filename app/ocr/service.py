@@ -383,6 +383,10 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                                 continue
 
                     drain_all()
+                    # A worker can exit after its last successful reply. Only check
+                    # idle workers here, before giving the next page to either one.
+                    retire_if_unhealthy(engine)
+                    retire_if_unhealthy(helper)
                     if engine is None:
                         report(current, len(indices), '正在加载本地 CPU 模型')
                         get_engine()
