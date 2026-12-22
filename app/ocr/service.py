@@ -102,6 +102,17 @@ def _save_render(pix, path, use_raw):
         pix.save(path)
 
 
+def _worker_healthy(worker):
+    if worker is None:
+        return False
+    if hasattr(worker, 'reusable') and not worker.reusable:
+        return False
+    process = getattr(worker, 'process', None)
+    if process is not None and process.poll() is not None:
+        return False
+    return True
+
+
 def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_helper):
     index = page.number
     dpi = _render_dpi(page.rect, DPI)
@@ -227,10 +238,14 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                 page_slot = 0
 
                 def get_engine():
-                    nonlocal engine
+                    nonlocal engine, helper
                     if engine is None:
-                        engine = resources.enter_context(
-                            acquire_engine(options.runtime_dir, lambda: root, cancel_check, engine_cls=OCREngine))
+                        if helper is not None and not page_pending and _worker_healthy(helper):
+                            engine = helper
+                            helper = None
+                        else:
+                            engine = resources.enter_context(
+                                acquire_engine(options.runtime_dir, lambda: root, cancel_check, engine_cls=OCREngine))
                     return engine
 
                 def get_helper():
@@ -242,6 +257,21 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         except (OCRError, OSError, MemoryError):
                             return None
                     return helper
+
+                def retire_if_unhealthy(worker):
+                    nonlocal engine, helper, parallel_pages
+                    if worker is None or _worker_healthy(worker):
+                        return
+                    try:
+                        worker.close()
+                    except Exception:
+                        pass
+                    if worker is helper:
+                        helper = None
+                        parallel_pages = False
+                    elif worker is engine:
+                        engine = None
+                        parallel_pages = False
 
                 def drain_one():
                     slot_current, slot_index, slot_page, slot_rotation, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
@@ -265,6 +295,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     except OperationCancelled:
                         raise
                     except Exception as exc:
+                        retire_if_unhealthy(slot_reader)
                         failures.append((slot_index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
                     report(slot_current + 1, len(indices), f'已处理第 {slot_index + 1} 页')
 
@@ -298,25 +329,28 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         report(current + 1, len(indices), f'已处理第 {index + 1} 页')
                         continue
 
-                    if engine is None:
+                    if len(page_pending) == 2:
+                        drain_one()
+
+                    if engine is None and not page_pending:
                         report(current, len(indices), '正在加载本地 CPU 模型')
                         get_engine()
 
                     # Overlap MuPDF rendering with two native CPU OCR workers on multi-page jobs.
                     can_pipeline = (
                         parallel_pages
+                        and engine is not None
+                        and _worker_healthy(engine)
                         and getattr(engine, 'supports_raw', False)
                         and _render_dpi(page.rect, DPI) >= MIN_WHOLE_PAGE_DPI
                     )
                     if can_pipeline:
                         second = get_helper()
-                        if second is not None and getattr(second, 'supports_raw', False):
+                        if second is not None and _worker_healthy(second) and getattr(second, 'supports_raw', False):
                             if page_pool is None:
                                 page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
                             readers = ((engine, Path(scratch) / 'page-0.zxraw'),
                                        (second, Path(scratch) / 'page-1.zxraw'))
-                            if len(page_pending) == 2:
-                                drain_one()
                             try:
                                 appearances[index] = _appearance_digest(page)
                                 rotation = page.rotation
@@ -343,6 +377,9 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                             continue
 
                     drain_all()
+                    if engine is None:
+                        report(current, len(indices), '正在加载本地 CPU 模型')
+                        get_engine()
                     try:
                         appearances[index] = _appearance_digest(page)
                         # Normalize /Rotate for recognition; restore it before writing/saving.
@@ -364,6 +401,8 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     except OperationCancelled:
                         raise
                     except Exception as exc:
+                        retire_if_unhealthy(engine)
+                        retire_if_unhealthy(helper)
                         failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
                     report(current + 1, len(indices), f'已处理第 {index + 1} 页')
                 drain_all()

@@ -147,3 +147,54 @@ pub fn configure_worker_threads() -> i32 {
     }
     default_threads
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cpu_entry(index: u32, core: u8, efficiency: u8, group: u16, flags: u8) -> [u8; 32] {
+        let mut buf = [0u8; 32];
+        buf[0..4].copy_from_slice(&32u32.to_le_bytes());
+        buf[4..8].copy_from_slice(&0u32.to_le_bytes());
+        buf[8..12].copy_from_slice(&(256 + index).to_le_bytes());
+        buf[12..14].copy_from_slice(&group.to_le_bytes());
+        buf[14] = index as u8;
+        buf[15] = core;
+        buf[18] = efficiency;
+        buf[19] = flags;
+        buf
+    }
+
+    #[test]
+    fn performance_cpus_selects_hybrid_p_cores_and_rejects_unsafe_topologies() {
+        let mut fast = Vec::new();
+        for i in 0..8u32 {
+            fast.extend_from_slice(&cpu_entry(i, (i / 2) as u8, 1, 0, 0));
+        }
+        let mut slow = Vec::new();
+        for i in 8..12u32 {
+            slow.extend_from_slice(&cpu_entry(i, i as u8, 0, 0, 0));
+        }
+        let mut hybrid = fast.clone();
+        hybrid.extend_from_slice(&slow);
+        let expected: Vec<(u32, u8)> = (0..8u32).map(|i| (256 + i, (i / 2) as u8)).collect();
+        assert_eq!(performance_cpus(&hybrid), expected);
+        assert!(performance_cpus(&fast).is_empty());
+
+        let mut too_few = fast[..4 * 32].to_vec();
+        too_few.extend_from_slice(&slow);
+        assert!(performance_cpus(&too_few).is_empty());
+
+        let mut multi_group = hybrid.clone();
+        multi_group.extend_from_slice(&cpu_entry(13, 13, 1, 1, 0));
+        assert!(performance_cpus(&multi_group).is_empty());
+
+        let mut reserved = hybrid.clone();
+        reserved.extend_from_slice(&cpu_entry(13, 13, 1, 0, 2));
+        assert!(performance_cpus(&reserved).is_empty());
+
+        let mut truncated = hybrid.clone();
+        truncated.extend_from_slice(&[0u8; 32]);
+        assert!(performance_cpus(&truncated).is_empty());
+    }
+}

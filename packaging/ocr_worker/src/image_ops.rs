@@ -586,11 +586,16 @@ pub fn warp_perspective_crop(img: &RgbImage, quad: [[f32; 2]; 4]) -> RgbImage {
 }
 
 /// Optional reversible rotation applied during OCR preprocessing to straighten skewed scans.
-#[derive(Clone, Copy)]
+/// Uses an expanded canvas (`work_w x work_h`) so page corners are never clipped.
+#[derive(Clone, Copy, Debug)]
 pub struct DeskewTransform {
     pub active: bool,
-    pub cx: f32,
-    pub cy: f32,
+    pub orig_cx: f32,
+    pub orig_cy: f32,
+    pub work_cx: f32,
+    pub work_cy: f32,
+    pub work_w: usize,
+    pub work_h: usize,
     pub cos_a: f32,
     pub sin_a: f32,
     pub orig_w: f32,
@@ -601,13 +606,52 @@ impl DeskewTransform {
     pub fn identity(w: usize, h: usize) -> Self {
         Self {
             active: false,
-            cx: w as f32 * 0.5,
-            cy: h as f32 * 0.5,
+            orig_cx: w as f32 * 0.5,
+            orig_cy: h as f32 * 0.5,
+            work_cx: w as f32 * 0.5,
+            work_cy: h as f32 * 0.5,
+            work_w: w,
+            work_h: h,
             cos_a: 1.0,
             sin_a: 0.0,
             orig_w: w as f32,
             orig_h: h as f32,
         }
+    }
+
+    pub fn from_angle(w: usize, h: usize, angle_deg: f32) -> Self {
+        let rad = angle_deg.to_radians();
+        let cos_a = rad.cos();
+        let sin_a = rad.sin();
+        let work_w = ((w as f32 * cos_a.abs() + h as f32 * sin_a.abs()).ceil() as usize).max(w);
+        let work_h = ((w as f32 * sin_a.abs() + h as f32 * cos_a.abs()).ceil() as usize).max(h);
+        Self {
+            active: true,
+            orig_cx: w as f32 * 0.5,
+            orig_cy: h as f32 * 0.5,
+            work_cx: work_w as f32 * 0.5,
+            work_cy: work_h as f32 * 0.5,
+            work_w,
+            work_h,
+            cos_a,
+            sin_a,
+            orig_w: w as f32,
+            orig_h: h as f32,
+        }
+    }
+
+    /// Map a point from the original image into the expanded deskewed working image.
+    #[cfg(test)]
+    #[inline]
+    pub fn forward_point(&self, ox: f32, oy: f32) -> [f32; 2] {
+        if !self.active {
+            return [ox, oy];
+        }
+        let dx = ox - self.orig_cx;
+        let dy = oy - self.orig_cy;
+        let wx = self.work_cx + dx * self.cos_a + dy * self.sin_a;
+        let wy = self.work_cy - dx * self.sin_a + dy * self.cos_a;
+        [wx, wy]
     }
 
     /// Map a point from the deskewed working image back to the original image coordinates.
@@ -616,12 +660,12 @@ impl DeskewTransform {
         if !self.active {
             return [x.clamp(0.0, self.orig_w), y.clamp(0.0, self.orig_h)];
         }
-        let dx = x - self.cx;
-        let dy = y - self.cy;
-        // Forward rotated by -theta: x' = cx + dx*cos + dy*sin, y' = cy - dx*sin + dy*cos
-        // Inverse rotates by +theta:
-        let ox = self.cx + dx * self.cos_a - dy * self.sin_a;
-        let oy = self.cy + dx * self.sin_a + dy * self.cos_a;
+        let dx = x - self.work_cx;
+        let dy = y - self.work_cy;
+        // Forward rotated by -theta: x' = work_cx + dx*cos + dy*sin, y' = work_cy - dx*sin + dy*cos
+        // Inverse rotates by +theta around original center:
+        let ox = self.orig_cx + dx * self.cos_a - dy * self.sin_a;
+        let oy = self.orig_cy + dx * self.sin_a + dy * self.cos_a;
         [ox.clamp(0.0, self.orig_w), oy.clamp(0.0, self.orig_h)]
     }
 }
@@ -706,16 +750,7 @@ pub fn preprocess_for_ocr(orig: &RgbImage, allow_deskew: bool) -> PreprocessedPa
     };
     if allow_deskew && w >= 400 && h >= 400 {
         if let Some(angle_deg) = detect_micro_skew(&work_gray) {
-            let rad = angle_deg.to_radians();
-            deskew = DeskewTransform {
-                active: true,
-                cx: w as f32 * 0.5,
-                cy: h as f32 * 0.5,
-                cos_a: rad.cos(),
-                sin_a: rad.sin(),
-                orig_w: w as f32,
-                orig_h: h as f32,
-            };
+            deskew = DeskewTransform::from_angle(w, h, angle_deg);
             working = rotate_rgb_white(&working, deskew);
             enhanced = true;
         }
@@ -850,6 +885,94 @@ fn estimate_stroke_sharpness(gray: &GrayImage, bg: u8) -> f32 {
     }
 }
 
+#[inline]
+fn rgb_lum_sum(data: &[u8], w: usize, x: usize, y: usize) -> i32 {
+    let i = (y * w + x) * 3;
+    data[i] as i32 + data[i + 1] as i32 + data[i + 2] as i32
+}
+
+/// Returns true if an isolated dark 1px dot sits strictly on the baseline between two
+/// closely flanking multi-pixel text strokes (e.g. a tiny 1px decimal point in `12.34`),
+/// with white space directly above it and no strokes extending below the baseline.
+/// Random salt-and-pepper dust in wide inter-character gaps, open background, or mid-character
+/// heights is NOT protected and gets denoised cleanly.
+fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32) -> bool {
+    let w = img.width;
+    let h = img.height;
+    let ink_thresh = bg_lum - 120;
+    if ink_thresh <= 0 {
+        return false;
+    }
+    let is_connected_stroke = |px: usize, py: usize| -> bool {
+        if rgb_lum_sum(&img.data, w, px, py) >= ink_thresh {
+            return false;
+        }
+        (px > 0 && rgb_lum_sum(&img.data, w, px - 1, py) < ink_thresh)
+            || (px + 1 < w && rgb_lum_sum(&img.data, w, px + 1, py) < ink_thresh)
+            || (py > 0 && rgb_lum_sum(&img.data, w, px, py - 1) < ink_thresh)
+            || (py + 1 < h && rgb_lum_sum(&img.data, w, px, py + 1) < ink_thresh)
+    };
+
+    // Directly above a true decimal point is clean background space (not an overhanging stroke).
+    let ay0 = y.saturating_sub(4);
+    let ay1 = y.saturating_sub(2);
+    let ax0 = x.saturating_sub(1);
+    let ax1 = (x + 1).min(w - 1);
+    if y >= 2 {
+        for ny in ay0..=ay1 {
+            for nx in ax0..=ax1 {
+                if is_connected_stroke(nx, ny) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Real 1px decimal points sit at the bottom baseline of tiny text; strokes do not continue below them.
+    let by0 = (y + 2).min(h - 1);
+    let by1 = (y + 3).min(h - 1);
+    let bx0 = x.saturating_sub(4);
+    let bx1 = (x + 4).min(w - 1);
+    if y + 2 < h {
+        let mut below_strokes = 0u32;
+        for ny in by0..=by1 {
+            for nx in bx0..=bx1 {
+                if is_connected_stroke(nx, ny) {
+                    below_strokes += 1;
+                    if below_strokes >= 2 {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    // Require closely flanking connected strokes on BOTH left and right extending up from the baseline.
+    let y0 = y.saturating_sub(4);
+    let y1 = y;
+    let x0 = x.saturating_sub(4);
+    let x1 = (x + 4).min(w - 1);
+    let mut left_strokes = 0u32;
+    let mut right_strokes = 0u32;
+    for ny in y0..=y1 {
+        for nx in x0..=x1 {
+            let dx = nx as isize - x as isize;
+            if dx.abs() <= 1 {
+                continue;
+            }
+            if !is_connected_stroke(nx, ny) {
+                continue;
+            }
+            if dx <= -2 {
+                left_strokes += 1;
+            } else if dx >= 2 {
+                right_strokes += 1;
+            }
+        }
+    }
+    left_strokes >= 2 && right_strokes >= 2
+}
+
 /// Impulse-only adaptive filter: replaces ONLY isolated salt-and-pepper noise pixels
 /// whose 4-neighbors agree with each other while differing strongly from the center pixel.
 /// Preserves 1px decimal points, comma tails, and thin CJK strokes untouched.
@@ -898,6 +1021,10 @@ fn impulse_denoise_rgb(img: &RgbImage) -> RgbImage {
                     }
                 }
                 if same_diag == 0 {
+                    // Never erase a dark 1px decimal point / period sitting on a real text baseline.
+                    if lc < l_avg && near_text_stroke_punctuation(img, x, y, l_avg) {
+                        continue;
+                    }
                     for c in 0..3 {
                         out[ic + c] = ((img.data[i1 + c] as u16
                             + img.data[i2 + c] as u16
@@ -1121,36 +1248,38 @@ fn detect_micro_skew(gray: &GrayImage) -> Option<f32> {
 }
 
 fn rotate_rgb_white(img: &RgbImage, tf: DeskewTransform) -> RgbImage {
-    let w = img.width;
-    let h = img.height;
-    let mut out = vec![255u8; w * h * 3];
-    let max_x = (w - 1) as f32;
-    let max_y = (h - 1) as f32;
-    for y in 0..h {
-        let dy = y as f32 - tf.cy;
-        for x in 0..w {
-            let dx = x as f32 - tf.cx;
+    let src_w = img.width;
+    let src_h = img.height;
+    let dst_w = tf.work_w;
+    let dst_h = tf.work_h;
+    let mut out = vec![255u8; dst_w * dst_h * 3];
+    let max_x = (src_w - 1) as f32;
+    let max_y = (src_h - 1) as f32;
+    for y in 0..dst_h {
+        let dy = y as f32 - tf.work_cy;
+        for x in 0..dst_w {
+            let dx = x as f32 - tf.work_cx;
             // Sample from original image at inverse_point(x, y)
-            let sx = tf.cx + dx * tf.cos_a - dy * tf.sin_a;
-            let sy = tf.cy + dx * tf.sin_a + dy * tf.cos_a;
+            let sx = tf.orig_cx + dx * tf.cos_a - dy * tf.sin_a;
+            let sy = tf.orig_cy + dx * tf.sin_a + dy * tf.cos_a;
             if sx < 0.0 || sy < 0.0 || sx > max_x || sy > max_y {
                 continue;
             }
             let x0 = sx.floor() as usize;
             let y0 = sy.floor() as usize;
-            let x1 = (x0 + 1).min(w - 1);
-            let y1 = (y0 + 1).min(h - 1);
+            let x1 = (x0 + 1).min(src_w - 1);
+            let y1 = (y0 + 1).min(src_h - 1);
             let fx = sx - x0 as f32;
             let fy = sy - y0 as f32;
             let w00 = (1.0 - fx) * (1.0 - fy);
             let w10 = fx * (1.0 - fy);
             let w01 = (1.0 - fx) * fy;
             let w11 = fx * fy;
-            let i00 = (y0 * w + x0) * 3;
-            let i10 = (y0 * w + x1) * 3;
-            let i01 = (y1 * w + x0) * 3;
-            let i11 = (y1 * w + x1) * 3;
-            let di = (y * w + x) * 3;
+            let i00 = (y0 * src_w + x0) * 3;
+            let i10 = (y0 * src_w + x1) * 3;
+            let i01 = (y1 * src_w + x0) * 3;
+            let i11 = (y1 * src_w + x1) * 3;
+            let di = (y * dst_w + x) * 3;
             for c in 0..3 {
                 let v = img.data[i00 + c] as f32 * w00
                     + img.data[i10 + c] as f32 * w10
@@ -1161,8 +1290,8 @@ fn rotate_rgb_white(img: &RgbImage, tf: DeskewTransform) -> RgbImage {
         }
     }
     RgbImage {
-        width: w,
-        height: h,
+        width: dst_w,
+        height: dst_h,
         data: out,
     }
 }
@@ -1319,4 +1448,105 @@ pub fn otsu_threshold(data: &[u8]) -> u8 {
         }
     }
     best_t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set_px(img: &mut RgbImage, x: usize, y: usize, v: u8) {
+        let i = (y * img.width + x) * 3;
+        img.data[i] = v;
+        img.data[i + 1] = v;
+        img.data[i + 2] = v;
+    }
+
+    fn get_px(img: &RgbImage, x: usize, y: usize) -> u8 {
+        img.data[(y * img.width + x) * 3]
+    }
+
+    #[test]
+    fn impulse_denoise_preserves_decimal_point_while_removing_background_speckle() {
+        let mut img = RgbImage {
+            width: 48,
+            height: 24,
+            data: vec![255u8; 48 * 24 * 3],
+        };
+        // Draw two digit-like vertical/horizontal strokes ("2" on left, "3" on right)
+        for y in 8..=15 {
+            set_px(&mut img, 17, y, 10);
+            set_px(&mut img, 18, y, 10);
+            set_px(&mut img, 24, y, 10);
+            set_px(&mut img, 25, y, 10);
+        }
+        // Single-pixel decimal point between the two digits at baseline (21, 15)
+        set_px(&mut img, 21, 15, 10);
+        // Single-pixel noise speckle floating mid-height between the two digits at (21, 10)
+        set_px(&mut img, 21, 10, 10);
+        // Distant isolated dark noise speckle in empty background at (4, 4)
+        set_px(&mut img, 4, 4, 10);
+        // Isolated bright noise pixel inside a dark stroke at (17, 11)
+        set_px(&mut img, 17, 11, 250);
+
+        let cleaned = impulse_denoise_rgb(&img);
+        assert!(
+            get_px(&cleaned, 21, 15) < 40,
+            "1px decimal point was erased: value={}",
+            get_px(&cleaned, 21, 15)
+        );
+        assert!(
+            get_px(&cleaned, 21, 10) > 220,
+            "mid-height speckle between digits was not removed: value={}",
+            get_px(&cleaned, 21, 10)
+        );
+        assert!(
+            get_px(&cleaned, 4, 4) > 220,
+            "isolated background speckle was not removed: value={}",
+            get_px(&cleaned, 4, 4)
+        );
+    }
+
+    #[test]
+    fn deskew_expanded_canvas_preserves_all_four_corners_and_roundtrips_coords() {
+        let w = 200usize;
+        let h = 300usize;
+        let mut img = RgbImage {
+            width: w,
+            height: h,
+            data: vec![255u8; w * h * 3],
+        };
+        // Place dark 5x5 markers near all four extreme corners (like page numbers & serial codes).
+        let corners = [(8usize, 8usize), (w - 9, 8), (w - 9, h - 9), (8, h - 9)];
+        for &(cx, cy) in &corners {
+            for dy in -2isize..=2 {
+                for dx in -2isize..=2 {
+                    set_px(&mut img, (cx as isize + dx) as usize, (cy as isize + dy) as usize, 0);
+                }
+            }
+        }
+
+        let tf = DeskewTransform::from_angle(w, h, 7.5);
+        assert!(tf.work_w > w && tf.work_h > h, "canvas must expand to avoid corner clipping");
+        let rotated = rotate_rgb_white(&img, tf);
+        assert_eq!(rotated.width, tf.work_w);
+        assert_eq!(rotated.height, tf.work_h);
+
+        for &(cx, cy) in &corners {
+            let [wx, wy] = tf.forward_point(cx as f32, cy as f32);
+            assert!(
+                wx >= 1.0 && wx <= (rotated.width - 2) as f32 && wy >= 1.0 && wy <= (rotated.height - 2) as f32,
+                "corner ({cx}, {cy}) clipped at ({wx}, {wy}) in {}x{}",
+                rotated.width,
+                rotated.height
+            );
+            let px = get_px(&rotated, wx.round() as usize, wy.round() as usize);
+            assert!(px < 40, "corner ({cx}, {cy}) lost ink after rotation: px={px}");
+
+            let [rx, ry] = tf.inverse_point(wx, wy);
+            assert!(
+                (rx - cx as f32).abs() < 1e-3 && (ry - cy as f32).abs() < 1e-3,
+                "inverse_point mismatch for ({cx}, {cy}) -> ({rx}, {ry})"
+            );
+        }
+    }
 }

@@ -8455,7 +8455,7 @@
     "app/namingstudio.py:548",
     "app/ocr/named_split.py:511",
     "app/ocr/named_split.py:506",
-    "app/ocr/service.py:147",
+    "app/ocr/service.py:158",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
     "app/pagesplitui.py:424",
@@ -9325,7 +9325,7 @@
     "app/searchui.py:130"
   ],
   "识别段 {p0}": [
-    "app/ocr/service.py:147",
+    "app/ocr/service.py:158",
     "app/translation/extractor.py:415"
   ],
   "识别范围": [

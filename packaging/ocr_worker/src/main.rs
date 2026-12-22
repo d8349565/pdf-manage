@@ -46,6 +46,18 @@ struct Request {
     fields: Option<Vec<FieldSpec>>,
 }
 
+fn validate_char_dict(file_chars: &str, meta_chars: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<String> = file_chars.lines().map(|l| l.to_string()).collect();
+    let meta_lines: Vec<&str> = meta_chars.lines().collect();
+    if chars.is_empty()
+        || chars.len() != meta_lines.len()
+        || chars.iter().zip(meta_lines.iter()).any(|(a, b)| a.as_str() != *b)
+    {
+        return Err("识别模型字典与本地字典不一致，请重新安装增强包。".into());
+    }
+    Ok(chars)
+}
+
 fn parse_models_arg() -> Result<PathBuf, String> {
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -96,11 +108,7 @@ fn load_engine(models_dir: &Path) -> Result<Engine, String> {
         .custom_metadata("character")?
         .ok_or_else(|| "识别模型缺少绑定的字符字典，拒绝使用其他字典。".to_string())?;
     let file_chars = fs::read_to_string(&chars_path).map_err(|e| e.to_string())?;
-    let chars: Vec<String> = file_chars.lines().map(|l| l.to_string()).collect();
-    let meta_lines: Vec<&str> = meta_chars.lines().collect();
-    if chars.is_empty() || chars.len() != meta_lines.len() {
-        return Err("识别模型字典与本地字典不一致，请重新安装增强包。".into());
-    }
+    let chars = validate_char_dict(&file_chars, &meta_chars)?;
 
     Ok(Engine {
         _runtime: runtime,
@@ -185,4 +193,18 @@ fn handle_request(engine: &Engine, raw: &str) -> Result<serde_json::Value, Strin
         req.stabilize_numeric,
     )?;
     Ok(json!({"lines": lines}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_char_dict_rejects_reordered_same_length_dict() {
+        assert_eq!(validate_char_dict("a\nb\nc\n", "a\nb\nc\n").unwrap(), vec!["a", "b", "c"]);
+        assert_eq!(validate_char_dict("a\r\nb\r\nc\r\n", "a\nb\nc").unwrap(), vec!["a", "b", "c"]);
+        assert!(validate_char_dict("a\nc\nb\n", "a\nb\nc\n").is_err());
+        assert!(validate_char_dict("a\nb\n", "a\nb\nc\n").is_err());
+        assert!(validate_char_dict("", "").is_err());
+    }
 }

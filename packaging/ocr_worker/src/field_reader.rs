@@ -335,7 +335,7 @@ fn runs(active: &[bool], gap: usize) -> Vec<(usize, usize)> {
             if active[i] {
                 last = i;
                 i += 1;
-            } else if i - last <= gap + 1 {
+            } else if i - last <= gap {
                 i += 1;
             } else {
                 break;
@@ -816,4 +816,24 @@ pub fn read_fields(
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_matches_exact_gap_boundary_of_python_reference() {
+        // gap = 0: any single false pixel splits
+        assert_eq!(runs(&[true, true, false, true], 0), vec![(0, 2), (3, 4)]);
+        // gap = 1: 1 false pixel merges (diff = 2 <= gap + 1), 2 false pixels split (diff = 3 > gap + 1)
+        assert_eq!(runs(&[true, false, true], 1), vec![(0, 3)]);
+        assert_eq!(runs(&[true, false, false, true], 1), vec![(0, 1), (3, 4)]);
+        // gap = 3: 3 false pixels merge (diff = 4), 4 false pixels split (diff = 5)
+        assert_eq!(runs(&[true, false, false, false, true], 3), vec![(0, 5)]);
+        assert_eq!(runs(&[true, false, false, false, false, true], 3), vec![(0, 1), (5, 6)]);
+        // Leading/trailing false pixels are excluded
+        assert_eq!(runs(&[false, false, true, true, false, false], 2), vec![(2, 4)]);
+        assert_eq!(runs(&[false, false, false], 1), Vec::<(usize, usize)>::new());
+    }
 }

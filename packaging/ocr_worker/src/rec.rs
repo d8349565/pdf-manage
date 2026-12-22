@@ -221,65 +221,49 @@ pub fn recognize_crops(
         .collect())
 }
 
-fn decode_ctc_single(
-    logits: &[f32],
-    t_steps: usize,
-    num_classes: usize,
-    chars: &[String],
+fn char_half_reach(ch: &str) -> (f32, f32) {
+    if ch.bytes().all(|b| b < 0x80) {
+        (0.9, 0.9)
+    } else {
+        (1.6, 1.6)
+    }
+}
+
+/// Build text, mean confidence, and bounded fractional CTC spans from decoded non-blank tokens.
+/// Each token is `(text, confidence, t_start, t_end)`.
+/// Adjacent non-space tokens meet at midpoint ONLY within their natural character reach;
+/// wide CTC blank runs between table columns remain open whitespace instead of merging columns.
+fn spans_from_tokens(
+    tokens: &[(String, f32, usize, usize)],
     valid_t: f32,
 ) -> RecDecoded {
-    let mut tokens: Vec<(String, f32, usize)> = Vec::new();
-    let mut prev_idx: usize = 0;
-
-    for t in 0..t_steps {
-        let row = &logits[t * num_classes..(t + 1) * num_classes];
-        let mut best_i = 0usize;
-        let mut best_v = row[0];
-        for (i, &v) in row.iter().enumerate().skip(1) {
-            if v > best_v {
-                best_v = v;
-                best_i = i;
-            }
-        }
-        if best_i != 0 && best_i != prev_idx {
-            let ch = if best_i - 1 < chars.len() {
-                chars[best_i - 1].clone()
-            } else if best_i == chars.len() + 1 {
-                " ".to_string()
-            } else {
-                String::new()
-            };
-            if !ch.is_empty() {
-                tokens.push((ch, best_v.clamp(0.0, 1.0), t));
-            }
-        }
-        prev_idx = best_i;
-    }
-
     let mut text = String::new();
     let mut score_sum = 0.0f32;
     let mut char_spans = Vec::new();
+    let valid_t = valid_t.max(1.0);
 
-    for (i, (ch, sc, t)) in tokens.iter().enumerate() {
+    for (i, (ch, sc, t_start, t_end)) in tokens.iter().enumerate() {
         text.push_str(ch);
         score_sum += *sc;
         if ch.trim().is_empty() {
             continue;
         }
-        // Compute tight fractional column span along the line width.
-        // Contiguous non-space tokens meet at midpoint so numbers/words never split.
-        let t_f = *t as f32;
+        let (half_l, half_r) = char_half_reach(ch);
+        let ts = *t_start as f32;
+        let te = *t_end as f32;
         let left_t = if i > 0 && !tokens[i - 1].0.trim().is_empty() {
-            let prev_t = tokens[i - 1].2 as f32;
-            (prev_t + t_f + 1.0) * 0.5
+            let prev_end = tokens[i - 1].3 as f32;
+            let mid = (prev_end + 1.0 + ts) * 0.5;
+            mid.max(ts - half_l).max(0.0)
         } else {
-            (t_f - 0.15).max(0.0)
+            (ts - 0.25).max(0.0)
         };
         let right_t = if i + 1 < tokens.len() && !tokens[i + 1].0.trim().is_empty() {
-            let next_t = tokens[i + 1].2 as f32;
-            (t_f + next_t + 1.0) * 0.5
+            let next_start = tokens[i + 1].2 as f32;
+            let mid = (te + 1.0 + next_start) * 0.5;
+            mid.min(te + 1.0 + half_r).min(valid_t)
         } else {
-            (t_f + 1.15).min(valid_t)
+            (te + 1.25).min(valid_t)
         };
         let f0 = (left_t / valid_t).clamp(0.0, 0.999);
         let f1 = (right_t / valid_t).clamp((f0 + 0.001).min(1.0), 1.0);
@@ -297,6 +281,48 @@ fn decode_ctc_single(
         score,
         char_spans,
     }
+}
+
+fn decode_ctc_single(
+    logits: &[f32],
+    t_steps: usize,
+    num_classes: usize,
+    chars: &[String],
+    valid_t: f32,
+) -> RecDecoded {
+    let mut tokens: Vec<(String, f32, usize, usize)> = Vec::new();
+    let mut prev_idx: usize = 0;
+
+    for t in 0..t_steps {
+        let row = &logits[t * num_classes..(t + 1) * num_classes];
+        let mut best_i = 0usize;
+        let mut best_v = row[0];
+        for (i, &v) in row.iter().enumerate().skip(1) {
+            if v > best_v {
+                best_v = v;
+                best_i = i;
+            }
+        }
+        if best_i != 0 {
+            if best_i != prev_idx {
+                let ch = if best_i - 1 < chars.len() {
+                    chars[best_i - 1].clone()
+                } else if best_i == chars.len() + 1 {
+                    " ".to_string()
+                } else {
+                    String::new()
+                };
+                if !ch.is_empty() {
+                    tokens.push((ch, best_v.clamp(0.0, 1.0), t, t));
+                }
+            } else if let Some(last) = tokens.last_mut() {
+                last.3 = t;
+            }
+        }
+        prev_idx = best_i;
+    }
+
+    spans_from_tokens(&tokens, valid_t)
 }
 
 fn is_short_number(s: &str) -> bool {
@@ -338,14 +364,16 @@ fn has_han_or_latin_word(s: &str) -> bool {
     false
 }
 
-/// Port of `app/ocr/worker.py::refine_numeric_directions`.
-fn refine_numeric_directions(
-    rec_session: &OrtSession,
-    chars: &[String],
-    orig_crops: &[RgbImage],
+/// Core numeric direction refinement logic separated from ORT session execution for unit testing.
+fn apply_numeric_direction_refinement<F>(
+    crop_dims: &[(usize, usize)],
     cls_res: &mut [(&'static str, f32)],
     rec_res: &mut [RecDecoded],
-) -> Result<(), String> {
+    mut reread: F,
+) -> Result<(), String>
+where
+    F: FnMut(&[(usize, &'static str)]) -> Result<Vec<RecDecoded>, String>,
+{
     let mut votes_0 = 0usize;
     let mut votes_180 = 0usize;
     for (rec, &(label, certainty)) in rec_res.iter().zip(cls_res.iter()) {
@@ -373,11 +401,11 @@ fn refine_numeric_directions(
         None
     };
 
-    let mut candidates: Vec<(usize, &'static str, RgbImage)> = Vec::new();
-    for (idx, ((crop, rec), &(label, certainty))) in
-        orig_crops.iter().zip(rec_res.iter()).zip(cls_res.iter()).enumerate()
+    let mut candidates: Vec<(usize, &'static str)> = Vec::new();
+    for (idx, ((&(w, h), rec), &(label, certainty))) in
+        crop_dims.iter().zip(rec_res.iter()).zip(cls_res.iter()).enumerate()
     {
-        if crop.width >= 4 * crop.height || !is_short_number(&rec.text) {
+        if w >= 4 * h || !is_short_number(&rec.text) {
             continue;
         }
         if preferred.is_none() && (label != "180" || certainty <= CLS_THRESH) {
@@ -390,20 +418,14 @@ fn refine_numeric_directions(
         };
         let alternative = preferred.unwrap_or("0");
         if actual != alternative {
-            let img = if alternative == "0" {
-                crop.clone()
-            } else {
-                crop.rotate_180()
-            };
-            candidates.push((idx, alternative, img));
+            candidates.push((idx, alternative));
         }
     }
     if candidates.is_empty() {
         return Ok(());
     }
-    let probe_imgs: Vec<RgbImage> = candidates.iter().map(|(_, _, i)| i.clone()).collect();
-    let replacement = recognize_crops(rec_session, chars, &probe_imgs, true)?;
-    for ((idx, label, _), rep) in candidates.into_iter().zip(replacement.into_iter()) {
+    let replacement = reread(&candidates)?;
+    for ((idx, label), rep) in candidates.into_iter().zip(replacement.into_iter()) {
         if rep.score < 0.9 || !is_short_number(&rep.text) {
             continue;
         }
@@ -417,6 +439,30 @@ fn refine_numeric_directions(
         cls_res[idx].0 = label;
     }
     Ok(())
+}
+
+/// Port of `app/ocr/worker.py::refine_numeric_directions`.
+fn refine_numeric_directions(
+    rec_session: &OrtSession,
+    chars: &[String],
+    orig_crops: &[RgbImage],
+    cls_res: &mut [(&'static str, f32)],
+    rec_res: &mut [RecDecoded],
+) -> Result<(), String> {
+    let crop_dims: Vec<(usize, usize)> = orig_crops.iter().map(|c| (c.width, c.height)).collect();
+    apply_numeric_direction_refinement(&crop_dims, cls_res, rec_res, |candidates| {
+        let probe_imgs: Vec<RgbImage> = candidates
+            .iter()
+            .map(|&(idx, alternative)| {
+                if alternative == "0" {
+                    orig_crops[idx].clone()
+                } else {
+                    orig_crops[idx].rotate_180()
+                }
+            })
+            .collect();
+        recognize_crops(rec_session, chars, &probe_imgs, true)
+    })
 }
 
 /// Normalize local contrast + gentle sharpening on an individual uncertain/small crop.
@@ -454,6 +500,43 @@ fn enhance_single_crop(crop: &RgbImage) -> RgbImage {
         unsharp_mask_rgb(&mut out, 0.22);
     }
     out
+}
+
+/// Decide whether a padded high-res re-read candidate may replace an initial recognition result.
+/// Never accepts a candidate that drops characters, digits, decimal points, or key financial/numeric symbols.
+fn should_accept_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f32) -> bool {
+    if new_text.trim().is_empty() {
+        return false;
+    }
+    if !(new_score >= old_score + 0.03 || (old_score < 0.85 && new_score >= 0.90)) {
+        return false;
+    }
+    let old_compact: Vec<char> = old_text.chars().filter(|c| !c.is_whitespace()).collect();
+    let new_compact: Vec<char> = new_text.chars().filter(|c| !c.is_whitespace()).collect();
+    if new_compact.len() < old_compact.len() {
+        return false;
+    }
+    let count_digits = |chars: &[char]| chars.iter().filter(|c| c.is_ascii_digit()).count();
+    if count_digits(&new_compact) < count_digits(&old_compact) {
+        return false;
+    }
+    let count_in = |chars: &[char], set: &[char]| chars.iter().filter(|c| set.contains(c)).count();
+    // Never lose a decimal point, numeric separator, currency sign, arithmetic sign, percent, or slash.
+    if count_in(&new_compact, &['.']) < count_in(&old_compact, &['.']) {
+        return false;
+    }
+    for group in [
+        &['.', ','][..],
+        &['¥', '￥', '$'][..],
+        &['+', '-', '−'][..],
+        &['%', '％'][..],
+        &['/'][..],
+    ] {
+        if count_in(&new_compact, group) < count_in(&old_compact, group) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Re-read uncertain or tiny crops with padded bicubic upscaling + local contrast/sharpening
@@ -526,16 +609,8 @@ fn refine_uncertain_crops(
     let probe_imgs: Vec<RgbImage> = candidates.iter().map(|(_, c)| c.clone()).collect();
     let reread = recognize_crops(rec_session, chars, &probe_imgs, true)?;
     for ((idx, _), cand) in candidates.into_iter().zip(reread.into_iter()) {
-        if cand.text.trim().is_empty() {
-            continue;
-        }
         let old = &rec_res[idx];
-        let old_len = old.text.chars().filter(|c| !c.is_whitespace()).count();
-        let new_len = cand.text.chars().filter(|c| !c.is_whitespace()).count();
-        // Accept strictly stronger re-read without truncating valid content
-        if new_len >= old_len.saturating_sub(1)
-            && (cand.score >= old.score + 0.03 || (old.score < 0.85 && cand.score >= 0.90))
-        {
+        if should_accept_reread(&old.text, old.score, &cand.text, cand.score) {
             rec_res[idx] = cand;
         }
     }
@@ -751,7 +826,7 @@ pub fn recognize_page(
         .iter()
         .zip(cls_res.iter())
         .map(|(crop, &(label, score))| {
-            if label == "180" && score >= CLS_THRESH {
+            if label == "180" && score > CLS_THRESH {
                 crop.rotate_180()
             } else {
                 crop.clone()
@@ -763,12 +838,7 @@ pub fn recognize_page(
     // 2. Sorted dynamic-width batched recognition
     let mut rec_res = recognize_crops(rec_session, chars, &rotated_crops, page.enhanced)?;
 
-    // 3. Optional numeric direction refinement (word_scan / stabilize_numeric mode)
-    if stabilize_numeric && !word_boxes {
-        refine_numeric_directions(rec_session, chars, &orig_crops, &mut cls_res, &mut rec_res)?;
-    }
-
-    // 4. Batched high-res re-read for uncertain small text, numbers, and punctuation
+    // 3. Batched high-res re-read for uncertain small text, numbers, and punctuation
     refine_uncertain_crops(
         rec_session,
         chars,
@@ -777,6 +847,13 @@ pub fn recognize_page(
         &cls_res,
         &mut rec_res,
     )?;
+
+    // 4. Optional numeric direction refinement (word_scan / stabilize_numeric mode).
+    // Must execute AFTER uncertain-crop re-read so downgraded ambiguous direction scores (<= 0.64)
+    // are never overwritten back to high confidence.
+    if stabilize_numeric && !word_boxes {
+        refine_numeric_directions(rec_session, chars, &orig_crops, &mut cls_res, &mut rec_res)?;
+    }
 
     // 5. Filter by text score and build line objects
     let mut kept_lines: Vec<OutputLine> = Vec::with_capacity(boxes.len());
@@ -842,4 +919,163 @@ pub fn recognize_page(
         final_out.push(line);
     }
     Ok(final_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_rec(text: &str, score: f32) -> RecDecoded {
+        RecDecoded {
+            text: text.to_string(),
+            score,
+            char_spans: Vec::new(),
+        }
+    }
+
+    fn mk_crop(width: usize, height: usize, fill: u8) -> RgbImage {
+        RgbImage {
+            width,
+            height,
+            data: vec![fill; width * height * 3],
+        }
+    }
+
+    #[test]
+    fn numeric_direction_conflict_downgrades_ambiguous_amount() {
+        // Without page consensus (only 1 text label), 86000 (180) vs 00098 (0) must downgrade <= 0.64.
+        let dims = vec![(40, 20), (40, 20)];
+        let mut cls = vec![("0", 0.99), ("180", 0.99)];
+        let mut rec = vec![mk_rec("编号", 0.99), mk_rec("86000", 0.99)];
+        apply_numeric_direction_refinement(&dims, &mut cls, &mut rec, |cands| {
+            assert_eq!(cands, &[(1, "0")]);
+            Ok(vec![mk_rec("00098", 0.99)])
+        })
+        .unwrap();
+        assert_eq!(rec[1].text, "86000");
+        assert!(rec[1].score <= 0.64, "expected downgraded score <= 0.64, got {}", rec[1].score);
+    }
+
+    #[test]
+    fn numeric_direction_consensus_corrects_inverted_amount_upright_and_inverted_page() {
+        // Upright consensus (3 CJK labels at 0) flips inverted 86000 -> 00098.
+        let dims = vec![(40, 20); 5];
+        let mut cls = vec![("0", 0.99), ("0", 0.99), ("0", 0.99), ("180", 0.99), ("0", 0.99)];
+        let mut rec = vec![
+            mk_rec("编号", 0.99),
+            mk_rec("项目", 0.99),
+            mk_rec("金额", 0.99),
+            mk_rec("86000", 0.99),
+            mk_rec("00100", 0.99),
+        ];
+        apply_numeric_direction_refinement(&dims, &mut cls, &mut rec, |cands| {
+            assert_eq!(cands, &[(3, "0")]);
+            Ok(vec![mk_rec("00098", 0.99)])
+        })
+        .unwrap();
+        assert_eq!(rec[3].text, "00098");
+        assert_eq!(cls[3].0, "0");
+
+        // Upside-down consensus (3 CJK labels at 180) flips upright 86000 -> 00098 at 180.
+        let dims2 = vec![(40, 20); 4];
+        let mut cls2 = vec![("180", 0.99), ("180", 0.99), ("180", 0.99), ("0", 0.99)];
+        let mut rec2 = vec![
+            mk_rec("编号", 0.99),
+            mk_rec("项目", 0.99),
+            mk_rec("金额", 0.99),
+            mk_rec("86000", 0.99),
+        ];
+        apply_numeric_direction_refinement(&dims2, &mut cls2, &mut rec2, |cands| {
+            assert_eq!(cands, &[(3, "180")]);
+            Ok(vec![mk_rec("00098", 0.99)])
+        })
+        .unwrap();
+        assert_eq!(rec2[3].text, "00098");
+        assert_eq!(cls2[3].0, "180");
+    }
+
+    #[test]
+    fn reread_never_drops_decimal_point_or_financial_symbols() {
+        assert!(!should_accept_reread("12.34", 0.80, "1234", 0.99));
+        assert!(!should_accept_reread("12.34", 0.80, "12134", 0.99));
+        assert!(!should_accept_reread("1,234", 0.80, "11234", 0.99));
+        assert!(!should_accept_reread("-120", 0.80, "120", 0.99));
+        assert!(!should_accept_reread("5%", 0.80, "5", 0.99));
+        assert!(!should_accept_reread("¥827", 0.80, "827", 0.99));
+        assert!(!should_accept_reread("2026/04", 0.80, "202604", 0.99));
+
+        // Genuine improvements are accepted.
+        assert!(should_accept_reread("1234", 0.80, "12.34", 0.95));
+        assert!(should_accept_reread("12,34", 0.82, "12.34", 0.95));
+        assert!(should_accept_reread("含税全额", 0.81, "含税金额", 0.97));
+        assert!(should_accept_reread("￥827.50", 0.82, "¥827.50", 0.96));
+        assert!(!should_accept_reread("12.34", 0.95, "12.34", 0.96));
+    }
+
+    #[test]
+    fn ctc_spans_keep_amount_contiguous_and_preserve_table_column_gaps() {
+        // Mirrors real PP-OCRv6 CTC timesteps for "1250.75" (t=2..13) followed by
+        // a blank column gutter (no space token) and "88.00" (t=28..36) and "9" (t=44).
+        let tokens: Vec<(String, f32, usize, usize)> = vec![
+            ("1".into(), 0.99, 2, 2),
+            ("2".into(), 0.99, 4, 4),
+            ("5".into(), 0.99, 6, 6),
+            ("0".into(), 0.99, 8, 8),
+            (".".into(), 0.99, 9, 9),
+            ("7".into(), 0.99, 11, 11),
+            ("5".into(), 0.99, 13, 13),
+            ("8".into(), 0.99, 28, 28),
+            ("8".into(), 0.99, 30, 30),
+            (".".into(), 0.99, 32, 32),
+            ("0".into(), 0.99, 33, 33),
+            ("0".into(), 0.99, 36, 36),
+            ("9".into(), 0.99, 44, 44),
+        ];
+        let valid_t = 50.0f32;
+        let decoded = spans_from_tokens(&tokens, valid_t);
+        assert_eq!(decoded.char_spans.len(), tokens.len());
+
+        // Within "1250.75", adjacent digits meet cleanly with zero gap.
+        for pair in decoded.char_spans[0..7].windows(2) {
+            let gap_t = (pair[1].2 - pair[0].3) * valid_t;
+            assert!(gap_t <= 0.51, "unexpected gap {gap_t} inside 1250.75");
+        }
+        // Between "5" (index 6, t=13) and "8" (index 7, t=28), column whitespace stays wide open.
+        let col_gap_1 = (decoded.char_spans[7].2 - decoded.char_spans[6].3) * valid_t;
+        assert!(col_gap_1 >= 10.0, "column gutter 1 collapsed to {col_gap_1} timesteps");
+
+        // Between "0" (index 11, t=36) and "9" (index 12, t=44), column whitespace stays wide open.
+        let col_gap_2 = (decoded.char_spans[12].2 - decoded.char_spans[11].3) * valid_t;
+        assert!(col_gap_2 >= 4.5, "column gutter 2 collapsed to {col_gap_2} timesteps");
+
+        // Verify projected word boxes on a 400px-wide line preserve real pixel gap.
+        let line = OutputLine {
+            text: decoded.text.clone(),
+            bbox: [0.0, 0.0, 400.0, 48.0],
+            polygon: [0.0, 0.0, 400.0, 0.0, 400.0, 48.0, 0.0, 48.0],
+            confidence: 0.99,
+            page_index: 0,
+            word_box: false,
+        };
+        let boxes = build_word_boxes(&line, &decoded.char_spans);
+        assert_eq!(boxes.len(), tokens.len());
+        let px_gap_1 = boxes[7].bbox[0] - boxes[6].bbox[2];
+        let px_gap_2 = boxes[12].bbox[0] - boxes[11].bbox[2];
+        assert!(px_gap_1 > 80.0, "expected >80px column gap, got {px_gap_1}");
+        assert!(px_gap_2 > 36.0, "expected >36px column gap, got {px_gap_2}");
+    }
+
+    #[test]
+    fn stabilize_short_directions_follows_wide_crop_consensus() {
+        let orig = vec![
+            mk_crop(100, 20, 10),
+            mk_crop(100, 20, 20),
+            mk_crop(100, 20, 30),
+            mk_crop(40, 20, 40),
+        ];
+        let mut rotated = orig.clone();
+        let mut cls = vec![("0", 0.99), ("0", 0.99), ("0", 0.99), ("180", 0.99)];
+        stabilize_short_directions(&orig, &mut rotated, &mut cls);
+        assert_eq!(cls[3].0, "0");
+    }
 }

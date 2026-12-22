@@ -87,7 +87,8 @@ def _park(engine):
                 engine.close()
 
     with _lock:
-        if len(_idle) < _MAX_IDLE and engine.process.poll() is None and _qt_app_for_parking(engine):
+        if (len(_idle) < _MAX_IDLE and engine.process is not None
+                and engine.process.poll() is None and _qt_app_for_parking(engine)):
             engine.cancel = None
             timer = Timer(_IDLE_SECONDS, expire)
             timer.daemon = True
@@ -230,6 +231,7 @@ class OCREngine:
             raise OCRError('OCR 组件通信失败，请重新安装增强包。') from None
 
     def close(self):
+        self.reusable = False
         if self.process is not None:
             if self.process.poll() is None:
                 self.process.terminate()
@@ -244,6 +246,7 @@ class OCREngine:
             reader = getattr(self, 'reader', None)
             if reader:
                 reader.join(timeout=1)
+            self.process = None
         if self.lease:
             self.lease.cleanup()
             self.lease = None

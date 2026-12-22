@@ -155,3 +155,142 @@ def test_multipage_parallel_raw_pipeline_preserves_order_and_isolates_failure(tm
         assert '第1页内容' in doc[0].get_text()
         assert not doc[1].get_text().strip()
         assert '第3页内容' in doc[2].get_text()
+
+
+def test_parallel_worker_crash_retires_dead_worker_and_recovers_remaining_pages(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import pymupdf as p
+    import pytest
+    from app.ocr.contracts import OCROptions, OCRLine, OCRError
+    from app.ocr.model_manager import MODEL_NAMES
+    from app.ocr.service import run_ocr
+
+    runtime = tmp_path / 'runtime'
+    files = {}
+    for name in ('runtime/ZhiXuOCR.exe', *(f'models/{name}' for name in MODEL_NAMES)):
+        path = runtime / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'stub')
+        files[name] = hashlib.sha256(b'stub').hexdigest()
+    (runtime / 'manifest.json').write_text(
+        json.dumps(dict(protocol=1, platform='win_amd64', rapidocr='3.9.2', onnxruntime='1.23.2', files=files)),
+        encoding='utf-8',
+    )
+
+    for crash_page in (0, 1):
+        source = tmp_path / f'crash-{crash_page}.pdf'
+        output = tmp_path / f'crash-{crash_page}_OCR.pdf'
+        with p.open() as doc:
+            for _ in range(5):
+                doc.new_page()
+            doc.save(source)
+
+        instances = []
+
+        class CrashingWorker:
+            supports_raw = True
+
+            def __init__(self, root, cancel=None):
+                self.reusable = True
+                self.closed = False
+                self.dead = False
+                self.process = type('Proc', (), {'poll': lambda _self: 1 if self.dead else None})()
+                self.pages = []
+                instances.append(self)
+
+            def recognize(self, image, index, **kwargs):
+                if not self.reusable or self.dead:
+                    raise OCRError('OCR 组件通信失败，请重新安装增强包。')
+                self.pages.append(index)
+                if index == crash_page:
+                    self.reusable = False
+                    self.dead = True
+                    raise OCRError('OCR 推理进程意外退出，请检查增强包。')
+                return [OCRLine(f'恢复第{index + 1}页', (100, 100, 420, 145),
+                                (100, 100, 420, 100, 420, 145, 100, 145), .99, index)]
+
+            def close(self):
+                self.closed = True
+                self.reusable = False
+
+        monkeypatch.setattr('app.ocr.service._can_parallelize', lambda: True)
+        monkeypatch.setattr('app.ocr.service.OCREngine', CrashingWorker)
+        result = run_ocr(source, output, [0, 1, 2, 3, 4], OCROptions(runtime_dir=str(runtime)))
+        expected_ok = tuple(i for i in range(5) if i != crash_page)
+        assert result.processed_pages == expected_ok
+        assert result.failed_pages == ((crash_page, 'OCR 推理进程意外退出，请检查增强包。'),)
+        assert all(w.closed for w in instances)
+        with p.open(output) as doc:
+            for idx in expected_ok:
+                assert f'恢复第{idx + 1}页' in doc[idx].get_text()
+
+
+def test_verify_runtime_dll_dependencies_detects_missing_vc_runtime_and_passes_when_bundled(tmp_path, monkeypatch):
+    import pytest
+
+    path = Path(__file__).resolve().parents[1] / 'packaging/build_ocr.py'
+    spec = importlib.util.spec_from_file_location('ocr_build_dll_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    runtime_dir = tmp_path / 'runtime'
+    runtime_dir.mkdir()
+    for name in ('ZhiXuOCR.exe', 'onnxruntime.dll'):
+        (runtime_dir / name).write_bytes(b'stub')
+
+    fake_imports = {
+        'zhixuocr.exe': (0x8664, ['kernel32.dll', 'ntdll.dll']),
+        'onnxruntime.dll': (0x8664, ['kernel32.dll', 'api-ms-win-crt-runtime-l1-1-0.dll', 'msvcp140.dll', 'vcruntime140.dll']),
+        'msvcp140.dll': (0x8664, ['kernel32.dll', 'vcruntime140.dll']),
+        'vcruntime140.dll': (0x8664, ['kernel32.dll']),
+    }
+    monkeypatch.setattr(module, '_pe_imports_and_machine', lambda p: fake_imports[p.name.lower()])
+
+    with pytest.raises(ValueError, match='msvcp140.dll'):
+        module.verify_runtime_dll_dependencies(runtime_dir)
+
+    (runtime_dir / 'msvcp140.dll').write_bytes(b'stub')
+    (runtime_dir / 'vcruntime140.dll').write_bytes(b'stub')
+    module.verify_runtime_dll_dependencies(runtime_dir)
+
+
+def test_collect_rust_licenses_bundles_all_cargo_lock_crates(tmp_path, monkeypatch):
+    import json
+    import tomllib
+
+    repo = Path(__file__).resolve().parents[1]
+    path = repo / 'packaging/build_ocr.py'
+    spec = importlib.util.spec_from_file_location('ocr_build_lic_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    lock = tomllib.loads((repo / 'packaging/ocr_worker/Cargo.lock').read_text(encoding='utf-8'))
+    expected = {(pkg['name'], pkg['version']) for pkg in lock['package'] if pkg['name'] != 'zhixu-ocr'}
+    assert expected
+
+    # Build a hermetic cargo-metadata fixture mirroring every Cargo.lock crate so
+    # this unit test never requires network access or a pre-populated cargo cache.
+    fake_packages = [{'name': 'zhixu-ocr', 'version': '2.0.0', 'manifest_path': str(tmp_path / 'Cargo.toml')}]
+    for name, ver in sorted(expected):
+        crate_dir = tmp_path / 'registry' / f'{name}-{ver}'
+        crate_dir.mkdir(parents=True, exist_ok=True)
+        (crate_dir / 'Cargo.toml').write_text(f'[package]\nname = "{name}"\nversion = "{ver}"\n', encoding='utf-8')
+        (crate_dir / 'LICENSE-MIT').write_text(f'MIT License for {name} {ver}\n', encoding='utf-8')
+        fake_packages.append({
+            'name': name,
+            'version': ver,
+            'license': 'MIT OR Apache-2.0',
+            'repository': f'https://crates.io/crates/{name}/{ver}',
+            'manifest_path': str(crate_dir / 'Cargo.toml'),
+        })
+    monkeypatch.setattr(module.subprocess, 'check_output', lambda *args, **kwargs: json.dumps({'packages': fake_packages}))
+
+    licenses_dir = tmp_path / 'licenses'
+    collected = module.collect_rust_licenses(repo / 'packaging/ocr_worker/Cargo.toml', licenses_dir)
+    assert {(name, ver) for name, ver, _ in collected} == expected
+    summary = (licenses_dir / 'THIRD-PARTY-RUST.txt').read_text(encoding='utf-8')
+    for name, ver in expected:
+        assert f'{name} {ver}' in summary
+        crate_dir = licenses_dir / 'rust' / f'{name}-{ver}'
+        assert crate_dir.is_dir() and (crate_dir / 'LICENSE-MIT').is_file()

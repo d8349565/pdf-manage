@@ -15,6 +15,15 @@ WORKER_CRATE = ROOT / 'packaging' / 'ocr_worker'
 PINNED_ORT_VERSION = '1.23.2'
 PINNED_RAPIDOCR_COMPAT = '3.9.2'
 NATIVE_ENGINE_VERSION = '2.0.0'
+FORBIDDEN_NETWORK_DLLS = frozenset({'ws2_32.dll', 'wsock32.dll', 'winhttp.dll', 'wininet.dll'})
+WINDOWS_OS_DLLS = frozenset({
+    'advapi32.dll', 'bcrypt.dll', 'bcryptprimitives.dll', 'crypt32.dll',
+    'dbghelp.dll', 'dxgi.dll', 'gdi32.dll', 'kernel32.dll', 'kernelbase.dll',
+    'msvcrt.dll', 'ntdll.dll', 'ole32.dll', 'rpcrt4.dll', 'sechost.dll',
+    'setupapi.dll', 'shell32.dll', 'shlwapi.dll', 'ucrtbase.dll', 'user32.dll',
+    'version.dll',
+})
+LICENSE_NAME_TOKENS = ('license', 'licence', 'copying', 'notice', 'copyright', 'unlicense')
 
 
 def prune_runtime(runtime):
@@ -71,21 +80,182 @@ def build_native_worker(target_dir: Path) -> Path:
     return exe
 
 
+def _is_windows_os_dll(dll_name: str) -> bool:
+    low = dll_name.lower()
+    return low in WINDOWS_OS_DLLS or low.startswith(('api-ms-win-', 'ext-ms-win-'))
+
+
+def _pe_imports_and_machine(binary: Path):
+    import pefile
+    with pefile.PE(str(binary), fast_load=False) as pe:
+        machine = pe.FILE_HEADER.Machine
+        imports = sorted({
+            entry.dll.decode('utf-8', 'ignore').lower()
+            for entry in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', ())
+        })
+    return machine, imports
+
+
 def _verify_native_worker_pe(exe: Path):
     """Ensure ZhiXuOCR.exe is x64 and links no networking libraries."""
     try:
-        import pefile
+        import pefile  # noqa: F401
     except ImportError:
         return
-    with pefile.PE(str(exe), fast_load=False) as pe:
-        if pe.FILE_HEADER.Machine != 0x8664:
-            raise ValueError('ZhiXuOCR.exe must be x64')
-        imports = {entry.dll.decode('utf-8', 'ignore').lower()
-                   for entry in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', ())}
-        forbidden = {'ws2_32.dll', 'wsock32.dll', 'winhttp.dll', 'wininet.dll'}
-        leaked = imports & forbidden
+    machine, imports = _pe_imports_and_machine(exe)
+    if machine != 0x8664:
+        raise ValueError('ZhiXuOCR.exe must be x64')
+    leaked = set(imports) & FORBIDDEN_NETWORK_DLLS
+    if leaked:
+        raise ValueError(f'Native OCR worker must not link network DLLs: {sorted(leaked)}')
+
+
+def _candidate_vc_redist_dirs(extra_dirs=()):
+    """Prefer version-matched x64 VC++ CRT directories (VS Redist first, then System32)."""
+    dirs = []
+    for base in (Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')),
+                 Path(os.environ.get('ProgramFiles', r'C:\Program Files'))):
+        vs = base / 'Microsoft Visual Studio'
+        if vs.is_dir():
+            for crt in sorted(vs.glob('**/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT'), reverse=True):
+                if crt.is_dir():
+                    dirs.append(crt)
+    system32 = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'
+    if system32.is_dir():
+        dirs.append(system32)
+    for extra in extra_dirs:
+        if extra and Path(extra).is_dir():
+            dirs.append(Path(extra))
+    base_prefix = Path(sys.base_prefix)
+    if base_prefix.is_dir():
+        dirs.append(base_prefix)
+    seen = set()
+    ordered = []
+    for directory in dirs:
+        resolved = directory.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            ordered.append(resolved)
+    return ordered
+
+
+def _find_x64_dll(name: str, search_dirs):
+    target_lower = name.lower()
+    for directory in search_dirs:
+        candidate = directory / name
+        if not candidate.is_file():
+            matches = [p for p in directory.iterdir() if p.is_file() and p.name.lower() == target_lower]
+            candidate = matches[0] if matches else None
+        if candidate is None or not candidate.is_file():
+            continue
+        machine, _ = _pe_imports_and_machine(candidate)
+        if machine == 0x8664:
+            return candidate
+    return None
+
+
+def bundle_runtime_dependencies(runtime_dir: Path, extra_search_dirs=()):
+    """Transitively bundle non-OS x64 runtime DLLs (e.g. MSVCP140/VCRUNTIME140) into runtime_dir."""
+    runtime_dir = Path(runtime_dir)
+    search_dirs = _candidate_vc_redist_dirs(extra_search_dirs)
+    bundled = []
+    scanned = set()
+    while True:
+        binaries = sorted(
+            p for p in runtime_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in ('.exe', '.dll') and p.name.lower() not in scanned
+        )
+        if not binaries:
+            break
+        present = {p.name.lower() for p in runtime_dir.iterdir() if p.is_file()}
+        for binary in binaries:
+            scanned.add(binary.name.lower())
+            machine, imports = _pe_imports_and_machine(binary)
+            if machine != 0x8664:
+                raise ValueError(f'OCR runtime binary must be x64: {binary.name}')
+            for dll in imports:
+                if _is_windows_os_dll(dll) or dll in present:
+                    continue
+                found = _find_x64_dll(dll, search_dirs)
+                if found is None:
+                    raise ValueError(
+                        f'Missing required x64 runtime dependency {dll} imported by {binary.name}'
+                    )
+                destination = runtime_dir / found.name
+                shutil.copy2(found, destination)
+                present.add(destination.name.lower())
+                bundled.append(destination.name)
+    return bundled
+
+
+def verify_runtime_dll_dependencies(runtime_dir: Path):
+    """Fail closed if any x64 binary in runtime_dir imports a forbidden or unbundled non-OS DLL."""
+    runtime_dir = Path(runtime_dir)
+    present = {p.name.lower() for p in runtime_dir.iterdir() if p.is_file()}
+    missing = {}
+    for binary in sorted(p for p in runtime_dir.iterdir() if p.is_file() and p.suffix.lower() in ('.exe', '.dll')):
+        machine, imports = _pe_imports_and_machine(binary)
+        if machine != 0x8664:
+            raise ValueError(f'OCR runtime binary must be x64: {binary.name}')
+        leaked = set(imports) & FORBIDDEN_NETWORK_DLLS
         if leaked:
-            raise ValueError(f'Native OCR worker must not link network DLLs: {sorted(leaked)}')
+            raise ValueError(f'OCR runtime binary {binary.name} must not link network DLLs: {sorted(leaked)}')
+        unresolved = [dll for dll in imports if not _is_windows_os_dll(dll) and dll not in present]
+        if unresolved:
+            missing[binary.name] = unresolved
+    if missing:
+        details = '; '.join(f'{bin_name} -> {", ".join(dlls)}' for bin_name, dlls in sorted(missing.items()))
+        raise ValueError(f'OCR runtime is missing required non-OS DLLs: {details}')
+
+
+def collect_rust_licenses(manifest_path: Path, licenses_dir: Path):
+    """Collect full upstream licenses for every direct and transitive Rust crate in Cargo.lock."""
+    manifest_path = Path(manifest_path).resolve()
+    licenses_dir = Path(licenses_dir)
+    licenses_dir.mkdir(parents=True, exist_ok=True)
+    raw = subprocess.check_output(
+        ['cargo', 'metadata', '--format-version', '1', '--locked', '--offline', '--manifest-path', str(manifest_path)],
+        text=True,
+        encoding='utf-8',
+    )
+    meta = json.loads(raw)
+    packages = sorted(
+        (pkg for pkg in meta.get('packages', ()) if pkg.get('name') != 'zhixu-ocr'),
+        key=lambda pkg: (pkg['name'], pkg['version']),
+    )
+    if not packages:
+        raise ValueError('cargo metadata returned no third-party Rust crates')
+
+    lines = [
+        'ZhiXuOCR native CPU worker — Third-Party Rust Crate Notices',
+        'Generated from packaging/ocr_worker/Cargo.lock via `cargo metadata --locked`.',
+        'Full upstream license texts are bundled under licenses/rust/<crate>-<version>/.',
+        '',
+    ]
+    collected = []
+    for pkg in packages:
+        name = pkg['name']
+        version = pkg['version']
+        license_expr = pkg.get('license') or 'See bundled upstream license'
+        repo = pkg.get('repository') or f'https://crates.io/crates/{name}/{version}'
+        crate_dir = Path(pkg['manifest_path']).resolve().parent
+        notice_files = sorted(
+            f for f in crate_dir.iterdir()
+            if f.is_file() and any(tok in f.name.lower() for tok in LICENSE_NAME_TOKENS)
+        )
+        if not notice_files:
+            raise ValueError(f'Missing upstream license files for Rust crate {name} {version} in {crate_dir}')
+        dest_dir = licenses_dir / 'rust' / f'{name}-{version}'
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for notice in notice_files:
+            shutil.copy2(notice, dest_dir / notice.name)
+        lines.append(f'- {name} {version} ({license_expr})')
+        lines.append(f'  Source: {repo}')
+        lines.append(f'  Notices: rust/{name}-{version}/ ({", ".join(f.name for f in notice_files)})')
+        collected.append((name, version, license_expr))
+
+    (licenses_dir / 'THIRD-PARTY-RUST.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return collected
 
 
 def main():
@@ -124,33 +294,32 @@ def main():
     runtime_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(worker_exe, runtime_dir / 'ZhiXuOCR.exe')
     shutil.copy2(ort_dll, runtime_dir / 'onnxruntime.dll')
+    bundle_runtime_dependencies(runtime_dir, extra_search_dirs=(ort_dll.parent,))
+    verify_runtime_dll_dependencies(runtime_dir)
 
     optimize_models(args.models, package / 'models')
 
-    # Copy ONNX Runtime license and third-party notices
+    # Copy project license, ONNX Runtime notices, and all Rust crate notices from Cargo.lock
+    licenses_dir = package / 'licenses'
+    licenses_dir.mkdir(parents=True, exist_ok=True)
+    project_license = ROOT / 'LICENSE'
+    if project_license.is_file():
+        shutil.copy2(project_license, licenses_dir / 'LICENSE')
     dependency_root = args.deps.resolve() if args.deps else Path(onnxruntime.__file__).resolve().parent.parent
     for metadata in dependency_root.glob('onnxruntime*.dist-info'):
         for path in metadata.rglob('*'):
             if path.is_file() and any(word in path.name.lower() for word in ('license', 'copying', 'notice')):
-                destination = package / 'licenses' / metadata.name / path.relative_to(metadata)
+                destination = licenses_dir / metadata.name / path.relative_to(metadata)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, destination)
     ort_pkg_dir = Path(onnxruntime.__file__).resolve().parent
     for notice_name in ('LICENSE', 'ThirdPartyNotices.txt', 'Privacy.md'):
         notice = ort_pkg_dir / notice_name
         if notice.is_file():
-            destination = package / 'licenses' / 'onnxruntime' / notice_name
+            destination = licenses_dir / 'onnxruntime' / notice_name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(notice, destination)
-    rust_notice = package / 'licenses' / 'THIRD-PARTY-RUST.txt'
-    rust_notice.parent.mkdir(parents=True, exist_ok=True)
-    rust_notice.write_text(
-        'ZhiXuOCR native CPU worker statically links the following open-source Rust crates:\n'
-        '- png (Apache-2.0 OR MIT)\n'
-        '- serde / serde_json (Apache-2.0 OR MIT)\n'
-        '- flate2 / fdeflate / miniz_oxide / crc32fast / simd-adler32 (Apache-2.0 OR MIT)\n',
-        encoding='utf-8',
-    )
+    collect_rust_licenses(WORKER_CRATE / 'Cargo.toml', licenses_dir)
     (package / 'MODEL-SOURCES.txt').write_text(
         'PP-OCRv6 small det/rec and PP-OCRv4 mobile cls (pre-optimized & hybrid INT8/FP16 weight-compressed)\n'
         'https://github.com/RapidAI/RapidOCR/blob/v3.9.2/python/rapidocr/default_models.yaml\n'
