@@ -59,23 +59,31 @@ class OCRReader:
     def __init__(self, runtime, folder, cancel):
         self.runtime, self.folder, self.cancel = runtime, Path(folder), cancel
         self.engine = None
+        self._stack = None
 
     def read(self, page, page_index):
-        from app.ocr.engine import OCREngine
+        from contextlib import ExitStack
+        from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
         from app.ocr.model_manager import validate_runtime
         self.folder.mkdir(parents=True, exist_ok=True)
         scale = min(200 / 72, math.sqrt(4_000_000 / page.rect.get_area()))
-        png = page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False).tobytes('png')
-        key = sha256(png).hexdigest()
+        pix = page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False)
+        key = sha256(pix.samples_mv).hexdigest()
         cache = self.folder / (key + '-chars.json')
         if cache.exists():
             recognized = json.loads(cache.read_text(encoding='utf-8'))
         else:
             if self.engine is None:
                 root, _ = validate_runtime(self.runtime, cancel=self.cancel)
-                self.engine = OCREngine(root, self.cancel)
-            image = self.folder / (key + '.png')
-            image.write_bytes(png)
+                self._stack = ExitStack()
+                self.engine = self._stack.enter_context(
+                    acquire_engine(self.runtime, lambda: root, self.cancel, engine_cls=OCREngine))
+            if getattr(self.engine, 'supports_raw', False):
+                image = self.folder / (key + '.zxraw')
+                write_raw_image(image, pix.width, pix.height, pix.n, pix.samples_mv)
+            else:
+                image = self.folder / (key + '.png')
+                pix.save(image)
             try:
                 recognized = [asdict(line) for line in self.engine.recognize(image, page_index, word_boxes=True)]
                 cache.write_text(json.dumps(recognized, ensure_ascii=False), encoding='utf-8')
@@ -102,8 +110,13 @@ class OCRReader:
         return output
 
     def close(self):
-        if self.engine:
+        if self._stack is not None:
+            self._stack.close()
+            self._stack = None
+            self.engine = None
+        elif self.engine:
             self.engine.close()
+            self.engine = None
 
 
 def native_lines(page, index):

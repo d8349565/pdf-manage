@@ -306,6 +306,9 @@ def clean_storage(kind, progress=None, cancel=None):
     from app.ocr.contracts import OCRError
     if kind not in ('cache', 'backup', 'previous-ocr'):
         raise ValueError('不支持的清理类型')
+    if kind == 'cache':
+        from app.ocr.engine import release_idle
+        release_idle()
     if kind == 'previous-ocr':
         current, _ = validate_runtime(cancel=cancel)
         candidates = [path for path in previous_directories('ocr') if path.is_dir()

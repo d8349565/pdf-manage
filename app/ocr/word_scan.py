@@ -14,7 +14,7 @@ from app.documentlayout import (_paragraphs, layout_from_raw, order_figures, pag
                                 table_has_column_gutters, table_has_spatial_fields, table_text_runs)
 from app.i18n import tr
 from app.ocr.contracts import OCRError
-from app.ocr.engine import OCREngine
+from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
 from app.ocr.export_input import page_has_ocr_text
 from app.ocr.model_manager import validate_runtime
 from app.ocr.pdf_export import add_text_layer
@@ -270,14 +270,19 @@ class ScanWordEnhancer:
                 self.progress(tr('正在加载离线识别组件'))
             try:
                 root, _ = validate_runtime(self.runtime_dir, cancel=self.cancel)
-                self.engine = OCREngine(root, self.cancel)
+                self.engine = self.resources.enter_context(
+                    acquire_engine(self.runtime_dir, lambda: root, self.cancel, engine_cls=OCREngine))
             except (OCRError, OSError) as exc:
                 raise OCRError(tr('离线识别组件不可用。请点击“安装识别组件…”导入本地安装包。')) from exc
-            self.resources.callback(self.engine.close)
-            self.image_path = Path(self.resources.enter_context(TemporaryWorkspace('wordscan'))) / 'region.png'
+            scratch = Path(self.resources.enter_context(TemporaryWorkspace('wordscan')))
+            self.image_path = scratch / ('region.zxraw' if getattr(self.engine, 'supports_raw', False) else 'region.png')
         image, pix, scale = _recognition_image(page, area, existing)
         transform = CropTransform((pix.x, pix.y), scale, source_to_export)
-        image.save(self.image_path)
+        if getattr(self.engine, 'supports_raw', False):
+            rgb = image if image.mode == 'RGB' else image.convert('RGB')
+            write_raw_image(self.image_path, rgb.width, rgb.height, 3, rgb.tobytes())
+        else:
+            image.save(self.image_path)
         try:
             lines = self.engine.recognize(self.image_path, page.number, word_boxes=False, stabilize_numeric=True)
         except OCRError as exc:

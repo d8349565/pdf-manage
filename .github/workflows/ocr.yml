@@ -62,6 +62,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Base installer build failed.' }
           python packaging/verify_exe.py --skip-runtime --installer dist-installer/ZhiXuPDF-Setup.exe
           if ($LASTEXITCODE -ne 0) { throw 'Installer version validation failed.' }
+      - name: Verify Rust toolchain for native OCR worker
+        run: rustc --version && cargo --version
       - name: Prepare an isolated CPU runtime
         run: python -m pip install --target build/ocr-deps -r packaging/requirements-ocr.txt
       - name: Build the optional offline package

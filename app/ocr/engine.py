@@ -5,19 +5,32 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import struct
 import subprocess
+import sys
 from threading import Lock, Thread, Timer
 from time import monotonic
+import weakref
 
 from app.ocr.contracts import OCRError, OCRLine
 from app.output import check_cancel
 
 
-# Only naming jobs lend their workers. Never share an in-flight pipe, page,
-# cancellation callback or an OCR result between jobs.
+def write_raw_image(path, width, height, channels, samples):
+    """Write uncompressed ZXRAW pixmap for native OCR workers (~0.3 ms vs ~45 ms PNG)."""
+    header = struct.pack('<4sIIB', b'ZXRW', width, height, channels)
+    with Path(path).open('wb') as stream:
+        stream.write(header)
+        stream.write(samples)
+
+
+# Idle native/Python workers can be lent cleanly between completed jobs.
+# Never share an in-flight pipe, page, cancellation callback or an OCR result between jobs.
 _idle = {}
 _lock = Lock()
 _IDLE_SECONDS = 45
+_MAX_IDLE = 3
+_hooked_apps = weakref.WeakSet()
 
 
 def release_idle(root=None):
@@ -49,6 +62,22 @@ def _borrow(directory, cancel):
             engine.close()
 
 
+def _qt_app_for_parking(engine):
+    """Park real engines (holding QLockFile leases) only when a Qt app owns the lifecycle."""
+    if getattr(engine, 'lease', None) is None:
+        return True
+    qt_core = sys.modules.get('PyQt6.QtCore')
+    if qt_core is None:
+        return False
+    app = qt_core.QCoreApplication.instance()
+    if app is None:
+        return False
+    if app not in _hooked_apps:
+        _hooked_apps.add(app)
+        app.aboutToQuit.connect(release_idle)
+    return True
+
+
 def _park(engine):
     def expire():
         with _lock:
@@ -58,18 +87,32 @@ def _park(engine):
                 engine.close()
 
     with _lock:
-        if len(_idle) < 2 and engine.process.poll() is None:
+        if len(_idle) < _MAX_IDLE and engine.process.poll() is None and _qt_app_for_parking(engine):
             engine.cancel = None
             timer = Timer(_IDLE_SECONDS, expire)
             timer.daemon = True
             _idle[engine] = engine.root, timer
             timer.start()
+            # Keep release_idle at the top of Python's LIFO atexit stack so
+            # parked leases unlock before TemporaryDirectory's weakref finalizer.
+            atexit.unregister(release_idle)
+            atexit.register(release_idle)
             return True
     return False
 
 
 @contextmanager
-def naming_engine(directory, validated_root, cancel):
+def acquire_engine(directory, validated_root, cancel, *, engine_cls=None):
+    """Borrow an idle verified OCR worker for this root or start a new one.
+    Bypass the pool whenever a caller or test supplies a custom engine class."""
+    custom = engine_cls is not None and engine_cls is not OCREngine
+    if custom:
+        engine = engine_cls(validated_root(), cancel)
+        try:
+            yield engine
+        finally:
+            engine.close()
+        return
     engine = _borrow(directory, cancel)
     if engine is None:
         engine = OCREngine(validated_root(), cancel)
@@ -81,6 +124,12 @@ def naming_engine(directory, validated_root, cancel):
     else:
         if not getattr(engine, 'reusable', False) or not _park(engine):
             engine.close()
+
+
+@contextmanager
+def naming_engine(directory, validated_root, cancel):
+    with acquire_engine(directory, validated_root, cancel) as engine:
+        yield engine
 
 
 class OCREngine:
@@ -108,6 +157,7 @@ class OCREngine:
                 raise OCRError('OCR 运行组件未就绪，请重新安装增强包。')
             self.field_reader = hello.get('field_reader') == 1
             self.supports_turn = hello.get('page_turn') == 1
+            self.supports_raw = hello.get('raw_input') == 1
         except Exception:
             self.close()
             raise

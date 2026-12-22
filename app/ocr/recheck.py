@@ -77,8 +77,13 @@ def recheck_small_text(page, lines, dpi, engine, image_path, cancel=None):
         regions.append(pair)
 
     check_cancel(cancel)
-    path = image_path.with_name('small-text.png')
-    sheet.save(path)
+    if getattr(engine, 'supports_raw', False):
+        from app.ocr.engine import write_raw_image
+        path = image_path.with_name('small-text.zxraw')
+        write_raw_image(path, sheet.width, sheet.height, 3, sheet.samples_mv)
+    else:
+        path = image_path.with_name('small-text.png')
+        sheet.save(path)
     readings = engine.recognize(path, page.number)
     check_cancel(cancel)
     output = list(lines)

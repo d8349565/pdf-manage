@@ -48,6 +48,9 @@
 !/packaging/requirements-build.txt
 !/packaging/requirements-ocr.txt
 !/packaging/licenses/*.txt
+!/packaging/ocr_worker/Cargo.toml
+!/packaging/ocr_worker/Cargo.lock
+!/packaging/ocr_worker/src/*.rs
 
 # 对外维护说明；旧开发记录、验收记录和截图留在本机。
 /docs/**
