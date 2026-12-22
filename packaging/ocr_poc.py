@@ -74,6 +74,9 @@ def ui_search(path):
         window.ws.reset()
         window.store.close_all()
         window.close()
+        window.deleteLater()
+        app.processEvents()
+        del window
         app.processEvents()
 
 

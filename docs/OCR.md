@@ -102,9 +102,9 @@ Word 和 Excel 在临时文档中统一页面、文字和表格的方向，并�
 
 ## 技术与构建
 
-固定 RapidOCR 3.9.2、ONNX Runtime CPU 1.23.2；使用 PP-OCRv6-small 检测/识别模型和轻量方向模型。
-完整依赖在 `packaging/requirements-ocr.txt`。识别字典来自对应 ONNX 元数据，模型及字典绑定校验。
-推理进程禁止在线下载及网络请求，只接收本地 PNG。
+原生 Windows x64 CPU 推理程序（Rust 编译，`packaging/ocr_worker/`）直接调用固定版本 ONNX Runtime CPU 1.23.2 C API；使用 PP-OCRv6-small 检测/识别模型与 PP-OCRv4-mobile 方向模型，在构建期经基础图优化与每通道混合 INT8/FP16 权重压缩，保留原始模型元数据及绑定字符字典校验。
+构建期依赖见 `packaging/requirements-ocr.txt`（不含 Python 运行时、OpenCV、OpenBLAS 与 Shapely）。
+原生推理程序不链接网络库，仅接收本地 PNG 或无压缩像素缓冲输入；主程序在支持的新增强包上启用跨任务空闲复用与多页并行管道，同时向下兼容既有协议 1 增强包。
 
 密集表格优先使用模型返回的逐字坐标写入文字层，保留列间空白；逐字内容不完整或方向不适用时保留整行结果。
 扫描表格网格支持合并断续线段，边缘缺失时仅在至少三条横线端点一致且上下边界完整的情况下补齐外框。

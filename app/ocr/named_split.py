@@ -173,14 +173,24 @@ class _Reader:
             from app.ocr.engine import naming_engine
             from app.storage import TemporaryWorkspace
             scratch = self.resources.enter_context(TemporaryWorkspace('naming'))
-            self.path = Path(scratch) / 'page.png'
             self.engine = self.resources.enter_context(
                 naming_engine(self.runtime_dir, self.runtime, self.cancel))
+            self.path = Path(scratch) / ('page.zxraw' if getattr(self.engine, 'supports_raw', False) else 'page.png')
+
+    def _write_image(self, data):
+        if isinstance(data, Image.Image):
+            if getattr(self.engine, 'supports_raw', False):
+                from app.ocr.engine import write_raw_image
+                gray = data if data.mode == 'L' else data.convert('L')
+                write_raw_image(self.path, gray.width, gray.height, 1, gray.tobytes())
+                return
+            data = _png(data)
+        self.path.write_bytes(data)
 
     def scan(self, png, size, number, *, fields=None):
         check_cancel(self.cancel)
         if png is not None:
-            self.path.write_bytes(png)
+            self._write_image(png)
         result = []
         w, h = size
         options = {} if fields is None else {'fields': fields}
@@ -194,7 +204,8 @@ class _Reader:
         # Select per document. Neither the previous page nor the order in the
         # JSON is evidence. Only an exact, unambiguous heading qualifies here.
         if prepared.title is None:
-            prepared.title = self.scan(prepared.png, prepared.original.size, 1, fields=[])
+            frame = prepared.original if getattr(self.engine, 'supports_raw', False) else prepared.png
+            prepared.title = self.scan(frame, prepared.original.size, 1, fields=[])
         title = prepared.title
         if len(title) != 1 or title[0].score < .97:
             return None
@@ -250,7 +261,8 @@ class _Reader:
         if (number == 1 and 600 <= image.width <= 4800 and image.width*image.height <= 12_000_000
                 and (self.engine is None or getattr(self.engine, 'field_reader', False))
                 and any(_boxed(p) for p in profiles)):
-            return _Scan(image, _png(image))
+            payload = image if getattr(self.engine, 'supports_raw', False) else _png(image)
+            return _Scan(image, payload)
         # The detector's field mask must be cut from the final upright image.
         return _Scan(image)
 
@@ -266,7 +278,7 @@ class _Reader:
         else:
             image = prepared.original
             factor = max(1, max(image.size)//1050)
-            self.path.write_bytes(_png(image.reduce(factor) if factor > 1 else image))
+            self._write_image(image.reduce(factor) if factor > 1 else image)
         return self._detect_turn(prepared.original)
 
     def _detect_turn(self, image):
@@ -278,7 +290,7 @@ class _Reader:
         check_cancel(self.cancel)
         factor = max(1, max(image.size)//1050)
         probe = image.reduce(factor) if factor > 1 else image
-        self.path.write_bytes(_png(probe.point(lambda v: 255 - 3*(255-v))))
+        self._write_image(probe.point(lambda v: 255 - 3*(255-v)))
         return self.engine.page_turn(self.path)
 
     def _continuation_turn(self, ref):
@@ -295,7 +307,7 @@ class _Reader:
         self._start()
         if not getattr(self.engine, 'supports_turn', False):
             return 0
-        self.path.write_bytes(_png(image))
+        self._write_image(image)
         return self._detect_turn(image)
 
     def read(self, prepared, number, profiles, original):
@@ -314,7 +326,7 @@ class _Reader:
         image = prepared.original
         packed, (pw, ph), mapping = _pack(_focus(image, profiles, number))
         scanned = []
-        for line in self.scan(_png(packed), packed.size, number):
+        for line in self.scan(packed, packed.size, number):
             for top, bottom, x, y in mapping:
                 if top <= line.y < bottom:
                     w, h = image.size
@@ -333,7 +345,8 @@ class _Reader:
 
     def _full_page(self, prepared):
         image = prepared.original
-        lines = self.scan(prepared.png or _png(image), image.size, 1)
+        frame = image if getattr(self.engine, 'supports_raw', False) else (prepared.png or image)
+        lines = self.scan(frame, image.size, 1)
         # Tag the original read once so reusing it cannot produce a second vote.
         return [replace(line, full_page=True) for line in lines]
 
@@ -352,7 +365,7 @@ class _Reader:
                 rect = left, top, min(w, round(w*(right+.03))), min(h, round(h*(bottom+.02)))
                 crop = image.crop(rect)
                 if min(crop.size) >= 32 and max(crop.size) <= 5*min(crop.size):
-                    lines = self.scan(_png(crop), crop.size, 1)
+                    lines = self.scan(crop, crop.size, 1)
                     yield [Line(l.text, (left+l.left*crop.width)/w, (top+l.top*crop.height)/h,
                                 (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score)
                            for l in lines]
@@ -381,7 +394,7 @@ class _Reader:
             canvas.paste(band, (0, top))
             spans.append((angle, top, top+band.height))
             top += band.height+20
-        lines = self.scan(_png(canvas), canvas.size, 1)
+        lines = self.scan(canvas, canvas.size, 1)
         hits = [angle for angle, top, bottom in spans
                 if match_profile(profiles, [l for l in lines if l.score >= .85
                                             and top <= l.y*canvas.height < bottom

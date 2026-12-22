@@ -12,7 +12,7 @@ import pymupdf as p
 
 from app.i18n import tr
 from app.ocr.contracts import OCROptions, OCRJobResult, OCRError
-from app.ocr.engine import OCREngine
+from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
 from app.ocr.model_manager import validate_runtime
 from app.ocr.page_detector import has_effective_text
 from app.ocr.pdf_export import add_text_layer
@@ -95,14 +95,36 @@ def _can_parallelize():
                 and status.available >= 4 * 1024**3)
 
 
+def _save_render(pix, path, use_raw):
+    if use_raw:
+        write_raw_image(path, pix.width, pix.height, 3, pix.samples_mv)
+    else:
+        pix.save(path)
+
+
+def _worker_healthy(worker, *, allow_busy=False):
+    if worker is None:
+        return False
+    process = getattr(worker, 'process', None)
+    if process is not None and process.poll() is not None:
+        return False
+    # OCREngine clears `reusable` while an IPC request is in flight and restores
+    # it once the response is consumed; only an idle worker must report reusable=True.
+    if not allow_busy and hasattr(worker, 'reusable') and not worker.reusable:
+        return False
+    return True
+
+
 def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_helper):
     index = page.number
     dpi = _render_dpi(page.rect, DPI)
+    use_raw = getattr(engine, 'supports_raw', False) and not preserve_lines
+    primary_path = image.with_suffix('.zxraw') if use_raw else image
 
-    def render(path, dpi, clip=None):
+    def render(path, dpi, clip=None, *, raw=False):
         check_cancel(cancel)
         pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=p.csRGB, alpha=False, annots=False)
-        pix.save(path)
+        _save_render(pix, path, raw)
         return pix
 
     def read(reader, path):
@@ -113,25 +135,26 @@ def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_h
 
     writing = f'正在写入第 {index + 1} 页文字层'
     if dpi >= MIN_WHOLE_PAGE_DPI:
-        pix = render(image, dpi)
+        pix = render(primary_path, dpi, raw=use_raw)
         origin = p.IRect(pix.irect).tl
         progress(f'正在识别第 {index + 1} 页文字')
-        lines = read(engine, image)
+        lines = read(engine, primary_path)
         lines = list(refine_spacing(pix, lines, cancel))
         del pix
         if preserve_lines:
-            lines = retry_sparse_lines(engine, image, lines, index, cancel)
+            lines = retry_sparse_lines(engine, primary_path, lines, index, cancel)
         lines = recheck_small_text(page, lines, dpi, engine, image, cancel)
         progress(writing)
         return lines, origin, dpi
 
     dpi, bounds, clips, overlap = tile_plan(page.rect, DPI, MAX_PIXELS)
     candidates = []
-    readers = [(engine, image)]
+    readers = [(engine, primary_path, use_raw)]
     if len(clips) >= 6 and _can_parallelize():
         helper = get_helper()
         if helper is not None:
-            readers.append((helper, image.with_name('page-2.png')))
+            helper_raw = getattr(helper, 'supports_raw', False) and not preserve_lines
+            readers.append((helper, image.with_name('page-2.zxraw' if helper_raw else 'page-2.png'), helper_raw))
 
     def stage(number):
         message = tr('第 {p0} 页', p0=index + 1) + ' · ' + tr('识别段 {p0}', p0=f'{number}/{len(clips)}')
@@ -157,8 +180,8 @@ def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_h
         for i, clip in enumerate(clips):
             if len(pending) == len(readers):
                 collect(i - len(pending) + 1)
-            reader, path = readers[i % len(readers)]
-            pix = render(path, dpi, clip)
+            reader, path, is_raw = readers[i % len(readers)]
+            pix = render(path, dpi, clip, raw=is_raw)
             pending.append((reader, path, pix, pool.submit(read, reader, path)))
             del pix
         while pending:
@@ -192,11 +215,6 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
         check_cancel(cancel_check)
         if progress_callback:
             progress_callback(current, total, message)
-    def close_engine():
-        nonlocal engine
-        if engine:
-            engine.close()
-            engine = None
     try:
         report(0, 0, '正在检查 PDF 和 OCR 环境')
         with p.open(source) as doc:
@@ -217,15 +235,77 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
             with TemporaryWorkspace('ocr') as scratch, ExitStack() as resources:
                 image = Path(scratch) / 'page.png'
                 helper = None
+                page_pool = None
+                page_pending = deque()
+                page_slot = 0
+
+                def get_engine():
+                    nonlocal engine, helper
+                    if engine is None:
+                        if helper is not None and not page_pending and _worker_healthy(helper):
+                            engine = helper
+                            helper = None
+                        else:
+                            engine = resources.enter_context(
+                                acquire_engine(options.runtime_dir, lambda: root, cancel_check, engine_cls=OCREngine))
+                    return engine
+
                 def get_helper():
                     nonlocal helper
                     if helper is None:
                         try:
-                            helper = OCREngine(root, cancel_check)
+                            helper = resources.enter_context(
+                                acquire_engine(options.runtime_dir, lambda: root, cancel_check, engine_cls=OCREngine))
                         except (OCRError, OSError, MemoryError):
                             return None
-                        resources.callback(helper.close)
                     return helper
+
+                def retire_if_unhealthy(worker):
+                    nonlocal engine, helper, parallel_pages
+                    if worker is None or _worker_healthy(worker):
+                        return
+                    try:
+                        worker.close()
+                    except Exception:
+                        pass
+                    if worker is helper:
+                        helper = None
+                        parallel_pages = False
+                    elif worker is engine:
+                        engine = None
+                        parallel_pages = False
+
+                def drain_one():
+                    slot_current, slot_index, slot_page, slot_rotation, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
+                    try:
+                        lines = slot_task.result()
+                        check_cancel(cancel_check)
+                        lines = list(refine_spacing(slot_pix, lines, cancel_check))
+                        del slot_pix
+                        slot_page.set_rotation(0)
+                        try:
+                            lines = recheck_small_text(slot_page, lines, slot_dpi, slot_reader, image, cancel_check)
+                            check_cancel(cancel_check)
+                            written = add_text_layer(slot_page, lines, slot_origin, slot_dpi,
+                                                     protect_existing=options.skip_existing_text)
+                        finally:
+                            slot_page.set_rotation(slot_rotation)
+                        if not written:
+                            raise OCRError('未找到可新增的文字，请检查清晰度或已有文字层。')
+                        checks[slot_index] = written
+                        processed.append(slot_index)
+                    except OperationCancelled:
+                        raise
+                    except Exception as exc:
+                        retire_if_unhealthy(slot_reader)
+                        failures.append((slot_index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
+                    report(slot_current + 1, len(indices), f'已处理第 {slot_index + 1} 页')
+
+                def drain_all():
+                    while page_pending:
+                        drain_one()
+
+                parallel_pages = len(indices) >= 2 and not options.preserve_line_text and _can_parallelize()
 
                 for current, index in enumerate(indices):
                     def page_progress(message, done=0, total=1):
@@ -235,44 +315,107 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         else:
                             report(current, len(indices), message)
 
-                    page_progress(f'正在识别第 {index + 1} 页')
+                    if not page_pending:
+                        page_progress(f'正在识别第 {index + 1} 页')
                     try:
                         page = doc[index]
                         skip_page = options.skip_existing_text and has_effective_text(page)
                     except Exception:
+                        drain_all()
                         failures.append((index, '该页无法读取或解析，已跳过识别。'))
                         report(current + 1, len(indices), f'第 {index + 1} 页无法解析')
                         continue
                     if skip_page:
+                        drain_all()
                         skipped.append(index)
-                    else:
-                        if engine is None:
-                            report(current, len(indices), '正在加载本地 CPU 模型')
-                            engine = OCREngine(root, cancel_check)
-                            resources.callback(close_engine)
+                        report(current + 1, len(indices), f'已处理第 {index + 1} 页')
+                        continue
+
+                    if len(page_pending) == 2:
+                        drain_one()
+
+                    if engine is None and not page_pending:
+                        report(current, len(indices), '正在加载本地 CPU 模型')
+                        get_engine()
+
+                    # Overlap MuPDF rendering with two native CPU OCR workers on multi-page jobs.
+                    busy_workers = {slot[7] for slot in page_pending}
+                    can_pipeline = (
+                        parallel_pages
+                        and engine is not None
+                        and _worker_healthy(engine, allow_busy=(engine in busy_workers))
+                        and getattr(engine, 'supports_raw', False)
+                        and _render_dpi(page.rect, DPI) >= MIN_WHOLE_PAGE_DPI
+                    )
+                    if can_pipeline:
+                        second = get_helper()
+                        if (second is not None
+                                and _worker_healthy(second, allow_busy=(second in busy_workers))
+                                and getattr(second, 'supports_raw', False)):
+                            readers = ((engine, Path(scratch) / 'page-0.zxraw'),
+                                       (second, Path(scratch) / 'page-1.zxraw'))
+                            reader, raw_path = readers[page_slot % 2]
+                            if reader not in busy_workers and _worker_healthy(reader, allow_busy=False):
+                                if page_pool is None:
+                                    page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
+                                try:
+                                    appearances[index] = _appearance_digest(page)
+                                    rotation = page.rotation
+                                    dpi = _render_dpi(page.rect, DPI)
+                                    page.set_rotation(0)
+                                    try:
+                                        check_cancel(cancel_check)
+                                        pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
+                                    finally:
+                                        page.set_rotation(rotation)
+                                    page_slot += 1
+                                    write_raw_image(raw_path, pix.width, pix.height, 3, pix.samples_mv)
+                                    origin = p.IRect(pix.irect).tl
+                                    fut = page_pool.submit(reader.recognize, raw_path, index)
+                                    page_pending.append((current, index, page, rotation, origin, dpi, pix, reader, fut))
+                                    del pix
+                                except OperationCancelled:
+                                    raise
+                                except Exception as exc:
+                                    drain_all()
+                                    failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
+                                    report(current + 1, len(indices), f'已处理第 {index + 1} 页')
+                                continue
+
+                    drain_all()
+                    # A worker can exit after its last successful reply. Only check
+                    # idle workers here, before giving the next page to either one.
+                    retire_if_unhealthy(engine)
+                    retire_if_unhealthy(helper)
+                    if engine is None:
+                        report(current, len(indices), '正在加载本地 CPU 模型')
+                        get_engine()
+                    try:
+                        appearances[index] = _appearance_digest(page)
+                        # Normalize /Rotate for recognition; restore it before writing/saving.
+                        rotation = page.rotation
+                        page.set_rotation(0)
                         try:
-                            appearances[index] = _appearance_digest(page)
-                            # Normalize /Rotate for recognition; restore it before writing/saving.
-                            rotation = page.rotation
-                            page.set_rotation(0)
-                            try:
-                                page_progress(f'正在渲染第 {index + 1} 页')
-                                lines, origin, dpi = _recognize_page(
-                                    page, engine, image, options.preserve_line_text, page_progress, cancel_check, get_helper)
-                                check_cancel(cancel_check)
-                                written = add_text_layer(page, lines, origin, dpi,
-                                                         protect_existing=options.skip_existing_text)
-                            finally:
-                                page.set_rotation(rotation)
-                            if not written:
-                                raise OCRError('未找到可新增的文字，请检查清晰度或已有文字层。')
-                            checks[index] = written
-                            processed.append(index)
-                        except OperationCancelled:
-                            raise
-                        except Exception as exc:
-                            failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
+                            page_progress(f'正在渲染第 {index + 1} 页')
+                            lines, origin, dpi = _recognize_page(
+                                page, engine, image, options.preserve_line_text, page_progress, cancel_check, get_helper)
+                            check_cancel(cancel_check)
+                            written = add_text_layer(page, lines, origin, dpi,
+                                                     protect_existing=options.skip_existing_text)
+                        finally:
+                            page.set_rotation(rotation)
+                        if not written:
+                            raise OCRError('未找到可新增的文字，请检查清晰度或已有文字层。')
+                        checks[index] = written
+                        processed.append(index)
+                    except OperationCancelled:
+                        raise
+                    except Exception as exc:
+                        retire_if_unhealthy(engine)
+                        retire_if_unhealthy(helper)
+                        failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
                     report(current + 1, len(indices), f'已处理第 {index + 1} 页')
+                drain_all()
                 if failures and not processed:
                     raise OCRError('未生成识别结果：' + '；'.join(f'第 {i + 1} 页：{why}' for i, why in failures))
                 report(0, 0, '正在保存并校验搜索文字层')
@@ -326,6 +469,5 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
     except Exception:
         raise OCRError('OCR 未完成：文件无法读写、磁盘空间不足或 PDF 内容异常。原文件未改动。') from None
     finally:
-        close_engine()
         if temp:
             Path(temp).unlink(missing_ok=True)

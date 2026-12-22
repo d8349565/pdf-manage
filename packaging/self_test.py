@@ -480,6 +480,8 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
                     check_enhanced_scan_word(window, convert_menu, folder, image)
                     report['checks'].append('PDF-to-Word menu with enhanced scanned layout, editable mixed-page text and one native folio')
             finally:
+                from app.ocr.engine import release_idle
+                release_idle()
                 QThreadPool.globalInstance().waitForDone()
                 window.ws.reset()
                 window.close()

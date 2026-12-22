@@ -2285,17 +2285,17 @@
     "app/ocr/word_export.py:844"
   ],
   "原 PDF 第 {p0} 页有图片文字待核对，已保留原样。": [
-    "app/ocr/word_scan.py:355",
-    "app/ocr/word_scan.py:327"
+    "app/ocr/word_scan.py:360",
+    "app/ocr/word_scan.py:332"
   ],
   "原 PDF 第 {p0} 页有表格保留了部分原图外观。单元格可编辑，编辑后请核对。": [
     "app/ocr/scan_layout.py:383"
   ],
   "原 PDF 第 {p0} 页有表格的行列、文字归属或印章待核对，已保留该处原图。": [
-    "app/ocr/word_scan.py:352"
+    "app/ocr/word_scan.py:357"
   ],
   "原 PDF 第 {p0} 页识别失败，请检查识别组件与扫描件。未保存 Word。": [
-    "app/ocr/word_scan.py:284"
+    "app/ocr/word_scan.py:289"
   ],
   "原 ZIP 保存在您选择文件时的位置，不另存一份。\nPDF、Word、Excel、TXT 和图片结果保存在各导出窗口显示的位置。\n输出校验临时文件跟随输出目录，正常结束会删除。页面预览和搜索缓存位于内存。\n安装暂存在安装目录上一级的 .ocr-install-*；正常结束会删除。\nWord 等外部程序可能使用系统临时文件夹，其临时文件按各自设置管理。\n迁移后原组件目录保留以便恢复；确认新组件可用后，可单独清理以前组件。": [
     "app/storageui.py:240"
@@ -4833,7 +4833,7 @@
   ],
   "待核对": [
     "app/namedsplitui.py:158",
-    "app/ocr/named_split.py:498"
+    "app/ocr/named_split.py:511"
   ],
   "待转换 Markdown 文件 · 可直接拖入": [
     "app/outputui.py:45"
@@ -6073,7 +6073,7 @@
     "app/ocr/naming.py:625"
   ],
   "文件名不能为空": [
-    "app/ocr/named_split.py:621"
+    "app/ocr/named_split.py:634"
   ],
   "文件名为空或过长": [
     "app/namedsplitui.py:26"
@@ -6834,7 +6834,7 @@
   ],
   "未匹配到唯一规则": [
     "app/namingstudio.py:772",
-    "app/ocr/named_split.py:477"
+    "app/ocr/named_split.py:490"
   ],
   "未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份）。": [
     "app/wordui.py:443"
@@ -7426,7 +7426,7 @@
     "app/pdfio.py:677"
   ],
   "正在核对表格行列 · 第 {p0}/{p1} 页": [
-    "app/ocr/word_scan.py:330"
+    "app/ocr/word_scan.py:335"
   ],
   "正在检查 {p0} 备用源…": [
     "app/updates.py:675"
@@ -7441,7 +7441,7 @@
     "app/ui.py:7524"
   ],
   "正在检查图片文字 · 第 {p0}/{p1} 页": [
-    "app/ocr/word_scan.py:314"
+    "app/ocr/word_scan.py:319"
   ],
   "正在检查扫描页 · {p0}/{p1}": [
     "app/pdf2excel/preflight.py:33"
@@ -7514,7 +7514,7 @@
     "app/updateui.py:607"
   ],
   "正在补识别图片文字 · 第 {p0}/{p1} 页": [
-    "app/ocr/word_scan.py:324"
+    "app/ocr/word_scan.py:329"
   ],
   "正在计算压缩效果…": [
     "app/compression.py:613",
@@ -7524,7 +7524,7 @@
     "app/namingstudio.py:698",
     "app/namingstudio.py:640",
     "app/namingstudio.py:686",
-    "app/ocr/named_split.py:560"
+    "app/ocr/named_split.py:573"
   ],
   "正在试看": [
     "app/arrowstyleui.py:295"
@@ -8335,11 +8335,11 @@
     "app/outputui.py:36"
   ],
   "离线识别组件不可用。请点击“安装识别组件…”导入本地安装包。": [
-    "app/ocr/word_scan.py:275"
+    "app/ocr/word_scan.py:276"
   ],
   "离线识别返回了无效的位置，未保存 Word。": [
-    "app/ocr/word_scan.py:304",
-    "app/ocr/word_scan.py:292"
+    "app/ocr/word_scan.py:309",
+    "app/ocr/word_scan.py:297"
   ],
   "移动": [
     "app/colorcleanupui.py:960"
@@ -8453,9 +8453,9 @@
     "app/compressionpreview.py:397",
     "app/namingpreview.py:27",
     "app/namingstudio.py:548",
-    "app/ocr/named_split.py:498",
-    "app/ocr/named_split.py:493",
-    "app/ocr/service.py:137",
+    "app/ocr/named_split.py:511",
+    "app/ocr/named_split.py:506",
+    "app/ocr/service.py:160",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
     "app/pagesplitui.py:424",
@@ -9307,7 +9307,7 @@
     "app/namingstudio.py:467"
   ],
   "识别完成": [
-    "app/ocr/named_split.py:609"
+    "app/ocr/named_split.py:622"
   ],
   "识别扫描件中的中英文文字，生成可搜索、可复制的 PDF 副本。": [
     "app/ocrui.py:106"
@@ -9325,7 +9325,7 @@
     "app/searchui.py:130"
   ],
   "识别段 {p0}": [
-    "app/ocr/service.py:137",
+    "app/ocr/service.py:160",
     "app/translation/extractor.py:415"
   ],
   "识别范围": [
@@ -10650,7 +10650,7 @@
     "app/textboxui.py:46"
   ],
   "页面方向": [
-    "app/ocr/named_split.py:495"
+    "app/ocr/named_split.py:508"
   ],
   "页面暂时无法加载，请重新选择该页重试。": [
     "app/editingui.py:3357",
