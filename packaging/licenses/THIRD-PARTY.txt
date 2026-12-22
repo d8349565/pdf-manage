@@ -26,6 +26,10 @@ Python 的许可全文见 python/LICENSE.txt。PyInstaller 的许可与 bootload
 例外见 dependencies/PyInstaller/，不能把其构建工具许可简单等同于应用许可。
 本机已有 Microsoft Word 仅通过系统接口调用，不包含在本程序发行物中。
 
+侧栏的部分操作图标来自 Tabler Icons，Copyright (c) 2020-2026 Paweł Kuna。
+图标采用 MIT 许可，条款全文见同目录 LICENSE。
+https://github.com/tabler/tabler-icons
+
 官方源码及同版下载：
 https://github.com/d8349565/pdf-manage/releases
 

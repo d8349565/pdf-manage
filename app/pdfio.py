@@ -60,6 +60,14 @@ class WriteNeedsConfirmation(PdfError):
 
 
 @dataclass(frozen=True)
+class AnnotationEntry:
+    page_number: int
+    kind: int
+    content: str
+    rect: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
 class WriteOptions:
     preserve_encryption: bool = True
     allow_structure_loss: bool = False
@@ -668,6 +676,50 @@ class PdfStore:
         if reason:
             raise PdfError(reason)
 
+    def list_annotations(self, pages, progress=None, cancel=None):
+        """Read review annotations from the current page order, including unsaved edits."""
+        import pymupdf
+
+        entries = []
+        title = tr('正在查找批注…')
+        total = len(pages)
+        for number, ref in enumerate(pages, 1):
+            check_cancel(cancel)
+            snapshot = self.cached_annotations(ref)
+            if snapshot is None:
+                annotations, matrix = self._read_page_annotations(ref, cancel)
+            else:
+                annotations = snapshot['annotations']
+                matrix = pymupdf.Matrix(snapshot['matrix'])
+            for item in annotations:
+                check_cancel(cancel)
+                if (not item['visible'] or item['watermark'] or item['image_settings']
+                        or item['kind'] == pymupdf.PDF_ANNOT_FILE_ATTACHMENT):
+                    continue
+                rect = tuple(pymupdf.Rect(item['rect']) * matrix)
+                entries.append(AnnotationEntry(number, item['kind'], item['content'] or '', rect))
+            if progress and (number % 16 == 0 or number == total):
+                progress(number, total, title)
+        return entries
+
+    def _read_page_annotations(self, ref, cancel):
+        from app.pdfedits import annotation_summary
+
+        def summarize(page):
+            return annotation_summary(page), page.rotation_matrix * self._extra_rotation(page, ref)
+
+        if ref.edits:
+            with self._render_page(ref, cancel) as page:
+                return summarize(page)
+        # Skip unmarked source pages without loading fonts, text or a preview.
+        with cancellable_lock(self._native_lock, cancel):
+            source = self._source(ref.source_id)
+            with cancellable_lock(source.lock, cancel):
+                document = source.doc_locked()
+                if document.xref_get_key(document.page_xref(ref.source_page), 'Annots')[0] == 'null':
+                    return (), None
+                return summarize(document.load_page(ref.source_page))
+
     def list_attachments(self, pages, progress=None, cancel=None):
         from app.i18n import tr
         from app.pdfattachments import PdfAttachment, attachment_name, file_attachment_annotations
@@ -1203,6 +1255,14 @@ class PdfStore:
         self._textpages.move_to_end(flags)
         return text
 
+    @staticmethod
+    def _extra_rotation(page, ref):
+        import pymupdf
+
+        rotation = pymupdf.Matrix(1, 1).prerotate(ref.rotation)
+        bounds = page.rect * rotation
+        return rotation * pymupdf.Matrix(1, 0, 0, 1, -bounds.x0, -bounds.y0)
+
     def _cache_annotations(self, ref, page):
         from app.pdfattachments import embedded_pdf_links
         from app.pdfedits import annotation_summary
@@ -1211,9 +1271,7 @@ class PdfStore:
         with self._annotation_lock:
             if ref.render_key in self._annotation_cache:
                 return
-        extra = pymupdf.Matrix(1, 1).prerotate(ref.rotation)
-        rotated = page.rect * extra
-        extra *= pymupdf.Matrix(1, 0, 0, 1, -rotated.x0, -rotated.y0)
+        extra = self._extra_rotation(page, ref)
         matrix = page.rotation_matrix * extra
         # Prepared off the GUI thread. Mouse hover never builds text/table snapshots.
         boxes = tuple(tuple(pymupdf.Rect(word[:4]) * matrix)

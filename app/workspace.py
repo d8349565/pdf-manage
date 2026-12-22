@@ -327,10 +327,10 @@ class Workspace:
         self.outline = outline
         # Inserting B edits A; only the other sources remain protected.
         owner = os.path.normcase(os.path.abspath(self.path)) if self.path else None
-        self.protected_paths = {
-            os.path.normcase(os.path.abspath(p.source_path)) for p in self.pages
-            if p.source_path and os.path.normcase(os.path.abspath(p.source_path)) != owner
-        }
+        # A reorder can reference the same source thousands of times.
+        sources = {page.source_path for page in self.pages if page.source_path}
+        self.protected_paths = {os.path.normcase(os.path.abspath(path)) for path in sources}
+        self.protected_paths.discard(owner)
         self._clamp_selection()
 
     def _clamp_selection(self) -> None:

@@ -87,6 +87,7 @@ from PyQt6.QtWidgets import (
     QStackedWidget,
     QStatusBar,
     QStyle,
+    QStyleOptionViewItem,
     QStyledItemDelegate,
     QSizePolicy,
     QToolButton,
@@ -646,6 +647,12 @@ QToolButton[primary="true"] {
 }
 QToolButton[primary="true"]:hover { background: #0E8076; }
 QToolButton[primary="true"]:pressed { background: #0F766E; }
+QToolButton[sidebarAction="true"] {
+    min-width: 30px; min-height: 30px; padding: 0; border-radius: 6px; border-color: #D7E3DF;
+}
+QToolButton[sidebarAction="true"][primary="true"] { border-color: #0F766E; }
+QToolButton[sidebarAction="true"]:disabled { background: #F7FAF9; border-color: #E2EEEC; }
+QToolButton[sidebarAction="true"]:focus { border: 1px solid #134E4A; }
 QToolButton[danger="true"] { color: #B91C1C; }
 QToolButton[danger="true"]:hover { background: #FEF2F2; }
 QToolButton#helpButton {
@@ -1042,6 +1049,7 @@ class PageListView(QListView):
         super().__init__(parent)
         self._arrange = arrange
         self._host = None
+        self._resize_anchor = None
         self._acc = 0
         self._drop_row: int | None = None
         self._drop_after = False
@@ -1064,11 +1072,13 @@ class PageListView(QListView):
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setFlow(QListView.Flow.LeftToRight if arrange else QListView.Flow.TopToBottom)
         self.setWrapping(arrange)
-        self.setResizeMode(QListView.ResizeMode.Adjust)
+        # The single-column sidebar changes item sizes explicitly in _fit_thumbs.
+        self.setResizeMode(QListView.ResizeMode.Adjust if arrange else QListView.ResizeMode.Fixed)
         self.setSpacing(12 if arrange else THUMB_LIST_SPACING)
         if not arrange:
             # 侧栏滚动条常驻，保证缩略图可用宽度不随内容变化。
             self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         # 落点由 paintEvent 自己画：Qt 自带的指示器只在 dragMoveEvent 交给基类
@@ -1317,13 +1327,16 @@ class PageListView(QListView):
         model = self.model()
         source_ws = getattr(model, 'drag_source_ws', None) or model.ws
         copy = source_ws is not model.ws or bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        try:
-            sources = [int(row) for row in bytes(event.mimeData().data(MIME)).decode("utf-8").split(",")]
-        except (ValueError, UnicodeDecodeError):
-            self._set_drop_row(None)
-            event.ignore()
-            return
-        self._preview_drop(event.position().toPoint(), None if copy else min(sources))
+        mime = event.mimeData()
+        first_row = mime.property('firstDraggedPage')
+        if first_row is None:
+            try:
+                first_row = min(int(row) for row in bytes(mime.data(MIME)).decode("utf-8").split(","))
+            except (ValueError, UnicodeDecodeError):
+                self._set_drop_row(None)
+                event.ignore()
+                return
+        self._preview_drop(event.position().toPoint(), None if copy else first_row)
         event.setDropAction(Qt.DropAction.CopyAction if copy else Qt.DropAction.MoveAction)
         event.accept()
 
@@ -1399,15 +1412,118 @@ class PageListView(QListView):
             else:
                 event.ignore()
             return
+        previous_pages = model.ws.pages
         model.ws.move_pages(sources, dest, at_gap=at_gap)
         event.setDropAction(Qt.DropAction.MoveAction)
         event.accept()
+        if model.ws.pages is previous_pages:
+            return
+        model.update_reordered_rows(previous_pages)
         model.reordered.emit()
         landing = model.ws.selected_index
         if landing is not None:
             QTimer.singleShot(0, lambda: self._show_landing(landing))
 
+    def begin_sidebar_resize(self):
+        if not self.isVisible() or not self.model().rowCount():
+            return
+        first = self.indexAt(QPoint(self.spacing(), 0))
+        if not first.isValid():  # The top edge lies in the gap between pages.
+            first = self.indexAt(QPoint(self.spacing(), self.spacing()))
+        if not first.isValid():
+            return
+        self._host._thumb_timer.stop()
+        rect = self.visualRect(first)
+        bar = self.verticalScrollBar()
+        at_end = bar.maximum() > 0 and bar.value() == bar.maximum()
+        self._resize_anchor = (first.row(), rect, at_end)
+
+    def _resize_rows(self):
+        """Lay out only the visible rows, keeping the same part of the first page in view."""
+        first, original, at_end = self._resize_anchor
+        model = self.model()
+        if first >= model.rowCount():
+            return []
+        width = self.sidebar_width()
+        gap = self.spacing()
+        bottom = self.viewport().height()
+
+        def row_height(row):
+            return model.sidebar_height(model.ws.pages[row], width) + THUMB_ITEM_H_PAD
+
+        if at_end:
+            first = model.rowCount() - 1
+            y = bottom - row_height(first)
+        else:
+            y = original.top()
+            if y < 0:
+                y = round(y * row_height(first) / original.height())
+
+        rows = []
+        for row in range(first, model.rowCount()):
+            height = row_height(row)
+            rows.append((row, QRect(gap, y, width + THUMB_ITEM_W_PAD, height)))
+            y += height + gap
+            if y >= bottom:
+                break
+
+        # Shrinking near the end can expose earlier pages above the last row.
+        free_space = bottom - y + gap
+        if rows[-1][0] == model.rowCount() - 1 and free_space > 0 and first > 0:
+            for _, rect in rows:
+                rect.translate(0, free_space)
+        y = rows[0][1].top()
+        while first > 0 and y > gap:
+            first -= 1
+            height = row_height(first)
+            y -= height + gap
+            rows.insert(0, (first, QRect(gap, y, width + THUMB_ITEM_W_PAD, height)))
+        if first == 0 and y > gap:
+            for _, rect in rows:
+                rect.translate(0, gap - y)
+        return rows
+
+    def finish_sidebar_resize(self):
+        if self._resize_anchor is None:
+            return
+        rows = self._resize_rows() if self.isVisible() else []
+        self._resize_anchor = None
+        if not rows:
+            return
+        self._host._fit_thumbs()
+        row, target = rows[0]
+        rect = self.visualRect(self.model().index(row))
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() + rect.top() - target.top())
+        self.viewport().update()
+
+    def sidebar_width(self):
+        return sidebar_thumb_width(self.width(), self.verticalScrollBar().sizeHint().width())
+
+    def _paint_resizing_thumbs(self):
+        # Reuse the existing delegate and bitmaps for just the visible rows.
+        # The full list layout and higher resolution renders wait for release.
+        painter = QPainter(self.viewport())
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        for row, rect in self._resize_rows():
+            index = self.model().index(row)
+            option.rect = rect
+            if self.selectionModel().isSelected(index):
+                option.state |= QStyle.StateFlag.State_Selected
+            else:
+                option.state &= ~QStyle.StateFlag.State_Selected
+            self.itemDelegate().paint(painter, option, index)
+        painter.end()
+
+    def reset(self):
+        self._resize_anchor = None
+        super().reset()
+
     def paintEvent(self, event) -> None:
+        if self._resize_anchor is not None:
+            self._paint_resizing_thumbs()
+            return
         super().paintEvent(event)
         self._paint_paste_gap()
         rect = self._highlight_rect
@@ -1583,6 +1699,8 @@ class PreviewView(QGraphicsView):
         columns = columns if columns is not None else (2 if spread else 1)
         if signature == self.page_signature and columns == self.page_columns:
             return False
+        same_geometry = (columns == self.page_columns and self.page_signature is not None
+                         and signature[1] == self.page_signature[1])
         self.page_signature = signature
         self.page_columns = columns
         self.spread = spread = columns > 1
@@ -1592,6 +1710,10 @@ class PreviewView(QGraphicsView):
         for item in self.neighbors.values():
             self._scene.removeItem(item)
         self.neighbors.clear()
+        if same_geometry:
+            # A new page order still invalidates images and annotation hit tests.
+            self.resetCachedContent()
+            return True
         self.page_rects = []
         self._rows = []
         self._row_rects = []
@@ -2052,7 +2174,8 @@ class PageListModel(QAbstractListModel):
             note = tr(' · 源文件已旋转 {p0}°', p0=f'{source_rotation}') if source_rotation else ""
             return tr('{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}', p0=f'{name}', p1=f'{page.source_page + 1}', p2=f'{page.rotation}', p3=f'{note}')
         if role == Qt.ItemDataRole.SizeHintRole:
-            return QSize(self._thumb_box(page).width() + THUMB_ITEM_W_PAD, self.item_height(page))
+            box = self._thumb_box(page)
+            return QSize(box.width() + THUMB_ITEM_W_PAD, box.height() + THUMB_ITEM_H_PAD)
         return None
 
     def flags(self, index: QModelIndex):
@@ -2072,23 +2195,41 @@ class PageListModel(QAbstractListModel):
         rows = sorted({i.row() for i in indexes if i.isValid()})
         if rows:
             self.drag_source_ws = self.ws
+            # The hover indicator needs only the first row. Keep the full
+            # MIME payload for validating and applying a drop.
+            mime.setProperty('firstDraggedPage', rows[0])
             mime.setData(MIME, ",".join(map(str, rows)).encode("utf-8"))
         return mime
 
     def dropMimeData(self, data, action, row, column, parent):
         return False
 
+    def update_reordered_rows(self, previous_pages):
+        """Keep Qt's item layout when a move only replaces the content of existing slots."""
+        if self._indexed_pages is not previous_pages:
+            return
+        changed = [row for row, (old, new) in enumerate(zip(previous_pages, self.ws.pages)) if old is not new]
+        if not changed or any(self._ratio(previous_pages[row]) != self._ratio(self.ws.pages[row])
+                              for row in changed):
+            return  # Let reload() rebuild rows with different dimensions.
+        self._index_pages()
+        self.dataChanged.emit(self.index(changed[0]), self.index(changed[-1]),
+                              [Qt.ItemDataRole.DecorationRole, self.NoteMarkersRole, Qt.ItemDataRole.ToolTipRole])
+
+    def _index_pages(self):
+        self._indexed_pages = self.ws.pages
+        self.rendering.set_pages(self.ws.pages)
+        self.inflight.clear()
+        self._rows_by_key = {}
+        for row, page in enumerate(self.ws.pages):
+            self._rows_by_key.setdefault(self._thumb_key(page), []).append(row)
+
     def reload(self) -> None:
         if self._indexed_pages is self.ws.pages:
             return
         self.beginResetModel()
-        self._indexed_pages = self.ws.pages
-        self.rendering.set_pages(self.ws.pages)
-        self.inflight.clear()
+        self._index_pages()
         self._max_ratio = None
-        self._rows_by_key = {}
-        for row, page in enumerate(self.ws.pages):
-            self._rows_by_key.setdefault(self._thumb_key(page), []).append(row)
         live = self.live_keys()
         if any(key not in live for key in self.thumbs):
             self.thumbs = OrderedDict(
@@ -2111,16 +2252,10 @@ class PageListModel(QAbstractListModel):
         self.shown.clear()
         self._shown_bytes = 0
         self._placeholders.clear()
-        n = self.rowCount()
-        if n <= 0:
-            return
-        last = self.index(n - 1)
-        self.dataChanged.emit(
-            self.index(0),
-            last,
-            [Qt.ItemDataRole.DecorationRole, Qt.ItemDataRole.SizeHintRole],
-        )
-        self.layoutChanged.emit()
+        if self.rowCount():
+            # layoutChanged also invalidates the visible decorations. A second
+            # full-range dataChanged makes QListView measure every page twice.
+            self.layoutChanged.emit()
 
     def set_device_pixel_ratio(self, dpr: float) -> None:
         """位图按物理像素出图，换了缩放比例的屏幕就得重新出一次。"""
@@ -2181,12 +2316,14 @@ class PageListModel(QAbstractListModel):
             self._max_ratio = max(self._ratio(page) for page in self.ws.pages)
         return self._max_ratio
 
+    def sidebar_height(self, page, width):
+        return max(THUMB_MIN_H, round(width * self._ratio(page)))
+
     def _thumb_box(self, page) -> QSize:
         if self.arrange:
             height = max(THUMB_MIN_H, int(round(self.icon_w * THUMB_RATIO_DEFAULT)))
             return QSize(max(1, int(round(height / self._ratio(page)))), height)
-        height = max(THUMB_MIN_H, int(round(self.icon_w * self._ratio(page))))
-        return QSize(self.icon_w, height)
+        return QSize(self.icon_w, self.sidebar_height(page, self.icon_w))
 
     def item_height(self, page) -> int:
         """条目框 = 缩略图框 + 卡片内边距与页码标签。"""
@@ -2866,7 +3003,7 @@ class MainWindow(QMainWindow):
         self.rendering.background_ready = self._reading_preload_ready
         self.model = PageListModel(self.ws, self.store, rendering=self.rendering)
         self.model.live_keys = self._live_render_keys
-        self.model.reordered.connect(self.refresh)
+        self.model.reordered.connect(self._refresh_after_reorder)
         self.preview_signals = RenderSignals()
         self.preview_signals.done.connect(self._on_preview)
         self._preparation_signals = RenderSignals()
@@ -2958,7 +3095,7 @@ class MainWindow(QMainWindow):
         self._notified_update_message = ""
         self.updates.changed.connect(self._update_release_notice)
         self._update_release_notice()
-        for signal in (self.act_pages.toggled, self.act_tools.toggled, self.sidebar_mode.currentIndexChanged):
+        for signal in (self.act_pages.toggled, self.act_tools.toggled, self.sidebar_mode.currentChanged):
             signal.connect(self._save_ui_preferences)
         self.refresh()
         # The reading stack transfers focus to the document when its first page opens.
@@ -4336,20 +4473,20 @@ class MainWindow(QMainWindow):
         split.setChildrenCollapsible(True)
         self.left_panel = QFrame()
         self.left_panel.setObjectName("card")
-        self.left_panel.setMinimumWidth(138)
         left_l = QVBoxLayout(self.left_panel)
         left_l.setContentsMargins(10, 10, 10, 10)
         cap = QLabel(tr('页面'))
         cap.setObjectName("caption")
         self.left_view = self._list_view(False)
-        self.sidebar_mode = QComboBox()
-        self.sidebar_mode.addItems([tr('页面缩略图'), tr('大纲书签'), tr('附件')])
-        self.sidebar_mode.setAccessibleName(tr('侧栏视图'))
-        left_l.addWidget(self.sidebar_mode)
+        from app.immersivereading import SidebarModeBar
+        self.sidebar_mode = SidebarModeBar()
         self.sidebar_stack = QStackedWidget()
+        # The navigation row sets the sidebar's minimum width. Inactive pages
+        # can have wider size hints than the controls on the current page.
+        self.sidebar_stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.sidebar_stack.addWidget(self.left_view)
         left_l.addWidget(self.sidebar_stack)
-        self.sidebar_mode.currentIndexChanged.connect(self.show_sidebar)
+        self.sidebar_mode.currentChanged.connect(self.show_sidebar)
         split.addWidget(self.left_panel)
         center = QFrame()
         self.reader_frame = center
@@ -4819,14 +4956,18 @@ class MainWindow(QMainWindow):
         danger: bool = False,
         *,
         source_size: int = 20,
+        sidebar: bool = False,
     ) -> QToolButton:
         tip = label
         btn = QToolButton()
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        btn.setFixedSize(ICON_BTN, ICON_BTN)
-        btn.setIconSize(QSize(ICON_PX, ICON_PX))
-        btn.setIcon(toolbar_icon(icon, self._icon_color(primary, danger), source_size))
+        size, icon_size = (32, 18) if sidebar else (ICON_BTN, ICON_PX)
+        btn.setFixedSize(size, size)
+        btn.setIconSize(QSize(icon_size, icon_size))
+        btn.setIcon(toolbar_icon(icon, self._icon_color(primary, danger), icon_size if sidebar else source_size))
+        if sidebar:
+            btn.setProperty('sidebarAction', True)
         btn.setToolTip(tip)
         btn.setStatusTip(tip)
         btn.setAccessibleName(label)
@@ -4924,6 +5065,8 @@ class MainWindow(QMainWindow):
                 self.outline_panel.refresh()
             if hasattr(self, 'attachments_panel') and self.sidebar_mode.currentIndex() == 2:
                 self.attachments_panel.refresh()
+            if hasattr(self, 'annotations_panel') and self.sidebar_mode.currentIndex() == 3:
+                self.annotations_panel.refresh()
             name = os.path.basename(self.ws.path) if self.ws.path else (
                 os.path.basename(self._opening_paths[0]) if self._opening_paths and not self.ws.pages else tr('未命名'))
             star = " *" if self.ws.dirty else ""
@@ -5139,7 +5282,10 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, lambda k=key: self._first_readable_painted(k))
         left_vp = getattr(self, "left_view", None)
         if left_vp is not None and obj is left_vp.viewport() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            self._thumb_timer.start(0 if event.type() == QEvent.Type.Show else 120)
+            if left_vp._resize_anchor is not None:
+                left_vp.viewport().update()
+            else:
+                self._thumb_timer.start(0 if event.type() == QEvent.Type.Show else 120)
         preview = getattr(self, "preview_view", None)
         if (
             preview is not None
@@ -5417,9 +5563,7 @@ class MainWindow(QMainWindow):
             return
         # 按控件宽度算，不按 viewport 宽度：滚动条一出现 viewport 就变窄，宽度跟着变会
         # 和「滚动条要不要出现」互相追，侧栏会一直抖。详见 sidebar_thumb_width。
-        self._sidebar_w = sidebar_thumb_width(
-            view_w, view.verticalScrollBar().sizeHint().width()
-        )
+        self._sidebar_w = view.sidebar_width()
         self._apply_thumb_size()
 
     def _arrange_width(self) -> int:
@@ -5441,7 +5585,7 @@ class MainWindow(QMainWindow):
         if self.arrange_view.iconSize() != arrange_size:
             self.arrange_view.setIconSize(arrange_size)
         render_w = self._active_width()
-        if abs(render_w - self.model.icon_w) >= 8 or self.model.arrange != self._in_arrange():
+        if render_w != self.model.icon_w or self.model.arrange != self._in_arrange():
             self.model.set_icon_width(render_w, self._in_arrange())
         self._update_render_progress()
 
@@ -6702,6 +6846,10 @@ class MainWindow(QMainWindow):
         if not self._closing:
             self._undo_refresh_timer.start()
 
+    def _refresh_after_reorder(self):
+        self._undo_refresh_timer.stop()
+        self.refresh()
+
     def _live_render_keys(self) -> set[tuple]:
         keys: set[tuple] = set()
         for tab in getattr(self, "_tabs", ()):
@@ -7919,6 +8067,12 @@ class MainWindow(QMainWindow):
                 self.sidebar_stack.addWidget(self.attachments_panel)
             self.sidebar_stack.setCurrentWidget(self.attachments_panel)
             self.attachments_panel.refresh()
+        elif index == 3:
+            if not hasattr(self, 'annotations_panel'):
+                from app.annotationui import AnnotationPanel
+                self.annotations_panel = AnnotationPanel(self)
+                self.sidebar_stack.addWidget(self.annotations_panel)
+            self.sidebar_stack.setCurrentWidget(self.annotations_panel)
         else:
             self.sidebar_stack.setCurrentWidget(self.left_view)
             self._thumb_timer.start(0)
@@ -8639,6 +8793,8 @@ class MainWindow(QMainWindow):
             self._closing = True
             if hasattr(self, 'attachments_panel'):
                 self.attachments_panel.stop_loading()
+            if hasattr(self, 'annotations_panel'):
+                self.annotations_panel.stop_loading()
             self.reader_interaction.reset()
             QApplication.instance().removeEventFilter(self)
             self._preparation_timer.stop()

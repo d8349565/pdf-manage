@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from app.i18n import tr
@@ -113,6 +113,16 @@ class AttachmentPanel(QWidget):
         self._worker = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        self.open_button = host._icon_btn('folder-open', tr('打开附件'), self.open_selected, sidebar=True)
+        self.save_button = host._icon_btn('save', tr('另存附件'), self.save_selected, sidebar=True)
+        actions.addWidget(self.open_button)
+        actions.addWidget(self.save_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
         self.message = QLabel()
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
@@ -130,14 +140,6 @@ class AttachmentPanel(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.tree, 1)
 
-        actions = QHBoxLayout()
-        self.open_button = QPushButton(tr('打开'))
-        self.save_button = QPushButton(tr('另存为…'))
-        actions.addWidget(self.open_button)
-        actions.addWidget(self.save_button)
-        layout.addLayout(actions)
-        self.open_button.clicked.connect(self.open_selected)
-        self.save_button.clicked.connect(self.save_selected)
         self.tree.itemActivated.connect(lambda *_: self.open_selected())
         self.tree.currentItemChanged.connect(self._update_actions)
         self._update_actions()
@@ -218,9 +220,10 @@ class AttachmentPanel(QWidget):
         openable = bool(selected and Path(selected.name).suffix.lower() in OPENABLE)
         allowed = bool(selected and not reason)
         self.open_button.setEnabled(allowed and openable)
-        self.open_button.setToolTip(reason or (tr('此类型的附件请先另存。') if allowed and not openable else ''))
+        self.open_button.setToolTip(reason or (tr('此类型的附件请先另存。')
+                                             if allowed and not openable else self.open_button.accessibleName()))
         self.save_button.setEnabled(allowed)
-        self.save_button.setToolTip(reason)
+        self.save_button.setToolTip(reason or self.save_button.accessibleName())
 
     def open_selected(self):
         selected = self._selected()

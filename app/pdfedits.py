@@ -79,9 +79,11 @@ def annotation_summary(page):
     from app.pdfmarks import text_settings, is_watermark
     from app.pdfimages import image_settings
     annotations = []
+    hidden_flags = p.PDF_ANNOT_IS_HIDDEN | p.PDF_ANNOT_IS_INVISIBLE | p.PDF_ANNOT_IS_NO_VIEW
     for identifier, annot in identified_annotations(page):
         item = dict(id=identifier, kind=annot.type[0],
             rect=tuple(annot.rect), content=annot.info.get("content", ""),
+            visible=not annot.flags & hidden_flags,
             color=annot.colors.get("stroke") or (1, .8, 0), width=annot.border.get("width", 2),
             arrow_style=read_style(annot) if annot.type[0] == 3 else None,
             vertices=annot.vertices if annot.type[0] in (3, 8, 9, 15) else None,

@@ -307,23 +307,22 @@ class OutlinePanel(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        self.add_button = QPushButton(tr('添加书签'))
-        self.add_button.setProperty("primary", True)
-        self.add_button.setFixedHeight(28)
-        self.add_button.clicked.connect(self.add)
-        self.host.shortcut_manager.watch_hint('outline.add', self.add_button, '在选中书签后添加同级书签，目标为当前阅读页')
+        self.add_button = host._icon_btn('bookmark-plus', tr('添加书签'), self.add, primary=True, sidebar=True)
+        self.host.shortcut_manager.watch_hint('outline.add', self.add_button, tr('在当前阅读页添加书签。'))
         row.addWidget(self.add_button)
 
-        self.add_child_button = QPushButton(tr('添加子书签'))
-        self.add_child_button.setFixedHeight(28)
-        self.add_child_button.clicked.connect(self.add_child)
-        self.host.shortcut_manager.watch_hint('outline.add_child', self.add_child_button, '在选中书签下添加子书签，目标为当前阅读页')
+        self.add_child_button = host._icon_btn('subtask', tr('添加子书签'), self.add_child, sidebar=True)
+        self.host.shortcut_manager.watch_hint('outline.add_child', self.add_child_button,
+                                              self.add_child_button.accessibleName())
         row.addWidget(self.add_child_button)
 
-        more = QPushButton(tr('管理…'))
-        more.setFixedHeight(28)
-        more.clicked.connect(lambda: self.menu(more.mapToGlobal(more.rect().bottomLeft())))
-        row.addWidget(more)
+        row.addStretch(1)
+        self.manage_button = host._icon_btn(
+            'more-horizontal', tr('管理…'),
+            lambda: self.menu(self.manage_button.mapToGlobal(self.manage_button.rect().bottomLeft())),
+            sidebar=True,
+        )
+        row.addWidget(self.manage_button)
         layout.addLayout(row)
 
         self.tree = QTreeWidget()

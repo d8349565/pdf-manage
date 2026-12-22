@@ -146,6 +146,23 @@ _PATHS: dict[str, str] = {
     "bookmark": (
         '<path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'
     ),
+    # Tabler Icons (MIT), see packaging/licenses/THIRD-PARTY.txt.
+    "bookmark-plus": '<path d="M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5M16 19h6M19 16v6"/>',
+    "subtask": (
+        '<path d="M6 9l6 0M4 5l4 0M6 5v11a1 1 0 0 0 1 1h5"/>'
+        '<path d="M12 8a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1l0 -2"/>'
+        '<path d="M12 16a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1l0 -2"/>'
+    ),
+    "paperclip": (
+        '<path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"/>'
+    ),
+    "pinned": '<path d="M9 4v6l-2 4v2h10v-2l-2 -4v-6M12 16l0 5M8 4l8 0"/>',
+    "pinned-filled": (
+        '<path fill="currentColor" stroke="none" d="M16 3a1 1 0 0 1 .117 1.993l-.117 .007v4.764l1.894 3.789'
+        'a1 1 0 0 1 .1 .331l.006 .116v2a1 1 0 0 1 -.883 .993l-.117 .007h-4v4a1 1 0 0 1 -1.993 .117'
+        'l-.007 -.117v-4h-4a1 1 0 0 1 -.993 -.883l-.007 -.117v-2a1 1 0 0 1 .06 -.34l.046 -.107l1.894 -3.791'
+        'v-4.762a1 1 0 0 1 -.117 -1.993l.117 -.007h8z"/>'
+    ),
     "square": (
         '<rect width="18" height="18" x="3" y="3" rx="2"/>'
     ),

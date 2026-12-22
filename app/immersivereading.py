@@ -1,11 +1,65 @@
 """Reader sidebar overlay and reversible full-screen presentation."""
 from app.i18n import tr, mark_text
-from PyQt6.QtCore import QEvent, QObject, QPoint, QPropertyAnimation, QEasingCurve, QSize, QTimer, Qt
-from PyQt6.QtGui import QAction, QCursor, QRegion
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QStyle, QToolButton, QWidget
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QPropertyAnimation, QEasingCurve, QSize, QTimer, Qt
+from PyQt6.QtGui import QAction, QCursor, QIcon, QRegion
+from PyQt6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QSplitterHandle, QStyle, QStyleOptionTab, QStylePainter, QTabBar,
+    QToolButton, QWidget,
+)
 
 from app.icons import toolbar_icon
-from app.themes import set_theme_style
+from app.themes import set_theme_style, theme_manager
+
+
+class SidebarModeBar(QTabBar):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('readerSidebarModes')
+        self.setAccessibleName(tr('侧栏视图'))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setDrawBase(False)
+        self.setExpanding(False)
+        self.setUsesScrollButtons(False)
+        self.setFixedHeight(32)
+        self.setIconSize(QSize(18, 18))
+        for label, icon in (
+            (tr('页面缩略图'), 'layout-grid'),
+            (tr('大纲书签'), 'bookmark'),
+            (tr('附件'), 'paperclip'),
+            (tr('批注'), 'note-comment'),
+        ):
+            index = self.addTab('')
+            self.setTabToolTip(index, label)
+            self.setAccessibleTabName(index, label)
+            self.setTabData(index, icon)
+        set_theme_style(self, '''
+            QTabBar#readerSidebarModes { background: transparent; }
+            QTabBar#readerSidebarModes::tab {
+                width: 30px; height: 30px; padding: 0;
+                border: 1px solid transparent; border-radius: 6px; background: transparent;
+            }
+            QTabBar#readerSidebarModes::tab:hover { background: #F0F6F3; }
+            QTabBar#readerSidebarModes::tab:selected { background: #CCFBF1; }
+            QTabBar#readerSidebarModes::tab:selected:focus { border-color: #0F766E; }
+        ''')
+        theme_manager().changed.connect(self._sync_icons)
+        self._sync_icons()
+
+    def _sync_icons(self):
+        for index in range(self.count()):
+            self.setTabIcon(index, toolbar_icon(self.tabData(index), 'text', self.iconSize().width()))
+
+    def paintEvent(self, event):
+        # Qt's standard tab label reserves space for text after the icon.
+        painter = QStylePainter(self)
+        for index in range(self.count()):
+            option = QStyleOptionTab()
+            self.initStyleOption(option, index)
+            painter.drawControl(QStyle.ControlElement.CE_TabBarTabShape, option)
+            mode = QIcon.Mode.Normal if self.isTabEnabled(index) else QIcon.Mode.Disabled
+            icon_rect = QRect(QPoint(), self.iconSize())
+            icon_rect.moveCenter(option.rect.center())
+            option.icon.paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter, mode)
 
 
 class ImmersiveReading(QObject):
@@ -28,6 +82,8 @@ class ImmersiveReading(QObject):
             self._preferred_width = max(0, host._window_settings.value('reading/sidebarWidth', 0, type=int))
         except (TypeError, ValueError):
             self._preferred_width = 0
+        self._resizing = False
+        host.reader_split.setOpaqueResize(True)
         host.reader_split.splitterMoved.connect(self._remember_width)
         self.overlay = QWidget(self.surface)
         self.overlay.hide()
@@ -56,27 +112,33 @@ class ImmersiveReading(QObject):
         self.auto_action.setChecked(True)
         self.auto_action.setToolTip(tr('触碰左侧边缘展开；取消勾选可固定侧栏，下次打开沿用选择'))
         self.auto_action.toggled.connect(self._change_auto)
-        header = QWidget(self.panel)
+        header = QFrame(self.panel)
+        header.setObjectName('readerSidebarHeader')
+        set_theme_style(header, '''
+            QFrame#readerSidebarHeader { background: transparent; border: 0; border-bottom: 1px solid #E2EEEC; }
+        ''')
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setContentsMargins(0, 0, 0, 8)
         header_layout.setSpacing(6)
-        self.panel.layout().removeWidget(host.sidebar_mode)
-        host.sidebar_mode.setMinimumWidth(0)
-        header_layout.addWidget(host.sidebar_mode, 1)
+        header_layout.addWidget(host.sidebar_mode)
+        header_layout.addStretch(1)
         self.pin = QToolButton(header)
         self.pin.setObjectName('readerSidebarPin')
-        self.pin.setText(tr('固定'))
+        self.pin.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.pin.setIconSize(host.sidebar_mode.iconSize())
         self.pin.setCheckable(True)
-        self.pin.setFixedSize(44, 28)
-        self.pin.setAccessibleName(tr('固定页面与大纲侧栏'))
+        size = host.sidebar_mode.height()
+        self.pin.setFixedSize(size, size)
+        self.pin.setAccessibleName(tr('固定'))
         self.pin.setCursor(Qt.CursorShape.PointingHandCursor)
         set_theme_style(self.pin, '''
             QToolButton#readerSidebarPin {
-                min-width: 0; min-height: 0; padding: 0 4px; border-radius: 6px;
-                background: transparent; color: #4D6B67; border: 1px solid transparent;
+                min-width: 30px; min-height: 30px; padding: 0; border-radius: 6px;
+                background: transparent; border: 1px solid transparent;
             }
             QToolButton#readerSidebarPin:hover { background: #F0FDFA; border-color: #D7E3DF; }
-            QToolButton#readerSidebarPin:checked { background: #CCFBF1; color: #0F6557; border-color: #99B2AC; }
+            QToolButton#readerSidebarPin:checked { background: #F0F6F3; border-color: #D7E3DF; }
+            QToolButton#readerSidebarPin:checked:hover { border-color: #99B2AC; }
             QToolButton#readerSidebarPin:focus { border-color: #0F766E; }
         ''')
         self.pin.toggled.connect(lambda fixed: self.auto_action.setChecked(not fixed))
@@ -128,11 +190,20 @@ class ImmersiveReading(QObject):
         self.host._window_settings.sync()
 
     def _remember_width(self, _position, index):
-        if index == 1 and self.panel.isVisible() and self.host.reader_split.widget(0) is self.panel:
-            width = self.host.reader_split.sizes()[0]
-            if width > 0:
-                self._preferred_width = width
-                self.host._window_settings.setValue('reading/sidebarWidth', width)
+        if self._resizing or index != 1 or self.host.reader_split.widget(0) is not self.panel:
+            return
+        width = self.host.reader_split.sizes()[0]
+        if self.panel.isVisible() and width > 0:
+            self._preferred_width = width
+            self.host._window_settings.setValue('reading/sidebarWidth', width)
+
+    def _finish_resize(self):
+        self._resizing = False
+        self._remember_width(0, 1)
+        self.host.left_view.finish_sidebar_resize()
+        if self.host._preview_timer.isActive():
+            self.host._preview_timer.stop()
+            QTimer.singleShot(0, self.host._update_preview)
 
     def reset_width(self):
         self.host._window_settings.remove('reading/sidebarWidth')
@@ -149,6 +220,8 @@ class ImmersiveReading(QObject):
         self.pin.blockSignals(True)
         self.pin.setChecked(not enabled)
         self.pin.blockSignals(False)
+        icon, color = ('pinned', 'muted') if enabled else ('pinned-filled', 'accent')
+        self.pin.setIcon(toolbar_icon(icon, color, self.pin.iconSize().width()))
         self.pin.setToolTip(tr('取消固定，回到正文后自动收起；下次打开沿用选择') if not enabled
                             else tr('固定侧栏，阅读时保持展开；下次打开沿用选择'))
         if enabled:
@@ -243,7 +316,8 @@ class ImmersiveReading(QObject):
         self.exit_button.move(max(0, self.surface.width() - self.exit_button.width() - 12), 8)
         self.exit_button.raise_()
         if self.auto_action.isChecked():
-            width = min(self._preferred_width or 300, max(180, self.surface.width() - 48))
+            minimum = max(180, self.panel.minimumSizeHint().width())
+            width = max(minimum, min(self._preferred_width or 300, self.surface.width() - 48))
             changed = self.overlay.width() != width or self.overlay.height() != self.surface.height()
             running = self.animation.state() == QPropertyAnimation.State.Running
             progress = 1 + self.panel.x() / max(1, self.overlay.width())
@@ -481,6 +555,17 @@ class ImmersiveReading(QObject):
         if not self._active:
             return False
         kind = event.type()
+        if (kind == QEvent.Type.MouseButtonPress and isinstance(watched, QSplitterHandle)
+                and event.button() == Qt.MouseButton.LeftButton
+                and watched is self.host.reader_split.handle(1)
+                and self.host.reader_split.widget(0) is self.panel):
+            self._resizing = True
+            self.host.left_view.begin_sidebar_resize()
+        elif self._resizing and (
+                (kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton)
+                or (kind == QEvent.Type.WindowDeactivate and watched is self.host)
+                or (kind == QEvent.Type.Hide and watched is self.panel)):
+            self._finish_resize()
         if (watched is self.edge and kind == QEvent.Type.KeyPress
                 and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not event.isAutoRepeat():
