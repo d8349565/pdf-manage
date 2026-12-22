@@ -1692,11 +1692,12 @@ class PdfStore:
 
     def write(self, pages: list[PageRef], dest: str, *, progress_callback=None,
               options: WriteOptions | None = None, register_result: bool = False, cancel=None,
-              _prepare_only=False, _staging_dir=None) -> WriteResult | dict:
+              _prepare_only=False, _staging_dir=None, _split_output=False) -> WriteResult | dict:
         def attempt(recovery_signature=None):
             return self._write_once(pages, dest, progress_callback=progress_callback, options=options,
                                     register_result=register_result, cancel=cancel, _prepare_only=_prepare_only,
-                                    _staging_dir=_staging_dir, recovery_signature=recovery_signature)
+                                    _staging_dir=_staging_dir, _split_output=_split_output,
+                                    recovery_signature=recovery_signature)
 
         try:
             return attempt()
@@ -1708,11 +1709,11 @@ class PdfStore:
         return attempt(expected)
 
     def _write_once(self, pages, dest, *, progress_callback, options, register_result, cancel,
-                    _prepare_only, _staging_dir, recovery_signature):
+                    _prepare_only, _staging_dir, _split_output, recovery_signature):
         if not pages:
             raise PdfError("没有可保存的页面")
         import pymupdf
-        from app.pdfstructure import document_signature, document_signature_difference, signature_state
+        from app.pdfstructure import document_signature, document_signature_difference, inspect_safety, signature_state
         dest = os.path.abspath(dest)
         options = options or WriteOptions()
         check_cancel(cancel)
@@ -1855,8 +1856,17 @@ class PdfStore:
             keep_id = (options.compression == 'quality' and options.encryption is None
                        and options.outline is None and options.page_numbers is None
                        and recovery_signature is None and self.unchanged_pdf_source(pages) is not None)
+            light_split_save = (
+                _split_output and len(sources) == 1 and recovery_signature is None
+                and not (signature_copy or out.is_repaired or out.is_form_pdf or options.compression
+                         or options.encryption or options.allow_structure_loss)
+                and not any(source.safety.encrypted or source.safety.special_structures or source.requires_copy
+                            or source.needs_encryption_choice or source.lost_structures for source in sources.values())
+            )
+            # Collect unreferenced objects and compact the index without comparing large streams for deduplication.
             try:
-                out.save(tmp, garbage=4, deflate=True, deflate_images=bool(options.compression),
+                out.save(tmp, garbage=2 if light_split_save else 4, deflate=True,
+                         deflate_images=bool(options.compression),
                          deflate_fonts=bool(options.compression), use_objstms=int(bool(options.compression)),
                          no_new_id=keep_id, raise_on_repair=True, **encryption_args)
             except Exception as exc:
@@ -1876,9 +1886,13 @@ class PdfStore:
                     raise PdfError("压缩结果仍超过大小限制，未导出文件。")
             if progress_callback:
                 progress_callback(0, 0, "正在重新打开并核对待保存文件")
-            with open(tmp, "rb") as fh:
-                data = fh.read()
-            check = pymupdf.open(stream=data, filetype="pdf")
+            split_commit_only = _prepare_only and light_split_save
+            if split_commit_only:
+                check = pymupdf.open(tmp)
+            else:
+                with open(tmp, "rb") as fh:
+                    data = fh.read()
+                check = pymupdf.open(stream=data, filetype="pdf")
             try:
                 authentication = 0
                 if check.xref_get_key(-1, "Encrypt")[0] != "null":
@@ -1908,8 +1922,11 @@ class PdfStore:
                     raise PdfError("签名验证结构未完整移除，已停止输出。")
                 if recovery_signature is not None:
                     warnings.append("源 PDF 的内部索引有错误。副本已重建索引，并核对了页面、批注和书签。")
-                candidate = _Source(dest, check, data, password, authentication, _file_stamp(tmp))
-                check = None
+                if split_commit_only:
+                    inspect_safety(check, authentication)
+                else:
+                    candidate = _Source(dest, check, data, password, authentication, _file_stamp(tmp))
+                    check = None
             finally:
                 if check is not None:
                     check.close()
@@ -1918,12 +1935,13 @@ class PdfStore:
             if current_stamp != target_stamp:
                 raise PdfError("保存过程中目标文件已改变，原文件未覆盖，请另存新文件。")
             if _prepare_only:
-                from dataclasses import asdict
-                prepared = dict(temp=tmp, expected=target_stamp, warnings=warnings,
-                    password=password, safety=asdict(candidate.safety),
-                    geometry_limitations=candidate.geometry_limitations,
-                    sizes=[tuple(rect) for rect in candidate.sizes], rotations=candidate.rotations,
-                    label_rules=candidate.label_rules, label_starts=candidate.label_starts)
+                prepared = dict(temp=tmp, expected=target_stamp, warnings=warnings)
+                if candidate is not None:
+                    from dataclasses import asdict
+                    prepared.update(password=password, safety=asdict(candidate.safety),
+                        geometry_limitations=candidate.geometry_limitations,
+                        sizes=[tuple(rect) for rect in candidate.sizes], rotations=candidate.rotations,
+                        label_rules=candidate.label_rules, label_starts=candidate.label_starts)
                 tmp = None
                 return prepared
             result_pages = ()
