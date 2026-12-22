@@ -427,13 +427,19 @@ def worker_main(folder):
     request = _read_json(root / "request.json")
     store = PdfStore()
     last_report = 0.0
+    last_event = None
+    batch_write = request.get("operation") == "write_groups"
     def report(current, total, message):
-        nonlocal last_report
+        nonlocal last_report, last_event
+        event = dict(current=current, total=total, message=message)
+        if batch_write and event == last_event:
+            return
         now = time.monotonic()
         if current not in (0, total) and now - last_report < .05:
             return
         last_report = now
-        _write_json(root / "event.json", dict(current=current, total=total, message=message))
+        _write_json(root / "event.json", event)
+        last_event = event
     try:
         if request.get('process_job') and os.name == 'nt':
             import win32api
@@ -614,7 +620,7 @@ def worker_main(folder):
                 completed = 0
                 def prepare(subset, dest, **kwargs):
                     nonlocal completed
-                    prepared = store.write(subset, dest, **kwargs, _prepare_only=True,
+                    prepared = store.write(subset, dest, **kwargs, _prepare_only=True, _split_output=True,
                         _staging_dir=request["staging"][os.path.dirname(dest)])
                     _write_json(root / "prepared.json", dict(index=completed, result=prepared))
                     if events:
