@@ -84,6 +84,244 @@ def test_analysis_form_keeps_pricing_headers_out_of_the_product_column(tmp_path,
     assert not item.review
 
 
+@pytest.fixture
+def product_box(tmp_path):
+    rule = profile()
+    rule['fields'] = [dict(rule['fields'][2], pattern=r'([^\s,:，：;；|]+)')]
+    rule['regions'] = [dict(rule['regions'][2], x=.01, width=.21, height=.64)]
+    rule['filenamePattern'] = '{产品名称}'
+    return load_profiles(save_config(tmp_path, rule))[0]
+
+
+@pytest.mark.parametrize('peer', ['返利金', '单价(元', '其他费'])
+def test_partial_neighbor_heading_is_not_a_product_value(product_box, peer):
+    lines = [line('产品名称', .09, .30), line(peer, .207, .30),
+             line('KT-50', .09, .35), line('蓝色面漆', .10, .39),
+             line('合计', .19, .82), line('除有注明，均按每件计价', .13, .86)]
+    item = suggest(product_box, reversed(lines), 'sample')
+    assert item.stem == 'KT-50、蓝色面漆' and not item.review
+
+
+def test_empty_product_column_does_not_use_a_clipped_heading(product_box):
+    lines = [line('产品名称', .09, .30), line('返利金', .207, .30), line('合计', .09, .82)]
+    item = suggest(product_box, lines, 'sample')
+    assert not dict(item.values)['产品名称'] and item.review
+    explicit = [line('品名:', .12, .3), line('密封圈', .207, .3)]
+    assert suggest(product_box, explicit, 'sample').stem == '密封圈'
+
+
+def test_product_subtotal_does_not_hide_another_table_or_a_new_explicit_label(product_box):
+    lines = [line('合计', .09, .34), line('产品名称:拉手', .11, .40)]
+    assert suggest(product_box, lines, 'sample').stem == '拉手'
+    lines = [line('产品品名', .09, .30), line('垫圈', .09, .35), line('小计', .09, .41),
+             line('产品名称', .09, .47), line('压板', .09, .52)]
+    assert suggest(product_box, lines, 'sample').stem == '垫圈、压板'
+
+
+def test_product_table_does_not_consume_terms_or_restart_after_total(product_box):
+    lines = [line('产品名称', .09, .30), line('云杉绿', .09, .35),
+             line('除另有说明，报价含税', .14, .86)]
+    assert suggest(product_box, lines, 'sample').stem == '云杉绿'
+    lines = [line('云杉绿', .09, .35), line('合计', .09, .82),
+             line('额外费用另计', .11, .86)]
+    item = suggest(product_box, lines, 'sample')
+    assert dict(item.values)['产品名称'] == '云杉绿'
+    assert item.issues == (('产品名称', 'position'),)
+    lines += [line('产品名称', .09, .31)]
+    assert suggest(product_box, lines, 'sample').stem == '云杉绿'
+
+
+def test_product_inline_label_and_multiple_tables_still_work(product_box):
+    inline = [line('品名:', .06, .29), line('密封圈', .16, .29), line('附加项目', .06, .4)]
+    assert suggest(product_box, inline, 'sample').stem == '密封圈'
+    plain = [line('品名', .06, .29), line('密封圈', .16, .29), line('第二批', .06, .34)]
+    assert suggest(product_box, plain, 'sample').stem == '密封圈'
+    tables = [line('品名', .09, .3), line('支架', .09, .4), line('小计', .09, .5),
+              line('品名', .09, .6), line('垫圈', .09, .7)]
+    assert suggest(product_box, tables, 'sample').stem == '支架、垫圈'
+
+
+def test_missing_header_prefers_complete_cells_but_still_requires_review(product_box):
+    cells = [line('相邻列', .21, .30), line('蓝色面漆', .09, .35),
+             line('除有注明，另行计费', .12, .86)]
+    item = suggest(product_box, cells, 'sample')
+    assert dict(item.values)['产品名称'] == '蓝色面漆'
+    assert item.issues == (('产品名称', 'position'),)
+    only_edge = suggest(product_box, cells[:1], 'sample')
+    assert only_edge.issues == (('产品名称', 'position'),)
+    # A long name aligned with the main column can legitimately cross the box.
+    cells.insert(2, Line('耐磨防护涂料', .06, .38, .25, .40))
+    assert dict(suggest(product_box, cells, 'sample').values)['产品名称'] == '蓝色面漆、耐磨防护涂料'
+
+
+def test_product_recheck_distinguishes_unlocated_text_from_a_real_conflict(product_box):
+    first = [line('产品名称', .09, .3, .73), line('AB-42', .09, .4)]
+    weak = [line('其他费', .20, .30), line('除有注明，均按每件计价', .1, .86)]
+    valid = [line('产品名称', .09, .3), line('AB-42', .09, .4)]
+    item = suggest(product_box, first, 'sample', recheck=lambda _: [weak, valid])
+    assert item.stem == 'AB-42' and not item.review
+    different = [line('产品名称', .09, .3), line('AB-43', .09, .4)]
+    item = suggest(product_box, first, 'sample', recheck=lambda _: [different, valid])
+    assert item.issues == (('产品名称', 'conflict'),)
+    assert suggest(product_box, first, 'sample', recheck=lambda _: [weak]).review
+
+
+@pytest.mark.parametrize('text,expected', [('AB-42', 'AB-42'), ('AB-42,样品', 'AB-42'), ('垫片', '垫片')])
+def test_bound_product_box_can_confirm_the_same_cell_without_a_heading(product_box, text, expected):
+    first = [line(text, .09, .36), line('合计', .09, .80)]
+    crop = [line(text, .091, .362, .98)]
+    full = [line(text, .09, .361, .97), line('除有注明，另行计费', .1, .86)]
+    assert suggest(product_box, first, 'sample').review
+    result = suggest(product_box, first, 'sample', recheck=lambda _: [crop, full])
+    assert result.stem == expected and not result.issues
+
+
+def test_product_box_confirmation_preserves_order_and_rejects_mismatches(product_box):
+    first = [line('垫片', .09, .35), line('AB-42', .09, .40)]
+    crop = [line('AB-42', .09, .401), line('垫片', .09, .351)]
+    full = [line('垫片', .09, .35), line('AB-42', .09, .40)]
+    item = suggest(product_box, first, 'sample', recheck=lambda _: [crop, full])
+    assert item.stem == '垫片、AB-42' and not item.review
+    for bad in ([line('垫片', .09, .35), line('AB-43', .09, .40)],
+                [line('垫片', .09, .35)], [line('垫片', .09, .35), line('AB-42', .09, .40, .67)]):
+        assert suggest(product_box, first, 'sample', recheck=lambda _: [crop, bad]).review
+
+
+def test_repeated_ocr_must_confirm_the_product_location_not_just_the_text(product_box):
+    first = [line('AB-42', .09, .36)]
+    for retry in (first, [line('AB-42', .09, .7)], [line('AB-42', .185, .36)],
+                  [line('AB-42', .3, .36)], [line('AB-42', .09, .36, .76)],
+                  [line('规格型号', .09, .30), line('AB-42', .09, .36)]):
+        assert suggest(product_box, first, 'sample', recheck=lambda _: [retry, retry]).review
+    for label in ('规格型号', '型号', '规格'):
+        def model_column():
+            return [line(label, .09, .30), line('AB-42', .09, .36)]
+        assert suggest(product_box, model_column(), 'sample',
+                       recheck=lambda _: [model_column(), model_column()]).review
+
+
+def test_unbound_area_is_not_proof_of_a_product_column(tmp_path):
+    rule = profile()
+    rule['fields'] = [rule['fields'][2]]
+    rule['filenamePattern'] = '{产品名称}'
+    rule['regions'] = [dict(page=1, x=.01, y=.24, width=.21, height=.64)]
+    p, = load_profiles(save_config(tmp_path, rule))
+    read = lambda: [line('垫片', .09, .36)]
+    assert suggest(p, read(), 'sample', recheck=lambda _: [read(), read()]).review
+
+
+def test_dense_rows_use_their_centers_even_if_ocr_boxes_overlap(product_box):
+    def read(dy):
+        return [line('材质甲(浅色)', .09, .34+dy), line('材质乙(深色)', .10, .356+dy)]
+    result = suggest(product_box, read(0), '', recheck=lambda _: [read(.001), read(-.001)])
+    assert result.stem == '材质甲(浅色)、材质乙(深色)' and not result.review
+    # Two cells on the same baseline must not be misread as two item rows.
+    side_by_side = [line('甲', .07, .34), line('乙', .10, .343)]
+    assert suggest(product_box, side_by_side, '', recheck=lambda _: [list(side_by_side)]).review
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_column_compares_original_cells_before_regex_and_joining(product_box, reverse):
+    def read(first, second):
+        return [line(first, .09, .36), line(second, .09, .40)]
+    a = read('ZX-71 陶瓷件', '卡扣(深色)')
+    b = read('ZX-71陶瓷件', '卡扣 (深色)')
+    if reverse:
+        a, b = b, a
+    item = suggest(product_box, a, '', recheck=lambda _: [b, read('ZX-71陶瓷件', '卡扣(深色)')])
+    assert item.stem == 'ZX-71陶瓷件、卡扣(深色)' and not item.review
+    # The opposite boundary can also be real. Resolve each physical row separately.
+    item = suggest(product_box, a, '', recheck=lambda _: [b, read('ZX-71 陶瓷件', '卡扣(深色)')])
+    assert item.stem == 'ZX-71、卡扣(深色)' and not item.review
+    assert suggest(product_box, a, '', recheck=lambda _: [b]).review
+    assert suggest(product_box, a, '', recheck=lambda _: [b, b]).review
+    for different in ('ZX-72陶瓷件', 'ZX-71塑料件', 'ZX71陶瓷件'):
+        other = read(different, '卡扣(深色)')
+        item = suggest(product_box, a, '', recheck=lambda _: [b, other])
+        assert item.issues == (('产品名称', 'conflict'),)
+
+
+def test_configured_detail_column_starts_below_its_heading(tmp_path):
+    rule = dict(name='出库清单', filenamePattern='{物料名称}',
+                fields=[dict(key='物料名称', anchors=['物料名称'], multiple=True, maxItems=2, separator=' + ')],
+                regions=[dict(fieldKey='物料名称', x=.2, y=.14, width=.3, height=.65)])
+    p, = load_profiles(save_config(tmp_path, rule))
+
+    def read():
+        return [line('1、按件计量', .28, .16), line('2、发货须知', .28, .20),
+                line('物料型号', .35, .26), line('支撑杆', .27, .30),
+                line('连接套', .27, .34), line('垫圈', .27, .38)]
+
+    item = suggest(p, read(), '', recheck=lambda _: [read(), read()])
+    assert item.stem == '支撑杆 + 连接套' and not item.review
+
+
+@pytest.mark.parametrize('multiple,limit,expected,conflict', [
+    (False, 3, '门框', True), (True, 1, '门框', False), (True, 2, '门框 + 把手', False),
+    (True, 3, '门框 + 把手 + 玻璃', False),
+])
+def test_multi_value_cap_is_not_a_single_value_conflict(tmp_path, multiple, limit, expected, conflict):
+    rule = dict(name='清单', filenamePattern='{配件}',
+                fields=[dict(key='配件', anchors=['配件'], multiple=multiple, maxItems=limit, separator=' + ')],
+                regions=[dict(fieldKey='配件', x=.2, y=.14, width=.3, height=.65)])
+    p, = load_profiles(save_config(tmp_path, rule))
+    values = [line('配件:'+v, .33, .27+.04*i) for i, v in enumerate(['门框','门框','把手','玻璃'])]
+    item = suggest(p, values, 'sample')
+    assert item.stem == expected and bool(item.review) == conflict
+
+
+@pytest.mark.parametrize('full_text,expected', [
+    ('BX-17 深色', 'BX-17'), ('BX-17深色', 'BX-17深色'), ('BX-12深色', None),
+])
+def test_full_page_preserves_delimiters_only_for_the_same_ocr_characters(
+        product_box, full_text, expected, monkeypatch):
+    from PIL import Image
+    from app.ocr import named_split
+
+    reader = named_split._Reader(None, None, None, None)
+    prepared = named_split._Scan(Image.new('L', (1000, 1000), 255))
+
+    def scan(png, size, number):
+        if size == (1000, 1000):
+            return [line('入库单', .4, .08), line(full_text, .09, .36)]
+        # The independent crop has origin (0, 220) in the original page.
+        return [Line('BX-17深色', 60/size[0], 130/size[1], 120/size[0], 150/size[1], .99)]
+
+    monkeypatch.setattr(reader, 'scan', scan)
+    retry = reader._rechecks(prepared, [product_box], product_box)
+    item = suggest(product_box, [line('BX-17深色', .09, .36)], '', recheck=retry)
+    if expected:
+        assert item.stem == expected and not item.review
+    else:
+        assert item.issues == (('产品名称', 'conflict'),)
+
+
+@pytest.mark.parametrize('key,anchor,x,y,values', [
+    ('零件编码', '零件号', .55, .18, ('PZ-173', 'BZ-300')),
+    ('项目名称', '项目', .32, .44, ('设备调试', '日常维护')),
+    ('工作内容', '任务', .13, .29, ('运费测算', '交货计划')),
+    ('Parts', 'Part No.', .11, .52, ('K67', 'R/02')),
+])
+def test_column_confirmation_uses_bound_rules_not_specific_names(tmp_path, key, anchor, x, y, values):
+    rule = dict(name='清单', fields=[dict(key=key, anchors=[anchor], multiple=True)],
+                regions=[dict(fieldKey=key, x=x, y=y, width=.32, height=.35)],
+                extraHeaders=['Other column'], filenamePattern='{'+key+'}')
+    p, = load_profiles(save_config(tmp_path, rule))
+
+    def read(offset=0):
+        return [line(text, x+.09+offset, y+.1+i*.07) for i, text in enumerate(values)]
+
+    item = suggest(p, read(), 'doc', recheck=lambda _: [read(.001), read(-.002)])
+    assert dict(item.values)[key] == '、'.join(values) and not item.issues
+    assert item.stem == safe_stem('、'.join(values))
+    different = [line('X72', x+.09, y+.1), read()[1]]
+    assert suggest(p, read(), 'doc', recheck=lambda _: [read(.001), different]).issues == ((key, 'conflict'),)
+    for wrong in ([line('Other column', x+.09, y+.04), *read()],
+                  [read()[0], line(values[1], x+.24, y+.17)],
+                  [read()[0], line(values[1], x+.24, y+.10)]):
+        assert suggest(p, read(), 'doc', recheck=lambda _: [read(.001), wrong]).review
+
+
 def test_region_confirmation_does_not_trust_competing_names_or_a_supplier(tmp_path):
     p, = load_profiles(save_config(tmp_path, profile()))
     data = [v for v in sheet() if v.y > .2 or '日期' in v.text]
@@ -554,6 +792,54 @@ def test_studio_field_rename_updates_references_and_invalid_regex_stays_open(win
     editor.ranges.setText('9')
     assert not editor.try_button.isEnabled() and not editor.run_button.isEnabled()
     editor.reject()
+
+
+def test_edit_export_and_confirm_save_do_not_switch_or_lose_profiles(window, tmp_path, monkeypatch):
+    from app.ocr.naming import read_config
+    from app.namingstudio import NamingStudio, RuleDialog
+    original = _native_rules(tmp_path)
+    data = json.loads(original.read_text(encoding='utf-8-sig'))
+    data[0]['fields'][0].update(prompt='old', extra='untouched')
+    original.write_text(json.dumps(data), encoding='utf-8')
+    raw = original.read_bytes()
+    window._window_settings.setValue('split/profile', str(original))
+    editor = NamingStudio(window)
+    dlg = RuleDialog(editor, editor.profile, 0)
+    dlg.multiple.setChecked(True)
+    dlg.limit.setValue(2)
+    dlg.separator.setText(' + ')
+    dlg.prompt.selectAll()
+    dlg.prompt.insert('New instructions')
+    dlg.accept()
+    assert dlg.result()
+    editor.data[0] = dlg.profile
+    editor.refresh()
+    one, all_profiles = tmp_path/'one.json', tmp_path/'all.json'
+    for target, current in ((one, True), (all_profiles, False)):
+        monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(target), ''))
+        editor.export_profiles(current)
+        exported, single, parsed = read_config(target)
+        assert single == current
+        assert exported == (editor.data[:1] if current else editor.data)
+        assert parsed[0].fields[0].limit == 2 and parsed[0].fields[0].separator == ' + '
+        assert exported[0]['fields'][0]['prompt'] == 'New instructions'
+        assert exported[0]['fields'][0]['extra'] == 'untouched'
+        assert editor.path == str(original) and editor.data != editor.original
+        assert editor.saved_path == '' and original.read_bytes() == raw
+    monkeypatch.setattr(editor, 'confirm', lambda text: False)
+    editor.save_changes()
+    assert original.read_bytes() == raw and editor.data != editor.original
+    monkeypatch.setattr(editor, 'confirm', lambda text: True)
+    editor.save_changes()
+    assert read_config(original)[0] == editor.original == editor.data
+    assert editor.saved_path == str(original)
+    assert editor.data[1] == data[1]
+    editor.data[0]['name'] = 'Changed again'
+    original.write_text('[]', encoding='utf8')
+    editor.save_changes()
+    assert original.read_text(encoding='utf8') == '[]'
+    assert editor.data != editor.original and editor.feedback.text()
+    editor.done(0)
 
 
 def _wait_for(check):

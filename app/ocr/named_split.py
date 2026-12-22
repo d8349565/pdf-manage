@@ -150,8 +150,10 @@ class _Scan:
 
 
 def _boxed(profile):
+    # In the worker protocol limit=1 means a scalar, not the first row of a list.
     return (profile.keywords and profile.pages == ((1, 1),) and 0 < len(profile.fields) <= 12
-            and sum(f.limit > 1 for f in profile.fields) <= 1
+            and sum(f.multiple for f in profile.fields) <= 1
+            and all(not f.multiple or f.limit > 1 for f in profile.fields)
             and all(f.anchors and len(f.regions) == 1 and f.regions[0][0] in (0, 1)
                     for f in profile.fields))
 
@@ -323,11 +325,17 @@ class _Reader:
         if number == 1:
             profile = match_profile(profiles, scanned)
             if not profile:
-                prepared.full = self.scan(prepared.png or _png(image), image.size, number)
+                prepared.full = self._full_page(prepared)
                 return match_profile(profiles, prepared.full), prepared.full
         else:
             profile = profiles[0]
         return profile, scanned
+
+    def _full_page(self, prepared):
+        image = prepared.original
+        lines = self.scan(prepared.png or _png(image), image.size, 1)
+        # Tag the original read once so reusing it cannot produce a second vote.
+        return [replace(line, full_page=True) for line in lines]
 
     def _rechecks(self, prepared, profiles, profile):
         """Re-read a weak field independently. Share one full-page retry across all fields."""
@@ -338,7 +346,7 @@ class _Reader:
             if len(field.regions) == 1 and field.regions[0][0] in (0, 1):
                 _, x, y, right, bottom = field.regions[0]
                 w, h = image.size
-                # The same margins as MTO protect clipped labels at the edge.
+                # Pad the crop so labels near the edge remain legible.
                 # Map back to page space so Field.contains still enforces the original box.
                 left, top = max(0, int(w*(x-.03))), max(0, int(h*(y-.02)))
                 rect = left, top, min(w, round(w*(right+.03))), min(h, round(h*(bottom+.02)))
@@ -349,7 +357,7 @@ class _Reader:
                                 (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score)
                            for l in lines]
             if prepared.full is None:
-                prepared.full = self.scan(prepared.png or _png(image), image.size, 1)
+                prepared.full = self._full_page(prepared)
                 if match_profile(profiles, prepared.full) != profile:
                     prepared.full = []
             if prepared.full:
@@ -527,7 +535,7 @@ def preview_reader(store, pages, cancel):
 
 def recognize_groups(store, pages, groups, profiles, progress=None, cancel=None, *, runtime_dir=None,
                      previews=None, auto_rotate=True, manual_turns=None):
-    """MTO page numbers restart at 1 for every split file, even for reordered ranges."""
+    """Page numbers restart at 1 for every split file, even for reordered ranges."""
     store.require_operation(pages, 'copy')
     store.require_operation(pages, 'modify')
     results = [previews.get(tuple(group)) if previews else None for group in groups]

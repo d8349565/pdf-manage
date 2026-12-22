@@ -118,6 +118,6 @@ class SplitOptions(QWidget):
         self.button.setToolTip(error)
         if self.host is not None:
             self.named.setEnabled(not error)
-            self.named.setToolTip(error or tr('按 MTO 配置命名，保存到原文件旁的新文件夹'))
+            self.named.setToolTip(error or tr('按规则命名，默认保存到原文件旁的新文件夹'))
         self.feedback.setText(error or summary)
         self.feedback.setVisible(bool(error or summary))
