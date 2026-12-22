@@ -51,12 +51,12 @@ class NamingSettings(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
-        hint(layout, tr('按 MTO 配置命名，保存到原文件旁的新文件夹'))
+        hint(layout, tr('按规则命名，默认保存到原文件旁的新文件夹'))
         row = QHBoxLayout()
         self.path = ElidedTitleLabel()
         self.path.setTextFormat(Qt.TextFormat.PlainText)
         self.path.setFixedHeight(40)
-        self.path.setAccessibleName(tr('MTO 配置'))
+        self.path.setAccessibleName(tr('命名配置'))
         row.addWidget(self.path, 1)
         choose = QPushButton(tr('选择配置…'))
         choose.clicked.connect(self.choose)
@@ -71,7 +71,7 @@ class NamingSettings(QDialog):
         heading.addWidget(self.edit)
         layout.addLayout(heading)
         self.rules = rules = QTableWidget(0, 2)
-        rules.setAccessibleName(tr('MTO 配置'))
+        rules.setAccessibleName(tr('命名配置'))
         rules.setHorizontalHeaderLabels([tr('方案名称'), tr('匹配关键词')])
         rules.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         rules.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -104,13 +104,13 @@ class NamingSettings(QDialog):
         self.set_path(self.prefs.value('split/profile', '', type=str))
 
     def choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', 'MTO OCR (*.json)')
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
         if path:
             self.set_path(path)
 
     def set_path(self, path):
         self.config = path
-        self.path.setFullText(Path(path).name if path else tr('请选择 MTO 导出的 OCR 配置 JSON。'))
+        self.path.setFullText(Path(path).name if path else tr('请选择命名配置文件（JSON）。'))
         self.path.setToolTip(path)
         self.summary.setVisible(bool(path))
         try:

@@ -1,4 +1,4 @@
-"""Editable MTO boxes on the same rotated page used by the splitter."""
+"""Editable recognition boxes on the same rotated page used by the splitter."""
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 

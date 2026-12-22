@@ -1,4 +1,4 @@
-"""Visual MTO profile editor. Only an explicit Save As can write a new JSON file."""
+"""Visual naming rule editor. Exports are copies; replacing the loaded file requires confirmation."""
 from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import replace
@@ -23,8 +23,8 @@ from app.icons import toolbar_icon
 from app.namedsplitui import orientation_box, review_detail, review_reason
 from app.namingpreview import BOX_COLORS, NamingPreview, region_rect
 from app.ocr.named_split import preview_reader, recognize_groups
-from app.ocr.naming import parse_profiles, read_config
-from app.output import OperationCancelled, commit_file, output_mkstemp
+from app.ocr.naming import parse_profiles, read_config, safe_stem
+from app.output import OperationCancelled, commit_file, output_mkstemp, stamp
 from app.pagetoolsui import ClearComboBox, ClearDoubleSpinBox, ClearSpinBox
 from app.pdfio import PdfError
 from app.progress import TaskProgressDialog, run_operation
@@ -37,6 +37,10 @@ from app.workspace import parse_range_segments
 
 def save_copy(target, data, single):
     """Never replace a source, a pre-existing copy or a concurrent writer's file."""
+    _write_config(target, data, single, None)
+
+
+def _write_config(target, data, single, expected):
     target = Path(target)
     check_directory('output', target.parent)
     parse_profiles(data)
@@ -44,13 +48,13 @@ def save_copy(target, data, single):
     raw = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode('utf8')
     if len(raw) > 2_000_000:
         raise ValueError(tr('配置过大，请减少方案或字段后再保存。'))
-    if os.path.lexists(target):
+    if expected is None and os.path.lexists(target):
         raise FileExistsError(tr('该文件已存在，请选择新的文件名。'))
     fd, temp = output_mkstemp(target.parent, prefix='.naming-')
     try:
         with os.fdopen(fd, 'wb') as stream:
             stream.write(raw)
-        commit_file(temp, target, None)
+        commit_file(temp, target, expected)
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -121,7 +125,7 @@ def _line(text=''):
 
 
 class RuleDialog(QDialog):
-    """Edit only exposed properties. Preserve unknown MTO fields on round trip."""
+    """Edit only exposed properties. Preserve unknown fields on round trip."""
     def __init__(self, parent, profile, index=None):
         super().__init__(parent)
         self.base = profile
@@ -176,7 +180,7 @@ class RuleDialog(QDialog):
                 widget.setEnabled(self.multiple.isChecked())
             self.separator.setAccessibleName(tr('分隔符'))
             form.addRow(tr('最多提取'), _row(self.limit, QLabel(tr('分隔符')), (self.separator, 1)))
-            lists = [('anchors', tr('定位标签')), ('stripPrefixes', tr('去掉前缀'))]
+            lists = [('anchors', tr('定位标签或表头')), ('stripPrefixes', tr('去掉前缀'))]
         self.raw = raw
         for key, title in lists:
             edit = self.widgets[key] = _line('、'.join(raw.get(key, [])))
@@ -190,6 +194,9 @@ class RuleDialog(QDialog):
             form.addRow(tr('输出格式'), self.fmt)
             self.fallback = _line(raw.get('fallback', ''))
             form.addRow(tr('缺省值'), self.fallback)
+            self.prompt = _line(raw.get('prompt') if isinstance(raw.get('prompt'), str) else '')
+            self.prompt.setPlaceholderText(tr('仅随配置保存，不参与识别。'))
+            form.addRow(tr('字段备注'), self.prompt)
         self.error = hint(layout, '')
         self.error.hide()
         buttons(self, layout, tr('应用'))
@@ -209,6 +216,8 @@ class RuleDialog(QDialog):
                             required=self.required.isChecked(), multiple=self.multiple.isChecked(),
                             maxItems=self.limit.value(), separator=self.separator.text(),
                             pattern=self.pattern.text(), format=self.fmt.text(), fallback=self.fallback.text())
+            if self.prompt.isModified():
+                self.raw['prompt'] = self.prompt.text()
         for key, widget in self.widgets.items():
             if widget.isModified():
                 self.raw[key] = _list(widget.text())
@@ -284,6 +293,7 @@ class NamingStudio(QDialog):
         self.pages = tuple(host.ws.pages)
         self.saved_path = ''
         self.path = ''
+        self._source_stamp = None
         self.data, self.single = [_new_profile()], False
         self.selected = self.field = 0
         self.region = -1
@@ -336,8 +346,10 @@ class NamingStudio(QDialog):
         self.auto_rotate = orientation_box(host._window_settings)
         if settings is not None:
             self.auto_rotate.setChecked(settings.auto_rotate.isChecked())
+        self.save_button = _button(tr('保存修改'), self.save_changes)
         layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1),
-                              self.auto_rotate, self.undo, self.redo, _button(tr('另存配置…'), self.save)))
+                              self.auto_rotate, self.undo, self.redo, self.save_button,
+                              _button(tr('另存配置…'), self.save)))
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
@@ -415,6 +427,10 @@ class NamingStudio(QDialog):
         menu = QMenu(manage)
         menu.addAction(tr('方案设置…'), lambda: self.rule(None))
         menu.addAction(tr('仅试读当前方案'), lambda: self.try_read(force=True))
+        menu.addSeparator()
+        menu.addAction(tr('导出当前方案…'), lambda: self.export_profiles(True))
+        menu.addAction(tr('导出全部方案…'), lambda: self.export_profiles(False))
+        menu.addSeparator()
         menu.addAction(tr('新建方案'), lambda: self.add_profile(False))
         menu.addAction(tr('复制方案'), lambda: self.add_profile(True))
         menu.addAction(tr('删除方案'), self.remove_profile)
@@ -440,6 +456,7 @@ class NamingStudio(QDialog):
         layout.addLayout(form)
         for widget in (self.keywords, self.pattern):
             widget.editingFinished.connect(self.flush)
+            widget.textEdited.connect(lambda: self.save_button.setEnabled(True))
         heading = QLabel(tr('识别字段'))
         heading.setObjectName('namingHeading')
         self.change_field = _button(tr('编辑规则'), lambda: self.rule(self.field))
@@ -763,6 +780,7 @@ class NamingStudio(QDialog):
         error = ''
         if path:
             try:
+                expected = stamp(path)
                 data, single, _ = read_config(path)
             except (ValueError, OSError) as exc:
                 if self.path:
@@ -771,6 +789,7 @@ class NamingStudio(QDialog):
                 error = str(exc)
             else:
                 self.data, self.single, self.path = data, single, str(path)
+                self._source_stamp = expected
         self._cancel_match(invalidate=True)
         self.original = deepcopy(self.data)
         self.history.clear()
@@ -781,7 +800,7 @@ class NamingStudio(QDialog):
             QMessageBox.warning(self, tr('导入配置…'), error)
 
     def choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', 'MTO OCR (*.json)')
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
         if path and self.discard():
             self.load(path)
 
@@ -835,6 +854,7 @@ class NamingStudio(QDialog):
         self.match_label.setText(tr('自动匹配') if matched else tr('编辑方案'))
         self.undo.setEnabled(bool(self.history))
         self.redo.setEnabled(bool(self.future))
+        self.save_button.setEnabled(self.data != self.original)
         name = Path(self.path).name if self.path else tr('新方案')
         self.filename.setFullText(name + ('  ·  '+tr('未保存') if self.data != self.original else ''))
         self.filename.setToolTip(self.path or name)
@@ -1148,28 +1168,64 @@ class NamingStudio(QDialog):
             self._display_match(result)
             self._schedule()
 
-    def save(self):
-        if not self.validate():
-            return
-        source = Path(self.path or 'MTO.json')
-        proposed = source.with_name(source.stem + tr('_副本') + '.json')
-        path, _ = QFileDialog.getSaveFileName(self, tr('另存配置…'), str(proposed), 'MTO OCR (*.json)',
+    def _save_new(self, title, current=False):
+        source = Path(self.path) if self.path else Path(tr('命名配置') + '.json')
+        if current:
+            source = source.with_name((safe_stem(self.profile['name']) or tr('命名配置')) + '.json')
+        elif self.path:
+            source = source.with_name(source.stem + tr('_副本') + '.json')
+        path, _ = QFileDialog.getSaveFileName(self, title, str(source), tr('命名配置') + ' (*.json)',
                                                options=QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             return
         if not path.lower().endswith('.json'):
             path += '.json'
         try:
-            save_copy(path, self.data, self.single)
+            save_copy(path, [self.profile] if current else self.data, current or self.single)
         except (OSError, ValueError) as exc:
             self.message(str(exc))
             return
+        return path
+
+    def export_profiles(self, current):
+        self.flush()
+        title = tr('导出当前方案…') if current else tr('导出全部方案…')
+        if self._save_new(title, current):
+            self.message(tr('已导出'))
+
+    def save(self):
+        if self.validate():
+            path = self._save_new(tr('另存配置…'))
+            if path:
+                self._saved(path, tr('已保存新配置，原文件保留。'))
+
+    def save_changes(self):
+        if not self.path:
+            self.save()
+            return
+        if not self.validate() or self.data == self.original:
+            return
+        path, expected = self.path, self._source_stamp
+        try:
+            if not expected or stamp(path) != expected or Path(path).is_symlink():
+                self.message(tr('配置文件已变化，请另存配置。'))
+                return
+            if not self.confirm(tr('保存全部方案并覆盖“{p0}”？', p0=Path(path).name)):
+                return
+            _write_config(path, self.data, self.single, expected)
+        except (OSError, ValueError) as exc:
+            self.message(str(exc))
+            return
+        self._saved(path, tr('已保存'))
+
+    def _saved(self, path, message):
         self.saved_path = self.path = path
+        self._source_stamp = stamp(path)
         self.original = deepcopy(self.data)
         if self.settings is None:
             self.host._window_settings.setValue('split/profile', path)
         self.refresh()
-        self.message(tr('已保存新配置，原文件保留。'))
+        self.message(message)
 
     def confirm(self, text):
         return QMessageBox.question(self, self.windowTitle(), text, defaultButton=QMessageBox.StandardButton.No
