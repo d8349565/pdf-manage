@@ -210,12 +210,15 @@ def test_cancel_closes_image_reader_before_removing_scratch(job, monkeypatch):
 @pytest.fixture
 def job(tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path / 'runtime')
-    source = tmp_path / 'source.pdf'
+    # Keep the document folder separate from the OCR runtime and task cache.
+    documents = tmp_path / 'documents'
+    documents.mkdir()
+    source = documents / 'source.pdf'
     make_pdf(source)
     monkeypatch.setattr('app.ocr.service.OCREngine', DeterministicEngine)
     monkeypatch.setattr(DeterministicEngine, 'fail', False)
     monkeypatch.setattr(DeterministicEngine, 'closed', False)
-    return source, tmp_path / 'output.pdf', OCROptions(runtime_dir=str(runtime))
+    return source, documents / 'output.pdf', OCROptions(runtime_dir=str(runtime))
 
 
 def test_oversized_scan_scales_only_temporary_renders_and_keeps_text_in_place(job, monkeypatch):
@@ -454,6 +457,7 @@ def test_output_retains_source_structure_and_search(job, signed):
     result = run_ocr(source, output, [0, 1], options)
     assert result.processed_pages == (0,) and result.skipped_pages == (1,)
     assert not result.failed_pages and DeterministicEngine.closed
+    assert set(source.parent.iterdir()) == {source, output}
     assert source.read_bytes() == before
     with p.open(source) as original, p.open(output) as generated:
         assert signature_state(generated) == 'none'
@@ -475,7 +479,7 @@ def test_cancellation_before_commit_removes_temporary_files(job):
             cancelled = True
     with pytest.raises(OperationCancelled):
         run_ocr(source, output, [0, 1], options, progress, lambda: cancelled)
-    assert not output.exists() and not list(output.parent.glob('.zhixu-ocr-*'))
+    assert set(source.parent.iterdir()) == {source}
     assert DeterministicEngine.closed
 
 
@@ -520,7 +524,7 @@ def test_all_failed_pages_produce_no_final_pdf(job, monkeypatch):
     monkeypatch.setattr(DeterministicEngine, 'fail', True)
     with pytest.raises(OCRError, match='未生成'):
         run_ocr(source, output, [0], options)
-    assert not output.exists()
+    assert set(source.parent.iterdir()) == {source}
 
 
 @pytest.mark.parametrize('signature,permissions,password', [('unknown', 4095, None), (True, p.PDF_PERM_PRINT, 'user')])
