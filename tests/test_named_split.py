@@ -14,6 +14,7 @@ from app.ocr.naming import Line, load_profiles, match_profile, safe_stem, sugges
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore
 from app.pdfworker import write_pdf_groups
+from app.storage import data_directory
 from app.ui import MainWindow
 
 
@@ -656,6 +657,11 @@ def window(qapp, tmp_path, monkeypatch):
     qapp.processEvents()
 
 
+def _sibling_folders(parent):
+    # conftest also places the application's LOCALAPPDATA under the test directory.
+    return {path for path in parent.iterdir() if path.is_dir()} - {data_directory()}
+
+
 def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_path, monkeypatch):
     setup = NamingSettings(window)
     setup.set_path(str(_native_rules(tmp_path)))
@@ -674,6 +680,7 @@ def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_
     window._split_popup_options.named.click()
     target = tmp_path / 'mixed_拆分 (2)'
     assert opened == [str(target)]
+    assert _sibling_folders(tmp_path) == {previous, target}
     assert not list(previous.iterdir())
     assert len(list(target.iterdir())) == 3
     for name, index in [('SHEET_ZX-1', 2), ('SHEET_ZX-1 (2)', 0), ('FORM_ZX-1', 1)]:
@@ -703,6 +710,7 @@ def test_review_filter_edit_and_cancel_leave_no_output(window, tmp_path, monkeyp
     open_named_split(window)
     assert viewed == ['SHEET_ZX-1', 'SHEET_ZX-1 (2)', '手动_确认']
     assert not list(tmp_path.glob('mixed_拆分*'))
+    assert not _sibling_folders(tmp_path)
 
 
 def test_exclusive_writer_refuses_an_existing_pdf(tmp_path):
