@@ -294,3 +294,72 @@ def test_collect_rust_licenses_bundles_all_cargo_lock_crates(tmp_path, monkeypat
         assert f'{name} {ver}' in summary
         crate_dir = licenses_dir / 'rust' / f'{name}-{ver}'
         assert crate_dir.is_dir() and (crate_dir / 'LICENSE-MIT').is_file()
+
+
+def test_multipage_parallel_pipeline_overlaps_while_busy_worker_clears_reusable(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import threading
+    import pymupdf as p
+    from app.ocr.contracts import OCROptions, OCRLine
+    from app.ocr.model_manager import MODEL_NAMES
+    from app.ocr.service import run_ocr
+
+    runtime = tmp_path / 'runtime'
+    files = {}
+    for name in ('runtime/ZhiXuOCR.exe', *(f'models/{name}' for name in MODEL_NAMES)):
+        path = runtime / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'stub')
+        files[name] = hashlib.sha256(b'stub').hexdigest()
+    (runtime / 'manifest.json').write_text(
+        json.dumps(dict(protocol=1, platform='win_amd64', rapidocr='3.9.2', onnxruntime='1.23.2', files=files)),
+        encoding='utf-8',
+    )
+    source = tmp_path / 'overlap.pdf'
+    output = tmp_path / 'overlap_OCR.pdf'
+    with p.open() as doc:
+        for _ in range(4):
+            doc.new_page()
+        doc.save(source)
+
+    lock = threading.Lock()
+    in_flight = 0
+    max_in_flight = 0
+    both_started = threading.Barrier(2, timeout=5)
+
+    class BusyMarkingEngine:
+        supports_raw = True
+
+        def __init__(self, root, cancel=None):
+            self.reusable = True
+            self.closed = False
+            self.process = type('Proc', (), {'poll': lambda _self: None})()
+
+        def recognize(self, image, index, **kwargs):
+            nonlocal in_flight, max_in_flight
+            assert self.reusable, 'idle worker dispatched while not reusable'
+            self.reusable = False  # Mirrors real OCREngine._request() while IPC is in flight
+            try:
+                with lock:
+                    in_flight += 1
+                    max_in_flight = max(max_in_flight, in_flight)
+                if index in (0, 1):
+                    both_started.wait()
+                return [OCRLine(f'并发第{index + 1}页', (100, 100, 420, 145),
+                                (100, 100, 420, 100, 420, 145, 100, 145), .99, index)]
+            finally:
+                with lock:
+                    in_flight -= 1
+                self.reusable = True
+
+        def close(self):
+            self.closed = True
+            self.reusable = False
+
+    monkeypatch.setattr('app.ocr.service._can_parallelize', lambda: True)
+    monkeypatch.setattr('app.ocr.service.OCREngine', BusyMarkingEngine)
+    result = run_ocr(source, output, [0, 1, 2, 3], OCROptions(runtime_dir=str(runtime)))
+    assert result.processed_pages == (0, 1, 2, 3)
+    assert not result.failed_pages
+    assert max_in_flight == 2, f'expected 2 concurrent workers, got max_in_flight={max_in_flight}'

@@ -91,12 +91,23 @@ pub fn classify_crops(session: &OrtSession, crops: &[RgbImage]) -> Result<Vec<(&
     Ok(results)
 }
 
+/// Unified rule for whether a crop is actually rotated 180 degrees from raw classifier output.
+#[inline]
+fn applied_direction(label: &'static str, score: f32) -> &'static str {
+    if label == "180" && score > CLS_THRESH {
+        "180"
+    } else {
+        "0"
+    }
+}
+
 /// Stabilize short symmetric crops using page consensus from wide crops (w/h >= 4).
 /// Direct port of `app/ocr/worker.py::stabilize_short_directions`.
 fn stabilize_short_directions(
     orig_crops: &[RgbImage],
     rotated_crops: &mut [RgbImage],
     cls_res: &mut [(&'static str, f32)],
+    actual_dirs: &mut [&'static str],
 ) {
     let mut votes_0 = 0usize;
     let mut votes_180 = 0usize;
@@ -123,12 +134,13 @@ fn stabilize_short_directions(
     }
     for i in 0..orig_crops.len() {
         let ratio = (orig_crops[i].width as f32) / (orig_crops[i].height.max(1) as f32);
-        if ratio < 4.0 && cls_res[i].0 != direction {
+        if ratio < 4.0 && actual_dirs[i] != direction {
             rotated_crops[i] = if direction == "0" {
                 orig_crops[i].clone()
             } else {
                 orig_crops[i].rotate_180()
             };
+            actual_dirs[i] = direction;
             cls_res[i].0 = direction;
         }
     }
@@ -368,6 +380,7 @@ fn has_han_or_latin_word(s: &str) -> bool {
 fn apply_numeric_direction_refinement<F>(
     crop_dims: &[(usize, usize)],
     cls_res: &mut [(&'static str, f32)],
+    actual_dirs: &mut [&'static str],
     rec_res: &mut [RecDecoded],
     mut reread: F,
 ) -> Result<(), String>
@@ -376,9 +389,11 @@ where
 {
     let mut votes_0 = 0usize;
     let mut votes_180 = 0usize;
-    for (rec, &(label, certainty)) in rec_res.iter().zip(cls_res.iter()) {
+    for ((rec, &(_, certainty)), &actual_dir) in
+        rec_res.iter().zip(cls_res.iter()).zip(actual_dirs.iter())
+    {
         if certainty >= CLS_THRESH && rec.score >= 0.9 && has_han_or_latin_word(&rec.text) {
-            if label == "0" {
+            if actual_dir == "0" {
                 votes_0 += 1;
             } else {
                 votes_180 += 1;
@@ -402,20 +417,15 @@ where
     };
 
     let mut candidates: Vec<(usize, &'static str)> = Vec::new();
-    for (idx, ((&(w, h), rec), &(label, certainty))) in
-        crop_dims.iter().zip(rec_res.iter()).zip(cls_res.iter()).enumerate()
+    for (idx, ((&(w, h), rec), &actual)) in
+        crop_dims.iter().zip(rec_res.iter()).zip(actual_dirs.iter()).enumerate()
     {
         if w >= 4 * h || !is_short_number(&rec.text) {
             continue;
         }
-        if preferred.is_none() && (label != "180" || certainty <= CLS_THRESH) {
+        if preferred.is_none() && actual != "180" {
             continue;
         }
-        let actual = if label == "180" && certainty > CLS_THRESH {
-            "180"
-        } else {
-            "0"
-        };
         let alternative = preferred.unwrap_or("0");
         if actual != alternative {
             candidates.push((idx, alternative));
@@ -437,6 +447,7 @@ where
         }
         rec_res[idx] = rep;
         cls_res[idx].0 = label;
+        actual_dirs[idx] = label;
     }
     Ok(())
 }
@@ -447,10 +458,11 @@ fn refine_numeric_directions(
     chars: &[String],
     orig_crops: &[RgbImage],
     cls_res: &mut [(&'static str, f32)],
+    actual_dirs: &mut [&'static str],
     rec_res: &mut [RecDecoded],
 ) -> Result<(), String> {
     let crop_dims: Vec<(usize, usize)> = orig_crops.iter().map(|c| (c.width, c.height)).collect();
-    apply_numeric_direction_refinement(&crop_dims, cls_res, rec_res, |candidates| {
+    apply_numeric_direction_refinement(&crop_dims, cls_res, actual_dirs, rec_res, |candidates| {
         let probe_imgs: Vec<RgbImage> = candidates
             .iter()
             .map(|&(idx, alternative)| {
@@ -502,41 +514,119 @@ fn enhance_single_crop(crop: &RgbImage) -> RgbImage {
     out
 }
 
-/// Decide whether a padded high-res re-read candidate may replace an initial recognition result.
-/// Never accepts a candidate that drops characters, digits, decimal points, or key financial/numeric symbols.
-fn should_accept_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f32) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RereadDecision {
+    Accept,
+    Keep,
+    /// High-confidence semantic conflict on financial sign, currency, or decimal placement:
+    /// keep original text and cap confidence <= 0.64 so downstream review (< 0.65) flags it.
+    ConflictDowngrade,
+}
+
+/// Extract single-decimal numeric tokens as `(normalized_token, int_digits, frac_digits)`.
+/// Ignores multi-dot tokens such as dates/versions (`2026.12.22`, `1.2.3`).
+fn extract_decimal_tokens(chars: &[char]) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() || chars[i] == '.' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == ',') {
+                i += 1;
+            }
+            let slice = &chars[start..i];
+            let dot_positions: Vec<usize> = slice
+                .iter()
+                .enumerate()
+                .filter_map(|(k, &c)| if c == '.' { Some(k) } else { None })
+                .collect();
+            if dot_positions.len() == 1 {
+                let d = dot_positions[0];
+                let int_digits = slice[..d].iter().filter(|c| c.is_ascii_digit()).count();
+                let frac_digits = slice[d + 1..].iter().filter(|c| c.is_ascii_digit()).count();
+                if frac_digits > 0 {
+                    let norm: String = slice.iter().copied().filter(|&c| c != ',').collect();
+                    out.push((norm, int_digits, frac_digits));
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Evaluate whether a padded high-res re-read candidate may replace an initial recognition result.
+/// Protects against sign flips (`-120` <-> `+120`), currency changes (`$` <-> `¥`),
+/// decimal-point shifts (`12.34` <-> `123.4`) or drops (`12.34` -> `1234`), and flags
+/// high-confidence financial conflicts for review (`ConflictDowngrade`, score <= 0.64).
+fn evaluate_reread(old_text: &str, old_score: f32, new_text: &str, new_score: f32) -> RereadDecision {
     if new_text.trim().is_empty() {
-        return false;
+        return RereadDecision::Keep;
     }
     if !(new_score >= old_score + 0.03 || (old_score < 0.85 && new_score >= 0.90)) {
-        return false;
+        return RereadDecision::Keep;
     }
     let old_compact: Vec<char> = old_text.chars().filter(|c| !c.is_whitespace()).collect();
     let new_compact: Vec<char> = new_text.chars().filter(|c| !c.is_whitespace()).collect();
+    let count_in = |chars: &[char], set: &[char]| chars.iter().filter(|c| set.contains(c)).count();
+    let high_conf_conflict = || {
+        if new_score >= 0.90 {
+            RereadDecision::ConflictDowngrade
+        } else {
+            RereadDecision::Keep
+        }
+    };
+
+    // 1. Arithmetic sign polarity must never flip (`+` vs `-`/`−`) or silently drop.
+    let old_plus = count_in(&old_compact, &['+']);
+    let new_plus = count_in(&new_compact, &['+']);
+    let old_minus = count_in(&old_compact, &['-', '−']);
+    let new_minus = count_in(&new_compact, &['-', '−']);
+    if new_plus < old_plus || new_minus < old_minus {
+        return high_conf_conflict();
+    }
+
+    // 2. Currency identity must never switch across distinct currencies (`$` vs `¥`/`￥` vs `€` vs `£`) or drop.
+    for currency in [&['¥', '￥'][..], &['$'][..], &['€'][..], &['£'][..]] {
+        if count_in(&new_compact, currency) < count_in(&old_compact, currency) {
+            return high_conf_conflict();
+        }
+    }
+
+    // 3. Decimal point must never drop or shift decimal places (`12.34` -> `123.4` / `1.234` / `1234`).
+    if count_in(&new_compact, &['.']) < count_in(&old_compact, &['.']) {
+        return high_conf_conflict();
+    }
+    let old_dec = extract_decimal_tokens(&old_compact);
+    let new_dec = extract_decimal_tokens(&new_compact);
+    if !old_dec.is_empty() {
+        if new_dec.len() < old_dec.len() {
+            return high_conf_conflict();
+        }
+        if new_dec.len() == old_dec.len() {
+            for ((otok, oi, of_), (ntok, ni, nf)) in old_dec.iter().zip(new_dec.iter()) {
+                if (oi != ni || of_ != nf) && !ntok.contains(otok.as_str()) {
+                    return high_conf_conflict();
+                }
+            }
+        }
+    }
+
+    // 4. Reject character truncation, digit loss, or loss of separators/percent/slash.
     if new_compact.len() < old_compact.len() {
-        return false;
+        return RereadDecision::Keep;
     }
     let count_digits = |chars: &[char]| chars.iter().filter(|c| c.is_ascii_digit()).count();
     if count_digits(&new_compact) < count_digits(&old_compact) {
-        return false;
+        return RereadDecision::Keep;
     }
-    let count_in = |chars: &[char], set: &[char]| chars.iter().filter(|c| set.contains(c)).count();
-    // Never lose a decimal point, numeric separator, currency sign, arithmetic sign, percent, or slash.
-    if count_in(&new_compact, &['.']) < count_in(&old_compact, &['.']) {
-        return false;
-    }
-    for group in [
-        &['.', ','][..],
-        &['¥', '￥', '$'][..],
-        &['+', '-', '−'][..],
-        &['%', '％'][..],
-        &['/'][..],
-    ] {
+    for group in [&['.', ','][..], &['%', '％'][..], &['/'][..]] {
         if count_in(&new_compact, group) < count_in(&old_compact, group) {
-            return false;
+            return RereadDecision::Keep;
         }
     }
-    true
+    RereadDecision::Accept
 }
 
 /// Re-read uncertain or tiny crops with padded bicubic upscaling + local contrast/sharpening
@@ -546,13 +636,13 @@ fn refine_uncertain_crops(
     chars: &[String],
     working: &RgbImage,
     boxes: &[DetectedBox],
-    cls_res: &[(&'static str, f32)],
+    actual_dirs: &[&'static str],
     rec_res: &mut [RecDecoded],
 ) -> Result<(), String> {
     let mut candidates: Vec<(usize, RgbImage)> = Vec::new();
-    for (idx, ((det, &(dir, _)), rec)) in boxes
+    for (idx, ((det, &actual_dir), rec)) in boxes
         .iter()
-        .zip(cls_res.iter())
+        .zip(actual_dirs.iter())
         .zip(rec_res.iter())
         .enumerate()
     {
@@ -594,7 +684,8 @@ fn refine_uncertain_crops(
             [(q[3][0] - dux + dvx).clamp(0.0, w_lim), (q[3][1] - duy + dvy).clamp(0.0, h_lim)],
         ];
         let mut crop = warp_perspective_crop(working, padded_quad);
-        if dir == "180" {
+        // Strictly follow the actual applied direction from pass 1 (never rotate on sub-threshold cls label).
+        if actual_dir == "180" {
             crop = crop.rotate_180();
         }
         candidates.push((idx, enhance_single_crop(&crop)));
@@ -610,8 +701,12 @@ fn refine_uncertain_crops(
     let reread = recognize_crops(rec_session, chars, &probe_imgs, true)?;
     for ((idx, _), cand) in candidates.into_iter().zip(reread.into_iter()) {
         let old = &rec_res[idx];
-        if should_accept_reread(&old.text, old.score, &cand.text, cand.score) {
-            rec_res[idx] = cand;
+        match evaluate_reread(&old.text, old.score, &cand.text, cand.score) {
+            RereadDecision::Accept => rec_res[idx] = cand,
+            RereadDecision::Keep => {}
+            RereadDecision::ConflictDowngrade => {
+                rec_res[idx].score = rec_res[idx].score.min(0.64);
+            }
         }
     }
     Ok(())
@@ -820,20 +915,25 @@ pub fn recognize_page(
         .map(|b| warp_perspective_crop(&page.working, b.quad))
         .collect();
 
-    // 1. Batched orientation classification + consensus stabilization
+    // 1. Batched orientation classification + consensus stabilization.
+    // Track `actual_dirs` as the single source of truth for whether each crop is actually rotated 180 deg.
     let mut cls_res = classify_crops(cls_session, &orig_crops)?;
+    let mut actual_dirs: Vec<&'static str> = cls_res
+        .iter()
+        .map(|&(label, score)| applied_direction(label, score))
+        .collect();
     let mut rotated_crops: Vec<RgbImage> = orig_crops
         .iter()
-        .zip(cls_res.iter())
-        .map(|(crop, &(label, score))| {
-            if label == "180" && score > CLS_THRESH {
+        .zip(actual_dirs.iter())
+        .map(|(crop, &dir)| {
+            if dir == "180" {
                 crop.rotate_180()
             } else {
                 crop.clone()
             }
         })
         .collect();
-    stabilize_short_directions(&orig_crops, &mut rotated_crops, &mut cls_res);
+    stabilize_short_directions(&orig_crops, &mut rotated_crops, &mut cls_res, &mut actual_dirs);
 
     // 2. Sorted dynamic-width batched recognition
     let mut rec_res = recognize_crops(rec_session, chars, &rotated_crops, page.enhanced)?;
@@ -844,7 +944,7 @@ pub fn recognize_page(
         chars,
         &page.working,
         &boxes,
-        &cls_res,
+        &actual_dirs,
         &mut rec_res,
     )?;
 
@@ -852,7 +952,14 @@ pub fn recognize_page(
     // Must execute AFTER uncertain-crop re-read so downgraded ambiguous direction scores (<= 0.64)
     // are never overwritten back to high confidence.
     if stabilize_numeric && !word_boxes {
-        refine_numeric_directions(rec_session, chars, &orig_crops, &mut cls_res, &mut rec_res)?;
+        refine_numeric_directions(
+            rec_session,
+            chars,
+            &orig_crops,
+            &mut cls_res,
+            &mut actual_dirs,
+            &mut rec_res,
+        )?;
     }
 
     // 5. Filter by text score and build line objects
@@ -861,7 +968,7 @@ pub fn recognize_page(
     let mut kept_dirs: Vec<&'static str> = Vec::with_capacity(boxes.len());
     let mut kept_work_quads: Vec<[[f32; 2]; 4]> = Vec::with_capacity(boxes.len());
 
-    for ((det, rec), &(dir, _)) in boxes.iter().zip(rec_res.into_iter()).zip(cls_res.iter()) {
+    for ((det, rec), &dir) in boxes.iter().zip(rec_res.into_iter()).zip(actual_dirs.iter()) {
         if rec.text.trim().is_empty() || rec.score < TEXT_SCORE_THRESH {
             continue;
         }
@@ -942,12 +1049,38 @@ mod tests {
     }
 
     #[test]
+    fn sub_threshold_180_cls_never_rotates_in_pass1_or_reread() {
+        // Reviewer P1 scenario: cls returns ("180", 0.80) <= CLS_THRESH (0.90).
+        // Pass 1 does NOT rotate, so actual_dirs must stay "0" for reread & word boxes too.
+        assert_eq!(applied_direction("180", 0.80), "0");
+        assert_eq!(applied_direction("180", 0.90), "0");
+        assert_eq!(applied_direction("180", 0.91), "180");
+        assert_eq!(applied_direction("0", 0.99), "0");
+
+        let dims = vec![(40, 20), (40, 20)];
+        let mut cls = vec![("0", 0.99), ("180", 0.80)];
+        let mut actual_dirs: Vec<&'static str> = cls.iter().map(|&(l, s)| applied_direction(l, s)).collect();
+        assert_eq!(actual_dirs, vec!["0", "0"]);
+        let mut rec = vec![mk_rec("编号", 0.99), mk_rec("00098", 0.88)];
+        let mut probed = false;
+        apply_numeric_direction_refinement(&dims, &mut cls, &mut actual_dirs, &mut rec, |_cands| {
+            probed = true;
+            Ok(vec![])
+        })
+        .unwrap();
+        assert!(!probed, "upright unrotated crop should not be flipped without consensus");
+        assert_eq!(actual_dirs[1], "0");
+        assert_eq!(rec[1].text, "00098");
+    }
+
+    #[test]
     fn numeric_direction_conflict_downgrades_ambiguous_amount() {
         // Without page consensus (only 1 text label), 86000 (180) vs 00098 (0) must downgrade <= 0.64.
         let dims = vec![(40, 20), (40, 20)];
         let mut cls = vec![("0", 0.99), ("180", 0.99)];
+        let mut actual_dirs: Vec<&'static str> = cls.iter().map(|&(l, s)| applied_direction(l, s)).collect();
         let mut rec = vec![mk_rec("编号", 0.99), mk_rec("86000", 0.99)];
-        apply_numeric_direction_refinement(&dims, &mut cls, &mut rec, |cands| {
+        apply_numeric_direction_refinement(&dims, &mut cls, &mut actual_dirs, &mut rec, |cands| {
             assert_eq!(cands, &[(1, "0")]);
             Ok(vec![mk_rec("00098", 0.99)])
         })
@@ -961,6 +1094,7 @@ mod tests {
         // Upright consensus (3 CJK labels at 0) flips inverted 86000 -> 00098.
         let dims = vec![(40, 20); 5];
         let mut cls = vec![("0", 0.99), ("0", 0.99), ("0", 0.99), ("180", 0.99), ("0", 0.99)];
+        let mut actual_dirs: Vec<&'static str> = cls.iter().map(|&(l, s)| applied_direction(l, s)).collect();
         let mut rec = vec![
             mk_rec("编号", 0.99),
             mk_rec("项目", 0.99),
@@ -968,48 +1102,63 @@ mod tests {
             mk_rec("86000", 0.99),
             mk_rec("00100", 0.99),
         ];
-        apply_numeric_direction_refinement(&dims, &mut cls, &mut rec, |cands| {
+        apply_numeric_direction_refinement(&dims, &mut cls, &mut actual_dirs, &mut rec, |cands| {
             assert_eq!(cands, &[(3, "0")]);
             Ok(vec![mk_rec("00098", 0.99)])
         })
         .unwrap();
         assert_eq!(rec[3].text, "00098");
         assert_eq!(cls[3].0, "0");
+        assert_eq!(actual_dirs[3], "0");
 
         // Upside-down consensus (3 CJK labels at 180) flips upright 86000 -> 00098 at 180.
         let dims2 = vec![(40, 20); 4];
         let mut cls2 = vec![("180", 0.99), ("180", 0.99), ("180", 0.99), ("0", 0.99)];
+        let mut actual_dirs2: Vec<&'static str> = cls2.iter().map(|&(l, s)| applied_direction(l, s)).collect();
         let mut rec2 = vec![
             mk_rec("编号", 0.99),
             mk_rec("项目", 0.99),
             mk_rec("金额", 0.99),
             mk_rec("86000", 0.99),
         ];
-        apply_numeric_direction_refinement(&dims2, &mut cls2, &mut rec2, |cands| {
+        apply_numeric_direction_refinement(&dims2, &mut cls2, &mut actual_dirs2, &mut rec2, |cands| {
             assert_eq!(cands, &[(3, "180")]);
             Ok(vec![mk_rec("00098", 0.99)])
         })
         .unwrap();
         assert_eq!(rec2[3].text, "00098");
         assert_eq!(cls2[3].0, "180");
+        assert_eq!(actual_dirs2[3], "180");
     }
 
     #[test]
-    fn reread_never_drops_decimal_point_or_financial_symbols() {
-        assert!(!should_accept_reread("12.34", 0.80, "1234", 0.99));
-        assert!(!should_accept_reread("12.34", 0.80, "12134", 0.99));
-        assert!(!should_accept_reread("1,234", 0.80, "11234", 0.99));
-        assert!(!should_accept_reread("-120", 0.80, "120", 0.99));
-        assert!(!should_accept_reread("5%", 0.80, "5", 0.99));
-        assert!(!should_accept_reread("¥827", 0.80, "827", 0.99));
-        assert!(!should_accept_reread("2026/04", 0.80, "202604", 0.99));
+    fn reread_flags_sign_currency_decimal_conflicts_and_accepts_safe_improvements() {
+        // High-confidence financial conflicts must NEVER replace silently and must flag for review.
+        assert_eq!(evaluate_reread("-120", 0.80, "+120", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("+120", 0.80, "-120", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("-120", 0.80, "120", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("$827", 0.80, "¥827", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("¥827", 0.80, "$827", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("¥827", 0.80, "827", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("12.34", 0.80, "123.4", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("12.34", 0.80, "1.234", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("12.34", 0.80, "1234", 0.98), RereadDecision::ConflictDowngrade);
+        assert_eq!(evaluate_reread("12.34", 0.80, "12134", 0.98), RereadDecision::ConflictDowngrade);
 
-        // Genuine improvements are accepted.
-        assert!(should_accept_reread("1234", 0.80, "12.34", 0.95));
-        assert!(should_accept_reread("12,34", 0.82, "12.34", 0.95));
-        assert!(should_accept_reread("含税全额", 0.81, "含税金额", 0.97));
-        assert!(should_accept_reread("￥827.50", 0.82, "¥827.50", 0.96));
-        assert!(!should_accept_reread("12.34", 0.95, "12.34", 0.96));
+        // Non-financial truncation / symbol drops stay rejected.
+        assert_eq!(evaluate_reread("1,234", 0.80, "11234", 0.99), RereadDecision::Keep);
+        assert_eq!(evaluate_reread("5%", 0.80, "5", 0.99), RereadDecision::Keep);
+        assert_eq!(evaluate_reread("2026/04", 0.80, "202604", 0.99), RereadDecision::Keep);
+
+        // Genuine improvements (recovering clipped decimal/digit, same currency family, CJK fix) are accepted.
+        assert_eq!(evaluate_reread("1234", 0.80, "12.34", 0.95), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("12.3", 0.80, "12.34", 0.96), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("2.34", 0.80, "12.34", 0.96), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("12.34", 0.80, "12.35", 0.96), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("12,34", 0.82, "12.34", 0.95), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("含税全额", 0.81, "含税金额", 0.97), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("￥827.50", 0.82, "¥827.50", 0.96), RereadDecision::Accept);
+        assert_eq!(evaluate_reread("12.34", 0.95, "12.34", 0.96), RereadDecision::Keep);
     }
 
     #[test]
@@ -1075,7 +1224,9 @@ mod tests {
         ];
         let mut rotated = orig.clone();
         let mut cls = vec![("0", 0.99), ("0", 0.99), ("0", 0.99), ("180", 0.99)];
-        stabilize_short_directions(&orig, &mut rotated, &mut cls);
+        let mut actual_dirs: Vec<&'static str> = cls.iter().map(|&(l, s)| applied_direction(l, s)).collect();
+        stabilize_short_directions(&orig, &mut rotated, &mut cls, &mut actual_dirs);
         assert_eq!(cls[3].0, "0");
+        assert_eq!(actual_dirs[3], "0");
     }
 }

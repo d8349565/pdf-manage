@@ -602,6 +602,11 @@ pub struct DeskewTransform {
     pub orig_h: f32,
 }
 
+/// Cap expanded deskew canvas memory on extreme long-strip scans (e.g. 80000x500).
+/// Normal pages (up to 40M pixels at <= 10 deg) stay well under both limits.
+const MAX_DESKEW_PIXELS: u64 = 48_000_000;
+const MAX_DESKEW_AREA_RATIO: u64 = 3;
+
 impl DeskewTransform {
     pub fn identity(w: usize, h: usize) -> Self {
         Self {
@@ -619,13 +624,32 @@ impl DeskewTransform {
         }
     }
 
-    pub fn from_angle(w: usize, h: usize, angle_deg: f32) -> Self {
-        let rad = angle_deg.to_radians();
+    pub fn try_from_angle(w: usize, h: usize, angle_deg: f32) -> Option<Self> {
+        if w == 0 || h == 0 || !angle_deg.is_finite() {
+            return None;
+        }
+        let rad = (angle_deg as f64).to_radians();
         let cos_a = rad.cos();
         let sin_a = rad.sin();
-        let work_w = ((w as f32 * cos_a.abs() + h as f32 * sin_a.abs()).ceil() as usize).max(w);
-        let work_h = ((w as f32 * sin_a.abs() + h as f32 * cos_a.abs()).ceil() as usize).max(h);
-        Self {
+        let work_w_f = (w as f64 * cos_a.abs() + h as f64 * sin_a.abs()).ceil();
+        let work_h_f = (w as f64 * sin_a.abs() + h as f64 * cos_a.abs()).ceil();
+        if !work_w_f.is_finite()
+            || !work_h_f.is_finite()
+            || work_w_f > usize::MAX as f64
+            || work_h_f > usize::MAX as f64
+        {
+            return None;
+        }
+        let work_w = (work_w_f as usize).max(w);
+        let work_h = (work_h_f as usize).max(h);
+        let work_pixels = (work_w as u64).checked_mul(work_h as u64)?;
+        let orig_pixels = (w as u64).checked_mul(h as u64)?.max(1);
+        if work_pixels > MAX_DESKEW_PIXELS
+            || work_pixels > orig_pixels.saturating_mul(MAX_DESKEW_AREA_RATIO)
+        {
+            return None;
+        }
+        Some(Self {
             active: true,
             orig_cx: w as f32 * 0.5,
             orig_cy: h as f32 * 0.5,
@@ -633,11 +657,11 @@ impl DeskewTransform {
             work_cy: work_h as f32 * 0.5,
             work_w,
             work_h,
-            cos_a,
-            sin_a,
+            cos_a: cos_a as f32,
+            sin_a: sin_a as f32,
             orig_w: w as f32,
             orig_h: h as f32,
-        }
+        })
     }
 
     /// Map a point from the original image into the expanded deskewed working image.
@@ -750,9 +774,11 @@ pub fn preprocess_for_ocr(orig: &RgbImage, allow_deskew: bool) -> PreprocessedPa
     };
     if allow_deskew && w >= 400 && h >= 400 {
         if let Some(angle_deg) = detect_micro_skew(&work_gray) {
-            deskew = DeskewTransform::from_angle(w, h, angle_deg);
-            working = rotate_rgb_white(&working, deskew);
-            enhanced = true;
+            if let Some(tf) = DeskewTransform::try_from_angle(w, h, angle_deg) {
+                deskew = tf;
+                working = rotate_rgb_white(&working, deskew);
+                enhanced = true;
+            }
         }
     }
 
@@ -947,14 +973,23 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
         }
     }
 
-    // Require closely flanking connected strokes on BOTH left and right extending up from the baseline.
-    let y0 = y.saturating_sub(4);
+    // Check baseline-aligned connected strokes flanking the dot (`12.34`, wider-spaced `12 . 34`)
+    // OR directly to its right with open left margin (leading decimal `.50`).
+    let y0 = y.saturating_sub(5);
     let y1 = y;
-    let x0 = x.saturating_sub(4);
-    let x1 = (x + 4).min(w - 1);
+    let x0 = x.saturating_sub(7);
+    let x1 = (x + 7).min(w - 1);
     let mut left_strokes = 0u32;
     let mut right_strokes = 0u32;
+    let mut left_near = 0u32;
+    let mut right_near = 0u32;
+    let mut left_base = 0u32;
+    let mut right_base = 0u32;
+    let mut left_upper = 0u32;
+    let mut right_upper = 0u32;
+
     for ny in y0..=y1 {
+        let dy = ny as isize - y as isize;
         for nx in x0..=x1 {
             let dx = nx as isize - x as isize;
             if dx.abs() <= 1 {
@@ -965,12 +1000,34 @@ fn near_text_stroke_punctuation(img: &RgbImage, x: usize, y: usize, bg_lum: i32)
             }
             if dx <= -2 {
                 left_strokes += 1;
+                if dx >= -5 {
+                    left_near += 1;
+                }
+                if dy >= -1 {
+                    left_base += 1;
+                } else {
+                    left_upper += 1;
+                }
             } else if dx >= 2 {
                 right_strokes += 1;
+                if dx <= 5 {
+                    right_near += 1;
+                }
+                if dy >= -1 {
+                    right_base += 1;
+                } else {
+                    right_upper += 1;
+                }
             }
         }
     }
-    left_strokes >= 2 && right_strokes >= 2
+    let flanked_decimal = left_strokes >= 2
+        && right_strokes >= 2
+        && (left_base >= 1 || right_base >= 1)
+        && (left_upper >= 1 || right_upper >= 1);
+    let leading_decimal =
+        left_near == 0 && right_near >= 3 && right_base >= 1 && right_upper >= 2;
+    flanked_decimal || leading_decimal
 }
 
 /// Impulse-only adaptive filter: replaces ONLY isolated salt-and-pepper noise pixels
@@ -1466,48 +1523,52 @@ mod tests {
     }
 
     #[test]
-    fn impulse_denoise_preserves_decimal_point_while_removing_background_speckle() {
+    fn impulse_denoise_preserves_flanked_wide_and_leading_decimals_while_removing_speckle() {
         let mut img = RgbImage {
-            width: 48,
+            width: 80,
             height: 24,
-            data: vec![255u8; 48 * 24 * 3],
+            data: vec![255u8; 80 * 24 * 3],
         };
-        // Draw two digit-like vertical/horizontal strokes ("2" on left, "3" on right)
+        // 1. Tight flanked decimal (`12.34`): strokes at x=17..18 and x=24..25, dot at (21, 15)
         for y in 8..=15 {
             set_px(&mut img, 17, y, 10);
             set_px(&mut img, 18, y, 10);
             set_px(&mut img, 24, y, 10);
             set_px(&mut img, 25, y, 10);
         }
-        // Single-pixel decimal point between the two digits at baseline (21, 15)
         set_px(&mut img, 21, 15, 10);
-        // Single-pixel noise speckle floating mid-height between the two digits at (21, 10)
+        // Mid-height speckle between tight digits at (21, 10) -> must be removed
         set_px(&mut img, 21, 10, 10);
-        // Distant isolated dark noise speckle in empty background at (4, 4)
+
+        // 2. Wider-spaced decimal (`12 . 34`): strokes at x=34..35 and x=47..48, dot at (41, 15) (dx=-6/+6)
+        for y in 8..=15 {
+            set_px(&mut img, 34, y, 10);
+            set_px(&mut img, 35, y, 10);
+            set_px(&mut img, 47, y, 10);
+            set_px(&mut img, 48, y, 10);
+        }
+        set_px(&mut img, 41, 15, 10);
+
+        // 3. Leading decimal (`.50`): open left margin, stroke at x=64..65, dot at (61, 15) (dx=+3)
+        for y in 8..=15 {
+            set_px(&mut img, 64, y, 10);
+            set_px(&mut img, 65, y, 10);
+        }
+        set_px(&mut img, 61, 15, 10);
+
+        // 4. Distant isolated dark noise speckle in empty background at (4, 4) -> must be removed
         set_px(&mut img, 4, 4, 10);
-        // Isolated bright noise pixel inside a dark stroke at (17, 11)
-        set_px(&mut img, 17, 11, 250);
 
         let cleaned = impulse_denoise_rgb(&img);
-        assert!(
-            get_px(&cleaned, 21, 15) < 40,
-            "1px decimal point was erased: value={}",
-            get_px(&cleaned, 21, 15)
-        );
-        assert!(
-            get_px(&cleaned, 21, 10) > 220,
-            "mid-height speckle between digits was not removed: value={}",
-            get_px(&cleaned, 21, 10)
-        );
-        assert!(
-            get_px(&cleaned, 4, 4) > 220,
-            "isolated background speckle was not removed: value={}",
-            get_px(&cleaned, 4, 4)
-        );
+        assert!(get_px(&cleaned, 21, 15) < 40, "tight decimal point erased");
+        assert!(get_px(&cleaned, 41, 15) < 40, "wide-spaced decimal point erased");
+        assert!(get_px(&cleaned, 61, 15) < 40, "leading decimal point (.50) erased");
+        assert!(get_px(&cleaned, 21, 10) > 220, "mid-height speckle was not removed");
+        assert!(get_px(&cleaned, 4, 4) > 220, "background speckle was not removed");
     }
 
     #[test]
-    fn deskew_expanded_canvas_preserves_all_four_corners_and_roundtrips_coords() {
+    fn deskew_expanded_canvas_preserves_corners_and_enforces_memory_budget() {
         let w = 200usize;
         let h = 300usize;
         let mut img = RgbImage {
@@ -1525,7 +1586,7 @@ mod tests {
             }
         }
 
-        let tf = DeskewTransform::from_angle(w, h, 7.5);
+        let tf = DeskewTransform::try_from_angle(w, h, 7.5).expect("normal page must deskew");
         assert!(tf.work_w > w && tf.work_h > h, "canvas must expand to avoid corner clipping");
         let rotated = rotate_rgb_white(&img, tf);
         assert_eq!(rotated.width, tf.work_w);
@@ -1548,5 +1609,10 @@ mod tests {
                 "inverse_point mismatch for ({cx}, {cy}) -> ({rx}, {ry})"
             );
         }
+
+        // Standard A4 200 DPI page at 9.0 deg is within budget.
+        assert!(DeskewTransform::try_from_angle(1654, 2339, 9.0).is_some());
+        // Extreme 80000x500 long strip at 5.0 deg would allocate ~2.39 GB and must be skipped.
+        assert!(DeskewTransform::try_from_angle(80_000, 500, 5.0).is_none());
     }
 }

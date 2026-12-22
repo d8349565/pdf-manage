@@ -102,13 +102,15 @@ def _save_render(pix, path, use_raw):
         pix.save(path)
 
 
-def _worker_healthy(worker):
+def _worker_healthy(worker, *, allow_busy=False):
     if worker is None:
-        return False
-    if hasattr(worker, 'reusable') and not worker.reusable:
         return False
     process = getattr(worker, 'process', None)
     if process is not None and process.poll() is not None:
+        return False
+    # OCREngine clears `reusable` while an IPC request is in flight and restores
+    # it once the response is consumed; only an idle worker must report reusable=True.
+    if not allow_busy and hasattr(worker, 'reusable') and not worker.reusable:
         return False
     return True
 
@@ -337,44 +339,48 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         get_engine()
 
                     # Overlap MuPDF rendering with two native CPU OCR workers on multi-page jobs.
+                    busy_workers = {slot[7] for slot in page_pending}
                     can_pipeline = (
                         parallel_pages
                         and engine is not None
-                        and _worker_healthy(engine)
+                        and _worker_healthy(engine, allow_busy=(engine in busy_workers))
                         and getattr(engine, 'supports_raw', False)
                         and _render_dpi(page.rect, DPI) >= MIN_WHOLE_PAGE_DPI
                     )
                     if can_pipeline:
                         second = get_helper()
-                        if second is not None and _worker_healthy(second) and getattr(second, 'supports_raw', False):
-                            if page_pool is None:
-                                page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
+                        if (second is not None
+                                and _worker_healthy(second, allow_busy=(second in busy_workers))
+                                and getattr(second, 'supports_raw', False)):
                             readers = ((engine, Path(scratch) / 'page-0.zxraw'),
                                        (second, Path(scratch) / 'page-1.zxraw'))
-                            try:
-                                appearances[index] = _appearance_digest(page)
-                                rotation = page.rotation
-                                dpi = _render_dpi(page.rect, DPI)
-                                page.set_rotation(0)
+                            reader, raw_path = readers[page_slot % 2]
+                            if reader not in busy_workers and _worker_healthy(reader, allow_busy=False):
+                                if page_pool is None:
+                                    page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
                                 try:
-                                    check_cancel(cancel_check)
-                                    pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
-                                finally:
-                                    page.set_rotation(rotation)
-                                reader, raw_path = readers[page_slot % 2]
-                                page_slot += 1
-                                write_raw_image(raw_path, pix.width, pix.height, 3, pix.samples_mv)
-                                origin = p.IRect(pix.irect).tl
-                                fut = page_pool.submit(reader.recognize, raw_path, index)
-                                page_pending.append((current, index, page, rotation, origin, dpi, pix, reader, fut))
-                                del pix
-                            except OperationCancelled:
-                                raise
-                            except Exception as exc:
-                                drain_all()
-                                failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
-                                report(current + 1, len(indices), f'已处理第 {index + 1} 页')
-                            continue
+                                    appearances[index] = _appearance_digest(page)
+                                    rotation = page.rotation
+                                    dpi = _render_dpi(page.rect, DPI)
+                                    page.set_rotation(0)
+                                    try:
+                                        check_cancel(cancel_check)
+                                        pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
+                                    finally:
+                                        page.set_rotation(rotation)
+                                    page_slot += 1
+                                    write_raw_image(raw_path, pix.width, pix.height, 3, pix.samples_mv)
+                                    origin = p.IRect(pix.irect).tl
+                                    fut = page_pool.submit(reader.recognize, raw_path, index)
+                                    page_pending.append((current, index, page, rotation, origin, dpi, pix, reader, fut))
+                                    del pix
+                                except OperationCancelled:
+                                    raise
+                                except Exception as exc:
+                                    drain_all()
+                                    failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
+                                    report(current + 1, len(indices), f'已处理第 {index + 1} 页')
+                                continue
 
                     drain_all()
                     if engine is None:
