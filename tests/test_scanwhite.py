@@ -631,6 +631,358 @@ def test_enhancement_wheel_changes_one_full_page_and_keeps_views_in_sync(host,qa
     assert dialog.original.verticalScrollBar().value()==dialog.cleaned.verticalScrollBar().value()
     dialog.reject();dialog.deleteLater()
 
+def test_hidden_original_retries_until_page_preview_is_ready(host, qapp, tmp_path, monkeypatch):
+    """Without 原图对比, whitening must retry after the shared page image arrives."""
+    import app.pagepreviewlist as preview_module
+    from time import sleep
+
+    window, warnings = host
+    path = tmp_path / 'multi-scan.pdf'
+    with p.open() as doc:
+        for index in range(4):
+            image = scan()
+            draw = ImageDraw.Draw(image)
+            draw.text((40, 40), f'PAGE {index + 1}', fill=(20, 20, 20), font_size=28)
+            png = tmp_path / f'page-{index}.png'
+            image.save(png)
+            page = doc.new_page(width=300, height=420)
+            page.insert_image(page.rect, filename=str(png))
+        doc.save(path)
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+
+    real_render = preview_module.PreviewRender
+
+    class SlowFirstLoads(real_render):
+        def run(self):
+            # Delay source renders so process_next can fire before images exist.
+            sleep(0.25)
+            return super().run()
+
+    monkeypatch.setattr(preview_module, 'PreviewRender', SlowFirstLoads)
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.show()
+        assert not dialog.compare.isChecked() and not dialog.original.isVisible()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        point = dialog.cleaned.viewport().rect().center()
+        from PyQt6.QtGui import QWheelEvent
+        event = QWheelEvent(QPointF(point), QPointF(dialog.cleaned.viewport().mapToGlobal(point)),
+            QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False)
+        QApplication.sendEvent(dialog.cleaned.viewport(), event)
+        wait(qapp, lambda: dialog.current_row() == 1 and dialog.results.get(1) is not None and not dialog.busy)
+        assert dialog.save_image.isEnabled()
+        assert 1 not in dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_preview_failure_shows_error_instead_of_preparing_forever(host, qapp, tmp_path):
+    window, warnings = host
+    picture = tmp_path / 'scan.png'
+    scan().save(picture)
+    window.open_files_in_tabs([str(picture)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        dialog.finished_preview(dialog.generation, 0, None, None, '模拟预览失败：纸张识别异常', None)
+        qapp.processEvents()
+        assert 0 in dialog.preview_errors and 0 not in dialog.results
+        assert dialog.status.text() == '模拟预览失败：纸张识别异常'
+        assert not dialog.save_image.isEnabled()
+        # Force a repaint path through draw_cleaned.
+        dialog.cleaned.viewport().update()
+        qapp.processEvents()
+        assert dialog.preview_errors[0] == '模拟预览失败：纸张识别异常'
+        # Changing settings clears the error and retries.
+        dialog.strength.setValue(dialog.strength.value() + 1)
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        assert 0 not in dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_clean_worker_always_releases_busy_flag(host, qapp, tmp_path, monkeypatch):
+    window, _ = host
+    picture = tmp_path / 'scan.png'
+    scan().save(picture)
+    window.open_files_in_tabs([str(picture)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+
+        def boom(*args, **kwargs):
+            raise RuntimeError('worker boom')
+
+        monkeypatch.setattr('app.scanwhiteui.whiten_image', boom)
+        monkeypatch.setattr('app.scanwhite.whiten_image', boom)
+        dialog.invalidate()
+        wait(qapp, lambda: 0 in dialog.preview_errors and not dialog.busy)
+        assert dialog.preview_errors[0] == 'worker boom'
+        assert 0 not in dialog.results
+        # finished_preview must clear a stuck busy flag even for stale tokens.
+        dialog.busy = True
+        dialog.finished_preview(dialog.generation - 1, 0, None, None, '', None)
+        assert not dialog.busy
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+ANNOTATION_ERROR = '含批注、印章、链接或表单的页请先另存图片副本，再增强；原页未修改。'
+
+
+def make_scan_pdf(tmp_path, name, pages=4, annot_pages=(), link_pages=()):
+    path = tmp_path / name
+    with p.open() as doc:
+        for index in range(pages):
+            image = scan()
+            ImageDraw.Draw(image).text((40, 40), f'PAGE {index + 1}', fill=(20, 20, 20), font_size=28)
+            png = tmp_path / f'{name}-{index}.png'
+            image.save(png)
+            page = doc.new_page(width=300, height=420)
+            page.insert_image(page.rect, filename=str(png))
+            if index in annot_pages:
+                page.add_highlight_annot(p.Rect(50, 50, 200, 70))
+            if index in link_pages:
+                page.insert_link({'kind': p.LINK_URI, 'from': p.Rect(10, 10, 40, 20), 'uri': 'https://example.com'})
+        doc.save(path)
+    return path
+
+
+def turn_page(view, qapp, steps=1):
+    from PyQt6.QtGui import QWheelEvent
+    point = view.viewport().rect().center()
+    for _ in range(abs(steps)):
+        event = QWheelEvent(QPointF(point), QPointF(view.viewport().mapToGlobal(point)), QPoint(),
+            QPoint(0, -120 if steps > 0 else 120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False)
+        QApplication.sendEvent(view.viewport(), event)
+        qapp.processEvents()
+
+
+def count_process_next(dialog):
+    calls = []
+    original = dialog.process_next
+
+    def counted():
+        calls.append(1)
+        return original()
+
+    dialog.pump.timeout.disconnect()
+    dialog.pump.timeout.connect(counted)
+    return calls
+
+
+def settled(dialog, row):
+    """Row finished (result or error) and no other visible row is still pending."""
+    if row not in dialog.results and row not in dialog.preview_errors:
+        return False
+    if dialog.busy:
+        return False
+    for position in dialog.original.visible_positions():
+        other = dialog.original.rows[position]
+        if other not in dialog.results and other not in dialog.preview_errors:
+            return False
+    return True
+
+
+@pytest.mark.parametrize('stage', ['source', 'enhancement'])
+def test_empty_preview_exception_stops_after_one_attempt(host, qapp, tmp_path, monkeypatch, stage):
+    window, _ = host
+    assert window.open_files_in_tabs([str(make_scan_pdf(tmp_path, 'empty-error.pdf', pages=1))])
+    dialog = WhiteningDialog(window)
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise MemoryError()
+
+    if stage == 'source':
+        monkeypatch.setattr(dialog.original, 'render_image', fail)
+    else:
+        monkeypatch.setattr('app.scanwhiteui.whiten_image', fail)
+    try:
+        dialog.show()
+        wait(qapp, lambda: settled(dialog, 0) or len(attempts) > 1)
+        QTest.qWait(400)
+        assert len(attempts) == 1
+        assert dialog.preview_errors[0] == dialog.status.text() == '无法预览页面'
+        assert not dialog.save_image.isEnabled()
+        assert not dialog.pump.isActive()
+        assert not dialog.original.pump.isActive()
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_cached_page_status_translates_each_result(host, qapp, tmp_path, monkeypatch):
+    from app import i18n
+
+    window, _ = host
+    assert window.open_files_in_tabs([str(make_scan_pdf(tmp_path, 'status.pdf', pages=2))])
+    window.ws.select_every_page()
+    monkeypatch.setattr(i18n, '_language', 'en')
+    monkeypatch.setattr(i18n, '_catalogue', i18n._load('en'))
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: settled(dialog, 0))
+        assert dialog.status.text() == dialog.page_status(0)
+        dialog.proposals[1] = PaperProposal(confidence=0)
+        turn_page(dialog.cleaned, qapp)
+        wait(qapp, lambda: dialog.current_row() == 1)
+        assert dialog.status.text() == 'Page 2 · Keep the whole page'
+        dialog.proposals[1] = PaperProposal(confidence=1)
+        assert dialog.page_status(1) == 'Page 2 · Preview updated'
+        dialog.manual[1] = FULL_PAGE
+        assert dialog.page_status(1) == 'Page 2 · Paper edges adjusted'
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+@pytest.mark.parametrize('kind,strength,cleanup', [('annot', 45, True), ('link', 45, True), ('annot', 70, False)])
+def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, qapp, tmp_path, kind, strength, cleanup):
+    """Real highlight annotation / link: render_scan refuses the page under strong B&W."""
+    window, warnings = host
+    if kind == 'annot':
+        path = make_scan_pdf(tmp_path, 'annot.pdf', annot_pages=(1,))
+        failing = {1}
+    else:
+        path = make_scan_pdf(tmp_path, 'link.pdf', link_pages=(0, 1, 2, 3))
+        failing = {0, 1, 2, 3}
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.strong_cleanup.setChecked(cleanup)
+        dialog.strength.setValue(strength)
+        dialog.show()
+        assert not dialog.compare.isChecked() and not dialog.original.isVisible()
+        wait(qapp, lambda: settled(dialog, 0))
+        if 0 in failing:
+            assert dialog.preview_errors.get(0) == ANNOTATION_ERROR
+            assert dialog.status.text() == ANNOTATION_ERROR
+        else:
+            assert dialog.results.get(0) is not None
+            assert dialog.status.text() == dialog.page_status(0)
+        turn_page(dialog.cleaned, qapp)
+        wait(qapp, lambda: dialog.current_row() == 1)
+        wait(qapp, lambda: settled(dialog, 1))
+        QTest.qWait(600); qapp.processEvents()
+        assert 1 in failing
+        assert dialog.preview_errors.get(1) == ANNOTATION_ERROR
+        assert 1 not in dialog.results
+        # The adjacent visible page finished afterwards; it must not replace the error.
+        assert dialog.status.text() == ANNOTATION_ERROR
+        assert not dialog.save_image.isEnabled()
+        if kind == 'annot':
+            assert dialog.results.get(2) is not None
+            turn_page(dialog.cleaned, qapp)
+            wait(qapp, lambda: dialog.current_row() == 2 and dialog.results.get(2) is not None)
+            wait(qapp, lambda: settled(dialog, 2))
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() == dialog.page_status(2)
+            turn_page(dialog.cleaned, qapp, -1)
+            wait(qapp, lambda: dialog.current_row() == 1)
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() == ANNOTATION_ERROR
+            turn_page(dialog.cleaned, qapp, -1)
+            wait(qapp, lambda: dialog.current_row() == 0)
+            wait(qapp, lambda: settled(dialog, 0))
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() == dialog.page_status(0)
+        # Changing settings clears the recorded errors and retries.
+        dialog.strong_cleanup.setChecked(False)
+        dialog.strength.setValue(45)
+        wait(qapp, lambda: dialog.results.get(dialog.current_row()) is not None and not dialog.busy)
+        assert not dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_source_page_load_failure_stops_retrying_and_shows_error(host, qapp, tmp_path, monkeypatch):
+    import app.pagepreviewlist as preview_module
+
+    window, warnings = host
+    path = make_scan_pdf(tmp_path, 'srcfail.pdf')
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    real_render = preview_module.PreviewRender
+
+    class FailThirdPage(real_render):
+        def run(self):
+            if self.key[1] == 2:
+                self.signals.ready.emit(self.key, None, '模拟源图加载失败')
+                return
+            return super().run()
+
+    monkeypatch.setattr(preview_module, 'PreviewRender', FailThirdPage)
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.show()
+        assert not dialog.original.isVisible()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        turn_page(dialog.cleaned, qapp, 2)
+        wait(qapp, lambda: dialog.current_row() == 2)
+        wait(qapp, lambda: any(key[1] == 2 for key in dialog.original.errors))
+        wait(qapp, lambda: 2 in dialog.preview_errors)
+        assert dialog.preview_errors[2] == '模拟源图加载失败'
+        assert 2 not in dialog.results
+        assert dialog.status.text() == '模拟源图加载失败'
+        assert not dialog.save_image.isEnabled()
+        # The enhanced panel shares the source failures, so it paints the error
+        # instead of staying on “正在准备页面…”.
+        assert dialog.cleaned.errors is dialog.original.errors
+        assert dialog.original.errors[dialog.cleaned.image_key(2)] == '模拟源图加载失败'
+        calls = count_process_next(dialog)
+        QTest.qWait(2500); qapp.processEvents()
+        assert len(calls) <= 2, f'process_next kept retrying: {len(calls)} calls'
+        assert not dialog.pump.isActive()
+        assert dialog.status.text() == '模拟源图加载失败'
+        dialog.cleaned.viewport().repaint(); qapp.processEvents()
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_current_page_error_status_survives_adjacent_page_processing(host, qapp, tmp_path, monkeypatch):
+    window, _ = host
+    path = make_scan_pdf(tmp_path, 'adjacent.pdf')
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        # Make the current page fail, then let an adjacent visible page be processed.
+        dialog.preview_errors[0] = '模拟预览失败：当前页'
+        dialog.results.pop(0, None)
+        dialog.status.setText(dialog.preview_errors[0])
+        neighbours = [dialog.original.rows[position] for position in dialog.original.visible_positions()]
+        neighbours = [row for row in neighbours if row != 0]
+        assert neighbours, 'expected an adjacent visible page'
+        for row in neighbours:
+            dialog.results.pop(row, None)
+        dialog.schedule()
+        wait(qapp, lambda: all(dialog.results.get(row) is not None for row in neighbours) and not dialog.busy)
+        QTest.qWait(400); qapp.processEvents()
+        assert dialog.current_row() == 0
+        assert dialog.status.text() == '模拟预览失败：当前页'
+        # Direct calls behave the same way.
+        dialog.process_next()
+        assert dialog.status.text() == '模拟预览失败：当前页'
+    finally:
+        dialog.reject(); dialog.deleteLater()
 
 @pytest.mark.parametrize('size',[(940,760),(1380,900)])
 @pytest.mark.parametrize('landscape',[False,True])
