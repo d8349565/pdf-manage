@@ -67,7 +67,7 @@
   ],
   " 页": [
     "app/filesplitui.py:24",
-    "app/namingstudio.py:522",
+    "app/namingstudio.py:499",
     "app/pagetoolsui.py:239"
   ],
   "+": [
@@ -443,7 +443,7 @@
     "app/aboutui.py:32"
   ],
   "_副本": [
-    "app/namingstudio.py:1176"
+    "app/namingstudio.py:1187"
   ],
   "_副本.pdf": [
     "app/ui.py:8277",
@@ -736,7 +736,7 @@
     "app/compression.py:268",
     "app/mergeopenui.py:277",
     "app/mergeopenui.py:278",
-    "app/namingstudio.py:365",
+    "app/namingstudio.py:343",
     "app/pagecropui.py:186",
     "app/pagesplitui.py:294",
     "app/ui.py:4507",
@@ -776,7 +776,7 @@
     "app/pagecropui.py:164"
   ],
   "上边距": [
-    "app/namingstudio.py:490"
+    "app/namingstudio.py:467"
   ],
   "下一个标签页": [
     "app/shortcutcommands.py:tabs.next"
@@ -813,7 +813,7 @@
     "app/compression.py:290",
     "app/mergeopenui.py:287",
     "app/mergeopenui.py:288",
-    "app/namingstudio.py:366",
+    "app/namingstudio.py:344",
     "app/pagecropui.py:187",
     "app/pagesplitui.py:295",
     "app/ui.py:4523",
@@ -895,7 +895,7 @@
     "app/imaging.py:231"
   ],
   "不能覆盖来源": [
-    "app/namedsplitui.py:400",
+    "app/namedsplitui.py:436",
     "app/ui.py:8416",
     "app/ui.py:8502",
     "app/ui.py:8658"
@@ -1129,8 +1129,8 @@
   "仅改变阅读显示，保存、导出和打印仍用原色。\n图片、扫描页和批注也会按明暗换色，不单独识别文字。": [
     "app/readingcolors.py:261"
   ],
-  "仅本次拆分使用这些修改？如需保留，请先另存配置。": [
-    "app/namingstudio.py:1241"
+  "仅本次拆分使用这些修改？如需保留，请先保存修改。": [
+    "app/namingstudio.py:1234"
   ],
   "仅正面": [
     "app/printing.py:2455"
@@ -1145,10 +1145,10 @@
     "app/outputui.py:338"
   ],
   "仅试读当前方案": [
-    "app/namingstudio.py:429"
+    "app/namingstudio.py:406"
   ],
   "仅随配置保存，不参与识别。": [
-    "app/namingstudio.py:198"
+    "app/namingstudio.py:174"
   ],
   "仅页眉和页脚": [
     "app/outputui.py:349"
@@ -1169,7 +1169,7 @@
     "app/editingui.py:1201"
   ],
   "从当前配置中移除这套方案？": [
-    "app/namingstudio.py:1114"
+    "app/namingstudio.py:1104"
   ],
   "从文件插入": [
     "app/editingui.py:1200"
@@ -1270,7 +1270,7 @@
   ],
   "例如 1-3,5": [
     "app/exportdialogs.py:641",
-    "app/namingstudio.py:525",
+    "app/namingstudio.py:502",
     "app/ui.py:4853",
     "app/watermarkui.py:268"
   ],
@@ -1316,7 +1316,7 @@
   ],
   "保存": [
     "app/editingui.py:130",
-    "app/namedsplitui.py:102",
+    "app/namedsplitui.py:128",
     "app/settingsui.py:856",
     "app/shortcutui.py:268",
     "app/translation/ui.py:810",
@@ -1348,13 +1348,10 @@
     "app/savesettings.py:192"
   ],
   "保存修改": [
-    "app/namingstudio.py:349",
+    "app/namingstudio.py:327",
     "app/seamstampui.py:552",
     "app/watermarkui.py:542",
     "app/shortcutcommands.py:note.save"
-  ],
-  "保存全部方案并覆盖“{p0}”？": [
-    "app/namingstudio.py:1213"
   ],
   "保存到 Windows 凭据管理器，下次自动填入": [
     "app/translation/ui.py:676"
@@ -1634,7 +1631,7 @@
     "app/printing.py:1727"
   ],
   "共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。": [
-    "app/namedsplitui.py:211"
+    "app/namedsplitui.py:247"
   ],
   "共 {p0} 张。列表顺序就是页序，可拖动或用上移/下移调整。": [
     "app/exportdialogs.py:449"
@@ -1682,7 +1679,7 @@
     "app/contextmenuui.py:62",
     "app/contributionui.py:85",
     "app/editingui.py:119",
-    "app/namingstudio.py:535",
+    "app/namingstudio.py:512",
     "app/outputui.py:440",
     "app/rasterui.py:189",
     "app/recentui.py:646",
@@ -1887,8 +1884,8 @@
     "app/exportdialogs.py:693"
   ],
   "分隔符": [
-    "app/namingstudio.py:181",
-    "app/namingstudio.py:182"
+    "app/namingstudio.py:157",
+    "app/namingstudio.py:158"
   ],
   "切换 PDF 转 Word": [
     "app/shortcutcommands.py:word.pdf_word"
@@ -1933,7 +1930,7 @@
   "删除": [
     "app/editingui.py:2117",
     "app/imageui.py:179",
-    "app/namingstudio.py:463",
+    "app/namingstudio.py:440",
     "app/ui.py:4822"
   ],
   "删除 {p0} 页": [
@@ -1955,7 +1952,7 @@
     "app/imageui.py:181"
   ],
   "删除字段及其识别框和命名占位符？": [
-    "app/namingstudio.py:1088"
+    "app/namingstudio.py:1078"
   ],
   "删除当前页面图片": [
     "app/shortcutcommands.py:image.delete"
@@ -1979,13 +1976,13 @@
     "app/editingui.py:1368"
   ],
   "删除方案": [
-    "app/namingstudio.py:436"
+    "app/namingstudio.py:413"
   ],
   "删除条款": [
     "app/pdfcontentcompareui.py:29"
   ],
   "删除框": [
-    "app/namingstudio.py:485"
+    "app/namingstudio.py:462"
   ],
   "删除水印": [
     "app/watermarkui.py:846"
@@ -2103,12 +2100,12 @@
     "app/pdfcompareui.py:315"
   ],
   "匹配关键词": [
-    "app/namedsplitui.py:75",
-    "app/namingstudio.py:454"
+    "app/namedsplitui.py:101",
+    "app/namingstudio.py:431"
   ],
   "匹配方案": [
-    "app/namedsplitui.py:158",
-    "app/namingstudio.py:438"
+    "app/namedsplitui.py:194",
+    "app/namingstudio.py:415"
   ],
   "匹配纸面": [
     "app/colorcleanupui.py:988"
@@ -2391,7 +2388,7 @@
     "app/scanwhiteui.py:283"
   ],
   "去掉前缀": [
-    "app/namingstudio.py:183"
+    "app/namingstudio.py:159"
   ],
   "去水印 删除水印 加水印": [
     "app/commandui.py:86"
@@ -2565,7 +2562,7 @@
     "app/imagequick.py:217",
     "app/mergeopenui.py:304",
     "app/mosaicui.py:100",
-    "app/namedsplitui.py:419",
+    "app/namedsplitui.py:455",
     "app/pagecropui.py:204",
     "app/pagesplitui.py:317",
     "app/pagetoolsui.py:272",
@@ -2695,8 +2692,8 @@
     "app/shortcutcommands.py:cleanup.apply"
   ],
   "另存配置…": [
-    "app/namingstudio.py:1198",
-    "app/namingstudio.py:352"
+    "app/namingstudio.py:1188",
+    "app/namingstudio.py:330"
   ],
   "另存附件": [
     "app/attachmentui.py:70",
@@ -2725,7 +2722,7 @@
     "app/recentui.py:710"
   ],
   "只看待核对项": [
-    "app/namedsplitui.py:212"
+    "app/namedsplitui.py:248"
   ],
   "只读": [
     "app/ui.py:4323"
@@ -2781,13 +2778,13 @@
     "app/outputui.py:316"
   ],
   "可视化编辑…": [
-    "app/namedsplitui.py:69"
+    "app/namedsplitui.py:95"
   ],
   "可调整行数和每行个数；单页最多 200 个，数量多时可能重叠。": [
     "app/watermarkui.py:534"
   ],
   "可选择方案查看规则，拆分时仍按每份首页自动匹配。": [
-    "app/namingstudio.py:772"
+    "app/namingstudio.py:749"
   ],
   "可重试，或前往 Gitee 手动更新。": [
     "app/updateui.py:642"
@@ -2939,7 +2936,7 @@
     "app/annotcropui.py:231"
   ],
   "后台识别 {p0} / {p1} 份": [
-    "app/namingstudio.py:632"
+    "app/namingstudio.py:609"
   ],
   "向内裁一点": [
     "app/scanwhiteui.py:290",
@@ -2947,15 +2944,15 @@
     "app/shortcutcommands.py:whitening.inset"
   ],
   "向右旋转 90°": [
-    "app/namedsplitui.py:254",
-    "app/namingstudio.py:370",
+    "app/namedsplitui.py:290",
+    "app/namingstudio.py:348",
     "app/ui.py:3575",
     "app/shortcutcommands.py:pages.rotate_right",
     "app/shortcutcommands.py:pages.rotate_right"
   ],
   "向左旋转 90°": [
-    "app/namedsplitui.py:254",
-    "app/namingstudio.py:369",
+    "app/namedsplitui.py:290",
+    "app/namingstudio.py:347",
     "app/ui.py:3574",
     "app/shortcutcommands.py:pages.rotate_left",
     "app/shortcutcommands.py:pages.rotate_left"
@@ -2971,21 +2968,22 @@
     "app/shortcutcommands.py:context.enable"
   ],
   "命名格式": [
-    "app/namingstudio.py:455"
+    "app/namingstudio.py:432"
   ],
   "命名设置": [
     "app/filesplitui.py:63",
     "app/filesplitui.py:64",
-    "app/namedsplitui.py:49"
+    "app/namedsplitui.py:77"
   ],
   "命名配置": [
-    "app/namedsplitui.py:59",
-    "app/namedsplitui.py:74",
-    "app/namedsplitui.py:107",
-    "app/namingstudio.py:803",
-    "app/namingstudio.py:1177",
-    "app/namingstudio.py:1172",
-    "app/namingstudio.py:1174"
+    "app/namedsplitui.py:46",
+    "app/namedsplitui.py:100",
+    "app/namedsplitui.py:134",
+    "app/namingconfig.py:63",
+    "app/namingstudio.py:792",
+    "app/namingstudio.py:1162",
+    "app/namingstudio.py:1164",
+    "app/namingstudio.py:1166"
   ],
   "四角坐标": [
     "app/scanwhiteui.py:293",
@@ -3241,7 +3239,7 @@
     "app/ui.py:3472"
   ],
   "在预览上单击或拖动添加方框，按 Esc 取消。": [
-    "app/namingstudio.py:1010"
+    "app/namingstudio.py:1000"
   ],
   "在预览中把印章拖到任意位置，右下角可调整大小。支持撤销；保存时另存副本。": [
     "app/seamstampui.py:561"
@@ -3347,7 +3345,7 @@
     "app/textselection.py:53"
   ],
   "复制方案": [
-    "app/namingstudio.py:435"
+    "app/namingstudio.py:412"
   ],
   "复制正文文字": [
     "app/shortcutcommands.py:reader.copy_text"
@@ -3366,7 +3364,7 @@
     "app/wordui.py:357"
   ],
   "复核阈值": [
-    "app/namingstudio.py:157"
+    "app/namingstudio.py:133"
   ],
   "多份 {p0} 会写入同一个 {p1} 文件。\n可采用带源扩展名的独立文件名，或返回后逐条调整输出位置。": [
     "app/wordui.py:749"
@@ -3392,8 +3390,8 @@
     "app/seamstampui.py:556"
   ],
   "多项用顿号分隔": [
-    "app/namingstudio.py:453",
-    "app/namingstudio.py:187"
+    "app/namingstudio.py:430",
+    "app/namingstudio.py:163"
   ],
   "夜航": [
     "app/themes.py:night"
@@ -3475,14 +3473,14 @@
     "app/editingui.py:3023"
   ],
   "字段名称": [
-    "app/namingstudio.py:166",
-    "app/namingstudio.py:468"
+    "app/namingstudio.py:142",
+    "app/namingstudio.py:445"
   ],
   "字段备注": [
-    "app/namingstudio.py:199"
+    "app/namingstudio.py:175"
   ],
   "字段规则": [
-    "app/namingstudio.py:134"
+    "app/namingstudio.py:110"
   ],
   "存储位置": [
     "app/shortcutcommands.py:ocr.storage",
@@ -3654,7 +3652,7 @@
     "app/shortcutui.py:236"
   ],
   "定位标签或表头": [
-    "app/namingstudio.py:183"
+    "app/namingstudio.py:159"
   ],
   "定位签名页": [
     "app/signatureui.py:61",
@@ -3726,7 +3724,7 @@
     "app/pagegeometry.py:30"
   ],
   "宽度": [
-    "app/namingstudio.py:490"
+    "app/namingstudio.py:467"
   ],
   "宽度或高度超出 {p0} 边长上限。": [
     "app/imaging.py:114"
@@ -3766,8 +3764,8 @@
     "app/watermarkui.py:188"
   ],
   "导入 OCR 包…": [
-    "app/namedsplitui.py:98",
-    "app/namedsplitui.py:418",
+    "app/namedsplitui.py:124",
+    "app/namedsplitui.py:454",
     "app/quickstartui.py:135"
   ],
   "导入印章": [
@@ -3786,9 +3784,10 @@
     "app/shortcutui.py:257"
   ],
   "导入配置…": [
-    "app/namingstudio.py:800",
-    "app/namingstudio.py:350",
-    "app/namingstudio.py:787"
+    "app/namedsplitui.py:87",
+    "app/namedsplitui.py:147",
+    "app/namingstudio.py:328",
+    "app/namingstudio.py:774"
   ],
   "导入预览": [
     "app/shortcutui.py:527"
@@ -3800,8 +3799,8 @@
     "app/ui.py:7782"
   ],
   "导出全部方案…": [
-    "app/namingstudio.py:432",
-    "app/namingstudio.py:1192"
+    "app/namingstudio.py:409",
+    "app/namingstudio.py:1180"
   ],
   "导出内容": [
     "app/exportdialogs.py:828"
@@ -3817,8 +3816,8 @@
     "app/shortcutui.py:258"
   ],
   "导出当前方案…": [
-    "app/namingstudio.py:431",
-    "app/namingstudio.py:1192"
+    "app/namingstudio.py:408",
+    "app/namingstudio.py:1180"
   ],
   "导出当前页 PNG": [
     "app/scanwhiteui.py:351",
@@ -3963,7 +3962,7 @@
     "app/ui.py:5863"
   ],
   "工作区页面已变化，请重新打开识别命名并拆分。": [
-    "app/namedsplitui.py:333"
+    "app/namedsplitui.py:369"
   ],
   "工作模式": [
     "app/ui.py:3628",
@@ -4039,7 +4038,7 @@
     "app/pagecropui.py:164"
   ],
   "左边距": [
-    "app/namingstudio.py:490"
+    "app/namingstudio.py:467"
   ],
   "差异 {p0}": [
     "app/pdfcompareui.py:483"
@@ -4063,7 +4062,7 @@
     "app/ui.py:7914"
   ],
   "已保存": [
-    "app/namingstudio.py:1219",
+    "app/namingstudio.py:1220",
     "app/ui.py:4346"
   ],
   "已保存到 {p0}": [
@@ -4077,9 +4076,6 @@
   ],
   "已保存所选格式，体积未减小。{p0} → {p1}\n{p2}": [
     "app/imagequick.py:271"
-  ],
-  "已保存新配置，原文件保留。": [
-    "app/namingstudio.py:1200"
   ],
   "已保存无需密码的 PDF 副本，原加密文件保留：\n{p0}": [
     "app/ui.py:7957"
@@ -4110,7 +4106,7 @@
     "app/ui.py:7040"
   ],
   "已写出 {p0} 个文件，工作区未改动": [
-    "app/namedsplitui.py:409",
+    "app/namedsplitui.py:445",
     "app/ui.py:8517"
   ],
   "已分割为 {p0} 页；可撤销。": [
@@ -4137,7 +4133,7 @@
   ],
   "已取消": [
     "app/compression.py:774",
-    "app/namingstudio.py:1268",
+    "app/namingstudio.py:1260",
     "app/ui.py:7877",
     "app/ui.py:7826",
     "app/ui.py:7917",
@@ -4282,6 +4278,9 @@
   "已复制译文。": [
     "app/translation/ui.py:1379"
   ],
+  "已存入纸序 PDF": [
+    "app/namingstudio.py:839"
+  ],
   "已完成 {p0} / {p1}": [
     "app/progress.py:98"
   ],
@@ -4296,7 +4295,7 @@
   ],
   "已导出": [
     "app/compression.py:770",
-    "app/namingstudio.py:1194",
+    "app/namingstudio.py:1182",
     "app/ui.py:8140"
   ],
   "已导出 Excel: {p0}": [
@@ -4315,7 +4314,7 @@
     "app/ui.py:3906"
   ],
   "已手动旋转": [
-    "app/namingstudio.py:550"
+    "app/namingstudio.py:527"
   ],
   "已抽取到 {p0}": [
     "app/ui.py:8431"
@@ -4387,7 +4386,7 @@
     "app/deskewui.py:254"
   ],
   "已自动转正": [
-    "app/namingstudio.py:554"
+    "app/namingstudio.py:531"
   ],
   "已裁剪 {p0} 页，Ctrl+Z 可撤销。请另存副本。": [
     "app/pagecropui.py:298"
@@ -4396,7 +4395,7 @@
     "app/shortcutui.py:145"
   ],
   "已识别 {p0} / {p1} 份": [
-    "app/namingstudio.py:634"
+    "app/namingstudio.py:611"
   ],
   "已译 {p0}/{p1} 段": [
     "app/translation/ui.py:2670"
@@ -4408,7 +4407,7 @@
     "app/pagetoolsui.py:383"
   ],
   "已调整副本方向，请核对文件名。": [
-    "app/namedsplitui.py:286"
+    "app/namedsplitui.py:322"
   ],
   "已跳过无法识别的命令：": [
     "app/shortcuts.py:170"
@@ -4507,7 +4506,7 @@
   ],
   "应用": [
     "app/deskewui.py:36",
-    "app/namingstudio.py:202",
+    "app/namingstudio.py:178",
     "app/readingcolors.py:275"
   ],
   "应用仅连接本机接口。离线使用请确认服务未开启云端转发。": [
@@ -4599,7 +4598,7 @@
     "app/shortcutcommands.py:print.submit"
   ],
   "开始拆分": [
-    "app/namingstudio.py:531"
+    "app/namingstudio.py:508"
   ],
   "开始比较": [
     "app/pdfcompareui.py:316",
@@ -4735,8 +4734,8 @@
     "app/ui.py:4891"
   ],
   "当前页不在拆分范围内。": [
-    "app/namingstudio.py:692",
-    "app/namingstudio.py:952"
+    "app/namingstudio.py:669",
+    "app/namingstudio.py:942"
   ],
   "当前页及之后": [
     "app/editingui.py:2225",
@@ -4826,7 +4825,7 @@
     "app/mergeopenui.py:189"
   ],
   "待核对": [
-    "app/namedsplitui.py:158",
+    "app/namedsplitui.py:194",
     "app/ocr/named_split.py:511"
   ],
   "待转换 Markdown 文件 · 可直接拖入": [
@@ -4867,7 +4866,7 @@
     "app/translation/config.py:85"
   ],
   "必填": [
-    "app/namingstudio.py:170"
+    "app/namingstudio.py:146"
   ],
   "快捷工具": [
     "app/ui.py:4832"
@@ -5086,7 +5085,7 @@
     "app/deskewui.py:181"
   ],
   "手动选择只影响预览，拆分时仍按每份首页自动匹配。": [
-    "app/namingstudio.py:893"
+    "app/namingstudio.py:883"
   ],
   "手工擦除填充": [
     "app/colorcleanupui.py:989"
@@ -5460,6 +5459,9 @@
     "app/shortcutcommands.py:page_crop.apply",
     "app/shortcutcommands.py:page_crop.apply"
   ],
+  "找不到上次的命名配置，请重新导入。": [
+    "app/namedsplitui.py:64"
+  ],
   "找不到此附件。": [
     "app/pdfattachments.py:193",
     "app/pdfio.py:768",
@@ -5513,14 +5515,14 @@
     "app/ui.py:8422"
   ],
   "拆分": [
-    "app/namedsplitui.py:313",
-    "app/namedsplitui.py:313",
+    "app/namedsplitui.py:349",
+    "app/namedsplitui.py:349",
     "app/ui.py:8485",
     "app/ui.py:8490",
     "app/ui.py:8495"
   ],
   "拆分 PDF": [
-    "app/namedsplitui.py:401",
+    "app/namedsplitui.py:437",
     "app/ui.py:8515"
   ],
   "拆分PDF": [
@@ -5530,7 +5532,7 @@
     "app/ui.py:3564"
   ],
   "拆分为 {p0} 个文件": [
-    "app/namedsplitui.py:260"
+    "app/namedsplitui.py:296"
   ],
   "拆分写出的是新文件，不能覆盖当前文档或本次用过的源文件。\n受阻：{p0}": [
     "app/ui.py:8503"
@@ -5540,12 +5542,12 @@
     "app/ui.py:4097"
   ],
   "拆分失败": [
-    "app/namedsplitui.py:424",
-    "app/namedsplitui.py:333",
+    "app/namedsplitui.py:460",
+    "app/namedsplitui.py:369",
     "app/ui.py:8523"
   ],
   "拆分文件": [
-    "app/namingstudio.py:516",
+    "app/namingstudio.py:493",
     "app/recentui.py:358",
     "app/ui.py:4017",
     "app/ui.py:4863",
@@ -5558,7 +5560,7 @@
   ],
   "拆分页码范围": [
     "app/filesplitui.py:45",
-    "app/namingstudio.py:526"
+    "app/namingstudio.py:503"
   ],
   "拖入 {p0} 文件或文件夹，或点击上方按钮添加。": [
     "app/wordui.py:551"
@@ -5602,8 +5604,8 @@
     "app/mergeopenui.py:430"
   ],
   "拖动方框移动，拖动边角调整大小。": [
-    "app/namingstudio.py:511",
-    "app/namingstudio.py:1002"
+    "app/namingstudio.py:488",
+    "app/namingstudio.py:992"
   ],
   "拖动查看，Ctrl 加滚轮缩放；按住 Alt 可临时取色": [
     "app/colorcleanupui.py:1277"
@@ -5696,7 +5698,7 @@
     "app/ui.py:4885"
   ],
   "按当前页所在文件的首页自动匹配，只预览，不写出 PDF。": [
-    "app/namingstudio.py:530"
+    "app/namingstudio.py:507"
   ],
   "按文件名自然排序，可拖动或用上移、下移调整。": [
     "app/imagequick.py:104"
@@ -5710,7 +5712,7 @@
     "app/mergeopenui.py:222"
   ],
   "按文字方向转正扫描页，只影响预览和拆分副本。保留手动旋转的页面。": [
-    "app/namedsplitui.py:35"
+    "app/namedsplitui.py:37"
   ],
   "按正文内容核对 · 原文件只读": [
     "app/pdfcontentcompareui.py:93"
@@ -5719,7 +5721,7 @@
     "app/printing.py:1763"
   ],
   "按每份首页自动匹配 · {p0} 套方案": [
-    "app/namedsplitui.py:118"
+    "app/namedsplitui.py:153"
   ],
   "按相反纸张顺序打印": [
     "app/printing.py:2423"
@@ -5729,7 +5731,7 @@
   ],
   "按规则命名，默认保存到原文件旁的新文件夹": [
     "app/filesplitui.py:121",
-    "app/namedsplitui.py:54"
+    "app/namedsplitui.py:82"
   ],
   "按键查找": [
     "app/shortcutui.py:141"
@@ -5752,7 +5754,7 @@
     "app/printing.py:1836"
   ],
   "排除词": [
-    "app/namingstudio.py:159"
+    "app/namingstudio.py:135"
   ],
   "接口发生重定向，为保护 API Key 已停止请求，请填写最终接口地址。": [
     "app/translation/client.py:169"
@@ -5779,7 +5781,7 @@
     "app/ui.py:4861"
   ],
   "提取多项": [
-    "app/namingstudio.py:170"
+    "app/namingstudio.py:146"
   ],
   "提取并删除页面": [
     "app/arrangepreview.py:47",
@@ -5811,7 +5813,7 @@
     "app/ui.py:4693"
   ],
   "插入到文件名": [
-    "app/namingstudio.py:480"
+    "app/namingstudio.py:457"
   ],
   "插入图片": [
     "app/editingui.py:1229",
@@ -5864,7 +5866,7 @@
   ],
   "撤销": [
     "app/colorcleanupui.py:965",
-    "app/namingstudio.py:344",
+    "app/namingstudio.py:322",
     "app/ui.py:3519",
     "app/shortcutcommands.py:edit.undo",
     "app/shortcutcommands.py:edit.undo"
@@ -5976,8 +5978,8 @@
   "放大预览（Esc 关闭）": [
     "app/arrangepreview.py:232"
   ],
-  "放弃未另存的配置修改？": [
-    "app/namingstudio.py:1236"
+  "放弃未保存的配置修改？": [
+    "app/namingstudio.py:1229"
   ],
   "效果": [
     "app/scanwhiteui.py:257"
@@ -5990,7 +5992,7 @@
     "app/watermarkui.py:212"
   ],
   "数字": [
-    "app/namingstudio.py:167"
+    "app/namingstudio.py:143"
   ],
   "数字签名与空白签名字段列表": [
     "app/signatureui.py:48"
@@ -6066,14 +6068,14 @@
     "app/ui.py:7930"
   ],
   "文件名": [
-    "app/namedsplitui.py:158",
+    "app/namedsplitui.py:194",
     "app/ocr/naming.py:829"
   ],
   "文件名不能为空": [
     "app/ocr/named_split.py:634"
   ],
   "文件名为空或过长": [
-    "app/namedsplitui.py:26"
+    "app/namedsplitui.py:28"
   ],
   "文件大小上限（MB）": [
     "app/compression.py:141"
@@ -6157,7 +6159,7 @@
     "app/shortcutcommands.py:ocr.apply"
   ],
   "文字识别（OCR）": [
-    "app/namedsplitui.py:417",
+    "app/namedsplitui.py:453",
     "app/shortcutcommands.py:scan.ocr",
     "app/shortcutcommands.py:scan.ocr"
   ],
@@ -6180,7 +6182,7 @@
   ],
   "文本": [
     "app/annotationui.py:118",
-    "app/namingstudio.py:167"
+    "app/namingstudio.py:143"
   ],
   "文本文件 (*.txt)": [
     "app/ui.py:7783"
@@ -6244,13 +6246,13 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "新增框": [
-    "app/namingstudio.py:483"
+    "app/namingstudio.py:460"
   ],
   "新导出任务使用此位置；每次导出仍可另选文件夹，已有文件按原有规则保护。": [
     "app/storageui.py:155"
   ],
   "新建方案": [
-    "app/namingstudio.py:434"
+    "app/namingstudio.py:411"
   ],
   "新建窗口": [
     "app/settingsui.py:855",
@@ -6259,8 +6261,7 @@
     "app/shortcutcommands.py:file.new_window"
   ],
   "新方案": [
-    "app/namingstudio.py:239",
-    "app/namingstudio.py:858"
+    "app/namingstudio.py:215"
   ],
   "新标签页": [
     "app/ui.py:2670"
@@ -6304,22 +6305,22 @@
     "app/pdfcompareui.py:194"
   ],
   "方向待核对": [
-    "app/namedsplitui.py:24",
-    "app/namingstudio.py:552"
+    "app/namedsplitui.py:26",
+    "app/namingstudio.py:529"
   ],
   "方框": [
     "app/colorcleanupui.py:42"
   ],
   "方案名称": [
-    "app/namedsplitui.py:75",
-    "app/namingstudio.py:424",
-    "app/namingstudio.py:145"
+    "app/namedsplitui.py:101",
+    "app/namingstudio.py:401",
+    "app/namingstudio.py:121"
   ],
   "方案设置": [
-    "app/namingstudio.py:134"
+    "app/namingstudio.py:110"
   ],
   "方案设置…": [
-    "app/namingstudio.py:428"
+    "app/namingstudio.py:405"
   ],
   "旋转": [
     "app/watermarkui.py:241"
@@ -6370,6 +6371,7 @@
     "app/scanwhiteui.py:661"
   ],
   "无法同步设置，请稍后重试。": [
+    "app/namingconfig.py:99",
     "app/recentui.py:706",
     "app/recentui.py:714",
     "app/runtime.py:226"
@@ -6448,7 +6450,7 @@
     "app/editingui.py:2695"
   ],
   "无法确认对应的标签或列": [
-    "app/namedsplitui.py:25"
+    "app/namedsplitui.py:27"
   ],
   "无法纠偏": [
     "app/deskewui.py:258"
@@ -6542,10 +6544,10 @@
     "app/ui.py:7926"
   ],
   "日期": [
-    "app/namingstudio.py:167"
+    "app/namingstudio.py:143"
   ],
   "日期用 YYYYMMDD，数字填 0–6 位小数": [
-    "app/namingstudio.py:193"
+    "app/namingstudio.py:169"
   ],
   "日语": [
     "app/translation/config.py:83"
@@ -6736,13 +6738,13 @@
     "app/shortcutcommands.py:reader.last"
   ],
   "最多 64 套方案。": [
-    "app/namingstudio.py:1100"
+    "app/namingstudio.py:1090"
   ],
   "最多固定 9 份文件": [
     "app/recentui.py:528"
   ],
   "最多提取": [
-    "app/namingstudio.py:182"
+    "app/namingstudio.py:158"
   ],
   "最大": [
     "app/settingsui.py:582"
@@ -6783,13 +6785,13 @@
     "app/shortcutui.py:145"
   ],
   "有多个不同的读数": [
-    "app/namedsplitui.py:25"
+    "app/namedsplitui.py:27"
   ],
   "有差异": [
     "app/pdfcompareui.py:50"
   ],
   "有文字直接读取。扫描页需 OCR 包。": [
-    "app/namedsplitui.py:97"
+    "app/namedsplitui.py:123"
   ],
   "有新版本可下载": [
     "app/updateui.py:585"
@@ -6823,7 +6825,7 @@
     "app/ocrui.py:62"
   ],
   "未保存": [
-    "app/namingstudio.py:859",
+    "app/namingstudio.py:839",
     "app/ui.py:5092"
   ],
   "未保存 · 保存为新文件": [
@@ -6837,7 +6839,7 @@
     "app/signatureui.py:105"
   ],
   "未匹配到唯一规则": [
-    "app/namingstudio.py:772",
+    "app/namingstudio.py:749",
     "app/ocr/named_split.py:490"
   ],
   "未单独指定的文件统一保存在此文件夹（已单独指定 {p0} 份）。": [
@@ -6919,7 +6921,7 @@
     "app/imagequick.py:61"
   ],
   "未框选": [
-    "app/namingstudio.py:988"
+    "app/namingstudio.py:978"
   ],
   "未检出差异不代表内容完全相同，请核对重要细节。": [
     "app/pdfcompareui.py:371"
@@ -6934,9 +6936,9 @@
     "app/ui.py:8706"
   ],
   "未绑定": [
-    "app/namingstudio.py:1014",
-    "app/namingstudio.py:981",
-    "app/namingstudio.py:982"
+    "app/namingstudio.py:1004",
+    "app/namingstudio.py:971",
+    "app/namingstudio.py:972"
   ],
   "未能启动更新": [
     "app/ui.py:8786"
@@ -6964,7 +6966,7 @@
     "app/colorcleanupui.py:1425"
   ],
   "未配置": [
-    "app/namedsplitui.py:124",
+    "app/namedsplitui.py:156",
     "app/translation/ui.py:3273",
     "app/translation/ui.py:3446",
     "app/translation/ui.py:3472"
@@ -7176,8 +7178,8 @@
     "app/editingui.py:2976"
   ],
   "核对文件名": [
-    "app/namedsplitui.py:205",
-    "app/namedsplitui.py:224"
+    "app/namedsplitui.py:241",
+    "app/namedsplitui.py:260"
   ],
   "根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。": [
     "app/scanwhiteui.py:269"
@@ -7319,7 +7321,7 @@
     "app/aboutui.py:190"
   ],
   "正则表达式": [
-    "app/namingstudio.py:191"
+    "app/namingstudio.py:167"
   ],
   "正在从 {site} 下载…": [
     "app/installerupdate.py:337"
@@ -7367,7 +7369,7 @@
     "app/ocr/word_scan.py:270"
   ],
   "正在匹配…": [
-    "app/namingstudio.py:698"
+    "app/namingstudio.py:675"
   ],
   "正在匹配文件大小…": [
     "app/compression.py:615"
@@ -7530,9 +7532,9 @@
     "app/compression.py:662"
   ],
   "正在识别第 {p0} 页文字": [
-    "app/namingstudio.py:698",
-    "app/namingstudio.py:640",
-    "app/namingstudio.py:686",
+    "app/namingstudio.py:675",
+    "app/namingstudio.py:617",
+    "app/namingstudio.py:663",
     "app/ocr/named_split.py:573"
   ],
   "正在试看": [
@@ -7633,7 +7635,7 @@
   ],
   "每个拆分文件的页数": [
     "app/filesplitui.py:25",
-    "app/namingstudio.py:523"
+    "app/namingstudio.py:500"
   ],
   "每份 {p0} 与生成的 {p1} 放在一起。": [
     "app/wordui.py:451"
@@ -7645,10 +7647,10 @@
     "app/pdfcontentcompareui.py:168"
   ],
   "每份的所有页": [
-    "app/namingstudio.py:507"
+    "app/namingstudio.py:484"
   ],
   "每份识别页码": [
-    "app/namingstudio.py:148"
+    "app/namingstudio.py:124"
   ],
   "每几页一个文件": [
     "app/filesplitui.py:20"
@@ -7662,10 +7664,10 @@
     "app/settingsui.py:633"
   ],
   "每次拆分前核对文件名": [
-    "app/namedsplitui.py:90"
+    "app/namedsplitui.py:116"
   ],
   "每次选择输出位置": [
-    "app/namedsplitui.py:93"
+    "app/namedsplitui.py:119"
   ],
   "每行个数": [
     "app/watermarkui.py:252"
@@ -7798,7 +7800,7 @@
     "app/translation/client.py:396"
   ],
   "没有找到符合规则的值": [
-    "app/namedsplitui.py:24"
+    "app/namedsplitui.py:26"
   ],
   "没有缩小": [
     "app/compression.py:753"
@@ -7884,7 +7886,7 @@
     "app/shortcutcommands.py:outline.add_child"
   ],
   "添加字段": [
-    "app/namingstudio.py:464"
+    "app/namingstudio.py:441"
   ],
   "添加对应页": [
     "app/pdfcompareui.py:179",
@@ -8466,7 +8468,7 @@
     "app/attachmentui.py:200",
     "app/compressionpreview.py:397",
     "app/namingpreview.py:27",
-    "app/namingstudio.py:548",
+    "app/namingstudio.py:525",
     "app/ocr/named_split.py:511",
     "app/ocr/named_split.py:506",
     "app/ocr/service.py:160",
@@ -8492,7 +8494,7 @@
     "app/seamstampui.py:539"
   ],
   "第 {p0} 页 · 按第 {p1} 页匹配": [
-    "app/namingstudio.py:546"
+    "app/namingstudio.py:523"
   ],
   "第 {p0} 页 · 滚轮查看上下页": [
     "app/seamstampui.py:537"
@@ -8597,7 +8599,7 @@
     "app/stampimagesui.py:36"
   ],
   "管理方案": [
-    "app/namingstudio.py:426"
+    "app/namingstudio.py:403"
   ],
   "管理组件": [
     "app/ocrui.py:112"
@@ -8621,8 +8623,8 @@
     "app/readingcolors.py:205"
   ],
   "类型": [
-    "app/namingstudio.py:167",
-    "app/namingstudio.py:169"
+    "app/namingstudio.py:143",
+    "app/namingstudio.py:145"
   ],
   "粘贴为页面": [
     "app/ui.py:3530",
@@ -8716,7 +8718,7 @@
     "app/shortcutcommands.py:runtime.apply"
   ],
   "绑定字段": [
-    "app/namingstudio.py:509"
+    "app/namingstudio.py:486"
   ],
   "结束后自动关闭，请勿重复操作": [
     "app/progress.py:111"
@@ -8786,10 +8788,10 @@
     "app/editingui.py:2106"
   ],
   "编辑方案": [
-    "app/namingstudio.py:854"
+    "app/namingstudio.py:847"
   ],
   "编辑规则": [
-    "app/namingstudio.py:462"
+    "app/namingstudio.py:439"
   ],
   "缩小": [
     "app/colorcleanupui.py:940",
@@ -8823,13 +8825,13 @@
     "app/shortcutcommands.py:compression.zoom_out"
   ],
   "缩放": [
-    "app/namingstudio.py:367"
+    "app/namingstudio.py:345"
   ],
   "缩略图": [
     "app/fileorderui.py:129"
   ],
   "缺省值": [
-    "app/namingstudio.py:196"
+    "app/namingstudio.py:172"
   ],
   "网格分割": [
     "app/commandui.py:87",
@@ -8947,7 +8949,7 @@
   ],
   "自动": [
     "app/imagequick.py:99",
-    "app/namedsplitui.py:124",
+    "app/namedsplitui.py:156",
     "app/outputui.py:359",
     "app/printing.py:1079"
   ],
@@ -8957,12 +8959,12 @@
     "app/shortcutcommands.py:deskew.analyze"
   ],
   "自动匹配": [
-    "app/namingstudio.py:658",
-    "app/namingstudio.py:854"
+    "app/namingstudio.py:635",
+    "app/namingstudio.py:847"
   ],
   "自动匹配失败": [
-    "app/namingstudio.py:742",
-    "app/namingstudio.py:1156"
+    "app/namingstudio.py:719",
+    "app/namingstudio.py:1146"
   ],
   "自动和手动检查更新优先连接 {p0}，会发送程序版本、安装渠道和首次、日、周、月使用标记。请求不含文档内容、文件路径或设备标识。": [
     "app/updates.py:151"
@@ -8987,7 +8989,7 @@
     "app/translation/ui.py:735"
   ],
   "自动转正": [
-    "app/namedsplitui.py:34"
+    "app/namedsplitui.py:36"
   ],
   "自动选择（推荐）": [
     "app/colorcleanupui.py:1000"
@@ -9292,20 +9294,20 @@
     "app/signatureui.py:135"
   ],
   "识别分数偏低": [
-    "app/namedsplitui.py:24"
+    "app/namedsplitui.py:26"
   ],
   "识别区域": [
-    "app/namingstudio.py:481"
+    "app/namingstudio.py:458"
   ],
   "识别区域预览": [
     "app/namingpreview.py:37"
   ],
   "识别命名并拆分": [
     "app/filesplitui.py:60",
-    "app/namedsplitui.py:102",
-    "app/namedsplitui.py:373",
-    "app/namingstudio.py:322",
-    "app/namingstudio.py:1259",
+    "app/namedsplitui.py:128",
+    "app/namedsplitui.py:409",
+    "app/namingstudio.py:298",
+    "app/namingstudio.py:1251",
     "app/recentui.py:371",
     "app/shortcutcommands.py:scan.named_split",
     "app/shortcutcommands.py:scan.named_split"
@@ -9317,8 +9319,8 @@
     "app/storageui.py:154"
   ],
   "识别字段": [
-    "app/namingstudio.py:460",
-    "app/namingstudio.py:467"
+    "app/namingstudio.py:437",
+    "app/namingstudio.py:444"
   ],
   "识别完成": [
     "app/ocr/named_split.py:622"
@@ -9347,17 +9349,17 @@
     "app/ocrui.py:152"
   ],
   "试识别": [
-    "app/namingstudio.py:529",
-    "app/namingstudio.py:1150"
+    "app/namingstudio.py:506",
+    "app/namingstudio.py:1140"
   ],
   "试识别后在这里预览文件名": [
-    "app/namingstudio.py:890"
+    "app/namingstudio.py:880"
   ],
   "试读结果": [
-    "app/namingstudio.py:468"
+    "app/namingstudio.py:445"
   ],
   "该文件已存在，请选择新的文件名。": [
-    "app/namingstudio.py:52"
+    "app/namingconfig.py:26"
   ],
   "该条款从旧版第 {p0} 页移至新版第 {p1} 页。": [
     "app/pdfcontentcompareui.py:280"
@@ -9439,7 +9441,7 @@
     "app/outputui.py:170"
   ],
   "请先添加字段，再框选识别区域。": [
-    "app/namingstudio.py:1002"
+    "app/namingstudio.py:992"
   ],
   "请先连接或安装打印机。保存 PDF 请使用“文件 → 另存为”。": [
     "app/printing.py:2546"
@@ -9503,7 +9505,7 @@
     "app/annotcropui.py:496"
   ],
   "请导入配置或添加识别字段。": [
-    "app/namingstudio.py:1124"
+    "app/namingstudio.py:1114"
   ],
   "请把密钥填在 API Key 输入框。": [
     "app/translation/config.py:155",
@@ -9525,9 +9527,9 @@
     "app/printing.py:1592"
   ],
   "请检查名称、页码、字段引用、正则表达式和输出格式。": [
-    "app/namingstudio.py:232",
-    "app/namingstudio.py:1129",
-    "app/namingstudio.py:710"
+    "app/namingstudio.py:208",
+    "app/namingstudio.py:1119",
+    "app/namingstudio.py:687"
   ],
   "请求过于频繁或已超出速率限制，请稍等片刻后重试。": [
     "app/translation/client.py:165"
@@ -9597,11 +9599,11 @@
   "请选择可调整层级的书签。": [
     "app/editingui.py:742"
   ],
-  "请选择命名配置文件（JSON）。": [
-    "app/namedsplitui.py:113"
-  ],
   "请选择已有文件夹：\n{p0}": [
     "app/wordui.py:742"
+  ],
+  "请选择或导入命名配置。": [
+    "app/namedsplitui.py:57"
   ],
   "请选择文字层处理方式": [
     "app/colorcleanupui.py:1050"
@@ -9858,7 +9860,7 @@
   ],
   "输出格式": [
     "app/imagequick.py:96",
-    "app/namingstudio.py:194"
+    "app/namingstudio.py:170"
   ],
   "输出目录": [
     "app/outputui.py:94",
@@ -9962,7 +9964,7 @@
     "app/annotcroppreview.py:318",
     "app/colorcleanupui.py:938",
     "app/compression.py:306",
-    "app/namingstudio.py:367",
+    "app/namingstudio.py:345",
     "app/ui.py:4542",
     "app/ui.py:4613",
     "app/shortcutcommands.py:reader.fit_width",
@@ -9970,7 +9972,7 @@
     "app/shortcutcommands.py:crop.fit_width"
   ],
   "适合整页": [
-    "app/namingstudio.py:367",
+    "app/namingstudio.py:345",
     "app/pdfcompareui.py:345",
     "app/shortcutcommands.py:visual_compare.fit",
     "app/shortcutcommands.py:visual_compare.fit"
@@ -10206,7 +10208,7 @@
     "app/exportdialogs.py:72"
   ],
   "选择输出目录": [
-    "app/namedsplitui.py:304",
+    "app/namedsplitui.py:340",
     "app/outputui.py:569",
     "app/ui.py:8492",
     "app/shortcutcommands.py:word.choose_output",
@@ -10216,9 +10218,8 @@
     "app/shortcutcommands.py:mosaic.color"
   ],
   "选择配置…": [
-    "app/namedsplitui.py:61",
-    "app/namedsplitui.py:107",
-    "app/namingstudio.py:803"
+    "app/namedsplitui.py:134",
+    "app/namingstudio.py:792"
   ],
   "选择页面后可旋转或删除": [
     "app/ui.py:4809",
@@ -10265,8 +10266,15 @@
   "配置内容无法读取，请选择有效的快捷键 JSON 文件。": [
     "app/shortcuts.py:110"
   ],
+  "配置名称": [
+    "app/namingstudio.py:1188"
+  ],
+  "配置已保存在纸序 PDF 中，无需保留原文件。": [
+    "app/namedsplitui.py:59"
+  ],
   "配置文件已变化，请另存配置。": [
-    "app/namingstudio.py:1211"
+    "app/namingconfig.py:57",
+    "app/namingstudio.py:1207"
   ],
   "配置缺少有效的快捷键设置。": [
     "app/shortcuts.py:114"
@@ -10278,7 +10286,7 @@
     "app/settingsui.py:42"
   ],
   "配置过大，请减少方案或字段后再保存。": [
-    "app/namingstudio.py:50"
+    "app/namingconfig.py:43"
   ],
   "配色方案": [
     "app/readingcolors.py:197",
@@ -10293,7 +10301,7 @@
   ],
   "重做": [
     "app/colorcleanupui.py:966",
-    "app/namingstudio.py:345",
+    "app/namingstudio.py:323",
     "app/ui.py:3520",
     "app/shortcutcommands.py:edit.redo",
     "app/shortcutcommands.py:edit.redo"
@@ -10461,10 +10469,10 @@
     "app/attachmentui.py:98"
   ],
   "附加标题": [
-    "app/namingstudio.py:158"
+    "app/namingstudio.py:134"
   ],
   "附加表头": [
-    "app/namingstudio.py:158"
+    "app/namingstudio.py:134"
   ],
   "限制权限时必须使用不同的管理密码。权限限制不能保证绝对防复制。": [
     "app/exportdialogs.py:124"
@@ -10528,7 +10536,7 @@
   "页码": [
     "app/compression.py:260",
     "app/deskewui.py:36",
-    "app/namedsplitui.py:158",
+    "app/namedsplitui.py:194",
     "app/watermarkui.py:270"
   ],
   "页码 {p0}-{p1} 超出当前 1–{p2} 页": [
@@ -10756,7 +10764,7 @@
     "app/updateui.py:587"
   ],
   "预览页码": [
-    "app/namingstudio.py:364"
+    "app/namingstudio.py:342"
   ],
   "预览／另存为 PNG": [
     "app/ui.py:3539",
@@ -10769,7 +10777,7 @@
   "预计输出 {p0} 个文件": [
     "app/exportdialogs.py:786",
     "app/filesplitui.py:114",
-    "app/namingstudio.py:930"
+    "app/namingstudio.py:920"
   ],
   "颜色": [
     "app/arrowstyleui.py:214",
@@ -10852,7 +10860,7 @@
     "app/colorcleanupui.py:43"
   ],
   "高度": [
-    "app/namingstudio.py:490"
+    "app/namingstudio.py:467"
   ],
   "高级选项": [
     "app/wordui.py:306",

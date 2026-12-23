@@ -1,13 +1,15 @@
 """Locally constructed sheets, independent of installed OCR and personal configurations."""
 import json
+from pathlib import Path
 
 import pymupdf as pdf
 import pytest
 from PyQt6.QtCore import QThreadPool, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from app.namedsplitui import NamingSettings, ReviewNames, open_named_split
+from app.namingconfig import config_directory, current_config, saved_configs
 from app.ocr.contracts import OCRLine
 from app.ocr.named_split import recognize_groups, unique_stems
 from app.ocr.naming import Line, load_profiles, match_profile, safe_stem, suggest
@@ -784,7 +786,9 @@ def _sibling_folders(parent):
 
 def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_path, monkeypatch):
     setup = NamingSettings(window)
-    setup.set_path(str(_native_rules(tmp_path)))
+    source = _native_rules(tmp_path)
+    setup.set_path(str(source))
+    source.unlink()
     assert setup.rules.rowCount() == 2
     assert setup.rules.item(0, 1).text() == 'FORM'
     assert setup.rules.item(1, 1).text() == 'SHEET'
@@ -809,6 +813,85 @@ def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_
             assert f'page-{index}' in doc[0].get_text()
     assert window.ws.pages == before and window.ws.dirty
     assert (tmp_path / 'mixed.pdf').read_bytes() == original
+
+
+def test_import_survives_close_and_same_name_does_not_replace_existing_rules(window, tmp_path, monkeypatch):
+    from app.namingstudio import NamingStudio
+    source = _native_rules(tmp_path)
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: (str(source), ''))
+    editor = NamingStudio(window)
+    editor.choose()
+    first = Path(editor.path)
+    assert first.parent == data_directory() / 'naming'
+    assert window._window_settings.value('split/profile') == first.name
+    editor.choose()
+    assert saved_configs() == [first]
+    source.write_text(json.dumps(profile()), encoding='utf-8')
+    editor.choose()
+    second = Path(editor.path)
+    assert second != first and editor.single
+    assert len(load_profiles(first)) == 2
+    source.unlink()
+    editor.reject()
+    reopened = NamingStudio(window)
+    assert reopened.path == str(second) and reopened.data == [profile()]
+    reopened.filename.setCurrentIndex(reopened.filename.findData(str(first)))
+    reopened.filename.activated.emit(reopened.filename.currentIndex())
+    assert reopened.path == str(first) and len(reopened.data) == 2
+    reopened.reject()
+    settings = NamingSettings(window)
+    assert settings.config == str(first) and settings.path.count() == 2
+    settings.reject()
+
+
+def test_missing_legacy_config_can_be_replaced_without_a_startup_warning(window, tmp_path):
+    from app.namingstudio import NamingStudio
+    prefs = window._window_settings
+    prefs.setValue('split/profile', str(tmp_path / 'missing.json'))
+    editor = NamingStudio(window)
+    assert not editor.path and '重新导入' in editor.filename.toolTip()
+    assert not prefs.value('split/profile')
+    editor.profile.update(profile())
+    editor.save_changes()
+    assert Path(editor.path).parent == config_directory()
+    editor.reject()
+    assert load_profiles(current_config(prefs))[0].name == '入库单'
+
+
+def test_bad_import_or_failed_write_keeps_last_saved_rules_and_draft(window, tmp_path, monkeypatch):
+    from app import namingconfig
+    from app.namingstudio import NamingStudio
+    source = _native_rules(tmp_path)
+    window._window_settings.setValue('split/profile', str(source))
+    editor = NamingStudio(window)
+    saved = Path(editor.path)
+    source.write_text('[]', encoding='utf-8')
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: warnings.append(args[2]))
+    editor.profile['name'] = '草稿'
+    editor.load(str(source))
+    assert warnings and editor.profile['name'] == '草稿' and editor.data != editor.original
+    monkeypatch.setattr(namingconfig, 'config_directory', lambda: source)
+    editor.load(str(save_config(tmp_path, profile())))
+    assert len(warnings) == 2 and editor.profile['name'] == '草稿'
+    assert window._window_settings.value('split/profile') == saved.name
+    assert load_profiles(saved)[0].name == 'FORM'
+    editor.done(0)
+
+
+def test_migrated_config_follows_portable_data_directory(window, tmp_path, monkeypatch):
+    from app import storage
+    source = _native_rules(tmp_path)
+    prefs = window._window_settings
+    prefs.setValue('split/profile', str(source))
+    old = tmp_path / 'portable' / 'Data'
+    monkeypatch.setattr(storage, 'portable_data', lambda: old)
+    path = Path(current_config(prefs))
+    assert path.parent == old / 'naming' and prefs.value('split/profile') == path.name
+    source.unlink()
+    moved = old.rename(tmp_path / 'moved-data')
+    monkeypatch.setattr(storage, 'portable_data', lambda: moved)
+    assert len(load_profiles(current_config(prefs))) == 2
 
 
 def test_review_filter_edit_and_cancel_leave_no_output(window, tmp_path, monkeypatch):
@@ -884,9 +967,10 @@ def test_visual_edit_preview_and_save_copy_preserve_source(window, tmp_path, mon
     assert editor.profile['regions'][1]['fieldKey'] == '编号'
     editor.erase.click()
     assert len(editor.profile['regions']) == 1
-    destination = tmp_path / 'edited.json'
-    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kw: (str(destination), ''))
+    destination = config_directory() / 'edited.json'
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *a, **kw: ('edited', True))
     editor.save()
+    assert current_config(window._window_settings) == str(destination)
     copy, single, profiles = read_config(destination)
     assert not single and len(profiles) == 2
     assert copy[1]['regions'][0]['x'] == pytest.approx(.025)
@@ -922,7 +1006,7 @@ def test_studio_field_rename_updates_references_and_invalid_regex_stays_open(win
     editor.reject()
 
 
-def test_edit_export_and_confirm_save_do_not_switch_or_lose_profiles(window, tmp_path, monkeypatch):
+def test_edit_and_export_only_update_the_managed_config_on_save(window, tmp_path, monkeypatch):
     from app.ocr.naming import read_config
     from app.namingstudio import NamingStudio, RuleDialog
     original = _native_rules(tmp_path)
@@ -932,6 +1016,8 @@ def test_edit_export_and_confirm_save_do_not_switch_or_lose_profiles(window, tmp
     raw = original.read_bytes()
     window._window_settings.setValue('split/profile', str(original))
     editor = NamingStudio(window)
+    managed = Path(editor.path)
+    assert managed != original and managed.parent == config_directory()
     dlg = RuleDialog(editor, editor.profile, 0)
     dlg.multiple.setChecked(True)
     dlg.limit.setValue(2)
@@ -952,20 +1038,17 @@ def test_edit_export_and_confirm_save_do_not_switch_or_lose_profiles(window, tmp
         assert parsed[0].fields[0].limit == 2 and parsed[0].fields[0].separator == ' + '
         assert exported[0]['fields'][0]['prompt'] == 'New instructions'
         assert exported[0]['fields'][0]['extra'] == 'untouched'
-        assert editor.path == str(original) and editor.data != editor.original
+        assert editor.path == str(managed) and editor.data != editor.original
         assert editor.saved_path == '' and original.read_bytes() == raw
-    monkeypatch.setattr(editor, 'confirm', lambda text: False)
+        assert read_config(managed)[0] == data
     editor.save_changes()
-    assert original.read_bytes() == raw and editor.data != editor.original
-    monkeypatch.setattr(editor, 'confirm', lambda text: True)
-    editor.save_changes()
-    assert read_config(original)[0] == editor.original == editor.data
-    assert editor.saved_path == str(original)
+    assert read_config(managed)[0] == editor.original == editor.data
+    assert editor.saved_path == str(managed) and original.read_bytes() == raw
     assert editor.data[1] == data[1]
     editor.data[0]['name'] = 'Changed again'
-    original.write_text('[]', encoding='utf8')
+    managed.write_text('[]', encoding='utf8')
     editor.save_changes()
-    assert original.read_text(encoding='utf8') == '[]'
+    assert managed.read_text(encoding='utf8') == '[]' and original.read_bytes() == raw
     assert editor.data != editor.original and editor.feedback.text()
     editor.done(0)
 

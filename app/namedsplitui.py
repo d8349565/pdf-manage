@@ -8,11 +8,13 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
+from app.namingconfig import current_config, import_config, remember_config, saved_configs
 from app.ocr.contracts import OCRError
 from app.ocr.named_split import recognize_groups, unique_stems
 from app.ocr.naming import load_profiles, safe_stem
 from app.output import OperationCancelled
 from app.pagepreviewlist import ScrollablePagePreview
+from app.pagetoolsui import ElidedComboBox
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.storage import StorageError, check_directory
@@ -37,6 +39,32 @@ def orientation_box(prefs):
     return box
 
 
+class ConfigPicker(ElidedComboBox):
+    """Select a local configuration without reopening its import file."""
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName(tr('命名配置'))
+        self.setMinimumWidth(100)
+
+    def reload(self, path, error=''):
+        self.clear()
+        try:
+            for item in saved_configs():
+                self.addItem(item.stem, str(item))
+        except OSError as exc:
+            error = str(exc)
+        self.setCurrentIndex(self.findData(path))
+        placeholder = error or tr('请选择或导入命名配置。')
+        self.setPlaceholderText(placeholder)
+        self.setToolTip(tr('配置已保存在纸序 PDF 中，无需保留原文件。') if path else placeholder)
+
+
+def config_error(exc):
+    if isinstance(exc, FileNotFoundError):
+        return tr('找不到上次的命名配置，请重新导入。')
+    return str(exc)
+
+
 class NamingSettings(QDialog):
     def __init__(self, host, *, start=False):
         super().__init__(host)
@@ -53,12 +81,10 @@ class NamingSettings(QDialog):
         layout.setSpacing(12)
         hint(layout, tr('按规则命名，默认保存到原文件旁的新文件夹'))
         row = QHBoxLayout()
-        self.path = ElidedTitleLabel()
-        self.path.setTextFormat(Qt.TextFormat.PlainText)
-        self.path.setFixedHeight(40)
-        self.path.setAccessibleName(tr('命名配置'))
+        self.path = ConfigPicker()
+        self.path.activated.connect(lambda: self.set_path(self.path.currentData()))
         row.addWidget(self.path, 1)
-        choose = QPushButton(tr('选择配置…'))
+        choose = QPushButton(tr('导入配置…'))
         choose.clicked.connect(self.choose)
         row.addWidget(choose)
         layout.addLayout(row)
@@ -101,24 +127,30 @@ class NamingSettings(QDialog):
         layout.addLayout(components)
         self.start = buttons(self, layout, tr('识别命名并拆分') if start else tr('保存'))
         self.start.setDefault(True)
-        self.set_path(self.prefs.value('split/profile', '', type=str))
+        self.config, self.profiles = '', ()
+        self.set_path()
 
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
         if path:
             self.set_path(path)
 
-    def set_path(self, path):
-        self.config = path
-        self.path.setFullText(Path(path).name if path else tr('请选择命名配置文件（JSON）。'))
-        self.path.setToolTip(path)
-        self.summary.setVisible(bool(path))
+    def set_path(self, path=None):
+        error = ''
         try:
-            self.profiles = load_profiles(path) if path else ()
-            self.summary.setFullText(tr('按每份首页自动匹配 · {p0} 套方案', p0=len(self.profiles)))
-        except (ValueError, OSError) as error:
-            self.profiles = ()
-            self.summary.setFullText(str(error))
+            saved = current_config(self.prefs) if path is None else import_config(path)
+            profiles = load_profiles(saved) if saved else ()
+        except (ValueError, OSError) as exc:
+            error = config_error(exc)
+            if path is not None:
+                self.path.setCurrentIndex(self.path.findData(self.config))
+                QMessageBox.warning(self, tr('导入配置…'), error)
+                return
+        else:
+            self.config, self.profiles = saved, profiles
+        self.path.reload(self.config, error)
+        self.summary.setVisible(bool(self.profiles))
+        self.summary.setFullText(tr('按每份首页自动匹配 · {p0} 套方案', p0=len(self.profiles)))
         self.rules.setRowCount(len(self.profiles))
         for row, profile in enumerate(self.profiles):
             words = '、'.join(profile.keywords) or (tr('自动') if len(self.profiles) == 1 else tr('未配置'))
@@ -140,7 +172,11 @@ class NamingSettings(QDialog):
 
     def accept(self):
         if self.profiles:
-            self.prefs.setValue('split/profile', self.config)
+            try:
+                remember_config(self.prefs, self.config)
+            except OSError as exc:
+                QMessageBox.warning(self, self.windowTitle(), str(exc))
+                return
             self.prefs.setValue('split/autoRotate', self.auto_rotate.isChecked())
             self.prefs.setValue('split/review', self.review.isChecked())
             self.prefs.setValue('split/chooseParent', self.choose_parent.isChecked())
@@ -344,10 +380,10 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
                          or not host._allow_operation('copy')):
         return
     prefs = host._window_settings
-    path = prefs.value('split/profile', '', type=str)
     if profiles is None:
         try:
-            profiles = load_profiles(path) if path and not settings else ()
+            path = '' if settings else current_config(prefs)
+            profiles = load_profiles(path) if path else ()
         except (ValueError, OSError):
             profiles = ()
     if not profiles:

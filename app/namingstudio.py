@@ -1,9 +1,7 @@
-"""Visual naming rule editor. Exports are copies; replacing the loaded file requires confirmation."""
+"""Visual naming rule editor. Only explicit exports write outside the local profile."""
 from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import replace
-import json
-import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import re
@@ -13,50 +11,28 @@ from uuid import uuid4
 from PyQt6.QtCore import QSignalBlocker, QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QFrame,
-                             QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+                             QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
                              QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
                              QStyle, QStyleOptionFrame, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
 from app.icons import toolbar_icon
-from app.namedsplitui import orientation_box, review_detail, review_reason
+from app.namedsplitui import ConfigPicker, config_error, orientation_box, review_detail, review_reason
+from app.namingconfig import (create_config, current_config, import_config, remember_config,
+                              save_copy, update_config)
 from app.namingpreview import BOX_COLORS, NamingPreview, region_rect
 from app.ocr.named_split import preview_reader, recognize_groups
 from app.ocr.naming import parse_profiles, read_config, safe_stem
-from app.output import OperationCancelled, commit_file, output_mkstemp, stamp
+from app.output import OperationCancelled, stamp
 from app.pagetoolsui import ClearComboBox, ClearDoubleSpinBox, ClearSpinBox
 from app.pdfio import PdfError
 from app.progress import TaskProgressDialog, run_operation
-from app.storage import check_directory
+from app.storage import export_path
 from app.storageui import settings_form
 from app.themes import set_theme_style
 from app.ui import ElidedTitleLabel
 from app.workspace import parse_range_segments
-
-
-def save_copy(target, data, single):
-    """Never replace a source, a pre-existing copy or a concurrent writer's file."""
-    _write_config(target, data, single, None)
-
-
-def _write_config(target, data, single, expected):
-    target = Path(target)
-    check_directory('output', target.parent)
-    parse_profiles(data)
-    value = data[0] if single and len(data) == 1 else data
-    raw = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode('utf8')
-    if len(raw) > 2_000_000:
-        raise ValueError(tr('配置过大，请减少方案或字段后再保存。'))
-    if expected is None and os.path.lexists(target):
-        raise FileExistsError(tr('该文件已存在，请选择新的文件名。'))
-    fd, temp = output_mkstemp(target.parent, prefix='.naming-')
-    try:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(raw)
-        commit_file(temp, target, expected)
-    finally:
-        Path(temp).unlink(missing_ok=True)
 
 
 def _list(text):
@@ -339,8 +315,10 @@ class NamingStudio(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(12)
-        self.filename = ElidedTitleLabel()
-        self.filename.setTextFormat(Qt.TextFormat.PlainText)
+        self.filename = ConfigPicker()
+        self.filename.activated.connect(self.switch_config)
+        self.save_status = QLabel()
+        self.save_status.setObjectName('hint')
         self.undo = _button(tr('撤销'), lambda: self.restore(self.history, self.future), 'undo')
         self.redo = _button(tr('重做'), lambda: self.restore(self.future, self.history), 'redo')
         self.auto_rotate = orientation_box(host._window_settings)
@@ -348,7 +326,7 @@ class NamingStudio(QDialog):
             self.auto_rotate.setChecked(settings.auto_rotate.isChecked())
         self.save_button = _button(tr('保存修改'), self.save_changes)
         layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1),
-                              self.auto_rotate, self.undo, self.redo, self.save_button,
+                              self.save_status, self.auto_rotate, self.undo, self.redo, self.save_button,
                               _button(tr('另存配置…'), self.save)))
         split = QSplitter()
         layout.addWidget(split, 1)
@@ -407,9 +385,8 @@ class NamingStudio(QDialog):
         self.build_footer(layout)
         self.page.valueChanged.connect(self.change_page)
         self.auto_rotate.toggled.connect(self._toggle_orientation)
-        path = settings.config if settings else host._window_settings.value('split/profile', '', type=str)
         self.original = deepcopy(self.data)
-        self.load(path, max(0, settings.rules.currentRow()) if settings else 0)
+        self.load(selected=max(0, settings.rules.currentRow()) if settings else 0)
         self.change_page()
         # Start a new batch at its first output, independent of the last
         # thumbnail selected in the workspace. Later page changes take priority.
@@ -456,7 +433,7 @@ class NamingStudio(QDialog):
         layout.addLayout(form)
         for widget in (self.keywords, self.pattern):
             widget.editingFinished.connect(self.flush)
-            widget.textEdited.connect(lambda: self.save_button.setEnabled(True))
+            widget.textEdited.connect(lambda: self._save_state(True))
         heading = QLabel(tr('识别字段'))
         heading.setObjectName('namingHeading')
         self.change_field = _button(tr('编辑规则'), lambda: self.rule(self.field))
@@ -776,28 +753,40 @@ class NamingStudio(QDialog):
             self.selected, self.field, self.region = result.profile_index, 0, -1
         self.refresh()
 
-    def load(self, path, selected=0):
+    def load(self, path=None, selected=0):
         error = ''
-        if path:
-            try:
-                expected = stamp(path)
-                data, single, _ = read_config(path)
-            except (ValueError, OSError) as exc:
-                if self.path:
-                    QMessageBox.warning(self, tr('导入配置…'), str(exc))
-                    return
-                error = str(exc)
+        try:
+            if path is None:
+                saved = self.settings.config if self.settings else current_config(self.host._window_settings)
             else:
-                self.data, self.single, self.path = data, single, str(path)
+                saved = import_config(path)
+            if saved:
+                expected = stamp(saved)
+                data, single, _ = read_config(saved)
+                if path is not None:
+                    self._activate(saved)
+                self.data, self.single, self.path = data, single, saved
                 self._source_stamp = expected
+        except (ValueError, OSError) as exc:
+            error = config_error(exc)
+            if path is not None:
+                self.filename.setCurrentIndex(self.filename.findData(self.path))
+                QMessageBox.warning(self, tr('导入配置…'), error)
+                return
+        self.filename.reload(self.path, error)
         self._cancel_match(invalidate=True)
         self.original = deepcopy(self.data)
         self.history.clear()
         self.future.clear()
         self.select_profile(min(selected, len(self.data)-1))
         self._match_current()
-        if error:
-            QMessageBox.warning(self, tr('导入配置…'), error)
+
+    def switch_config(self, index):
+        path = self.filename.itemData(index)
+        if path and path != self.path:
+            self.filename.setCurrentIndex(self.filename.findData(self.path))
+            if self.discard():
+                self.load(path)
 
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
@@ -845,6 +834,10 @@ class NamingStudio(QDialog):
         self.sample = None
         self.refresh()
 
+    def _save_state(self, dirty):
+        self.save_button.setEnabled(dirty)
+        self.save_status.setText(tr('未保存') if dirty else tr('已存入纸序 PDF') if self.path else '')
+
     def refresh(self):
         self.notice.hide()
         self.rule_body.show()
@@ -854,10 +847,7 @@ class NamingStudio(QDialog):
         self.match_label.setText(tr('自动匹配') if matched else tr('编辑方案'))
         self.undo.setEnabled(bool(self.history))
         self.redo.setEnabled(bool(self.future))
-        self.save_button.setEnabled(self.data != self.original)
-        name = Path(self.path).name if self.path else tr('新方案')
-        self.filename.setFullText(name + ('  ·  '+tr('未保存') if self.data != self.original else ''))
-        self.filename.setToolTip(self.path or name)
+        self._save_state(self.data != self.original)
         self.profiles_box.clear()
         self.profiles_box.addItems([p['name'] for p in self.data])
         self.profiles_box.setCurrentIndex(self.selected)
@@ -1169,18 +1159,16 @@ class NamingStudio(QDialog):
             self._schedule()
 
     def _save_new(self, title, current=False):
-        source = Path(self.path) if self.path else Path(tr('命名配置') + '.json')
+        source = Path(self.path).name if self.path else tr('命名配置') + '.json'
         if current:
-            source = source.with_name((safe_stem(self.profile['name']) or tr('命名配置')) + '.json')
-        elif self.path:
-            source = source.with_name(source.stem + tr('_副本') + '.json')
-        path, _ = QFileDialog.getSaveFileName(self, title, str(source), tr('命名配置') + ' (*.json)',
-                                               options=QFileDialog.Option.DontConfirmOverwrite)
-        if not path:
-            return
-        if not path.lower().endswith('.json'):
-            path += '.json'
+            source = (safe_stem(self.profile['name']) or tr('命名配置')) + '.json'
         try:
+            path, _ = QFileDialog.getSaveFileName(self, title, export_path(source), tr('命名配置') + ' (*.json)',
+                                                   options=QFileDialog.Option.DontConfirmOverwrite)
+            if not path:
+                return
+            if not path.lower().endswith('.json'):
+                path += '.json'
             save_copy(path, [self.profile] if current else self.data, current or self.single)
         except (OSError, ValueError) as exc:
             self.message(str(exc))
@@ -1194,38 +1182,43 @@ class NamingStudio(QDialog):
             self.message(tr('已导出'))
 
     def save(self):
-        if self.validate():
-            path = self._save_new(tr('另存配置…'))
-            if path:
-                self._saved(path, tr('已保存新配置，原文件保留。'))
+        if not self.validate():
+            return
+        default = Path(self.path).stem + tr('_副本') if self.path else self.profile['name']
+        name, ok = QInputDialog.getText(self, tr('另存配置…'), tr('配置名称'), text=default)
+        if ok and name.strip():
+            self._save_local(name.strip())
 
     def save_changes(self):
-        if not self.path:
-            self.save()
-            return
-        if not self.validate() or self.data == self.original:
-            return
+        if self.validate() and self.data != self.original:
+            self._save_local(None if self.path else self.profile['name'])
+
+    def _activate(self, path):
+        if self.settings is None:
+            remember_config(self.host._window_settings, path)
+        self.saved_path = path
+
+    def _save_local(self, name):
         path, expected = self.path, self._source_stamp
         try:
-            if not expected or stamp(path) != expected or Path(path).is_symlink():
+            if name is not None:
+                path = create_config(name, self.data, self.single)
+            elif not expected or stamp(path) != expected:
                 self.message(tr('配置文件已变化，请另存配置。'))
                 return
-            if not self.confirm(tr('保存全部方案并覆盖“{p0}”？', p0=Path(path).name)):
-                return
-            _write_config(path, self.data, self.single, expected)
+            else:
+                update_config(path, self.data, self.single, expected)
+            self._activate(path)
+            self._source_stamp = stamp(path)
         except (OSError, ValueError) as exc:
             self.message(str(exc))
             return
-        self._saved(path, tr('已保存'))
-
-    def _saved(self, path, message):
-        self.saved_path = self.path = path
-        self._source_stamp = stamp(path)
+        self.path = path
+        self.filename.reload(path)
         self.original = deepcopy(self.data)
-        if self.settings is None:
-            self.host._window_settings.setValue('split/profile', path)
         self.refresh()
-        self.message(message)
+        self.message(tr('已保存'))
+        self._schedule()
 
     def confirm(self, text):
         return QMessageBox.question(self, self.windowTitle(), text, defaultButton=QMessageBox.StandardButton.No
@@ -1233,15 +1226,14 @@ class NamingStudio(QDialog):
 
     def discard(self):
         self.flush()
-        return self.original == self.data or self.confirm(tr('放弃未另存的配置修改？'))
+        return self.original == self.data or self.confirm(tr('放弃未保存的配置修改？'))
 
     def run(self):
         if not self.validate():
             return
-        if self.data != self.original and not self.confirm(tr('仅本次拆分使用这些修改？如需保留，请先另存配置。')):
+        if self.data != self.original and not self.confirm(tr('仅本次拆分使用这些修改？如需保留，请先保存修改。')):
             return
         if self.path and self.settings is None:
-            self.host._window_settings.setValue('split/profile', self.path)
             self.host._window_settings.setValue('split/autoRotate', self.auto_rotate.isChecked())
         if not self._groups:
             return
