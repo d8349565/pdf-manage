@@ -49,6 +49,8 @@ class TableModel:
     confidence: float = 1.0
     continuation_of: int | None = None  # 若跨页，则记录上一个表格的索引
     detection_strategy: str = ''
+    source_quad: tuple[tuple[float, float], ...] | None = None
+    forward_homography: tuple[float, ...] | None = None
 
 @dataclass
 class PageAnalysis:

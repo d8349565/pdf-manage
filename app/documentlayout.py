@@ -396,7 +396,8 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge
                     positioned_scan=False):
     import pymupdf as p
     from app.pdf2excel.analyzer import text_rows
-    areas = [p.Rect(table.bbox) for table in tables]
+    from app.pdf2excel.perspective import apply_homography
+    areas = [(p.Rect(table.bbox), getattr(table, 'forward_homography', None)) for table in tables]
     positions = [p.Rect(area) for area in positioned_areas]
     if rejoin_ocr:
         raw = _join_positioned_ocr(raw, positions or [p.Rect(0, 0, raw['width'], raw['height'])])
@@ -413,7 +414,9 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge
                            image_text=span.get('image_text',False))
                 for char in span.get('chars', ()):
                     rectangle = p.Rect(char['bbox'])
-                    if not any(area.contains((rectangle.tl + rectangle.br) / 2) for area in areas):
+                    center = (rectangle.tl + rectangle.br) / 2
+                    if not any(area.contains(apply_homography(homog, center.x, center.y) if homog else center)
+                               for area, homog in areas):
                         chars.append(dict(char,style=style))
                         sizes.append(span.get('size', 11))
             if not chars:
@@ -750,7 +753,7 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
         # as table-only export. The character-coverage check below still applies.
         spatial_requires_grid = spatial and not editable_text and has_images and table.detection_strategy != 'alignment_grid'
         check_grid = spatial_requires_grid or (preserve_positions and (has_images or table.confidence < .9))
-        pixel_grid = check_grid and table_has_visible_grid(page, table)
+        pixel_grid = check_grid and (table.detection_strategy == 'rectified_raster_grid' or table_has_visible_grid(page, table))
         if not pixel_grid and (spatial_requires_grid or
                                (preserve_positions and not table_has_column_gutters(raw,table))):
             if has_images:
@@ -761,9 +764,18 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
             warnings.append(f'第 {page.number+1} 页外框内有多列字段，已分别保留可编辑文字，请核对行列。')
             continue
         area=p.Rect(table.bbox)
-        source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
-                       for span in line.get('spans',()) for char in span.get('chars',())
-                       if area.contains((p.Rect(char['bbox']).tl+p.Rect(char['bbox']).br)/2))
+        homog=getattr(table, 'forward_homography', None)
+        if homog is not None:
+            from app.pdf2excel.perspective import apply_homography
+            source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
+                           for span in line.get('spans',()) for char in span.get('chars',())
+                           if area.contains(apply_homography(homog,
+                                                             (char['bbox'][0]+char['bbox'][2])/2,
+                                                             (char['bbox'][1]+char['bbox'][3])/2)))
+        else:
+            source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
+                           for span in line.get('spans',()) for char in span.get('chars',())
+                           if area.contains((p.Rect(char['bbox']).tl+p.Rect(char['bbox']).br)/2))
         exported=''.join(cell.text for cell in table.cells)
         counts=lambda text: Counter(char for char in text if not char.isspace() and char!='\u00ad')
         if counts(source)!=counts(exported):

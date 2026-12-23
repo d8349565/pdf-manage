@@ -121,20 +121,36 @@ def detect_tables(
     measured=[((line['bbox'][0],line['bbox'][1]),(line['bbox'][2],line['bbox'][3]))
               for line in lines if min(abs(line['bbox'][2]-line['bbox'][0]),abs(line['bbox'][3]-line['bbox'][1]))<=EPSILON]
 
+    perspective_meta = None
     # Use measured rules even when an optional layout model misses a scan.
     for name, strategy in strategies:
         if name == 'text' and is_scan:
             from app.pdf2excel.raster_grid import raster_grid_lines
+            from app.pdf2excel.perspective import cells_from_raster_lines, detect_perspective_table, transform_spans
             raster_lines = raster_grid_lines(page, incomplete=incomplete_grids, horizontal_support=horizontal_rules)
             if raster_lines:
                 detected = page.find_tables(use_layout=False, vertical_strategy='lines_strict', horizontal_strategy='lines_strict',
                                             add_lines=raster_lines)
                 best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
+                if not best_tables and not spans:
+                    direct = cells_from_raster_lines(raster_lines)
+                    if direct is not None:
+                        best_tables = [direct]
                 if best_tables:
                     best_strategy_name = 'raster_grid'
                     lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
                                      for start, end in raster_lines]]
                     break
+            persp = detect_perspective_table(page)
+            if persp is not None:
+                best_tables = [persp]
+                best_strategy_name = 'rectified_raster_grid'
+                perspective_meta = persp
+                spans = transform_spans(spans, persp.forward_coeffs)
+                lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
+                                 for start, end in persp.lines]]
+                incomplete_grids.clear()
+                break
         if name == 'text':
             columns = False
             if not hidden:
@@ -211,6 +227,10 @@ def detect_tables(
 
     page_no = page.number + 1  # 1-based 人类可读页码
     result_models = table_models(page_no, best_tables, best_strategy_name, spans, lines, fills, warnings)
+    if perspective_meta is not None:
+        for model in result_models:
+            model.source_quad = perspective_meta.source_quad
+            model.forward_homography = perspective_meta.forward_coeffs
     if warnings is not None and (incomplete_grids or raster_lines and not result_models):
         tolerance = (-EPSILON, -EPSILON, EPSILON, EPSILON)
         confirmed = [pymupdf.Rect(table.bbox) + tolerance for table in result_models]
