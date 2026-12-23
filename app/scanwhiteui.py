@@ -1,6 +1,6 @@
 """Confirm proposed paper corners in synchronized, continuous before/after previews."""
 from app.i18n import tr, mark_text
-from app.themes import set_theme_style
+from app.themes import PAPER_HINT_COLOR, set_theme_style
 from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
@@ -72,7 +72,7 @@ class _Clean(QRunnable):
         except OperationCancelled:
             pass
         except Exception as exc:
-            error=str(exc)
+            error=str(exc).strip() or tr('无法预览页面')
         finally:
             # Always release WhiteningDialog.busy even if conversion fails later.
             self.signals.ready.emit(self.token,self.row,proposal,result,error,prepared)
@@ -510,8 +510,13 @@ class WhiteningDialog(QDialog):
 
     def page_status(self,row):
         proposal=self.proposals.get(row)
-        message='纸边已调整' if row in self.manual else ('预览已更新' if proposal is not None and proposal.confidence else '保留整页')
-        return tr('第 {p0} 页 · {p1}', p0=f'{row + 1}', p1=f'{message}')
+        if row in self.manual:
+            message=tr('纸边已调整')
+        elif proposal is not None and proposal.confidence:
+            message=tr('预览已更新')
+        else:
+            message=tr('保留整页')
+        return tr('第 {p0} 页 · {p1}', p0=row+1, p1=message)
 
     def page_changed(self,row):
         if self.original.selected_handle is not None and self.original.selected_handle[0]!=row:
@@ -588,7 +593,7 @@ class WhiteningDialog(QDialog):
                     waiting=True
                 continue
             self.busy=True
-            if self.current_row() not in self.preview_errors:
+            if row==self.current_row():
                 self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
             quad=self.manual.get(row,self.proposals[row].quad if row in self.proposals else None)
             QThreadPool.globalInstance().start(_Clean(self.generation,row,QImage(image),quad,
@@ -611,7 +616,6 @@ class WhiteningDialog(QDialog):
                 self.results.pop(row,None)
                 if row==self.current_row():
                     self.status.setText(error)
-                self.cleaned.refresh_pages()
             elif image is not None:
                 self.preview_errors.pop(row,None)
                 if proposal is not None:
@@ -659,7 +663,7 @@ class WhiteningDialog(QDialog):
             draw_fitted_page(painter,area,result)
             return
         painter.save()
-        painter.setPen(QColor('#8A9A92'))
+        painter.setPen(QColor(PAPER_HINT_COLOR))
         message=self.preview_errors.get(row) or tr('正在准备去底色效果…')
         painter.drawText(area.adjusted(16,16,-16,-16),
                          Qt.AlignmentFlag.AlignCenter|Qt.TextFlag.TextWordWrap,message)

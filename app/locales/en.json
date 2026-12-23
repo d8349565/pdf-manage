@@ -3049,5 +3049,7 @@
   "导出全部方案…": "Export all profiles…",
   "导出当前方案…": "Export current profile…",
   "配置文件已变化，请另存配置。": "The configuration file has changed. Save your changes as a copy.",
-  "正在准备去底色效果…": "Preparing background removal…"
+  "正在准备去底色效果…": "Preparing background removal…",
+  "纸边已调整": "Paper edges adjusted",
+  "预览已更新": "Preview updated"
 }

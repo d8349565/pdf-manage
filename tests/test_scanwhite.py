@@ -793,6 +793,59 @@ def settled(dialog, row):
     return True
 
 
+@pytest.mark.parametrize('stage', ['source', 'enhancement'])
+def test_empty_preview_exception_stops_after_one_attempt(host, qapp, tmp_path, monkeypatch, stage):
+    window, _ = host
+    assert window.open_files_in_tabs([str(make_scan_pdf(tmp_path, 'empty-error.pdf', pages=1))])
+    dialog = WhiteningDialog(window)
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise MemoryError()
+
+    if stage == 'source':
+        monkeypatch.setattr(dialog.original, 'render_image', fail)
+    else:
+        monkeypatch.setattr('app.scanwhiteui.whiten_image', fail)
+    try:
+        dialog.show()
+        wait(qapp, lambda: settled(dialog, 0) or len(attempts) > 1)
+        QTest.qWait(400)
+        assert len(attempts) == 1
+        assert dialog.preview_errors[0] == dialog.status.text() == '无法预览页面'
+        assert not dialog.save_image.isEnabled()
+        assert not dialog.pump.isActive()
+        assert not dialog.original.pump.isActive()
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_cached_page_status_translates_each_result(host, qapp, tmp_path, monkeypatch):
+    from app import i18n
+
+    window, _ = host
+    assert window.open_files_in_tabs([str(make_scan_pdf(tmp_path, 'status.pdf', pages=2))])
+    window.ws.select_every_page()
+    monkeypatch.setattr(i18n, '_language', 'en')
+    monkeypatch.setattr(i18n, '_catalogue', i18n._load('en'))
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: settled(dialog, 0))
+        assert dialog.status.text() == dialog.page_status(0)
+        dialog.proposals[1] = PaperProposal(confidence=0)
+        turn_page(dialog.cleaned, qapp)
+        wait(qapp, lambda: dialog.current_row() == 1)
+        assert dialog.status.text() == 'Page 2 · Keep the whole page'
+        dialog.proposals[1] = PaperProposal(confidence=1)
+        assert dialog.page_status(1) == 'Page 2 · Preview updated'
+        dialog.manual[1] = FULL_PAGE
+        assert dialog.page_status(1) == 'Page 2 · Paper edges adjusted'
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
 @pytest.mark.parametrize('kind,strength,cleanup', [('annot', 45, True), ('link', 45, True), ('annot', 70, False)])
 def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, qapp, tmp_path, kind, strength, cleanup):
     """Real highlight annotation / link: render_scan refuses the page under strong B&W."""
@@ -819,6 +872,7 @@ def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, q
             assert dialog.status.text() == ANNOTATION_ERROR
         else:
             assert dialog.results.get(0) is not None
+            assert dialog.status.text() == dialog.page_status(0)
         turn_page(dialog.cleaned, qapp)
         wait(qapp, lambda: dialog.current_row() == 1)
         wait(qapp, lambda: settled(dialog, 1))
@@ -835,7 +889,7 @@ def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, q
             wait(qapp, lambda: dialog.current_row() == 2 and dialog.results.get(2) is not None)
             wait(qapp, lambda: settled(dialog, 2))
             QTest.qWait(300); qapp.processEvents()
-            assert dialog.status.text() != ANNOTATION_ERROR
+            assert dialog.status.text() == dialog.page_status(2)
             turn_page(dialog.cleaned, qapp, -1)
             wait(qapp, lambda: dialog.current_row() == 1)
             QTest.qWait(300); qapp.processEvents()
@@ -844,7 +898,7 @@ def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, q
             wait(qapp, lambda: dialog.current_row() == 0)
             wait(qapp, lambda: settled(dialog, 0))
             QTest.qWait(300); qapp.processEvents()
-            assert dialog.status.text() != ANNOTATION_ERROR
+            assert dialog.status.text() == dialog.page_status(0)
         # Changing settings clears the recorded errors and retries.
         dialog.strong_cleanup.setChecked(False)
         dialog.strength.setValue(45)

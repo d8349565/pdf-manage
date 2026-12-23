@@ -45,7 +45,7 @@ class PreviewRender(QRunnable):
                 image = (self.render_image(self.ref, self.width, self.cancel.is_set) if self.render_image
                          else self.store.render_qimage(self.ref, self.width))
         except Exception as exc:
-            error = str(exc)
+            error = str(exc).strip() or tr('无法预览页面')
         if self.cancel.is_set():
             image, error = None, ''
         self.signals.ready.emit(self.key, image, error)
