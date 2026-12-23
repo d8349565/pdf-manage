@@ -133,18 +133,29 @@ def convert_pdf_to_excel(
                         scan_tables = detect_tables(page, [], [], [], warnings=page_warnings)
                         check_cancelled()
                     if scan_tables:
+                        is_rectified = any(table.detection_strategy == 'rectified_raster_grid' for table in scan_tables)
+                        notice = (
+                            f"第 {page_idx + 1} 页为无文字层扫描件，已自动校正倾斜/透视并提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                            if is_rectified else
+                            f"第 {page_idx + 1} 页为无文字层扫描件，已提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                        )
+                        page_warnings.append(notice)
                         layout = [dict(kind='table',
                                        table=editable_table_grid(table) if editable_content else table,
                                        bbox=table.bbox)
                                   for table in scan_tables]
-                        if any(table.detection_strategy == 'rectified_raster_grid' for table in scan_tables):
-                            page_warnings.append(
-                                f"第 {page_idx + 1} 页为无文字层扫描件，已自动校正倾斜/透视并提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
-                            )
-                        else:
-                            page_warnings.append(
-                                f"第 {page_idx + 1} 页为无文字层扫描件，已提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
-                            )
+                        if not editable_content:
+                            top_y = max(0.0, min(t.bbox[1] for t in scan_tables) - 18.0)
+                            layout.insert(0, dict(
+                                kind='text',
+                                text=f"提示：{notice}",
+                                bbox=(min(t.bbox[0] for t in scan_tables), top_y,
+                                      max(t.bbox[2] for t in scan_tables), top_y + 14.0),
+                                size=10,
+                                bold=False,
+                                italic=False,
+                                color="595959",
+                            ))
                     elif editable_content:
                         raise ValueError(f"第 {page_idx + 1} 页没有可编辑的扫描正文，且未检测到表格结构。请先完成该页 OCR，再导出文字和表格。")
                     else:

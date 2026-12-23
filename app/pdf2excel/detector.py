@@ -141,7 +141,8 @@ def detect_tables(
                     lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
                                      for start, end in raster_lines]]
                     break
-            persp = detect_perspective_table(page)
+            persp_diag = {}
+            persp = detect_perspective_table(page, diagnostics=persp_diag)
             if persp is not None:
                 best_tables = [persp]
                 best_strategy_name = 'rectified_raster_grid'
@@ -151,6 +152,30 @@ def detect_tables(
                                  for start, end in persp.lines]]
                 incomplete_grids.clear()
                 break
+            if persp_diag.get('extreme_skew') and warnings is not None:
+                msg = f"第 {page.number + 1} 页表格倾斜角度过大（超过 ±18°），建议先使用「扫描纠偏」或手动旋转后再转 Excel。"
+                if msg not in warnings:
+                    warnings.append(msg)
+            skewed_rules = persp_diag.get('skewed_rules')
+            if skewed_rules is not None and spans:
+                from app.pdf2excel.alignment_grid import alignment_grid_lines
+                deskewed_spans = transform_spans(spans, skewed_rules.forward_coeffs)
+                aligned_lines, header_fills = alignment_grid_lines(
+                    page, deskewed_spans, scan_columns=True, horizontal_rules=skewed_rules.horizontal_rules
+                )
+                if aligned_lines:
+                    detected = page.find_tables(use_layout=False, paths=[], vertical_strategy='lines_strict',
+                                                horizontal_strategy='lines_strict', add_lines=aligned_lines)
+                    best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
+                    if best_tables:
+                        best_strategy_name = 'alignment_grid'
+                        spans = deskewed_spans
+                        perspective_meta = type('_M', (), {'source_quad': None, 'forward_coeffs': skewed_rules.forward_coeffs})()
+                        fills = [*fills, *header_fills]
+                        lines = [*lines, *[{'bbox': (*start, *end), 'width': .5, 'color': '#808080'} for start, end in aligned_lines]]
+                        if warnings is not None:
+                            warnings.append(f'第 {page.number + 1} 页倾斜三线表/弱边框表格已自动纠偏并按文字对齐推断，请核对行列。')
+                        break
         if name == 'text':
             columns = False
             if not hidden:

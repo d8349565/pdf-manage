@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 import math
+from statistics import median
 from types import SimpleNamespace
 
 from PIL import Image, ImageChops, ImageFilter
@@ -22,6 +23,14 @@ class PerspectiveGridResult:
     inverse_coeffs: tuple[float, ...]
     is_skewed: bool
     rectified_image: Image.Image | None = None
+
+
+@dataclass
+class SkewedRulesHint:
+    """Detected tilted parallel horizontal rules (e.g. skewed three-line tables) without full vertical grid."""
+    slope: float
+    forward_coeffs: tuple[float, ...]
+    horizontal_rules: list[tuple[float, float, float]]
 
 
 def _solve_linear(matrix: list[list[float]], rhs: list[float]) -> list[float] | None:
@@ -60,6 +69,15 @@ def find_perspective_coeffs(
     return tuple(solved) if solved is not None else None
 
 
+def rotation_homography(angle_rad: float, cx: float, cy: float) -> tuple[float, ...]:
+    """Return 8-tuple homography for a 2D rotation around (cx, cy)."""
+    c = math.cos(angle_rad)
+    s = math.sin(angle_rad)
+    tx = cx - c * cx + s * cy
+    ty = cy - s * cx - c * cy
+    return (c, -s, tx, s, c, ty, 0.0, 0.0)
+
+
 def apply_homography(coeffs: tuple[float, ...], x: float, y: float) -> tuple[float, float]:
     a, b, c, d, e, f, g, h = coeffs
     denom = g * x + h * y + 1.0
@@ -68,34 +86,91 @@ def apply_homography(coeffs: tuple[float, ...], x: float, y: float) -> tuple[flo
     return ((a * x + b * y + c) / denom, (d * x + e * y + f) / denom)
 
 
-def _transform_bbox(coeffs: tuple[float, ...], bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+def _tight_mapped_box(
+    coeffs: tuple[float, ...],
+    bbox: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Map a character/small box by its center without AABB rotation inflation."""
     x0, y0, x1, y1 = bbox
-    pts = [
-        apply_homography(coeffs, x0, y0),
-        apply_homography(coeffs, x1, y0),
-        apply_homography(coeffs, x1, y1),
-        apply_homography(coeffs, x0, y1),
-    ]
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    return (min(xs), min(ys), max(xs), max(ys))
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    rcx, rcy = apply_homography(coeffs, cx, cy)
+    rx1, ry1 = apply_homography(coeffs, cx + 1.0, cy)
+    rx2, ry2 = apply_homography(coeffs, cx, cy + 1.0)
+    sx = math.hypot(rx1 - rcx, ry1 - rcy)
+    sy = math.hypot(rx2 - rcx, ry2 - rcy)
+    hw = max(0.5, (x1 - x0) * 0.5 * sx)
+    hh = max(0.5, (y1 - y0) * 0.5 * sy)
+    return (rcx - hw, rcy - hh, rcx + hw, rcy + hh)
 
 
 def transform_spans(spans: list[dict], coeffs: tuple[float, ...]) -> list[dict]:
-    """Map PDF/OCR span and character bounding boxes into rectified table coordinates."""
+    """Map PDF/OCR span and character boxes into rectified table coordinates without AABB row bleed."""
     if not spans:
         return []
+    p0 = apply_homography(coeffs, 0.0, 0.0)
+    p1 = apply_homography(coeffs, 100.0, 0.0)
+    rot_slope = abs((p1[1] - p0[1]) / max(1e-6, abs(p1[0] - p0[0])))
+    steep_rot = rot_slope >= 0.06  # >= ~3.4 degrees
+
     mapped: list[dict] = []
     for span in spans:
         new_span = dict(span)
-        new_span["bbox"] = _transform_bbox(coeffs, span["bbox"])
-        if "chars" in span and span["chars"]:
-            new_span["chars"] = [
-                dict(ch, bbox=_transform_bbox(coeffs, ch["bbox"]))
-                for ch in span["chars"]
-            ]
+        chars = span.get("chars") or []
+        if chars:
+            char_centers = [((c["bbox"][0] + c["bbox"][2]) / 2.0, (c["bbox"][1] + c["bbox"][3]) / 2.0) for c in chars]
+            ys = [cy for _, cy in char_centers]
+            xs = [cx for cx, _ in char_centers]
+            span_w = max(xs) - min(xs) if len(xs) > 1 else 0.0
+            flat_horizontal = len(chars) >= 2 and span_w > 12.0 and (max(ys) - min(ys)) < 1.8
+
+            if steep_rot and flat_horizontal:
+                sx0, sy0, sx1, sy1 = span["bbox"]
+                scx, scy = (sx0 + sx1) / 2.0, (sy0 + sy1) / 2.0
+                rcx_mid, rcy_mid = apply_homography(coeffs, scx, scy)
+                rx1, ry1 = apply_homography(coeffs, scx + 1.0, scy)
+                rx2, ry2 = apply_homography(coeffs, scx, scy + 1.0)
+                scale_x = math.hypot(rx1 - rcx_mid, ry1 - rcy_mid)
+                scale_y = math.hypot(rx2 - rcx_mid, ry2 - rcy_mid)
+                new_chars = []
+                for ch, (cx, cy) in zip(chars, char_centers):
+                    bx0, by0, bx1, by1 = ch["bbox"]
+                    hw = max(0.5, (bx1 - bx0) * 0.5 * scale_x)
+                    hh = max(0.5, (by1 - by0) * 0.5 * scale_y)
+                    ncx = rcx_mid + (cx - scx) * scale_x
+                    ncy = rcy_mid + (cy - scy) * scale_y
+                    new_chars.append(dict(ch, bbox=(ncx - hw, ncy - hh, ncx + hw, ncy + hh)))
+            else:
+                new_chars = [dict(ch, bbox=_tight_mapped_box(coeffs, ch["bbox"])) for ch in chars]
+
+            new_span["chars"] = new_chars
+            new_span["bbox"] = (
+                min(c["bbox"][0] for c in new_chars),
+                min(c["bbox"][1] for c in new_chars),
+                max(c["bbox"][2] for c in new_chars),
+                max(c["bbox"][3] for c in new_chars),
+            )
+        else:
+            new_span["bbox"] = _tight_mapped_box(coeffs, span["bbox"])
         mapped.append(new_span)
     return mapped
+
+
+def _dark_stroke_map(img: Image.Image, *, value: int = 255) -> Image.Image:
+    """Illumination-invariant local-contrast dark stroke binarization resilient to shadows and low contrast."""
+    w, h = img.size
+    diff = ImageChops.subtract(img.filter(ImageFilter.MaxFilter(5)), img)
+    hist = diff.histogram()
+    total = w * h
+    cutoff = max(1, int(total * 0.005))
+    acc = 0
+    p995 = 0
+    for level in range(255, -1, -1):
+        acc += hist[level]
+        if acc >= cutoff:
+            p995 = level
+            break
+    thr = max(16, min(26, int(p995 * 0.18)))
+    return diff.point(lambda v: value if v > thr else 0)
 
 
 def _scan_row_best_run(row: bytes, min_run: int) -> tuple[int, int, int]:
@@ -118,9 +193,12 @@ def _find_tilted_lines(
     bin_img: Image.Image,
     slopes: list[float],
     min_run_frac: float = 0.22,
+    *,
+    min_abs_run: int = 35,
+    nms_gap: int = 6,
 ) -> list[tuple[int, int, float, int, int]]:
     w, h = bin_img.size
-    min_run = max(35, int(w * min_run_frac))
+    min_run = max(min_abs_run, int(w * min_run_frac))
     half_w = w / 2.0
     candidates: list[tuple[int, int, float, int, int]] = []
     for slope in slopes:
@@ -143,7 +221,7 @@ def _find_tilted_lines(
     kept: list[tuple[int, int, float, int, int]] = []
     for cand in candidates:
         _, y, _, _, _ = cand
-        if all(abs(y - ky) > 6 for _, ky, _, _, _ in kept):
+        if all(abs(y - ky) > nms_gap for _, ky, _, _, _ in kept):
             kept.append(cand)
             if len(kept) >= 48:
                 break
@@ -161,7 +239,7 @@ def _refine_line(
     y_lo = max(1, y0 - 6)
     y_hi = min(h - 1, y0 + 7)
     min_accept = max(25, int(run_len * 0.7))
-    for step in range(-18, 19):
+    for step in range(-16, 17):
         slope = round(s0 + step * 0.0005, 5)
         warped = bin_img.transform(
             (w, h),
@@ -207,10 +285,9 @@ def _quad_valid(
 ) -> bool:
     if any(not (math.isfinite(x) and math.isfinite(y)) for x, y in quad):
         return False
-    margin_x, margin_y = width * 0.08, height * 0.08
+    margin_x, margin_y = width * 0.16, height * 0.16
     if any(x < -margin_x or x > width + margin_x or y < -margin_y or y > height + margin_y for x, y in quad):
         return False
-    # Check convexity and interior angles within [60, 120] degrees
     signs = []
     for i in range(4):
         p0 = quad[i - 1]
@@ -230,7 +307,6 @@ def _quad_valid(
             return False
     if len(set(signs)) != 1:
         return False
-    # Shoelace area
     area = 0.5 * abs(
         sum(quad[i][0] * quad[(i + 1) % 4][1] - quad[(i + 1) % 4][0] * quad[i][1] for i in range(4))
     )
@@ -277,6 +353,7 @@ def _find_peaks(proj: list[int], min_val: int, min_sep: int = 8) -> list[int]:
 def _collapse_double_borders(
     coords: list[int],
     max_double: int = 24,
+    min_inner_gap: int = 14,
 ) -> tuple[list[int], dict[int, int]]:
     """Collapse outer double-line borders to the inner line, recording the outer offset."""
     if len(coords) < 3:
@@ -291,7 +368,7 @@ def _collapse_double_borders(
         outer_alts.setdefault(-1, outer_end)
     cleaned = [out[0]]
     for val in out[1:]:
-        if val - cleaned[-1] < 12:
+        if val - cleaned[-1] < min_inner_gap:
             cleaned[-1] = round((cleaned[-1] + val) / 2)
         else:
             cleaned.append(val)
@@ -397,7 +474,6 @@ def _build_cells_from_edges(
             if len(comp) == (max_r - min_r + 1) * (max_c - min_c + 1):
                 rects.append((xs_pdf[min_c], ys_pdf[min_r], xs_pdf[max_c + 1], ys_pdf[max_r + 1]))
             else:
-                # Non-rectangular component (e.g. faded single inner edge): decompose cleanly by row runs
                 by_row: dict[int, list[int]] = {}
                 for r, c in comp:
                     by_row.setdefault(r, []).append(c)
@@ -481,17 +557,103 @@ def cells_from_raster_lines(
     )
 
 
+def _narrow_slopes(coarse_lines: list[tuple[int, int, float, int, int]], limit: float = 0.34) -> list[float]:
+    """Build fine slope grid (step 0.008) around detected coarse slopes."""
+    pts: set[float] = set()
+    for _, _, s, _, _ in coarse_lines:
+        lo = max(-limit, s - 0.032)
+        hi = min(limit, s + 0.032)
+        cur = round(lo / 0.008) * 0.008
+        while cur <= hi + 1e-6:
+            pts.add(round(cur, 4))
+            cur += 0.008
+    return sorted(pts)
+
+
 def detect_perspective_table(
     page,
     *,
     return_image: bool = False,
+    diagnostics: dict | None = None,
 ) -> PerspectiveGridResult | None:
-    """Detect, perspective-rectify, and reconstruct a ruled table from a photographed/skewed page."""
+    """Detect, perspective-rectify, and reconstruct a ruled table from a photographed/skewed page.
+
+    When diagnostics dict is passed, records 'extreme_skew' (> +-18 deg) or
+    'skewed_rules' (SkewedRulesHint for tilted three-line tables without vertical rules).
+    """
     import pymupdf as p
 
     if not page.get_images():
         return None
-    scale = min(2.0, 3200.0 / max(1.0, page.rect.width, page.rect.height))
+    page_max = max(1.0, page.rect.width, page.rect.height)
+    scale = min(2.0, 3200.0 / page_max)
+    # --- Stage 1: Fast coarse pre-screen rendered directly at ~520px (~0.04s) ---
+    pre_pdf_scale = min(scale, 520.0 / page_max)
+    pre_pix = page.get_pixmap(
+        matrix=p.Matrix(pre_pdf_scale, pre_pdf_scale),
+        colorspace=p.csGRAY,
+        alpha=False,
+        annots=False,
+    )
+    pw, ph = pre_pix.width, pre_pix.height
+    if pw < 40 or ph < 40:
+        return None
+    pre_img = Image.frombytes("L", (pw, ph), pre_pix.samples)
+    pre_bin = _dark_stroke_map(pre_img, value=255)
+
+    coarse_slopes = [round(i * 0.025, 4) for i in range(-14, 15)]
+    coarse_h = _find_tilted_lines(pre_bin, coarse_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+    if len(coarse_h) < 3:
+        if diagnostics is not None:
+            extreme_slopes = [round(s, 3) for s in (-0.65, -0.55, -0.46, -0.39, -0.36, 0.36, 0.39, 0.46, 0.55, 0.65)]
+            ext_h = _find_tilted_lines(pre_bin, extreme_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+            if len(ext_h) >= 3:
+                diagnostics["extreme_skew"] = True
+        return None
+
+    pre_v_bin = pre_bin.transpose(Image.Transpose.TRANSPOSE)
+    coarse_v = _find_tilted_lines(pre_v_bin, coarse_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+
+    if len(coarse_v) < 3:
+        if diagnostics is not None:
+            dominant_s = median(h[2] for h in coarse_h)
+            if abs(dominant_s) >= 0.30:
+                extreme_slopes = [round(s, 3) for s in (-0.65, -0.55, -0.46, -0.39, -0.36, 0.36, 0.39, 0.46, 0.55, 0.65)]
+                ext_h = _find_tilted_lines(pre_bin, extreme_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+                if len(ext_h) >= 3:
+                    diagnostics["extreme_skew"] = True
+                    return None
+            parallel = [h for h in coarse_h if abs(h[2] - dominant_s) <= 0.03]
+            if len(parallel) >= 3 and abs(dominant_s) >= 0.015:
+                angle = -math.atan(dominant_s)
+                cx_pt = (pw * 0.5 + pre_pix.x) / pre_pdf_scale
+                cy_pt = (ph * 0.5 + pre_pix.y) / pre_pdf_scale
+                fwd = rotation_homography(angle, cx_pt, cy_pt)
+                rules = []
+                for _, ym, sh, x0, x1 in parallel:
+                    bh = ym - sh * pw / 2.0
+                    p_left = apply_homography(fwd, (x0 + pre_pix.x) / pre_pdf_scale, ((sh * x0 + bh) + pre_pix.y) / pre_pdf_scale)
+                    p_right = apply_homography(fwd, (x1 + pre_pix.x) / pre_pdf_scale, ((sh * x1 + bh) + pre_pix.y) / pre_pdf_scale)
+                    rules.append(((p_left[1] + p_right[1]) / 2.0, min(p_left[0], p_right[0]), max(p_left[0], p_right[0])))
+                diagnostics["skewed_rules"] = SkewedRulesHint(slope=dominant_s, forward_coeffs=fwd, horizontal_rules=rules)
+        return None
+
+    if abs(median(h[2] for h in coarse_h)) >= 0.32:
+        extreme_slopes = [round(s, 3) for s in (-0.65, -0.55, -0.46, -0.39, -0.36, 0.36, 0.39, 0.46, 0.55, 0.65)]
+        ext_h = _find_tilted_lines(pre_bin, extreme_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+        if len(ext_h) >= 3 and max(l[0] for l in ext_h) > max(l[0] for l in coarse_h) * 1.15:
+            if diagnostics is not None:
+                diagnostics["extreme_skew"] = True
+            return None
+
+    def _probe_extreme():
+        if diagnostics is not None and not diagnostics.get("extreme_skew"):
+            extreme_slopes = [round(s, 3) for s in (-0.65, -0.55, -0.46, -0.39, -0.36, 0.36, 0.39, 0.46, 0.55, 0.65)]
+            ext_h = _find_tilted_lines(pre_bin, extreme_slopes, min_run_frac=0.22, min_abs_run=24, nms_gap=4)
+            if len(ext_h) >= 3:
+                diagnostics["extreme_skew"] = True
+
+    # --- Stage 2: Render full-res pixmap lazily now that coarse grid lines were confirmed ---
     pix = page.get_pixmap(
         matrix=p.Matrix(scale, scale),
         colorspace=p.csGRAY,
@@ -502,25 +664,23 @@ def detect_perspective_table(
     width, height = full_img.size
     if width < 80 or height < 80:
         return None
-
-    det_scale = min(1.0, 1000.0 / max(width, height))
+    det_scale = min(1.0, 960.0 / max(width, height))
     dw = max(1, int(round(width * det_scale)))
     dh = max(1, int(round(height * det_scale)))
     small = full_img.resize((dw, dh), Image.Resampling.BILINEAR) if det_scale < 1.0 else full_img
-    contrast = ImageChops.subtract(small.filter(ImageFilter.MaxFilter(5)), small)
-    binary = contrast.point(lambda v: 255 if v > 12 else 0)
+    binary = _dark_stroke_map(small, value=255)
 
-    # Sweep slopes in [-0.32, +0.32] (approx +-18 degrees)
-    slopes = [round(i * 0.008, 4) for i in range(-40, 41)]
-    h_lines = _find_tilted_lines(binary, slopes, min_run_frac=0.22)
+    h_slopes = _narrow_slopes(coarse_h)
+    v_slopes = _narrow_slopes(coarse_v)
+    h_lines = _find_tilted_lines(binary, h_slopes, min_run_frac=0.22)
     if len(h_lines) < 3:
         return None
     v_bin = binary.transpose(Image.Transpose.TRANSPOSE)
-    v_lines = _find_tilted_lines(v_bin, slopes, min_run_frac=0.22)
+    v_lines = _find_tilted_lines(v_bin, v_slopes, min_run_frac=0.22)
     if len(v_lines) < 3:
         return None
 
-    tol = 18.0
+    tol = 20.0
     edges: dict[tuple[str, int], set[tuple[str, int]]] = {}
     for hi, hl in enumerate(h_lines):
         for vi, vl in enumerate(v_lines):
@@ -554,13 +714,42 @@ def detect_perspective_table(
                 best_comp = (score, hs, vs)
 
     if best_comp is None:
+        _probe_extreme()
         return None
     _, comp_hs, comp_vs = best_comp
 
+    # Recover clipped outer parallel H-lines (e.g. steep rotation where a top/bottom border's corner
+    # was clipped off the page edge and missed direct endpoint crossings with left_v/right_v).
+    med_hs = median(h[2] for h in comp_hs)
     max_hlen = max(h[0] for h in comp_hs)
-    long_hs = [h for h in comp_hs if h[0] >= max_hlen * 0.55]
+    comp_h_ys = sorted(h[1] for h in comp_hs)
+    row_span = max(30, comp_h_ys[-1] - comp_h_ys[0])
+    comp_left = min(h[3] for h in comp_hs)
+    comp_right = max(h[4] for h in comp_hs)
+    comp_w = max(1, comp_right - comp_left)
+    extra_hs = []
+    for hl in h_lines:
+        if hl in comp_hs:
+            continue
+        # Must be parallel, span >= 55% of table width, stay within table's X footprint (exclude wider paper edges),
+        # and sit within ~1 header/footer row height outside comp_hs.
+        lv_line = min(comp_vs, key=lambda l: l[1])
+        rv_line = max(comp_vs, key=lambda l: l[1])
+        lv_x = lv_line[1] + lv_line[2] * (hl[1] - dh / 2.0)
+        rv_x = rv_line[1] + rv_line[2] * (hl[1] - dh / 2.0)
+        within_sides = (hl[3] >= lv_x - 28 and hl[4] <= rv_x + 28)
+        near_page_edge = (hl[3] <= 24 or hl[4] >= dw - 24 or hl[1] <= 75 or hl[1] >= dh - 75)
+        if (within_sides and hl[0] <= max_hlen * 1.08 and abs(hl[2] - med_hs) <= 0.04
+                and ((near_page_edge and hl[0] >= max_hlen * 0.55) or hl[0] >= max_hlen * 0.78)):
+            if (comp_h_ys[0] - row_span * 0.24 <= hl[1] < comp_h_ys[0] - 8
+                    or comp_h_ys[-1] + 8 < hl[1] <= comp_h_ys[-1] + row_span * 0.24):
+                extra_hs.append(hl)
+    all_hs = comp_hs + extra_hs
+
+    max_hlen = max(h[0] for h in all_hs)
+    long_hs = [h for h in all_hs if h[0] >= max_hlen * 0.52]
     max_vlen = max(v[0] for v in comp_vs)
-    long_vs = [v for v in comp_vs if v[0] >= max_vlen * 0.55]
+    long_vs = [v for v in comp_vs if v[0] >= max_vlen * 0.52]
     if len(long_hs) < 2 or len(long_vs) < 2:
         return None
 
@@ -637,29 +826,29 @@ def detect_perspective_table(
     if cw < 40 or ch < 32:
         return None
 
-    c_dark = ImageChops.subtract(crop.filter(ImageFilter.MaxFilter(5)), crop).point(lambda v: 1 if v > 12 else 0).tobytes()
-    crop_t = crop.transpose(Image.Transpose.TRANSPOSE)
-    c_dark_t = ImageChops.subtract(crop_t.filter(ImageFilter.MaxFilter(5)), crop_t).point(lambda v: 1 if v > 12 else 0).tobytes()
+    c_bin = _dark_stroke_map(crop, value=1)
+    c_dark = c_bin.tobytes()
+    c_dark_t = c_bin.transpose(Image.Transpose.TRANSPOSE).tobytes()
 
-    min_h_run = max(25, int(cw * 0.04))
-    min_v_run = max(22, int(ch * 0.032))
+    min_h_run = max(45, int(cw * 0.08))
+    min_v_run = max(32, int(ch * 0.05))
 
     h_proj = [0] * ch
     for y in range(ch):
         row = c_dark[y * cw : (y + 1) * cw]
-        b = row.replace(b"\x01\x00\x01", b"\x01\x01\x01").replace(b"\x01\x00\x00\x01", b"\x01\x01\x01\x01")
+        b = row.replace(b"\x01\x00\x01", b"\x01\x01\x01")
         h_proj[y] = sum(len(seg) for seg in b.split(b"\x00") if len(seg) >= min_h_run)
 
     v_proj = [0] * cw
     for x in range(cw):
         col = c_dark_t[x * ch : (x + 1) * ch]
-        b = col.replace(b"\x01\x00\x01", b"\x01\x01\x01").replace(b"\x01\x00\x00\x01", b"\x01\x01\x01\x01")
+        b = col.replace(b"\x01\x00\x01", b"\x01\x01\x01")
         v_proj[x] = sum(len(seg) for seg in b.split(b"\x00") if len(seg) >= min_v_run)
 
-    raw_ys = _find_peaks(h_proj, min_val=max(40, int(cw * 0.12)), min_sep=8)
+    raw_ys = _find_peaks(h_proj, min_val=max(45, int(cw * 0.12)), min_sep=8)
     raw_xs = _find_peaks(v_proj, min_val=max(40, int(ch * 0.10)), min_sep=8)
-    ys, y_alts = _collapse_double_borders(raw_ys)
-    xs, x_alts = _collapse_double_borders(raw_xs)
+    ys, y_alts = _collapse_double_borders(raw_ys, min_inner_gap=max(14, int(ch * 0.018)))
+    xs, x_alts = _collapse_double_borders(raw_xs, min_inner_gap=max(14, int(cw * 0.014)))
     if len(ys) < 3 or len(xs) < 3:
         return None
 
@@ -680,24 +869,13 @@ def detect_perspective_table(
         for ri in range(rows)
     ]
 
-    # Strict perimeter and interior validation so non-table photos never hallucinate fake grids.
-    top_cov = sum(h_edge[0]) / cols
-    bot_cov = sum(h_edge[rows]) / cols
-    left_cov = sum(v_edge[ri][0] for ri in range(rows)) / rows
-    right_cov = sum(v_edge[ri][cols] for ri in range(rows)) / rows
-    if min(top_cov, bot_cov, left_cov, right_cov) < 0.50:
-        return None
-    if (top_cov + bot_cov + left_cov + right_cov) / 4.0 < 0.70:
-        return None
-
-    # Prune any interior candidate gridline that has zero verified segments (e.g. text-stroke noise).
     keep_ys = [ys[0]] + [ys[ri] for ri in range(1, rows) if any(h_edge[ri])] + [ys[rows]]
     keep_xs = [xs[0]] + [xs[ci] for ci in range(1, cols) if any(v_edge[ri][ci] for ri in range(rows))] + [xs[cols]]
     if len(keep_ys) != len(ys) or len(keep_xs) != len(xs):
+        old_rows, old_cols = rows, cols
         ys, xs = keep_ys, keep_xs
         if len(ys) < 3 or len(xs) < 3:
             return None
-        old_rows, old_cols = rows, cols
         rows, cols = len(ys) - 1, len(xs) - 1
         y_alts = {k: v for k, v in ((0, y_alts.get(0)), (rows, y_alts.get(old_rows))) if v is not None}
         x_alts = {k: v for k, v in ((0, x_alts.get(0)), (cols, x_alts.get(old_cols))) if v is not None}
@@ -712,12 +890,32 @@ def detect_perspective_table(
             for ri in range(rows)
         ]
 
+    def _seg_in_bounds(rx_px: float, ry_px: float) -> bool:
+        ox, oy = apply_homography(pil_coeffs, bx0 + rx_px, by0 + ry_px)
+        return 2.0 <= ox <= width - 3.0 and 2.0 <= oy <= height - 3.0
+
+    def _side_coverage(checks: list[tuple[bool, bool]]) -> float:
+        visible = [ok for ok, vis in checks if vis]
+        if len(visible) < max(1, int(len(checks) * 0.25)):
+            return 0.0
+        return sum(visible) / len(visible)
+
+    top_cov = _side_coverage([(h_edge[0][ci], _seg_in_bounds((xs[ci] + xs[ci + 1]) / 2.0, ys[0])) for ci in range(cols)])
+    bot_cov = _side_coverage([(h_edge[rows][ci], _seg_in_bounds((xs[ci] + xs[ci + 1]) / 2.0, ys[rows])) for ci in range(cols)])
+    left_cov = _side_coverage([(v_edge[ri][0], _seg_in_bounds(xs[0], (ys[ri] + ys[ri + 1]) / 2.0)) for ri in range(rows)])
+    right_cov = _side_coverage([(v_edge[ri][cols], _seg_in_bounds(xs[cols], (ys[ri] + ys[ri + 1]) / 2.0)) for ri in range(rows)])
+
+    if min(top_cov, bot_cov, left_cov, right_cov) < 0.50:
+        _probe_extreme()
+        return None
+    if (top_cov + bot_cov + left_cov + right_cov) / 4.0 < 0.70:
+        return None
+
     inner_h = sum(1 for ri in range(1, rows) if any(h_edge[ri]))
     inner_v = sum(1 for ci in range(1, cols) if any(v_edge[ri][ci] for ri in range(rows)))
     if inner_h < 1 or inner_v < 1:
         return None
 
-    # Close outer perimeter for exact rectangular tiling
     for ci in range(cols):
         h_edge[0][ci] = True
         h_edge[rows][ci] = True
@@ -731,7 +929,6 @@ def detect_perspective_table(
     if not cells:
         return None
 
-    # Emit merged contiguous verified grid line segments in PDF points
     grid_lines: list[tuple[tuple[float, float], tuple[float, float]]] = []
     for ri, y_pdf in enumerate(ys_pdf):
         run_start: float | None = None

@@ -236,3 +236,227 @@ def test_non_table_photo_and_blank_page_do_not_hallucinate_tables(tmp_path):
     _save_image_pdf(Image.new("L", (600, 400), 255), src_blank)
     res_b, _ = convert_pdf_to_excel(str(src_blank), str(tmp_path / "blank.xlsx"), content_mode="tables")
     assert len(res_b.tables) == 0
+
+
+def _rotate_image_and_ocr(img: Image.Image, angle_deg: float, ocr_items, *, fillcolor: int = 240):
+    """Rotate image by angle_deg (PIL CCW) and map OCR anchor points accordingly."""
+    w, h = img.size
+    cx, cy = w / 2.0, h / 2.0
+    rotated = img.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=fillcolor)
+    rad = math.radians(-angle_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    mapped = []
+    for x, y, text in ocr_items:
+        dx, dy = x - cx, y - cy
+        rx = cx + dx * ca - dy * sa
+        ry = cy + dx * sa + dy * ca
+        mapped.append((rx, ry, text))
+    return rotated, mapped
+
+
+def _save_image_pdf_cjk(img: Image.Image, path: Path, ocr_items=None):
+    png_path = path.with_suffix(".tmp.png")
+    img.save(png_path)
+    w, h = img.size
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=w * 0.5, height=h * 0.5)
+        page.insert_image(page.rect, filename=str(png_path))
+        if ocr_items:
+            for x_px, y_px, text in ocr_items:
+                page.insert_text(
+                    (x_px * 0.5, y_px * 0.5),
+                    text,
+                    fontsize=10,
+                    fontname="china-ss",
+                    render_mode=3,
+                )
+        doc.save(path)
+    png_path.unlink(missing_ok=True)
+
+
+def test_uneven_shadow_skewed_table_does_not_create_false_grid_splits(tmp_path):
+    """Audit #1: Strong uneven lighting/shadow on a skewed table must keep exact 5x4 structure."""
+    base, _, _ = _draw_merged_table()
+    rot, mapped_ocr = _rotate_image_and_ocr(base, 5.0, _sample_ocr_items())
+    w, h = rot.size
+    # Overlay strong diagonal shadow gradient + dark corner blotch
+    px = rot.load()
+    for y in range(h):
+        for x in range(w):
+            shade = 0.45 + 0.55 * (x / max(1, w - 1)) * (0.6 + 0.4 * (y / max(1, h - 1)))
+            d2 = (x - w * 0.35) ** 2 + (y - h * 0.55) ** 2
+            shade *= 1.0 - 0.38 * math.exp(-d2 / (2.0 * (w * 0.22) ** 2))
+            px[x, y] = max(0, min(255, int(px[x, y] * shade)))
+
+    src = tmp_path / "shadow_rot5.pdf"
+    out = tmp_path / "shadow_rot5.xlsx"
+    _save_image_pdf(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    t = result.tables[0]
+    assert (t.row_count, t.col_count) == (5, 4)
+    cell_map = {(c.row, c.col): c.text.strip() for c in t.cells if c.text.strip()}
+    assert cell_map.get((0, 0)) == "Header"
+    assert cell_map.get((2, 0)) == "Bolt"
+    assert cell_map.get((4, 3)) == "18.00"
+
+
+@pytest.mark.parametrize("angle_deg", [15.0, -12.0])
+def test_steep_skew_chinese_multiline_ocr_lands_in_exact_cells(tmp_path, angle_deg):
+    """Audit #2 & #3: Steep +15/-12 deg skewed Chinese tables preserve header and exact cell mapping."""
+    img = Image.new("L", (1400, 960), 248)
+    draw = ImageDraw.Draw(img)
+    xs = [180, 420, 740, 1000, 1220]
+    ys = [150, 250, 360, 480, 600, 720, 820]
+    draw.rectangle([xs[0], ys[0], xs[-1], ys[-1]], outline=20, width=3)
+    for y in ys[1:-1]:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=25, width=2)
+    for x in xs[1:-1]:
+        draw.line([(x, ys[1]), (x, ys[-1])], fill=25, width=2)
+
+    # Multi-line Chinese entries in distinct rows/cols
+    ocr_items = [
+        (560, 205, "年度设备巡检记录表"),
+        (240, 310, "检查项目"),
+        (500, 310, "检查标准"),
+        (820, 310, "结果"),
+        (1060, 310, "备注"),
+        (230, 415, "第1项电机"),
+        (230, 445, "温度巡检"),
+        (480, 425, "小于65度"),
+        (820, 425, "正常"),
+        (1060, 425, "无异常"),
+        (230, 540, "第2项油压"),
+        (480, 540, "压力稳定"),
+        (820, 540, "合格"),
+        (1060, 540, "已复核"),
+        (230, 660, "第3项冷却"),
+        (480, 660, "液位达标"),
+        (820, 660, "正常"),
+        (1060, 660, "待保养"),
+        (230, 775, "总结备注"),
+        (480, 775, "全部通过"),
+    ]
+    rot, mapped_ocr = _rotate_image_and_ocr(img, angle_deg, ocr_items, fillcolor=248)
+    src = tmp_path / f"cn_skew_{int(angle_deg)}.pdf"
+    out = tmp_path / f"cn_skew_{int(angle_deg)}.xlsx"
+    _save_image_pdf_cjk(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    t = result.tables[0]
+    assert (t.row_count, t.col_count) == (6, 4)
+
+    cell_map = {(c.row, c.col): c.text for c in t.cells}
+    assert "年度设备巡检记录表" in cell_map.get((0, 0), "")
+    assert "检查项目" in cell_map.get((1, 0), "")
+    assert "第1项" not in cell_map.get((1, 0), "")
+    assert "第1项电机" in cell_map.get((2, 0), "")
+    assert "温度巡检" in cell_map.get((2, 0), "")
+    assert "第2项油压" in cell_map.get((3, 0), "")
+    assert "第3项冷却" in cell_map.get((4, 0), "")
+    assert "总结备注" in cell_map.get((5, 0), "")
+    assert "第3项" not in cell_map.get((5, 0), "")
+
+
+def test_skewed_table_with_external_title_above_preserves_both(tmp_path):
+    """Audit #2: An independent title outside a -6 deg table must not cause 0-table failure."""
+    img = Image.new("L", (1200, 820), 248)
+    draw = ImageDraw.Draw(img)
+    xs = [150, 380, 620, 850, 1050]
+    ys = [210, 310, 420, 530, 640, 740]
+    draw.rectangle([xs[0], ys[0], xs[-1], ys[-1]], outline=20, width=3)
+    for y in ys[1:-1]:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=25, width=2)
+    for x in xs[1:-1]:
+        draw.line([(x, ys[0]), (x, ys[-1])], fill=25, width=2)
+    # Thick dark visual title bar above the table to simulate raster title strokes
+    draw.rectangle([380, 95, 820, 118], fill=35)
+
+    ocr_items = [
+        (460, 115, "外部独立文档标题"),
+        (210, 265, "编号"),
+        (440, 265, "名称"),
+        (680, 265, "数量"),
+        (900, 265, "金额"),
+        (210, 370, "001"),
+        (440, 370, "零件甲"),
+        (680, 370, "12"),
+        (900, 370, "360"),
+        (210, 480, "002"),
+        (440, 480, "零件乙"),
+        (680, 480, "8"),
+        (900, 480, "240"),
+    ]
+    rot, mapped_ocr = _rotate_image_and_ocr(img, -6.0, ocr_items, fillcolor=248)
+    src = tmp_path / "ext_title_m6.pdf"
+    out = tmp_path / "ext_title_m6.xlsx"
+    _save_image_pdf_cjk(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    assert (result.tables[0].row_count, result.tables[0].col_count) == (5, 4)
+
+    wb = openpyxl.load_workbook(out)
+    ws = wb.active
+    all_text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
+    wb.close()
+    assert "外部独立文档标题" in all_text
+    assert "零件甲" in all_text and "零件乙" in all_text
+
+
+def test_skewed_three_line_table_auto_deskews_and_extracts(tmp_path):
+    """Audit #4: A skewed three-line table (no left/right borders) is deskewed and extracted."""
+    img = Image.new("L", (1100, 760), 250)
+    draw = ImageDraw.Draw(img)
+    # Only horizontal rules (top, header, bottom) — no vertical borders
+    for y, width in ((160, 4), (240, 2), (600, 4)):
+        draw.line([(120, y), (980, y)], fill=25, width=width)
+    ocr_items = [
+        (160, 205, "科目"), (420, 205, "一季度"), (640, 205, "二季度"), (840, 205, "合计"),
+        (160, 300, "主营收入"), (420, 300, "1200"), (640, 300, "1350"), (840, 300, "2550"),
+        (160, 380, "主营成本"), (420, 380, "780"), (640, 380, "820"), (840, 380, "1600"),
+        (160, 460, "销售费用"), (420, 460, "110"), (640, 460, "125"), (840, 460, "235"),
+        (160, 540, "净利润"), (420, 540, "310"), (640, 540, "405"), (840, 540, "715"),
+    ]
+    rot, mapped_ocr = _rotate_image_and_ocr(img, -5.0, ocr_items, fillcolor=250)
+    src = tmp_path / "three_line_rot.pdf"
+    out = tmp_path / "three_line_rot.xlsx"
+    _save_image_pdf_cjk(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    assert result.tables[0].col_count == 4
+    assert result.tables[0].row_count >= 5
+    assert any("倾斜三线表" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("angle_deg", [-20.0, 25.0])
+def test_extreme_skew_emits_clear_user_warning(tmp_path, angle_deg):
+    """Audit #4: Tables tilted beyond +-18 deg emit an explicit guidance warning."""
+    base, _, _ = _draw_merged_table(w=1200, h=800)
+    rot, mapped_ocr = _rotate_image_and_ocr(base, angle_deg, _sample_ocr_items(), fillcolor=246)
+    src = tmp_path / f"extreme_{int(angle_deg)}.pdf"
+    out = tmp_path / f"extreme_{int(angle_deg)}.xlsx"
+    _save_image_pdf(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert any("±18°" in w or "扫描纠偏" in w for w in result.warnings)
+
+
+def test_no_ocr_layout_mode_includes_visible_ocr_hint_in_workbook(tmp_path):
+    """Audit #4: No-OCR scanned table in layout mode writes a visible OCR hint in the sheet."""
+    base, _, _ = _draw_merged_table()
+    rot = base.rotate(5.0, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=240)
+    src = tmp_path / "no_ocr_layout_hint.pdf"
+    out = tmp_path / "no_ocr_layout_hint.xlsx"
+    _save_image_pdf(rot, src)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="layout")
+    assert len(result.tables) == 1
+    wb = openpyxl.load_workbook(out)
+    ws = wb.active
+    first_texts = [str(c.value) for row in ws.iter_rows(max_row=3) for c in row if c.value not in (None, "")]
+    wb.close()
+    assert any("提示：" in t and "OCR" in t for t in first_texts)
