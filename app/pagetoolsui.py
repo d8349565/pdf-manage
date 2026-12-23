@@ -62,6 +62,7 @@ class ClearComboBox(QComboBox):
 class ElidedComboBox(ClearComboBox):
     def __init__(self):
         super().__init__()
+        self._full_placeholder = ''
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
 
     def initStyleOption(self, option):  # noqa: N802 - Qt 回调
@@ -74,12 +75,16 @@ class ElidedComboBox(ClearComboBox):
         return option.fontMetrics.elidedText(
             " ".join(text.splitlines()), Qt.TextElideMode.ElideRight, max(0, text_rect.width() - 4))
 
+    def setPlaceholderText(self, text):  # noqa: N802 - Qt API
+        self._full_placeholder = text
+        option = QStyleOptionComboBox()
+        super().initStyleOption(option)
+        super().setPlaceholderText(self._elided(option, text))
+
     def resizeEvent(self, event):  # noqa: N802 - Qt 回调
         super().resizeEvent(event)
-        if not self.count() and self.placeholderText() and self.toolTip():
-            option = QStyleOptionComboBox()
-            super().initStyleOption(option)
-            self.setPlaceholderText(self._elided(option, self.toolTip()))
+        if self._full_placeholder:
+            self.setPlaceholderText(self._full_placeholder)
 
     def event(self, event):
         if event.type() == QEvent.Type.ToolTip and (value := self.currentText()):

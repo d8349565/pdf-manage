@@ -13,7 +13,7 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QFrame,
                              QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
                              QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
-                             QStyle, QStyleOptionFrame, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                             QStyle, QStyleOptionFrame, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
@@ -22,10 +22,12 @@ from app.namedsplitui import ConfigPicker, config_error, orientation_box, review
 from app.namingconfig import (create_config, current_config, import_config, remember_config,
                               save_copy, update_config)
 from app.namingpreview import BOX_COLORS, NamingPreview, region_rect
+from app.naminglibrary import manage_configs
 from app.ocr.named_split import preview_reader, recognize_groups
 from app.ocr.naming import parse_profiles, read_config, safe_stem
+from app.ocr.naming_rules import MODES, ROLES, OPTIONS
 from app.output import OperationCancelled, stamp
-from app.pagetoolsui import ClearComboBox, ClearDoubleSpinBox, ClearSpinBox
+from app.pagetoolsui import ClearDoubleSpinBox, ClearSpinBox, ElidedComboBox
 from app.pdfio import PdfError
 from app.progress import TaskProgressDialog, run_operation
 from app.storage import export_path
@@ -54,7 +56,7 @@ def _button(text, slot, icon=None):
 
 
 def _combo(name, options=()):
-    c = ClearComboBox()
+    c = ElidedComboBox()
     c.setAccessibleName(name)
     c.setMinimumWidth(60)
     c.setSizeAdjustPolicy(c.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -113,7 +115,15 @@ class RuleDialog(QDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
         form = settings_form()
-        layout.addLayout(form)
+        if index is None:
+            layout.addLayout(form)
+        else:
+            self.tabs = QTabWidget()
+            layout.addWidget(self.tabs)
+            basic = QWidget()
+            basic.setLayout(form)
+            self.tabs.addTab(basic, tr('基本规则'))
+            self.setMinimumWidth(520)
         self.widgets = {}
         if index is None:
             raw = self.profile
@@ -140,6 +150,12 @@ class RuleDialog(QDialog):
             raw = fields[index]
             self.name = _line(raw['key'])
             form.addRow(tr('字段名称'), self.name)
+            self.legacy = index < len(self.base['fields']) and not any(k in raw for k in OPTIONS)
+            self.mode = _combo(tr('提取模式'), [tr('自动'), tr('行内标签'), tr('表格列'), tr('区域文本'), tr('标签下方')])
+            if self.legacy:
+                self.mode.addItem(tr('自动（兼容旧配置）'))
+            self.mode.setCurrentIndex(len(MODES) if self.legacy else MODES.index(raw.get('extractionMode', 'auto')))
+            form.addRow(tr('提取模式'), self.mode)
             self.kind = _combo(tr('类型'), [tr('文本'), tr('日期'), tr('数字')])
             self.kind.setCurrentIndex(['text', 'date', 'number'].index(raw.get('kind', 'text')))
             form.addRow(tr('类型'), self.kind)
@@ -173,9 +189,57 @@ class RuleDialog(QDialog):
             self.prompt = _line(raw.get('prompt') if isinstance(raw.get('prompt'), str) else '')
             self.prompt.setPlaceholderText(tr('仅随配置保存，不参与识别。'))
             form.addRow(tr('字段备注'), self.prompt)
+            self._advanced(raw)
+        else:
+            hint(layout, tr('附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。'))
         self.error = hint(layout, '')
         self.error.hide()
         buttons(self, layout, tr('应用'))
+
+    def _advanced(self, raw):
+        page = QWidget()
+        self.tabs.addTab(page, tr('高级规则'))
+        layout = QVBoxLayout(page)
+        form = settings_form()
+        layout.addLayout(form)
+        self.role = _combo(tr('字段角色'), [tr('通用'), tr('名称（截到下一标签）'), tr('编号（去掉字母数字间的空格）')])
+        self.role.setCurrentIndex(ROLES.index(raw.get('fieldRole', 'value')))
+        form.addRow(tr('字段角色'), self.role)
+        for key, title, tip in (
+                ('startMarkers', tr('开始标记'), tr('从匹配行开始查找标签')),
+                ('endMarkers', tr('结束标记'), tr('到匹配行前停止')),
+                ('excludeMarkers', tr('跳过内容'), tr('仅跳过含这些文字的值')),
+                ('columnHeaders', tr('相邻标签或列头'), tr('填写相邻标签或表头原文'))):
+            edit = self.widgets[key] = _line('、'.join(raw.get(key, [])))
+            edit.setPlaceholderText(tip)
+            edit.setAccessibleName(title)
+            edit.setAccessibleDescription(tip)
+            if not edit.text():
+                edit.setToolTip(tip)
+            form.addRow(title, edit)
+        self.wrapped = QCheckBox(tr('合并同一单元格内的换行'))
+        self.wrapped.setChecked(raw.get('joinWrapped', False))
+        self.continuation = QCheckBox(tr('续页无表头时沿用上一页的列'))
+        self.continuation.setChecked(raw.get('continueTable', False))
+        form.addRow('', self.wrapped)
+        form.addRow('', self.continuation)
+        hint(layout, tr('这些设置只影响当前字段。多项用顿号分隔。跨页时，请在方案设置中包含续页。'))
+        self.mode_tip = hint(layout, '')
+        layout.addStretch()
+        self.mode.currentIndexChanged.connect(self._sync_mode)
+        self.kind.currentIndexChanged.connect(self._sync_mode)
+        self._sync_mode()
+
+    def _sync_mode(self):
+        i = self.mode.currentIndex()
+        old = i == len(MODES)
+        self.role.setEnabled(not old and self.kind.currentIndex() == 0)
+        self.wrapped.setEnabled(not old and MODES[i] in ('auto', 'column', 'region', 'below'))
+        self.continuation.setEnabled(not old and MODES[i] in ('auto', 'column'))
+        for key in ('startMarkers', 'endMarkers', 'excludeMarkers', 'columnHeaders'):
+            self.widgets[key].setEnabled(not old)
+        self.mode_tip.setText(tr('旧字段保留原有判断。要使用高级规则，请先在基本规则中切换提取模式。') if old else '')
+        self.mode_tip.setVisible(old)
 
     def accept(self):
         name = self.name.text().strip()
@@ -194,8 +258,20 @@ class RuleDialog(QDialog):
                             pattern=self.pattern.text(), format=self.fmt.text(), fallback=self.fallback.text())
             if self.prompt.isModified():
                 self.raw['prompt'] = self.prompt.text()
+            if self.mode.currentIndex() < len(MODES):
+                mode = MODES[self.mode.currentIndex()]
+                if mode in ('column', 'inline', 'below') and not _list(self.widgets['anchors'].text()):
+                    self.tabs.setCurrentIndex(0)
+                    self.error.setText(tr('请填写定位标签或表头。'))
+                    self.error.show()
+                    self.widgets['anchors'].setFocus()
+                    return
+                self.raw.update(extractionMode=mode,
+                                fieldRole=ROLES[self.role.currentIndex()] if self.role.isEnabled() else 'value',
+                                joinWrapped=self.wrapped.isEnabled() and self.wrapped.isChecked(),
+                                continueTable=self.continuation.isEnabled() and self.continuation.isChecked())
         for key, widget in self.widgets.items():
-            if widget.isModified():
+            if widget.isModified() and widget.isEnabled():
                 self.raw[key] = _list(widget.text())
         if self.index is not None and old and name != old:
             for region in self.profile.get('regions', []):
@@ -325,7 +401,8 @@ class NamingStudio(QDialog):
         if settings is not None:
             self.auto_rotate.setChecked(settings.auto_rotate.isChecked())
         self.save_button = _button(tr('保存修改'), self.save_changes)
-        layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1),
+        self.library = _button(tr('管理配置'), self.manage_configs)
+        layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1), self.library,
                               self.save_status, self.auto_rotate, self.undo, self.redo, self.save_button,
                               _button(tr('另存配置…'), self.save)))
         split = QSplitter()
@@ -438,7 +515,9 @@ class NamingStudio(QDialog):
         heading.setObjectName('namingHeading')
         self.change_field = _button(tr('编辑规则'), lambda: self.rule(self.field))
         self.remove_field = _button(tr('删除'), self.delete_field)
-        layout.addLayout(_row(heading, None, _button(tr('添加字段'), lambda: self.rule(len(self.profile['fields']))),
+        self.inspect_field = _button(tr('提取诊断'), self.diagnose)
+        layout.addLayout(_row(heading, None, self.inspect_field,
+                              _button(tr('添加字段'), lambda: self.rule(len(self.profile['fields']))),
                               self.change_field, self.remove_field))
         self.table = QTableWidget(0, 2)
         self.table.setAccessibleName(tr('识别字段'))
@@ -788,6 +867,23 @@ class NamingStudio(QDialog):
             if self.discard():
                 self.load(path)
 
+    def manage_configs(self):
+        if not self.discard():
+            return
+        path = manage_configs(self, self.host._window_settings, self.path)
+        if not path and self.path:
+            self.data, self.single = [_new_profile()], False
+            self._source_stamp = None
+            self.path = self.saved_path = ''
+            self.history.clear()
+            self.future.clear()
+            self.original = deepcopy(self.data)
+            self._cancel_match(invalidate=True)
+            self.select_profile(0)
+        elif path and path != self.path:
+            self.load(path)
+        self.filename.reload(self.path)
+
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
         if path and self.discard():
@@ -877,6 +973,7 @@ class NamingStudio(QDialog):
                 self.table.setCurrentCell(self.field, 0)
         for btn in (self.change_field, self.remove_field, self.insert):
             btn.setEnabled(bool(fields))
+        self.inspect_field.setEnabled(bool(fields and self.current_group))
         self.name_preview.setFullText(self.sample.stem+'.pdf' if self.sample else tr('试识别后在这里预览文件名'))
         self.message(review_detail(self.sample) if self.sample else '')
         if self.settings is None and self.path and not matched and not self.feedback.text():
@@ -1119,6 +1216,33 @@ class NamingStudio(QDialog):
             self.message(tr('请检查名称、页码、字段引用、正则表达式和输出格式。'))
             return False
         return True
+
+    def diagnose(self):
+        from app.namingdiagnostics import FieldDiagnostics
+        if not self.current_group or not self.validate():
+            return
+        group = tuple(self.current_group)
+        chosen = self.profiles[self.selected]
+        automatic = self.sample is not None and self.matches.get(group) is self.sample
+        profiles = self.profiles if automatic else (replace(chosen, keywords=()),)
+        selected = self.field
+        try:
+            result, = run_operation(self, tr('提取诊断'), lambda progress, cancel:
+                recognize_groups(self.host.store, self.pages, [group], profiles,
+                                 progress, cancel, auto_rotate=self.auto_rotate.isChecked(),
+                                 manual_turns=self.manual_turns, diagnose=True),
+                cancellable=True, show_delay_ms=0)
+        except (OSError, ValueError, PdfError, OperationCancelled, RuntimeError) as exc:
+            self.message(str(exc))
+            return
+        if not result.diagnostics:
+            self.message(review_detail(result))
+            return
+        dialog = FieldDiagnostics(self, group, result, min(selected, len(result.diagnostics)-1))
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def try_read(self, _checked=False, *, force=False):
         if not self.current_group or not self.validate():

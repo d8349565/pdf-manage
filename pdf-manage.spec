@@ -168,6 +168,7 @@ a = Analysis(
            # 只选择应用资源，不把目录内的其他本机文件一起打包。
            (bundled_png("app.png"), "app/assets"),
            (str(ROOT / "app" / "assets" / "pdf.svg"), "app/assets"),
+           (str(ROOT / "app" / "ocr" / "naming_legacy.json"), "app/ocr"),
            (str(ROOT / "docs" / "features.html"), "docs"),
            (str(ROOT / "packaging" / "licenses"), "licenses")]
           + [(bundled_png("quickstart/" + name), "app/assets/quickstart")

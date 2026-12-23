@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
 from app.namingconfig import current_config, import_config, remember_config, saved_configs
+from app.naminglibrary import manage_configs
 from app.ocr.contracts import OCRError
 from app.ocr.named_split import recognize_groups, unique_stems
 from app.ocr.naming import load_profiles, safe_stem
@@ -51,12 +52,12 @@ class ConfigPicker(ElidedComboBox):
         try:
             for item in saved_configs():
                 self.addItem(item.stem, str(item))
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             error = str(exc)
         self.setCurrentIndex(self.findData(path))
         placeholder = error or tr('请选择或导入命名配置。')
         self.setPlaceholderText(placeholder)
-        self.setToolTip(tr('配置已保存在纸序 PDF 中，无需保留原文件。') if path else placeholder)
+        self.setToolTip(tr('配置已保存在纸序 PDF 中，无需保留原文件。') if self.currentIndex() >= 0 else placeholder)
 
 
 def config_error(exc):
@@ -66,7 +67,7 @@ def config_error(exc):
 
 
 class NamingSettings(QDialog):
-    def __init__(self, host, *, start=False):
+    def __init__(self, host, *, start=False, initial_error=''):
         super().__init__(host)
         from app.ocrui import install_local_runtime
         from app.storageui import SETTINGS_QSS
@@ -87,6 +88,9 @@ class NamingSettings(QDialog):
         choose = QPushButton(tr('导入配置…'))
         choose.clicked.connect(self.choose)
         row.addWidget(choose)
+        self.library = QPushButton(tr('管理配置'))
+        self.library.clicked.connect(self.manage_configs)
+        row.addWidget(self.library)
         layout.addLayout(row)
         self.summary = ElidedTitleLabel()
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -128,17 +132,22 @@ class NamingSettings(QDialog):
         self.start = buttons(self, layout, tr('识别命名并拆分') if start else tr('保存'))
         self.start.setDefault(True)
         self.config, self.profiles = '', ()
-        self.set_path()
+        self.set_path(error=initial_error)
+
+    def manage_configs(self):
+        path = manage_configs(self, self.prefs, self.config)
+        if self.config and not path:
+            self.config, self.profiles = '', ()
+        self.set_path(path or None)
 
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('选择配置…'), '', tr('命名配置') + ' (*.json)')
         if path:
             self.set_path(path)
 
-    def set_path(self, path=None):
-        error = ''
+    def set_path(self, path=None, *, error=''):
         try:
-            saved = current_config(self.prefs) if path is None else import_config(path)
+            saved = '' if error else (current_config(self.prefs) if path is None else import_config(path))
             profiles = load_profiles(saved) if saved else ()
         except (ValueError, OSError) as exc:
             error = config_error(exc)
@@ -380,14 +389,17 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
                          or not host._allow_operation('copy')):
         return
     prefs = host._window_settings
+    initial_error = ''
     if profiles is None:
         try:
             path = '' if settings else current_config(prefs)
             profiles = load_profiles(path) if path else ()
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:
+            # Legacy migration may already have cleared an invalid path.
+            initial_error = config_error(exc)
             profiles = ()
     if not profiles:
-        dialog = NamingSettings(host, start=not settings)
+        dialog = NamingSettings(host, start=not settings, initial_error=initial_error)
         try:
             if not dialog.exec() or settings:
                 return

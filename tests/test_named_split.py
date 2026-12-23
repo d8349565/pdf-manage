@@ -844,6 +844,129 @@ def test_import_survives_close_and_same_name_does_not_replace_existing_rules(win
     settings.reject()
 
 
+def test_toolbar_missing_legacy_config_preserves_the_reimport_message(window, tmp_path, monkeypatch):
+    prefs = window._window_settings
+    prefs.setValue('split/profile', str(tmp_path / 'missing.json'))
+    prompts = []
+    def capture(dialog):
+        prompts.append(dialog.path.toolTip())
+        assert dialog.path.currentIndex() == -1 and not dialog.start.isEnabled()
+        return 0
+    monkeypatch.setattr(NamingSettings, 'exec', capture)
+    open_named_split(window)
+    assert len(prompts) == 1 and '找不到上次的命名配置' in prompts[0]
+    assert not prefs.value('split/profile')
+
+
+def test_editor_keeps_legacy_opt_in_and_saves_advanced_options(window):
+    from app.namingstudio import RuleDialog
+    old = profile()
+    dlg = RuleDialog(window,old,2)
+    dlg.accept()
+    assert 'extractionMode' not in dlg.profile['fields'][2]
+    assert 'fieldRole' not in dlg.profile['fields'][2]
+    dlg = RuleDialog(window,old,2)
+    dlg.mode.setCurrentIndex(2)
+    dlg.tabs.setCurrentIndex(1)
+    assert dlg.wrapped.isEnabled() and dlg.continuation.isEnabled()
+    dlg.wrapped.setChecked(True)
+    dlg.continuation.setChecked(True)
+    dlg.widgets['endMarkers'].setText('End、Footer')
+    dlg.widgets['endMarkers'].setModified(True)
+    dlg.accept()
+    changed = dlg.profile['fields'][2]
+    assert changed['extractionMode']=='column' and changed['endMarkers']==['End','Footer']
+    assert changed['joinWrapped'] and changed['continueTable']
+    assert old == profile()
+    fresh = RuleDialog(window, old, len(old['fields']))
+    assert fresh.mode.currentIndex()==0
+    fresh.name.setText('Label')
+    fresh.mode.setCurrentIndex(1)
+    fresh.accept()
+    assert not fresh.result() and not fresh.error.isHidden()
+    fresh.reject()
+
+
+def test_configuration_manager_import_merge_rename_delete_and_restore(window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog
+    from app.naminglibrary import ConfigLibrary
+    from app.namingconfig import deleted_configs
+    a = save_config(tmp_path, profile())
+    b = tmp_path/'second.json'
+    b.write_text(json.dumps(dict(profile(),keywords=['单据乙'])),encoding='utf8')
+    originals = a.read_bytes(),b.read_bytes()
+    library = ConfigLibrary(window,window._window_settings,'')
+    monkeypatch.setattr(QFileDialog,'getOpenFileNames',lambda *a_,**k:([str(a),str(b)],''))
+    answers = iter(['Joined','Next','Duplicate'])
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:(next(answers),True))
+    library.import_many()
+    assert library.merge.isEnabled() and len(library.marked())==2
+    library.save_new(True)
+    assert library.table.rowCount()==3
+    library.rename_current()
+    assert (config_directory()/'Next.json').is_file()
+    library.save_new(False)
+    assert len(load_profiles(config_directory()/'Duplicate.json'))==2
+    monkeypatch.setattr(QMessageBox,'question',lambda *a,**k:QMessageBox.StandardButton.No)
+    library.remove_current()
+    assert not deleted_configs()
+    monkeypatch.setattr(QMessageBox,'question',lambda *a,**k:QMessageBox.StandardButton.Yes)
+    library.remove_current()
+    assert len(deleted_configs())==1
+    monkeypatch.setattr(QInputDialog,'getItem',lambda *a,**k:(a[3][0],True))
+    library.recover()
+    assert not deleted_configs() and (a.read_bytes(),b.read_bytes())==originals
+    library.accept()
+    assert Path(library.active).name=='Duplicate.json'
+
+
+def test_diagnostic_command_shows_evidence_without_replacing_cached_results(window,tmp_path,monkeypatch):
+    from app.namingstudio import NamingStudio
+    from app.namingdiagnostics import FieldDiagnostics
+    window._window_settings.setValue('split/profile',str(_native_rules(tmp_path)))
+    editor = NamingStudio(window)
+    editor.show()
+    _wait_for(lambda: editor.sample is not None)
+    before = editor.sample
+    captured=[]
+    def inspect(dialog):
+        captured.append(dialog)
+        assert dialog.events and any(e.reason=='selected' for e in dialog.events)
+        assert dialog.current.rect and dialog.current.page==1
+        assert dialog.fields.count()==1
+        dialog.reject()
+        return 0
+    monkeypatch.setattr(FieldDiagnostics,'exec',inspect)
+    try:
+        editor.diagnose()
+        assert captured and editor.sample==before and not editor.sample.diagnostics
+    finally:
+        editor.reject()
+
+
+def test_unselected_config_message_elides_on_reload_and_resize(qapp):
+    from app.namedsplitui import ConfigPicker
+    from app.namingconfig import create_config
+    create_config('备用配置', [profile()], True)
+    picker = ConfigPicker()
+    picker.resize(160, 40)
+    picker.show()
+    qapp.processEvents()
+    message = 'Das letzte Namensprofil wurde nicht gefunden. Importieren Sie es erneut.'
+    try:
+        picker.reload('', message)
+        assert picker.count() == 1 and picker.currentIndex() == -1
+        assert picker.placeholderText().endswith('…') and picker.toolTip() == message
+        picker.resize(picker.fontMetrics().horizontalAdvance(message)+120, 40)
+        qapp.processEvents()
+        assert picker.placeholderText() == message
+        picker.resize(160, 40)
+        qapp.processEvents()
+        assert picker.placeholderText().endswith('…') and picker.toolTip() == message
+    finally:
+        picker.close()
+
+
 def test_missing_legacy_config_can_be_replaced_without_a_startup_warning(window, tmp_path):
     from app.namingstudio import NamingStudio
     prefs = window._window_settings

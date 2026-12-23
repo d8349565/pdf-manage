@@ -29,6 +29,7 @@
 !/app/**/
 !/app/**/*.py
 !/app/locales/*.json
+!/app/ocr/naming_legacy.json
 !/app/README.md
 !/app/assets/app.png
 !/app/assets/pdf.svg

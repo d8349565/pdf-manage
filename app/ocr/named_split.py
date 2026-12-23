@@ -12,17 +12,25 @@ from PIL import Image
 
 from app.i18n import tr
 from app.ocr.contracts import OCRError
+from app.ocr.naming_layout import _with_dividers, vector_grid
+from app.ocr.naming_legacy import date_aliases
 from app.ocr.naming import Line, Suggestion, _clean, confirms_upright, match_profile, rows, safe_stem, suggest
 from app.output import check_cancel
 
 
-def _native(store, ref, number, cancel):
+def _native(store, ref, number, cancel, profiles=()):
     with store._render_page(ref, cancel) as page:
         # Text boxes ignore PDF /Rotate. The workspace adds its own independent turn.
         extra = pdf.Matrix(1, 1).prerotate(ref.rotation)
         rect = page.rect * extra
         matrix = page.rotation_matrix * extra
         words = page.get_text('words')
+        grid = None
+        if words and any(f.needs_grid for p in profiles for f in p.fields):
+            try:
+                grid = vector_grid(page, matrix, rect)
+            except (RuntimeError, ValueError):
+                pass  # The raster probe can still recover ruled cells.
         has_images = bool(page.get_image_info()) if words else bool(page.get_contents())
         lines = []
         for x0, y0, x1, y1, text, *_ in words:
@@ -30,7 +38,7 @@ def _native(store, ref, number, cancel):
             if not box.intersects(rect) or not text.strip():
                 continue
             lines.append(Line(_clean(text), (box.x0-rect.x0)/rect.width, (box.y0-rect.y0)/rect.height,
-                              (box.x1-rect.x0)/rect.width, (box.y1-rect.y0)/rect.height, page=number))
+                              (box.x1-rect.x0)/rect.width, (box.y1-rect.y0)/rect.height, page=number, grid=grid))
     # Join neighbouring glyphs in existing OCR layers, never a whole table row.
     result = []
     for row in rows(lines):
@@ -40,7 +48,8 @@ def _native(store, ref, number, cancel):
             height = (line.bottom - line.top) * rect.height
             # Widely spaced Chinese headings are often separate single-character words.
             spaced = (len(line.text) == 1 and '一' <= line.text <= '鿿' and '一' <= prev.text[-1] <= '鿿')
-            if -.25 * height <= gap <= (1.1 if spaced else .45) * height:
+            separate = grid and any(prev.x < x < line.x and a <= line.y <= b for x, a, b in grid.vertical)
+            if not separate and -.25 * height <= gap <= (1.1 if spaced else .45) * height:
                 prev = replace(prev, text=_clean(prev.text+' '+line.text), right=line.right)
             else:
                 result.append(prev)
@@ -67,7 +76,7 @@ def _focus(image, profiles, number):
     fields = [f for p in profiles if p.reads(number) for f in p.fields]
     if not fields or any(not f.regions for f in fields):
         return image
-    boxes = {(x, y, r, b) for f in fields for n, x, y, r, b in f.regions if n in (0, number)}
+    boxes = {(x, y, r, b) for f in fields for _, x, y, r, b in f.boxes(number)}
     if number == 1:
         boxes.add((0, 0, 1, .16))
     w, h = image.size
@@ -149,10 +158,16 @@ class _Scan:
     full: list | None = None
 
 
-def _boxed(profile):
+def _boxed(profile, *, sole=False):
     # In the worker protocol limit=1 means a scalar, not the first row of a list.
-    return (profile.keywords and profile.pages == ((1, 1),) and 0 < len(profile.fields) <= 12
-            and sum(f.multiple for f in profile.fields) <= 1
+    # A single unconditional profile needs no title to select it, but still
+    # requires an explicitly bound, independently verified table column.
+    return ((profile.keywords or (sole and any(f.bound_column for f in profile.fields)))
+            and profile.pages == ((1, 1),) and 0 < len(profile.fields) <= 12
+            and all(f.legacy or (not profile.noise and not f.start and not f.end and not f.exclude
+                                 and not f.join_wrapped and not f.continuation
+                                 and (f.mode == 'inline' and not f.multiple or f.mode == 'column' and f.multiple))
+                    for f in profile.fields)
             and all(not f.multiple or f.limit > 1 for f in profile.fields)
             and all(f.anchors and len(f.regions) == 1 and f.regions[0][0] in (0, 1)
                     for f in profile.fields))
@@ -166,6 +181,7 @@ class _Reader:
         self.engine = None
         self.auto_rotate = True
         self.manual_turns = {}
+        self.diagnose = False
 
     def _start(self):
         check_cancel(self.cancel)
@@ -197,7 +213,8 @@ class _Reader:
         for line in self.engine.recognize(self.path, number-1, word_boxes=False, **options):
             x, y, r, b = line.bbox
             if line.text.strip():
-                result.append(Line(_clean(line.text), x/w, y/h, r/w, b/h, line.confidence, number))
+                result.append(Line(_clean(line.text), x/w, y/h, r/w, b/h, line.confidence, number,
+                                   source='direct' if fields is not None else 'ocr'))
         return result
 
     def _heading(self, prepared, profiles):
@@ -216,28 +233,40 @@ class _Reader:
         return profile
 
     def _direct(self, prepared, profiles, original):
-        profile = self._heading(prepared, profiles)
-        if not profile:
-            return None
-        # Pass additional search labels to the worker only for a boxed date.
-        # The original field pattern, calendar and confidence checks still apply.
-        boxes = [(f.regions[0][1:], f.limit, f.anchors + (('打印时间', '打印日期') if f.kind == 'date' else ()))
-                 for f in profile.fields]
-        values = self.scan(None, prepared.original.size, 1, fields=boxes)
-        # Every scalar and column header must belong to its original box.
-        count = len(boxes)
-        if (len(values) < count or any(not max(.90, profile.threshold) <= v.score <= 1 for v in values)
-                or any(not f.contains(v) for f, v in zip(profile.fields, values))):
-            return None
-        column = next((f for f in profile.fields if f.limit > 1), None)
-        products = values[count:]
-        if column:
-            if not 1 <= len(products) <= column.limit or not all(column.contains(v) for v in products):
+        if len(profiles) == 1 and not profiles[0].keywords:
+            profile = profiles[0]
+            if not _boxed(profile, sole=True):
                 return None
-        elif products:
-            return None
-        lines = prepared.title + values
-        item = suggest(profile, lines, original, expected_items=len(products))
+            frame = prepared.original if getattr(self.engine, 'supports_raw', False) else prepared.png
+            title = []
+        else:
+            profile = self._heading(prepared, profiles)
+            if not profile:
+                return None
+            frame, title = None, prepared.title
+        # The worker appends cells without a column id. Request one list per
+        # call, reuse the same image, and verify the count for each field.
+        columns = [f for f in profile.fields if f.multiple]
+        batches = [[f for f in profile.fields if not f.multiple or f is columns[0]]]
+        batches.extend([f] for f in columns[1:])
+        expected, lines = {}, list(title)
+        for fields in batches:
+            boxes = [(f.regions[0][1:], f.limit, f.anchors + date_aliases(f)) for f in fields]
+            values = self.scan(frame, prepared.original.size, 1, fields=boxes)
+            frame = None
+            if (len(values) < len(fields) or any(not max(.90, profile.threshold) <= v.score <= 1 for v in values)
+                    or any(not f.contains(v) for f, v in zip(fields, values))):
+                return None
+            column = next((f for f in fields if f.multiple), None)
+            cells = values[len(fields):]
+            if column:
+                if not 1 <= len(cells) <= column.limit or not all(column.contains(v) for v in cells):
+                    return None
+                expected[column.key] = len(cells)
+            elif cells:
+                return None
+            lines.extend(values)
+        item = suggest(profile, lines, original, expected_items=expected, diagnose=self.diagnose)
         if item.review:
             return None
         # _boxed only accepts profiles that take all their data from page 1.
@@ -247,8 +276,14 @@ class _Reader:
     def prepare(self, ref, number, profiles, original):
         """Render under PdfStore's lock, then release it before any OCR wait."""
         check_cancel(self.cancel)
-        lines, has_images = _native(self.store, ref, number, self.cancel)
+        lines, has_images = _native(self.store, ref, number, self.cancel, profiles)
         profile = match_profile(profiles, lines) if number == 1 else profiles[0]
+
+        def render_rules():
+            dpi = max(1, min(144, round(2000*72/max(self.store.page_size(ref)))))
+            return _pixels(self.store, ref, dpi, self.cancel)
+
+        lines = _with_dividers(lines, profile, render_rules)
         if not has_images or (profile and lines and not suggest(profile, lines, original).review):
             return profile, lines
         image = _pixels(self.store, ref, max(p.dpi for p in profiles), self.cancel)
@@ -260,7 +295,7 @@ class _Reader:
         check_cancel(self.cancel)
         if (number == 1 and 600 <= image.width <= 4800 and image.width*image.height <= 12_000_000
                 and (self.engine is None or getattr(self.engine, 'field_reader', False))
-                and any(_boxed(p) for p in profiles)):
+                and any(_boxed(p, sole=len(profiles) == 1) for p in profiles)):
             payload = image if getattr(self.engine, 'supports_raw', False) else _png(image)
             return _Scan(image, payload)
         # The detector's field mask must be cut from the final upright image.
@@ -270,7 +305,7 @@ class _Reader:
         self._start()
         if not getattr(self.engine, 'supports_turn', False):
             return 0
-        if prepared.png is not None and self.engine.field_reader:
+        if prepared.png is not None and self.engine.field_reader and any(p.keywords for p in profiles):
             # Reuse the normal title probe. A confirmed upright page needs no
             # additional PNG, direction request, or second title recognition.
             if self._heading(prepared, profiles):
@@ -332,32 +367,35 @@ class _Reader:
                     w, h = image.size
                     scanned.append(Line(line.text, (line.left*pw+x)/w, (line.top*ph+y)/h,
                                         (line.right*pw+x)/w, (line.bottom*ph+y)/h,
-                                        line.score, number))
+                                        line.score, number, source='ocr'))
                     break
         if number == 1:
             profile = match_profile(profiles, scanned)
             if not profile:
                 prepared.full = self._full_page(prepared)
-                return match_profile(profiles, prepared.full), prepared.full
+                profile = match_profile(profiles, prepared.full)
+                prepared.full = _with_dividers(prepared.full, profile, lambda: image)
+                return profile, prepared.full
         else:
             profile = profiles[0]
-        return profile, scanned
+        return profile, _with_dividers(scanned, profile, lambda: image)
 
-    def _full_page(self, prepared):
+    def _full_page(self, prepared, number=1):
         image = prepared.original
         frame = image if getattr(self.engine, 'supports_raw', False) else (prepared.png or image)
-        lines = self.scan(frame, image.size, 1)
+        lines = self.scan(frame, image.size, number)
         # Tag the original read once so reusing it cannot produce a second vote.
-        return [replace(line, full_page=True) for line in lines]
+        return [replace(line, page=number, full_page=True, source='full') for line in lines]
 
-    def _rechecks(self, prepared, profiles, profile):
+    def _rechecks(self, prepared, profiles, profile, number=1):
         """Re-read a weak field independently. Share one full-page retry across all fields."""
         image = prepared.original
 
         def retry(field):
             check_cancel(self.cancel)
-            if len(field.regions) == 1 and field.regions[0][0] in (0, 1):
-                _, x, y, right, bottom = field.regions[0]
+            boxes = field.boxes(number)
+            if len(boxes) == 1:
+                _, x, y, right, bottom = boxes[0]
                 w, h = image.size
                 # Pad the crop so labels near the edge remain legible.
                 # Map back to page space so Field.contains still enforces the original box.
@@ -365,16 +403,48 @@ class _Reader:
                 rect = left, top, min(w, round(w*(right+.03))), min(h, round(h*(bottom+.02)))
                 crop = image.crop(rect)
                 if min(crop.size) >= 32 and max(crop.size) <= 5*min(crop.size):
-                    lines = self.scan(crop, crop.size, 1)
-                    yield [Line(l.text, (left+l.left*crop.width)/w, (top+l.top*crop.height)/h,
-                                (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score)
-                           for l in lines]
+                    lines = self.scan(crop, crop.size, number)
+                    mapped = [Line(l.text, (left+l.left*crop.width)/w, (top+l.top*crop.height)/h,
+                                   (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score,
+                                   number, source='crop')
+                              for l in lines]
+                    yield _with_dividers(mapped, profile, lambda: image)
             if prepared.full is None:
-                prepared.full = self._full_page(prepared)
-                if match_profile(profiles, prepared.full) != profile:
+                prepared.full = self._full_page(prepared, number)
+                if number == 1 and match_profile(profiles, prepared.full) != profile:
                     prepared.full = []
+                else:
+                    prepared.full = _with_dividers(prepared.full, profile, lambda: image)
             if prepared.full:
                 yield prepared.full
+        return retry
+
+    def _group_rechecks(self, scans, evidence, profiles, profile):
+        """Rebuild only affected pages, preserving native text and the original order.
+
+        Keep references and small full-page results, never one bitmap per page.
+        """
+        cached = {}
+        def retry(field):
+            cropped, full = {}, {}
+            for page, (ref, rotation, cover) in scans.items():
+                if field.regions and not field.boxes(page):
+                    continue
+                check_cancel(self.cancel)
+                prepared = cover
+                if prepared is None:
+                    image = _pixels(self.store, ref, profile.dpi, self.cancel)
+                    if rotation:
+                        image = image.transpose(_CLOCKWISE[rotation])
+                    prepared = _Scan(image, full=cached.get(page))
+                for reading in self._rechecks(prepared, profiles, profile, page)(field):
+                    if reading:
+                        (full if reading is prepared.full else cropped)[page] = reading
+                cached[page] = prepared.full
+            for replacements in (cropped, full):
+                if replacements:
+                    yield ([v for v in evidence if v.page not in replacements]
+                           + [v for values in replacements.values() for v in values])
         return retry
 
     def _edge_probe(self, image, profiles):
@@ -421,7 +491,7 @@ class _Reader:
             return None
         single = winner.pages == ((1, 1),)
         recheck = self._rechecks(upright, profiles, winner) if single else None
-        item = upright.verified or suggest(winner, reread, original, recheck=recheck)
+        item = upright.verified or suggest(winner, reread, original, recheck=recheck, diagnose=self.diagnose)
         if confirms_upright(profiles, winner, reread, item, upright.original.size):
             if single:
                 upright.verified = item
@@ -436,10 +506,12 @@ class _Reader:
         original = Path(pages[group[0]].source_path).stem
         profile = None
         evidence = []
+        scans = {}
         turns = {}
         uncertain_cover = False
         for number, page_index in enumerate(group, 1):
             check_cancel(self.cancel)
+            angle = 0
             ref = pages[page_index]
             auto = self.auto_rotate and not ref.rotation and page_index not in self.manual_turns
             if page_index in self.manual_turns:
@@ -486,6 +558,8 @@ class _Reader:
                     uncertain_cover = False
             if profile and profile.reads(number):
                 evidence.extend(lines)
+                if isinstance(prepared, _Scan):
+                    scans[number] = (ref, angle or 0, first if number == 1 else None)
         if not profile:
             item = Suggestion('', '', tr('未匹配到唯一规则'))
         elif isinstance(first, _Scan) and first.verified is not None:
@@ -494,7 +568,9 @@ class _Reader:
             recheck = None
             if profile.pages == ((1, 1),) and isinstance(first, _Scan):
                 recheck = self._rechecks(first, profiles, profile)
-            item = suggest(profile, evidence, original, recheck=recheck)
+            elif scans:
+                recheck = self._group_rechecks(scans, evidence, profiles, profile)
+            item = suggest(profile, evidence, original, recheck=recheck, diagnose=self.diagnose)
         if profile is not None:
             # Imported profiles may share a display name. Keep the actual winner.
             item = replace(item, profile_index=next(i for i, p in enumerate(profiles) if p is profile))
@@ -547,11 +623,11 @@ def preview_reader(store, pages, cancel):
 
 
 def recognize_groups(store, pages, groups, profiles, progress=None, cancel=None, *, runtime_dir=None,
-                     previews=None, auto_rotate=True, manual_turns=None):
+                     previews=None, auto_rotate=True, manual_turns=None, diagnose=False):
     """Page numbers restart at 1 for every split file, even for reordered ranges."""
     store.require_operation(pages, 'copy')
     store.require_operation(pages, 'modify')
-    results = [previews.get(tuple(group)) if previews else None for group in groups]
+    results = [previews.get(tuple(group)) if previews and not diagnose else None for group in groups]
     tasks = ((i, group) for i, group in enumerate(groups) if results[i] is None)
     stopped, lock, loading = Event(), Lock(), Lock()
     completed, root = len(groups) - results.count(None), None
@@ -580,6 +656,7 @@ def recognize_groups(store, pages, groups, profiles, progress=None, cancel=None,
         nonlocal completed
         with ExitStack() as resources:
             reader = _Reader(store, resources, cancelled, runtime, runtime_dir)
+            reader.diagnose = diagnose
             reader.auto_rotate = auto_rotate
             reader.manual_turns = manual_turns or {}
             def cover(group):

@@ -99,6 +99,8 @@ def main() -> None:
                      "PIL.WebPImagePlugin", "PIL.TiffImagePlugin"):
         assert required in python_modules, f"Missing module: {required}"
     assert (internal / 'app/assets/app.png').read_bytes() == packed_png(ROOT / 'app/assets/app.png')
+    preset = 'app/ocr/naming_legacy.json'
+    assert (internal / preset).read_bytes() == (ROOT / preset).read_bytes(), 'Missing or stale naming compatibility preset'
     for filename in ('home.png', 'zoom.png', 'reading.png', 'arrange.png', 'sidebar.png', 'ocr-install.png', 'ocr-run.png',
                      'crop-select.png', 'crop-place.png'):
         relative = Path('app/assets/quickstart') / filename
