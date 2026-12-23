@@ -346,7 +346,19 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     n_tot = max(1, n_prev + n_cur)
                     sliver_left = (n_prev <= 3 and n_cur / n_tot >= 0.70) or (n_prev <= 2 and n_cur >= n_prev * 2)
                     sliver_right = (n_cur <= 3 and n_prev / n_tot >= 0.70) or (n_cur <= 2 and n_prev >= n_cur * 2)
-                    if same_row and no_space and tight_glyphs and (sliver_left or sliver_right):
+                    # Geometric check: a genuine overhang means the vertical cell boundary
+                    # actually cuts through a glyph at the split. If both neighbouring glyphs
+                    # sit wholly on their own side of the boundary (the border lies in the gap
+                    # between them), they are independent values of two separate cells.
+                    left_rect, right_rect = (pr, cr) if pr[0] <= cr[0] else (cr, pr)
+                    boundary = left_rect[2] if abs(left_rect[2] - right_rect[0]) <= 2.0 else (left_rect[2] + right_rect[0]) / 2.0
+                    border_cuts_glyph = (
+                        last_c['bbox'][0] < boundary < last_c['bbox'][2]
+                        or first_c['bbox'][0] < boundary < first_c['bbox'][2]
+                    )
+                    adjacent_cols = right_rect[0] >= left_rect[2] - 2.0 and right_rect[0] > left_rect[0]
+                    if (same_row and no_space and tight_glyphs and adjacent_cols and border_cuts_glyph
+                            and (sliver_left or sliver_right)):
                         target_idx = cur_idx if n_cur >= n_prev else prev_idx
                         merged_frags[-1] = (target_idx, prev_chars + cur_chars)
                     else:

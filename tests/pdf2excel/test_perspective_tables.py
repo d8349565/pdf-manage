@@ -557,3 +557,85 @@ def test_steep_skewed_table_with_external_title_preserves_full_grid_and_title(tm
     wb.close()
     assert "外部大角度独立标题" in all_text
     assert "电机检查" in all_text and "总计复核" in all_text
+
+
+@pytest.mark.parametrize("angle_deg", [9.0, -7.0])
+def test_tight_single_char_status_column_stays_separate_from_description(tmp_path, angle_deg):
+    """A single-letter status column separated by a vertical border must not be absorbed
+    into the neighbouring description column, even when the OCR layer stores both in one
+    rotated text span."""
+    img = Image.new("L", (1300, 950), 250)
+    draw = ImageDraw.Draw(img)
+    xs = [110, 190, 660, 720, 900, 1200]
+    ys = [110 + 80 * i for i in range(10)]
+    draw.rectangle([xs[0], ys[0], xs[-1], ys[-1]], outline=10, width=3)
+    for y in ys[1:-1]:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=15, width=2)
+    for x in xs[1:-1]:
+        draw.line([(x, ys[0]), (x, ys[-1])], fill=15, width=2)
+
+    def width_px(text, size):
+        return sum(size if ord(ch) > 255 else size * 0.5 for ch in text)
+
+    # (cx, cy, text, size) in the unrotated image; text is rotated with the page.
+    items = []
+    def centre(x, y, text, size):
+        items.append((x, y, text, size))
+
+    for c, h in enumerate(["序号", "检查内容", "状态", "责任人", "备注"]):
+        centre((xs[c] + xs[c + 1]) / 2, (ys[0] + ys[1]) / 2, h, 28)
+    descs = ["消防通道畅通无阻", "应急照明灯正常", "灭火器压力在绿区", "安全出口标志完好",
+             "配电箱无杂物堆放", "疏散指示灯正常", "防火门闭门器正常", "烟感报警器正常"]
+    codes = "YNYABYYN"
+    for r, (desc, code) in enumerate(zip(descs, codes)):
+        y = (ys[r + 1] + ys[r + 2]) / 2
+        centre((xs[0] + xs[1]) / 2, y, str(r + 1), 26)
+        centre(xs[2] - 5 - width_px(desc, 26) / 2, y, desc, 26)   # ends just left of the border
+        centre(xs[2] + 5 + width_px(code, 26) / 2, y, code, 26)   # starts just right of the border
+        centre((xs[3] + xs[4]) / 2, y, ["张三", "李四", "王五"][r % 3], 26)
+        centre((xs[4] + xs[5]) / 2, y, "无" if r % 3 else "已整改", 26)
+
+    rot = img.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=250)
+    png = tmp_path / "tight_code.png"
+    rot.save(png)
+    src = tmp_path / f"tight_code_{int(angle_deg)}.pdf"
+    out = tmp_path / f"tight_code_{int(angle_deg)}.xlsx"
+    w, h = rot.size
+    cx0, cy0 = w / 2.0, h / 2.0
+    rad = math.radians(-angle_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=w * 0.5, height=h * 0.5)
+        page.insert_image(page.rect, filename=str(png))
+        for x, y, text, size in items:
+            dx, dy = x - cx0, y - cy0
+            rx, ry = cx0 + dx * ca - dy * sa, cy0 + dx * sa + dy * ca
+            tw = width_px(text, size)
+            page.insert_text(((rx - tw / 2) * 0.5, (ry + size * 0.35) * 0.5), text,
+                             fontsize=size * 0.5, fontname="china-s", render_mode=3,
+                             morph=(pymupdf.Point(rx * 0.5, ry * 0.5), pymupdf.Matrix(angle_deg)))
+        doc.save(src)
+    png.unlink(missing_ok=True)
+
+    # Precondition: the OCR layer really stores description + status letter as one span.
+    with pymupdf.open(src) as doc:
+        raw = doc[0].get_text("rawdict")
+    span_texts = ["".join(ch["c"] for ch in s["chars"]) for b in raw["blocks"]
+                  for ln in b.get("lines", []) for s in ln["spans"]]
+    assert any(descs[0] + codes[0] in txt for txt in span_texts)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    assert result.tables[0].col_count == 5
+    wb = openpyxl.load_workbook(out)
+    ws = wb.active
+    rows = [[str(c.value) if c.value is not None else "" for c in row] for row in ws.iter_rows()]
+    wb.close()
+    found = 0
+    for row in rows:
+        for desc, code in zip(descs, codes):
+            if desc in row:
+                found += 1
+                assert row[row.index(desc) + 1] == code, (desc, row)
+            assert desc + code not in row
+    assert found == len(descs)
