@@ -735,6 +735,200 @@ def test_clean_worker_always_releases_busy_flag(host, qapp, tmp_path, monkeypatc
         dialog.reject(); dialog.deleteLater()
 
 
+ANNOTATION_ERROR = '含批注、印章、链接或表单的页请先另存图片副本，再增强；原页未修改。'
+
+
+def make_scan_pdf(tmp_path, name, pages=4, annot_pages=(), link_pages=()):
+    path = tmp_path / name
+    with p.open() as doc:
+        for index in range(pages):
+            image = scan()
+            ImageDraw.Draw(image).text((40, 40), f'PAGE {index + 1}', fill=(20, 20, 20), font_size=28)
+            png = tmp_path / f'{name}-{index}.png'
+            image.save(png)
+            page = doc.new_page(width=300, height=420)
+            page.insert_image(page.rect, filename=str(png))
+            if index in annot_pages:
+                page.add_highlight_annot(p.Rect(50, 50, 200, 70))
+            if index in link_pages:
+                page.insert_link({'kind': p.LINK_URI, 'from': p.Rect(10, 10, 40, 20), 'uri': 'https://example.com'})
+        doc.save(path)
+    return path
+
+
+def turn_page(view, qapp, steps=1):
+    from PyQt6.QtGui import QWheelEvent
+    point = view.viewport().rect().center()
+    for _ in range(abs(steps)):
+        event = QWheelEvent(QPointF(point), QPointF(view.viewport().mapToGlobal(point)), QPoint(),
+            QPoint(0, -120 if steps > 0 else 120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False)
+        QApplication.sendEvent(view.viewport(), event)
+        qapp.processEvents()
+
+
+def count_process_next(dialog):
+    calls = []
+    original = dialog.process_next
+
+    def counted():
+        calls.append(1)
+        return original()
+
+    dialog.pump.timeout.disconnect()
+    dialog.pump.timeout.connect(counted)
+    return calls
+
+
+def settled(dialog, row):
+    """Row finished (result or error) and no other visible row is still pending."""
+    if row not in dialog.results and row not in dialog.preview_errors:
+        return False
+    if dialog.busy:
+        return False
+    for position in dialog.original.visible_positions():
+        other = dialog.original.rows[position]
+        if other not in dialog.results and other not in dialog.preview_errors:
+            return False
+    return True
+
+
+@pytest.mark.parametrize('kind,strength,cleanup', [('annot', 45, True), ('link', 45, True), ('annot', 70, False)])
+def test_annotated_or_linked_page_strong_bw_shows_error_and_keeps_status(host, qapp, tmp_path, kind, strength, cleanup):
+    """Real highlight annotation / link: render_scan refuses the page under strong B&W."""
+    window, warnings = host
+    if kind == 'annot':
+        path = make_scan_pdf(tmp_path, 'annot.pdf', annot_pages=(1,))
+        failing = {1}
+    else:
+        path = make_scan_pdf(tmp_path, 'link.pdf', link_pages=(0, 1, 2, 3))
+        failing = {0, 1, 2, 3}
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.strong_cleanup.setChecked(cleanup)
+        dialog.strength.setValue(strength)
+        dialog.show()
+        assert not dialog.compare.isChecked() and not dialog.original.isVisible()
+        wait(qapp, lambda: settled(dialog, 0))
+        if 0 in failing:
+            assert dialog.preview_errors.get(0) == ANNOTATION_ERROR
+            assert dialog.status.text() == ANNOTATION_ERROR
+        else:
+            assert dialog.results.get(0) is not None
+        turn_page(dialog.cleaned, qapp)
+        wait(qapp, lambda: dialog.current_row() == 1)
+        wait(qapp, lambda: settled(dialog, 1))
+        QTest.qWait(600); qapp.processEvents()
+        assert 1 in failing
+        assert dialog.preview_errors.get(1) == ANNOTATION_ERROR
+        assert 1 not in dialog.results
+        # The adjacent visible page finished afterwards; it must not replace the error.
+        assert dialog.status.text() == ANNOTATION_ERROR
+        assert not dialog.save_image.isEnabled()
+        if kind == 'annot':
+            assert dialog.results.get(2) is not None
+            turn_page(dialog.cleaned, qapp)
+            wait(qapp, lambda: dialog.current_row() == 2 and dialog.results.get(2) is not None)
+            wait(qapp, lambda: settled(dialog, 2))
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() != ANNOTATION_ERROR
+            turn_page(dialog.cleaned, qapp, -1)
+            wait(qapp, lambda: dialog.current_row() == 1)
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() == ANNOTATION_ERROR
+            turn_page(dialog.cleaned, qapp, -1)
+            wait(qapp, lambda: dialog.current_row() == 0)
+            wait(qapp, lambda: settled(dialog, 0))
+            QTest.qWait(300); qapp.processEvents()
+            assert dialog.status.text() != ANNOTATION_ERROR
+        # Changing settings clears the recorded errors and retries.
+        dialog.strong_cleanup.setChecked(False)
+        dialog.strength.setValue(45)
+        wait(qapp, lambda: dialog.results.get(dialog.current_row()) is not None and not dialog.busy)
+        assert not dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_source_page_load_failure_stops_retrying_and_shows_error(host, qapp, tmp_path, monkeypatch):
+    import app.pagepreviewlist as preview_module
+
+    window, warnings = host
+    path = make_scan_pdf(tmp_path, 'srcfail.pdf')
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    real_render = preview_module.PreviewRender
+
+    class FailThirdPage(real_render):
+        def run(self):
+            if self.key[1] == 2:
+                self.signals.ready.emit(self.key, None, '模拟源图加载失败')
+                return
+            return super().run()
+
+    monkeypatch.setattr(preview_module, 'PreviewRender', FailThirdPage)
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.show()
+        assert not dialog.original.isVisible()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        turn_page(dialog.cleaned, qapp, 2)
+        wait(qapp, lambda: dialog.current_row() == 2)
+        wait(qapp, lambda: any(key[1] == 2 for key in dialog.original.errors))
+        wait(qapp, lambda: 2 in dialog.preview_errors)
+        assert dialog.preview_errors[2] == '模拟源图加载失败'
+        assert 2 not in dialog.results
+        assert dialog.status.text() == '模拟源图加载失败'
+        assert not dialog.save_image.isEnabled()
+        # The enhanced panel shares the source failures, so it paints the error
+        # instead of staying on “正在准备页面…”.
+        assert dialog.cleaned.errors is dialog.original.errors
+        assert dialog.original.errors[dialog.cleaned.image_key(2)] == '模拟源图加载失败'
+        calls = count_process_next(dialog)
+        QTest.qWait(2500); qapp.processEvents()
+        assert len(calls) <= 2, f'process_next kept retrying: {len(calls)} calls'
+        assert not dialog.pump.isActive()
+        assert dialog.status.text() == '模拟源图加载失败'
+        dialog.cleaned.viewport().repaint(); qapp.processEvents()
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_current_page_error_status_survives_adjacent_page_processing(host, qapp, tmp_path, monkeypatch):
+    window, _ = host
+    path = make_scan_pdf(tmp_path, 'adjacent.pdf')
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        # Make the current page fail, then let an adjacent visible page be processed.
+        dialog.preview_errors[0] = '模拟预览失败：当前页'
+        dialog.results.pop(0, None)
+        dialog.status.setText(dialog.preview_errors[0])
+        neighbours = [dialog.original.rows[position] for position in dialog.original.visible_positions()]
+        neighbours = [row for row in neighbours if row != 0]
+        assert neighbours, 'expected an adjacent visible page'
+        for row in neighbours:
+            dialog.results.pop(row, None)
+        dialog.schedule()
+        wait(qapp, lambda: all(dialog.results.get(row) is not None for row in neighbours) and not dialog.busy)
+        QTest.qWait(400); qapp.processEvents()
+        assert dialog.current_row() == 0
+        assert dialog.status.text() == '模拟预览失败：当前页'
+        # Direct calls behave the same way.
+        dialog.process_next()
+        assert dialog.status.text() == '模拟预览失败：当前页'
+    finally:
+        dialog.reject(); dialog.deleteLater()
 
 @pytest.mark.parametrize('size',[(940,760),(1380,900)])
 @pytest.mark.parametrize('landscape',[False,True])

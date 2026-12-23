@@ -339,6 +339,9 @@ class WhiteningDialog(QDialog):
         self.cleaned.pump.stop()
         self.cleaned.pump.timeout.disconnect()
         self.cleaned.image_key=self.original.image_key
+        # Share load failures too, so a page whose source image failed shows that
+        # error in the enhanced panel instead of staying on “正在准备页面…”.
+        self.cleaned.errors=self.original.errors
         for preview in (self.original,self.cleaned):
             preview.setMinimumSize(180,220);preview.max_paper_width=1400;preview.set_fit_page(True)
         before.addWidget(self.original);after.addWidget(self.cleaned)
@@ -505,12 +508,19 @@ class WhiteningDialog(QDialog):
         if not self.closed and not self.crop_button.isChecked():
             self.pump.start(120)
 
+    def page_status(self,row):
+        proposal=self.proposals.get(row)
+        message='纸边已调整' if row in self.manual else ('预览已更新' if proposal is not None and proposal.confidence else '保留整页')
+        return tr('第 {p0} 页 · {p1}', p0=f'{row + 1}', p1=f'{message}')
+
     def page_changed(self,row):
         if self.original.selected_handle is not None and self.original.selected_handle[0]!=row:
             self.original.selected_handle=None;self.original.hover_handle=None
         self.sync_coordinates(row); self.schedule()
         if self.results.get(row) is not None:
             self.reviewed.add(row)
+            if not self.crop_button.isChecked():
+                self.status.setText(self.page_status(row))
         elif row in self.preview_errors:
             self.status.setText(self.preview_errors[row])
         elif not self.crop_button.isChecked():
@@ -564,12 +574,22 @@ class WhiteningDialog(QDialog):
             row=self.original.rows[position]
             if row in self.results or row in self.preview_errors:
                 continue
-            image=self.original.images.get(self.original.image_key(row))
+            key=self.original.image_key(row)
+            image=self.original.images.get(key)
             if image is None:
-                waiting=True
+                if key in self.original.errors:
+                    # The source page failed to load and will not be retried by the
+                    # shared loader; record it as a preview failure instead of waiting.
+                    self.preview_errors[row]=self.original.errors[key] or tr('无法读取图片，请换一张图片。')
+                    if row==self.current_row():
+                        self.status.setText(self.preview_errors[row])
+                    self.cleaned.viewport().update()
+                else:
+                    waiting=True
                 continue
             self.busy=True
-            self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
+            if self.current_row() not in self.preview_errors:
+                self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
             quad=self.manual.get(row,self.proposals[row].quad if row in self.proposals else None)
             QThreadPool.globalInstance().start(_Clean(self.generation,row,QImage(image),quad,
                 self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel,
@@ -610,9 +630,7 @@ class WhiteningDialog(QDialog):
                 if self.coordinate_valid:
                     self.sync_coordinates(self.current_row())
                 if row==self.current_row():
-                    proposal=self.proposals.get(row)
-                    message='纸边已调整' if row in self.manual else ('预览已更新' if proposal is not None and proposal.confidence else '保留整页')
-                    self.status.setText(tr('第 {p0} 页 · {p1}', p0=f'{row + 1}', p1=f'{message}'))
+                    self.status.setText(self.page_status(row))
             self.update_buttons()
             self.original.refresh_pages(); self.cleaned.refresh_pages(layout=not self.cleaned.fit_page)
         self.schedule()
