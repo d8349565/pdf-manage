@@ -6067,7 +6067,7 @@
   ],
   "文件名": [
     "app/namedsplitui.py:158",
-    "app/ocr/naming.py:625"
+    "app/ocr/naming.py:829"
   ],
   "文件名不能为空": [
     "app/ocr/named_split.py:634"
@@ -6483,8 +6483,8 @@
     "app/contextmenuui.py:83"
   ],
   "无法读取命名规则，请选择有效的命名配置文件（JSON）。": [
-    "app/ocr/naming.py:188",
-    "app/ocr/naming.py:197"
+    "app/ocr/naming.py:200",
+    "app/ocr/naming.py:209"
   ],
   "无法读取图片，请换一张图片。": [
     "app/imageui.py:32",

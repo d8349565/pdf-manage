@@ -71,6 +71,126 @@ def test_merged_sequence_heading_never_consumes_an_item_slot(tmp_path):
     assert '产品名称' in item.review
 
 
+@pytest.mark.parametrize('key,heading,peer', [
+    ('产品名称', '产品名称', '产品编码'), ('输出', '产品名称', '产品编码'),
+    ('客户名称', '课程名称', '课程编号'), ('Title', 'Task', 'Ref'),
+])
+def test_detail_uses_configured_column_not_the_neighbor_heading(tmp_path, key, heading, peer):
+    rule = dict(name='表格', filenamePattern='{'+key+'}',
+                fields=[dict(key=key, anchors=[heading], multiple=True, maxItems=3)],
+                regions=[dict(fieldKey=key, x=.05, y=.18, width=.35, height=.6)])
+    p, = load_profiles(save_config(tmp_path, rule))
+    header = [line(heading, .13, .31), line(peer, .30, .31)]
+    cells = [line('甲项', .13, .36), line('A01', .30, .36),
+             line('乙项', .13, .42), line('B02', .30, .42)]
+    item = suggest(p, reversed(header+cells), '')
+    assert item.stem == '甲项、乙项' and not item.review
+    # The same layout, with only the configured column changed.
+    rule['fields'][0]['anchors'] = [peer]
+    other, = load_profiles(save_config(tmp_path, rule))
+    item = suggest(other, header+cells, '')
+    assert item.stem == 'A01、B02' and not item.review
+
+
+def test_empty_and_competing_columns_cannot_supply_a_name(product_box):
+    for lines in ([line('产品名称', .07, .30), line('产品编码', .17, .30)],
+                  [line('产品编码', .10, .30)],
+                  [line('产品编码', .10, .30), line('AX-72', .10, .38)],
+                  [line('上方文字', .09, .26), line('产品名称', .09, .30)]):
+        result = suggest(product_box, lines, '', recheck=lambda _: [[line(v.text, v.x, v.y) for v in lines]])
+        assert not result.stem and result.review
+
+
+@pytest.mark.parametrize('anchor,wrong', [('品名', '产品编码'), ('产品编码', '产品名称')])
+def test_a_competing_column_cannot_replace_a_missing_target(tmp_path, anchor, wrong):
+    rule = dict(name='示例', filenamePattern='{结果}',
+                fields=[dict(key='结果', anchors=[anchor], multiple=True)],
+                regions=[dict(fieldKey='结果', x=.05, y=.18, width=.35, height=.6)])
+    p, = load_profiles(save_config(tmp_path, rule))
+    def read():
+        return [line(wrong, .18, .32), line('A', .18, .4), line('B', .18, .46)]
+    item = suggest(p, read(), '', recheck=lambda _: [read()])
+    assert not item.stem and item.review
+    # Only the final, wider reading reveals the competing heading.
+    item = suggest(p, read()[1:], '', recheck=lambda _: [read()[1:], read()])
+    assert not item.stem and item.review
+
+
+def test_excluded_peer_does_not_erase_the_target_heading(tmp_path):
+    p, = load_profiles(save_config(tmp_path, dict(profile(), noiseMarkers=['产品编码'])))
+    lines = [line('产品名称', .13, .31), line('产品编码', .30, .31),
+             line('甲项', .13, .36), line('A01', .30, .36)]
+    item = suggest(p, lines, '')
+    assert dict(item.values)['产品名称'] == '甲项' and '产品名称' not in item.review
+
+
+def test_exact_configured_header_wins_and_data_ending_with_an_anchor_is_kept(tmp_path):
+    rule = dict(name='清单', filenamePattern='{明细}',
+                fields=[dict(key='明细', anchors=['项目', '工作项目'], multiple=True)],
+                regions=[dict(fieldKey='明细', x=.05, y=.18, width=.35, height=.6)])
+    p, = load_profiles(save_config(tmp_path, rule))
+    lines = [line('预算项目', .12, .3), line('工作项目', .30, .3),
+             line('项目:旁列', .12, .35), line('保养项目', .30, .35)]
+    result = suggest(p, lines, '')
+    assert result.stem == '保养项目' and not result.review
+
+
+def test_only_the_profile_defines_its_extra_headers_and_exclusions(tmp_path):
+    rule = dict(name='样例', filenamePattern='{结果}',
+                fields=[dict(key='结果', anchors=['项目'], multiple=True)],
+                regions=[dict(fieldKey='结果', x=.05, y=.18, width=.35, height=.6)])
+    data = [line('项目', .12, .3), line('组别', .27, .3), line('甲', .12, .36)]
+    configured, plain = load_profiles(save_config(tmp_path, dict(rule, extraHeaders=['组别']), rule))
+    assert suggest(configured, data, '').stem == '甲'
+    assert suggest(plain, data, '').stem == '甲'
+    p, = load_profiles(save_config(tmp_path, dict(rule, noiseMarkers=['跳过'], extraTitles=['分节'])))
+    data = [line('项目', .12, .30), line('序号', .27, .30), line('甲', .12, .36),
+            line('跳过此行', .12, .41), line('分节', .12, .45), line('乙', .12, .50),
+            line('02', .27, .50)]
+    item = suggest(p, data, '')
+    assert item.stem == '甲' and not item.review
+    data.insert(-2, line('项目', .12, .48))
+    assert suggest(p, data, '').stem == '甲、乙'
+
+
+def test_merged_heading_separates_preamble_even_with_no_literal_field_name(product_box):
+    lines = [line('附页文字', .09, .25), line('序号品名', .09, .30),
+             line('甲', .09, .35), line('乙', .09, .40), line('丙', .09, .45)]
+    item = suggest(product_box, lines, '')
+    assert item.stem == '甲、乙、丙' and item.review
+    lines[1] = line('产品名称及规格', .09, .30)
+    lines.append(line('数量', .18, .30))
+    item = suggest(product_box, lines, '')
+    assert item.stem == '甲、乙、丙' and not item.review
+
+
+@pytest.mark.parametrize('heading,left,right', [
+    ('序号品名', '1', '甲'), ('产品名称产品编码', '甲', 'A01'), ('产品编码产品名称', 'A01', '甲'),
+])
+def test_merged_headings_never_turn_into_values(product_box, heading, left, right):
+    lines = [Line(heading, .03, .29, .19, .31), line(left, .06, .36), line(right, .16, .36)]
+    result = suggest(product_box, lines, '')
+    assert result.stem == '甲' and result.review
+
+
+def test_preamble_cannot_be_confirmed_as_a_cell_even_before_regex(product_box):
+    def read():
+        return [line('大家好!请阅读以下内容,谢谢。', .10, .26)]
+    item = suggest(product_box, read(), '', recheck=lambda _: [read(), read()])
+    assert not item.stem and item.review
+
+
+def test_recheck_locating_the_column_supersedes_text_above_it_but_not_conflicting_cells(product_box):
+    introduction = line('上方文字', .09, .26)
+    full = [introduction, line('品名', .09, .30), line('甲', .09, .35), line('乙', .09, .40)]
+    for first in ([introduction], [introduction, line('甲', .09, .35)]):
+        item = suggest(product_box, first, '', recheck=lambda _: [full])
+        assert item.stem == '甲、乙' and not item.review
+    initial = [line('丙', .09, .35), line('乙', .09, .40)]
+    item = suggest(product_box, initial, '', recheck=lambda _: [full])
+    assert item.issues == (('产品名称', 'conflict'),)
+
+
 @pytest.mark.parametrize('prefix', ['1.客户：', '（一）买方:', ''])
 @pytest.mark.parametrize('price_x', [.05, .35])
 def test_analysis_form_keeps_pricing_headers_out_of_the_product_column(tmp_path, prefix, price_x):
