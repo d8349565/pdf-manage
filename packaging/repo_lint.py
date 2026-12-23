@@ -254,13 +254,13 @@ def check_batch_files(root: Path = ROOT) -> list[str]:
 
 
 def check_installer_contract(root: Path = ROOT) -> list[str]:
-    """Enforce fixed installer output path dist-installer/ZhiXuPDF-Setup.exe."""
+    """Enforce the single staging location for installers."""
     errors: list[str] = []
     iss = root / "packaging" / "pdf-manage.iss"
     if iss.is_file():
         txt = iss.read_text(encoding="utf-8-sig")
         setup = "\n".join(re.findall(r"(?ims)^[ \t]*\[Setup\][ \t]*$.*?(?=^[ \t]*\[|\Z)", txt))
-        for key, expected in (("OutputDir", r"..\dist-installer"), ("OutputBaseFilename", "ZhiXuPDF-Setup")):
+        for key, expected in (("OutputDir", r"..\release\.stage"), ("OutputBaseFilename", "ZhiXuPDF-Setup")):
             values = re.findall(rf"(?im)^[ \t]*{key}[ \t]*=[ \t]*(.*)$", setup)
             if [value.strip() for value in values] != [expected]:
                 errors.append(f"packaging/pdf-manage.iss: define {key}={expected} once in [Setup]")
@@ -312,7 +312,7 @@ def check_repo_hygiene(root: Path = ROOT) -> list[str]:
         for rel in filter(None, tracked.split("\0")):
             lower = rel.lower()
             path = Path(lower)
-            if (lower == "app/assets/donation.png" or lower.startswith("data/")
+            if (lower == "app/assets/donation.png" or lower.startswith(("data/", "release/"))
                     or path.name == ".env" or path.name.startswith(".env.")
                     or {".agents", ".aws", ".codex"}.intersection(path.parts[:-1])):
                 errors.append(f"Tracked private file forbidden: {rel}")

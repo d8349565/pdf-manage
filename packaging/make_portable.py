@@ -71,11 +71,12 @@ def make_portable(source, target):
 
 
 if __name__ == '__main__':
+    from release_paths import PROGRAM, STAGE, PORTABLE, output_path
     parser = argparse.ArgumentParser()
-    parser.add_argument('--source', type=Path, default=ROOT / 'dist/ZhiXuPDF')
-    parser.add_argument('--output', type=Path, default=ROOT / f'dist-portable/ZhiXuPDF-Portable-v{__version__}.zip')
+    parser.add_argument('--source', type=Path, default=PROGRAM)
+    parser.add_argument('--output', type=Path, default=STAGE / PORTABLE)
     options = parser.parse_args()
-    result = make_portable(options.source, options.output)
+    result = make_portable(options.source, output_path(options.output))
     (ROOT / 'build').mkdir(exist_ok=True)
     (ROOT / 'build/portable-report.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(result, ensure_ascii=True))

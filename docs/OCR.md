@@ -5,7 +5,7 @@
 
 ## 安装与使用
 
-**升级到 v1.6.1 后，请单独更新 OCR 包。** 已装旧包时，打开 PDF，进入“工具 → 文字识别（OCR）→ 管理组件”，点“GitHub 下载”并按提示安装。离线安装请使用 [v1.6.1 的 OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip)（约 14.6 MB）。新旧包同名，请核对下载版本。
+**v1.6.2 继续使用 v1.6.1 的 OCR 包。已安装该包的用户无需重新下载。** 已装旧包时，打开 PDF，进入“工具 → 文字识别（OCR）→ 管理组件”，点“GitHub 下载”并按提示安装。离线安装请使用 [v1.6.1 的 OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip)（约 14.6 MB）。新旧包同名，请核对下载版本。
 
 1. 在“工具 → 文字识别（OCR）”或“帮助与关于 → 操作指南”第 6 页优先点“GitHub 下载”。安装版和绿色版下载失败时会尝试 Gitee，校验完成后由你选择安装位置。商店版在浏览器中下载，GitHub 访问不便时点旁边的“Gitee 下载”。已有兼容 OCR 包可从第 3 步开始。
 2. 如果已有官方 `ZhiXuPDF-OCR-win-x64.zip`，在指南首页或第 6 页点“导入 OCR 包…”，选中 ZIP，确认目录后点“安装到此位置”。文字识别和 PDF 转 Word 窗口也提供本地安装入口。
@@ -23,7 +23,7 @@
 
 ## 旧版兼容性
 
-OCR 包与主程序分别更新。已安装的旧包可继续使用原有功能。启用原生识别加速、金额复核和逐字定位需要 v1.6.1 主程序和新版 OCR 包。
+OCR 包与主程序分别更新。已安装的旧包可继续使用原有功能。启用原生识别加速、金额复核和逐字定位需要 v1.6.1 或更新的主程序和对应的 OCR 包。
 
 | OCR 包来源 | 升级后可用的功能 |
 | --- | --- |
@@ -160,22 +160,22 @@ Word 排版与 Excel 组织参考 [Adobe 的文字流与页面版式说明](http
 ```powershell
 python -m pip install -r packaging/requirements-build.txt
 python -m pip install --target build/ocr-deps -r packaging/requirements-ocr.txt
-python packaging/build_ocr.py --deps build/ocr-deps --download-models --output dist-ocr/local-build
+python packaging/build_ocr.py --deps build/ocr-deps --download-models --output release/.stage/ocr
 ```
 
 首次构建模型显式联网下载；已有经过校验的 `build/ocr-models` 时去掉 `--download-models`。
 每次 OCR 包构建使用新的输出目录，脚本不会覆盖已有包。
 OCR 包 ZIP 与 `build/` 模型、依赖缓存均不进入 Git。
 
-基础程序和安装器继续使用 `build.bat`。仅将基础 `dist/ZhiXuPDF/` 放入安装器，OCR 包单独分发。
+基础程序和安装器继续使用 `build.bat`。仅将基础 `release/.stage/ZhiXuPDF/` 放入安装器，OCR 包单独分发。上面的命令用于临时核验。构建新发行包时省略 `--output`，脚本默认写入 `release/ocr/vX.Y.Z/`。本机试包可改用 `--preview`，不要用未验收文件替换已发布的包。
 无需在安装脚本中调用模型下载或将依赖安装到用户 Python 环境。
 
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
 python -m pytest -q --basetemp build/tests-release --junitxml=build/regressions.xml
-python packaging/ocr_poc.py --runtime dist-ocr/local-build/package --output build/poc-release
-python packaging/verify_exe.py --run-runtime --ocr-runtime dist-ocr/local-build/package
-python packaging/measure_ocr.py --base dist/ZhiXuPDF --ocr dist-ocr/local-build --report build/ocr-size-report.json
+python packaging/ocr_poc.py --runtime release/.stage/ocr/package --output build/poc-release
+python packaging/verify_exe.py --run-runtime --ocr-runtime release/.stage/ocr/package
+python packaging/measure_ocr.py --base release/.stage/ZhiXuPDF --ocr release/.stage/ocr --report build/ocr-size-report.json
 ```
 
 ## 验证范围

@@ -20,6 +20,45 @@ def test_live_repo_invariants_pass():
     assert not errors, "Repository invariant violations:\n" + "\n".join(errors)
 
 
+def test_release_paths_separate_tests_and_shared_ocr(tmp_path, monkeypatch):
+    import release_paths as paths
+    base = tmp_path / 'release'
+    monkeypatch.setattr(paths, 'RELEASE', base)
+    monkeypatch.setattr(paths, 'APP_IS_PRERELEASE', False)
+    assert paths.destination() == base / paths.TAG
+    assert paths.destination(ocr=True) == base / 'ocr' / paths.TAG
+    assert paths.destination(preview=True).parent == base / 'preview' / paths.TAG
+    with pytest.raises(ValueError):
+        paths.output_path(base / '..' / 'other')
+    with pytest.raises(ValueError):
+        paths.output_path(tmp_path / 'dist')
+
+
+def test_release_archive_keeps_published_bytes_and_lists_shared_ocr(tmp_path, monkeypatch):
+    import check_version
+    import release_paths as paths
+    from app.installerupdate import OCR_PACKAGE
+    base = tmp_path / 'release'
+    stage = base / '.stage'
+    stage.mkdir(parents=True)
+    monkeypatch.setattr(check_version, 'check_version', lambda **kw: None)
+    monkeypatch.setattr(paths, 'ROOT', tmp_path)
+    monkeypatch.setattr(paths, 'RELEASE', base)
+    monkeypatch.setattr(paths, 'STAGE', stage)
+    monkeypatch.setattr(paths, 'APP_IS_PRERELEASE', False)
+    (stage / paths.SETUP).write_bytes(b'installer')
+    (stage / paths.PORTABLE).write_bytes(b'portable')
+    release = paths.archive()
+    assert sorted(f.name for f in release.iterdir()) == sorted([paths.SETUP, paths.PORTABLE, 'SHA256SUMS.txt'])
+    assert f'{OCR_PACKAGE.sha256}  {paths.OCR}' in (release / 'SHA256SUMS.txt').read_text(encoding='ascii')
+    assert paths.archive() == release
+    (stage / paths.SETUP).write_bytes(b'different')
+    with pytest.raises(FileExistsError):
+        paths.archive()
+    assert (release / paths.SETUP).read_bytes() == b'installer'
+    assert (paths.archive(preview=True) / paths.SETUP).read_bytes() == b'different'
+
+
 def test_translation_catalogues_and_tr_ast_checks():
     proc = subprocess.run(
         [sys.executable, str(ROOT / "packaging" / "sync_translations.py"), "--check", "--require-complete"],

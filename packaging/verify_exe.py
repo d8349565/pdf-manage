@@ -24,8 +24,9 @@ from build_assets import compact_catalogue, packed_png
 
 
 def main() -> None:
+    from release_paths import PROGRAM
     parser = argparse.ArgumentParser()
-    parser.add_argument("executable", nargs="?", type=Path, default=ROOT / "dist" / APP_SLUG / APP_EXE_NAME)
+    parser.add_argument("executable", nargs="?", type=Path, default=PROGRAM / APP_EXE_NAME)
     parser.add_argument("--skip-runtime", action="store_true", help="Only inspect PE resources and packaged files")
     parser.add_argument("--run-runtime", action="store_true", help="Explicitly opt in to functional self-tests")
     parser.add_argument("--ocr-runtime", type=Path, help="Explicitly verify the optional local OCR runtime")

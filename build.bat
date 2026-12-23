@@ -48,7 +48,8 @@ set "PYTHONPATH="
 set "PYINSTALLER_ZLIB_COMPRESSION_LEVEL=9"
 set "PYINSTALLER_CONFIG_DIR=%CD%\build\pyinstaller-cache"
 
-if "%SETUP_ONLY%"=="1" goto build_installer
+set "ARCHIVE_ARGS="
+if "%LOCAL_PREVIEW%"=="1" set "ARCHIVE_ARGS=--preview"
 
 if exist ".venv\Scripts\python.exe" goto dependencies
 if defined EXPLICIT_PYTHON goto explicit_python
@@ -64,7 +65,7 @@ if errorlevel 1 goto failed
 
 :dependencies
 set "BUILD_PYTHON=%CD%\.venv\Scripts\python.exe"
-powershell -NoProfile -Command "$exePath = Join-Path (Get-Location) 'dist\ZhiXuPDF\ZhiXuPDF.exe'; if (Get-Process -Name ZhiXuPDF -ErrorAction SilentlyContinue | Where-Object Path -EQ $exePath) { Write-Host 'ERROR: Close ZhiXuPDF.exe before building.'; exit 1 }; if (Get-Process -Name ZhiXuPDF-Setup -ErrorAction SilentlyContinue) { Write-Host 'ERROR: Close ZhiXuPDF-Setup.exe before building.'; exit 1 }"
+powershell -NoProfile -Command "$exePath = Join-Path (Get-Location) 'release\.stage\ZhiXuPDF\ZhiXuPDF.exe'; if (Get-Process -Name ZhiXuPDF -ErrorAction SilentlyContinue | Where-Object Path -EQ $exePath) { Write-Host 'ERROR: Close ZhiXuPDF.exe before building.'; exit 1 }; if (Get-Process -Name ZhiXuPDF-Setup -ErrorAction SilentlyContinue) { Write-Host 'ERROR: Close ZhiXuPDF-Setup.exe before building.'; exit 1 }"
 if errorlevel 1 goto failed
 "%BUILD_PYTHON%" -c "import sys,struct; sys.exit(0 if sys.version_info >= (3,10) and struct.calcsize('P') == 8 else 1)"
 if errorlevel 1 goto wrong_python
@@ -74,6 +75,9 @@ if "%LOCAL_PREVIEW%"=="1" (
     "%BUILD_PYTHON%" "packaging\check_version.py"
 )
 if errorlevel 1 goto failed
+"%BUILD_PYTHON%" "packaging\release_paths.py" --prepare
+if errorlevel 1 goto failed
+if "%SETUP_ONLY%"=="1" goto build_installer
 echo [1/6] Installing verified build dependencies...
 "%BUILD_PYTHON%" -m pip install --disable-pip-version-check -r "packaging\requirements-build.txt"
 if errorlevel 1 goto failed
@@ -90,7 +94,7 @@ if errorlevel 1 goto failed
 
 :package
 echo [4/6] Building directory application...
-"%BUILD_PYTHON%" -m PyInstaller --noconfirm --clean --workpath "build\onedir" "pdf-manage.spec"
+"%BUILD_PYTHON%" -m PyInstaller --noconfirm --clean --distpath "release\.stage" --workpath "build\onedir" "pdf-manage.spec"
 if errorlevel 1 goto failed
 
 echo [5/6] Inspecting the application package...
@@ -103,12 +107,12 @@ if "%SKIP_SETUP%"=="1" goto done
 
 :build_installer
 echo [6/6] Building setup installer (ZhiXuPDF-Setup.exe)...
-if not exist "dist\ZhiXuPDF\ZhiXuPDF.exe" (
-    echo ERROR: dist\ZhiXuPDF\ZhiXuPDF.exe not found. Build directory application first.
+if not exist "release\.stage\ZhiXuPDF\ZhiXuPDF.exe" (
+    echo ERROR: release\.stage\ZhiXuPDF\ZhiXuPDF.exe not found. Build directory application first.
     goto failed
 )
-if not exist "dist\ZhiXuPDF\_internal\python*.dll" (
-    echo ERROR: dist\ZhiXuPDF\_internal\python*.dll not found.
+if not exist "release\.stage\ZhiXuPDF\_internal\python*.dll" (
+    echo ERROR: release\.stage\ZhiXuPDF\_internal\python*.dll not found.
     goto failed
 )
 if not exist "packaging\pdf-manage.iss" (
@@ -138,8 +142,8 @@ if not exist "%ZHIXUPDF_SETUP_COMPILER%" (
 )
 
 if not exist "build" mkdir "build"
-REM Installers must be compiled directly into this fixed repository directory.
-set "ZHIXUPDF_SETUP_OUTPUT=%CD%\dist-installer"
+REM Stage the installer at the path fixed by the Inno Setup script.
+set "ZHIXUPDF_SETUP_OUTPUT=%CD%\release\.stage"
 if not exist "%ZHIXUPDF_SETUP_OUTPUT%" mkdir "%ZHIXUPDF_SETUP_OUTPUT%"
 if errorlevel 1 goto failed
 set "ZHIXUPDF_SETUP_LOG=%CD%\build\setup-compiler.log"
@@ -151,15 +155,22 @@ if not "%ZHIXUPDF_SETUP_EXIT%"=="0" goto setup_failed
 findstr /c:"Successful compile" "%ZHIXUPDF_SETUP_LOG%" >nul
 if errorlevel 1 goto setup_failed
 if not exist "%ZHIXUPDF_SETUP_OUTPUT%\ZhiXuPDF-Setup.exe" goto setup_failed
+"%BUILD_PYTHON%" "packaging\verify_exe.py" --skip-runtime --installer "%ZHIXUPDF_SETUP_OUTPUT%\ZhiXuPDF-Setup.exe"
+if errorlevel 1 goto failed
 set "ZHIXUPDF_SETUP_BUILT=1"
 
 :done
+if "%SETUP_ONLY%"=="1" if not "%ZHIXUPDF_SETUP_BUILT%"=="1" goto failed
+if "%SETUP_ONLY%"=="1" set "ARCHIVE_ARGS=%ARCHIVE_ARGS% --setup-only"
+if not "%ZHIXUPDF_SETUP_BUILT%"=="1" set "ARCHIVE_ARGS=%ARCHIVE_ARGS% --skip-setup"
+"%BUILD_PYTHON%" "packaging\release_paths.py" %ARCHIVE_ARGS%
+if errorlevel 1 goto failed
 echo.
 echo ========================================================
 echo Build complete:
-echo   Application: dist\ZhiXuPDF\ZhiXuPDF.exe
+echo   Staged application: release\.stage\ZhiXuPDF\ZhiXuPDF.exe
 if "%ZHIXUPDF_SETUP_BUILT%"=="1" (
-    echo   Installer:   dist-installer\ZhiXuPDF-Setup.exe
+    echo   Staged installer:   release\.stage\ZhiXuPDF-Setup.exe
 )
 echo   Report:      build\build-report.json
 echo ========================================================

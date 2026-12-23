@@ -18,13 +18,17 @@ python -m venv .venv
 
 ## 构建
 
-在仓库根目录运行 `.\build.bat`。正式构建要求当前提交带有同版本标签。尚未发布的本机改动可用 `.\build.bat --preview`，对应版本标签须已在当前提交的历史中。构建包括依赖安装、应用打包、静态检查和绿色 ZIP 生成。安装了 Inno Setup 时也会生成安装包。
+在仓库根目录运行 `.\build.bat`。正式构建要求当前提交带有同版本标签。尚未发布的本机改动可用 `.\build.bat --preview`，对应版本标签须已在当前提交的历史中。构建包括依赖安装、应用打包、静态检查和绿色 ZIP 生成。安装了 Inno Setup 时也会生成安装包。正式版和预览版都归档到根目录的 `release/`，检查完成前不要清理暂存目录。正式版遇到同名但内容不同的文件会停止，测试请使用 `--preview`。
 
 | 产物 | 位置 |
 | --- | --- |
-| 目录式程序 | `dist/ZhiXuPDF/`，使用时保留整个目录 |
-| 安装包 | `dist-installer/ZhiXuPDF-Setup.exe` |
-| 绿色版 | `dist-portable/` |
+| 目录式程序 | `release/.stage/ZhiXuPDF/`，使用时保留整个目录 |
+| 安装包 | `release/vX.Y.Z/ZhiXuPDF-Setup.exe` |
+| 绿色版 | `release/vX.Y.Z/ZhiXuPDF-Portable-vX.Y.Z.zip` |
+| 校验文件 | `release/vX.Y.Z/SHA256SUMS.txt` |
+| 本机测试和预览 | `release/preview/vX.Y.Z/时间戳/` |
+| OCR 发行包 | `release/ocr/vX.Y.Z/ZhiXuPDF-OCR-win-x64.zip` |
+| 商店发行包 | `release/msix/vX.Y.Z/构建标识/` |
 | 静态检查报告 | `build/build-report.json` |
 
 打包随程序提供 `_internal/licenses/` 和 `SOURCES.txt`，记录实际依赖和对应源码。更改核心依赖时核对上游许可。OCR 包独立构建和分发，组件兼容性及构建方法见 [OCR 说明](OCR.md)。发版和镜像同步见 [仓库维护](REPOSITORY.md)。
@@ -38,7 +42,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pytest -q --basetemp build/tests
 ```
 
-按改动运行对应回归。Windows CI 按模块运行测试，生成 JUnit 报告，并检查基础应用、安装器与独立 OCR 包。需核对本机安装器时，可以运行 `python packaging/verify_exe.py --skip-runtime --installer dist-installer/ZhiXuPDF-Setup.exe`。
+按改动运行对应回归。Windows CI 按模块运行测试，生成 JUnit 报告，并检查基础应用、安装器与独立 OCR 包。需核对本机安装器时，可以运行 `python packaging/verify_exe.py --skip-runtime --installer release/.stage/ZhiXuPDF-Setup.exe`。
 
 正式发布时按改动范围安排实机验收：
 

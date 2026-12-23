@@ -108,6 +108,7 @@ venv/
 dist/
 dist-installer/
 dist-ocr*/
+/release/
 build/
 /Data/
 credentials*

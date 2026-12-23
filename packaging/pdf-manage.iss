@@ -1,6 +1,6 @@
 #define MyAppExeName "ZhiXuPDF.exe"
 #ifndef MyAppPackageDir
-  #define MyAppPackageDir "..\dist\ZhiXuPDF"
+  #define MyAppPackageDir "..\release\.stage\ZhiXuPDF"
 #endif
 #define MyAppName GetStringFileInfo(MyAppPackageDir + "\" + MyAppExeName, "ProductName")
 #define MyAppVersion GetStringFileInfo(MyAppPackageDir + "\" + MyAppExeName, "ProductVersion")
@@ -26,7 +26,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; All installer builds use this directory and filename, including preview builds.
-OutputDir=..\dist-installer
+OutputDir=..\release\.stage
 OutputBaseFilename=ZhiXuPDF-Setup
 Compression=lzma2/ultra64
 SolidCompression=yes

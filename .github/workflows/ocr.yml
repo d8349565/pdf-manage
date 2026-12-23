@@ -48,7 +48,7 @@ jobs:
       - name: Build and inspect the base application
         run: |
           python packaging/make_icon.py
-          python -m PyInstaller --noconfirm pdf-manage.spec
+          python -m PyInstaller --noconfirm --distpath release/.stage pdf-manage.spec
           python packaging/verify_exe.py --skip-runtime
       - name: Build the base installer without optional OCR files
         shell: pwsh
@@ -60,7 +60,7 @@ jobs:
           if (-not $setupCompiler) { throw 'Inno Setup compiler not found on this runner.' }
           & $setupCompiler packaging/pdf-manage.iss
           if ($LASTEXITCODE -ne 0) { throw 'Base installer build failed.' }
-          python packaging/verify_exe.py --skip-runtime --installer dist-installer/ZhiXuPDF-Setup.exe
+          python packaging/verify_exe.py --skip-runtime --installer release/.stage/ZhiXuPDF-Setup.exe
           if ($LASTEXITCODE -ne 0) { throw 'Installer version validation failed.' }
       - name: Verify Rust toolchain for native OCR worker
         run: rustc --version && cargo --version
@@ -69,13 +69,13 @@ jobs:
       - name: Prepare an isolated CPU runtime
         run: python -m pip install --target build/ocr-deps -r packaging/requirements-ocr.txt
       - name: Build the optional offline package
-        run: python packaging/build_ocr.py --deps build/ocr-deps --download-models
+        run: python packaging/build_ocr.py --output release/.stage/ocr --deps build/ocr-deps --download-models
       - name: Real-model synthetic PoC and original search UI
-        run: python packaging/ocr_poc.py --runtime dist-ocr/package --output build/ci-poc
+        run: python packaging/ocr_poc.py --runtime release/.stage/ocr/package --output build/ci-poc
       - name: Frozen base and optional runtime together
-        run: python packaging/verify_exe.py --run-runtime --ocr-runtime dist-ocr/package
+        run: python packaging/verify_exe.py --run-runtime --ocr-runtime release/.stage/ocr/package
       - name: Measure both packages and reject OCR dependencies in the base
-        run: python packaging/measure_ocr.py --base dist/ZhiXuPDF --ocr dist-ocr --report build/ocr-size-report.json
+        run: python packaging/measure_ocr.py --base release/.stage/ZhiXuPDF --ocr release/.stage/ocr --report build/ocr-size-report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -89,9 +89,11 @@ jobs:
         if: success()
         with:
           name: base-windows-installer
-          path: dist-installer/ZhiXuPDF-Setup.exe
+          path: release/.stage/ZhiXuPDF-Setup.exe
+          include-hidden-files: true
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: optional-offline-ocr
-          path: dist-ocr/ZhiXuPDF-OCR-win-x64.zip
+          path: release/.stage/ocr/ZhiXuPDF-OCR-win-x64.zip
+          include-hidden-files: true

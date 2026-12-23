@@ -259,11 +259,13 @@ def collect_rust_licenses(manifest_path: Path, licenses_dir: Path):
 
 
 def main():
+    from release_paths import destination, output_path
     parser = argparse.ArgumentParser()
     parser.add_argument('--deps', type=Path, help='Isolated pip --target directory containing onnxruntime')
     parser.add_argument('--models', type=Path, default=ROOT / 'build' / 'ocr-models')
     parser.add_argument('--download-models', action='store_true')
-    parser.add_argument('--output', type=Path, default=ROOT / 'dist-ocr')
+    parser.add_argument('--output', type=Path, help='Override output inside the project release directory')
+    parser.add_argument('--preview', action='store_true', help='Use a separate, timestamped test directory')
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT))
     if args.deps:
@@ -281,11 +283,11 @@ def main():
     if not ort_dll.is_file():
         raise ValueError(f'Missing ONNX Runtime C API library: {ort_dll}')
 
-    prepare_models(args.models, download=args.download_models)
-    output = args.output.resolve()
+    output = output_path(args.output) if args.output else destination(preview=args.preview, ocr=True)
     package = output / 'package'
-    if package.exists():
+    if package.exists() or (output / 'ZhiXuPDF-OCR-win-x64.zip').exists():
         raise ValueError('Choose a new --output directory; existing packages are never overwritten')
+    prepare_models(args.models, download=args.download_models)
 
     target_dir = ROOT / 'build' / 'ocr-worker-target'
     worker_exe = build_native_worker(target_dir)

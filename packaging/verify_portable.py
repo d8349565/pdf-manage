@@ -121,9 +121,10 @@ def native_integration(installed, portable, environment):
 
 
 def main():
+    from release_paths import RELEASE, PROGRAM, TAG, PORTABLE
     parser = argparse.ArgumentParser()
-    parser.add_argument('--zip', type=Path, default=ROOT / f'dist-portable/ZhiXuPDF-Portable-v{__version__}.zip')
-    parser.add_argument('--exe', type=Path, default=ROOT / 'dist/ZhiXuPDF' / APP_EXE_NAME)
+    parser.add_argument('--zip', type=Path, default=RELEASE / TAG / PORTABLE)
+    parser.add_argument('--exe', type=Path, default=PROGRAM / APP_EXE_NAME)
     parser.add_argument('--run-runtime', action='store_true')
     parser.add_argument('--native-integration', action='store_true', help='Explicit temporary registry/COM checks; no context menus are enabled')
     parser.add_argument('--report', type=Path, help='Optional verification report path')
