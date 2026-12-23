@@ -319,6 +319,42 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     if cx0 <= cx < cx1 and cy0 <= cy < cy1:
                         fragments.setdefault(idx, []).append(char)
                         break
+            if len(fragments) > 1:
+                # Re-attach tiny border-overhang slivers of a single continuous non-spaced phrase
+                # (common when OCR boxes slightly overhang a vertical grid line into an adjacent column).
+                ordered = sorted(
+                    fragments.items(),
+                    key=lambda item: min(c['bbox'][0] for c in item[1]),
+                )
+                merged_frags: list[tuple[int, list[dict]]] = [ordered[0]]
+                for cur_idx, cur_chars in ordered[1:]:
+                    prev_idx, prev_chars = merged_frags[-1]
+                    pr = raw_cell_rects[prev_idx]
+                    cr = raw_cell_rects[cur_idx]
+                    v_overlap = min(pr[3], cr[3]) - max(pr[1], cr[1])
+                    min_h = max(1.0, min(pr[3] - pr[1], cr[3] - cr[1]))
+                    same_row = v_overlap >= min_h * 0.5
+                    last_c = prev_chars[-1]
+                    first_c = cur_chars[0]
+                    no_space = bool(last_c['c'].strip()) and bool(first_c['c'].strip())
+                    char_ws = [max(1.0, c['bbox'][2] - c['bbox'][0]) for c in prev_chars + cur_chars if c['c'].strip()]
+                    med_cw = sorted(char_ws)[len(char_ws) // 2] if char_ws else 8.0
+                    gap = first_c['bbox'][0] - last_c['bbox'][2]
+                    tight_glyphs = gap <= med_cw * 0.35
+                    n_prev = sum(1 for c in prev_chars if c['c'].strip())
+                    n_cur = sum(1 for c in cur_chars if c['c'].strip())
+                    n_tot = max(1, n_prev + n_cur)
+                    sliver_left = (n_prev <= 3 and n_cur / n_tot >= 0.70) or (n_prev <= 2 and n_cur >= n_prev * 2)
+                    sliver_right = (n_cur <= 3 and n_prev / n_tot >= 0.70) or (n_cur <= 2 and n_prev >= n_cur * 2)
+                    if same_row and no_space and tight_glyphs and (sliver_left or sliver_right):
+                        target_idx = cur_idx if n_cur >= n_prev else prev_idx
+                        merged_frags[-1] = (target_idx, prev_chars + cur_chars)
+                    else:
+                        merged_frags.append((cur_idx, cur_chars))
+                fragments = {}
+                for f_idx, f_chars in merged_frags:
+                    fragments.setdefault(f_idx, []).extend(f_chars)
+
             for idx, chars in fragments.items():
                 text = ''.join(char['c'] for char in chars)
                 if not text.strip():

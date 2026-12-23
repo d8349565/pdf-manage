@@ -202,21 +202,23 @@ def _find_tilted_lines(
     half_w = w / 2.0
     candidates: list[tuple[int, int, float, int, int]] = []
     for slope in slopes:
+        pad_y = min(int(h * 0.25), int(abs(slope) * half_w * 0.65))
+        th = h + 2 * pad_y
         warped = bin_img.transform(
-            (w, h),
+            (w, th),
             Image.Transform.AFFINE,
-            (1.0, 0.0, 0.0, slope, 1.0, -slope * half_w),
+            (1.0, 0.0, 0.0, slope, 1.0, -slope * half_w - pad_y),
             Image.Resampling.NEAREST,
             fillcolor=0,
         )
         raw = warped.tobytes()
-        for y in range(1, h - 1):
-            row = raw[y * w : (y + 1) * w]
+        for wy in range(1, th - 1):
+            row = raw[wy * w : (wy + 1) * w]
             if row.count(255) < min_run:
                 continue
             run_len, x0, x1 = _scan_row_best_run(row, min_run)
             if run_len >= min_run:
-                candidates.append((run_len, y, slope, x0, x1))
+                candidates.append((run_len, wy - pad_y, slope, x0, x1))
     candidates.sort(key=lambda item: -item[0])
     kept: list[tuple[int, int, float, int, int]] = []
     for cand in candidates:
@@ -236,26 +238,28 @@ def _refine_line(
     w, h = bin_img.size
     half_w = w / 2.0
     best: tuple[int, float, float, int, int] = (run_len, float(y0), s0, x0, x1)
-    y_lo = max(1, y0 - 6)
-    y_hi = min(h - 1, y0 + 7)
+    pad_y = max(0, 8 - y0, y0 + 8 - h)
+    th = h + 2 * pad_y
+    y_lo = max(1, y0 + pad_y - 6)
+    y_hi = min(th - 1, y0 + pad_y + 7)
     min_accept = max(25, int(run_len * 0.7))
     for step in range(-16, 17):
         slope = round(s0 + step * 0.0005, 5)
         warped = bin_img.transform(
-            (w, h),
+            (w, th),
             Image.Transform.AFFINE,
-            (1.0, 0.0, 0.0, slope, 1.0, -slope * half_w),
+            (1.0, 0.0, 0.0, slope, 1.0, -slope * half_w - pad_y),
             Image.Resampling.NEAREST,
             fillcolor=0,
         )
         raw = warped.tobytes()
-        for y in range(y_lo, y_hi):
-            row = raw[y * w : (y + 1) * w]
+        for wy in range(y_lo, y_hi):
+            row = raw[wy * w : (wy + 1) * w]
             if row.count(255) < min_accept:
                 continue
             rlen, rx0, rx1 = _scan_row_best_run(row, min_accept)
             if rlen > best[0]:
-                best = (rlen, float(y), slope, rx0, rx1)
+                best = (rlen, float(wy - pad_y), slope, rx0, rx1)
     return best
 
 
@@ -727,27 +731,50 @@ def detect_perspective_table(
     comp_left = min(h[3] for h in comp_hs)
     comp_right = max(h[4] for h in comp_hs)
     comp_w = max(1, comp_right - comp_left)
+    lv_line = min(comp_vs, key=lambda l: l[1])
+    rv_line = max(comp_vs, key=lambda l: l[1])
+
+    def _visible_h_span(hl_item: tuple[int, int, float, int, int]) -> float:
+        """Expected in-bounds horizontal span of a table border line clipped to [0, dw] x [0, dh]."""
+        _, ym_h, sh_h, _, _ = hl_item
+        lx = max(0.0, lv_line[1] + lv_line[2] * (ym_h - dh / 2.0))
+        rx = min(float(dw), rv_line[1] + rv_line[2] * (ym_h - dh / 2.0))
+        if abs(sh_h) > 1e-4:
+            # y(x) = ym_h + sh_h * (x - dw/2) in [0, dh]
+            x_at_0 = dw / 2.0 + (0.0 - ym_h) / sh_h
+            x_at_dh = dw / 2.0 + (dh - ym_h) / sh_h
+            lo_x, hi_x = min(x_at_0, x_at_dh), max(x_at_0, x_at_dh)
+            lx = max(lx, lo_x)
+            rx = min(rx, hi_x)
+        return max(0.0, rx - lx)
+
     extra_hs = []
     for hl in h_lines:
         if hl in comp_hs:
             continue
-        # Must be parallel, span >= 55% of table width, stay within table's X footprint (exclude wider paper edges),
-        # and sit within ~1 header/footer row height outside comp_hs.
-        lv_line = min(comp_vs, key=lambda l: l[1])
-        rv_line = max(comp_vs, key=lambda l: l[1])
+        # Must be parallel, stay within table's X footprint (exclude wider paper edges),
+        # and sit within ~1-2 header/footer row heights outside comp_hs.
         lv_x = lv_line[1] + lv_line[2] * (hl[1] - dh / 2.0)
         rv_x = rv_line[1] + rv_line[2] * (hl[1] - dh / 2.0)
         within_sides = (hl[3] >= lv_x - 28 and hl[4] <= rv_x + 28)
+        full_table_w = max(1.0, rv_x - lv_x)
+        vis_span = _visible_h_span(hl)
+        clipped_by_page = (vis_span < full_table_w * 0.88 and vis_span >= 120.0)
         near_page_edge = (hl[3] <= 24 or hl[4] >= dw - 24 or hl[1] <= 75 or hl[1] >= dh - 75)
-        if (within_sides and hl[0] <= max_hlen * 1.08 and abs(hl[2] - med_hs) <= 0.04
-                and ((near_page_edge and hl[0] >= max_hlen * 0.55) or hl[0] >= max_hlen * 0.78)):
-            if (comp_h_ys[0] - row_span * 0.24 <= hl[1] < comp_h_ys[0] - 8
-                    or comp_h_ys[-1] + 8 < hl[1] <= comp_h_ys[-1] + row_span * 0.24):
+        len_ok = (
+            hl[0] >= max_hlen * 0.78
+            or (near_page_edge and hl[0] >= max_hlen * 0.52)
+            or (clipped_by_page and hl[0] >= vis_span * 0.72 and hl[0] >= max_hlen * 0.28)
+        )
+        if within_sides and hl[0] <= max_hlen * 1.08 and abs(hl[2] - med_hs) <= 0.04 and len_ok:
+            if (comp_h_ys[0] - row_span * 0.26 <= hl[1] < comp_h_ys[0] - 8
+                    or comp_h_ys[-1] + 8 < hl[1] <= comp_h_ys[-1] + row_span * 0.26):
                 extra_hs.append(hl)
     all_hs = comp_hs + extra_hs
 
     max_hlen = max(h[0] for h in all_hs)
-    long_hs = [h for h in all_hs if h[0] >= max_hlen * 0.52]
+    extra_set = set(extra_hs)
+    long_hs = [h for h in all_hs if h[0] >= max_hlen * 0.52 or h in extra_set]
     max_vlen = max(v[0] for v in comp_vs)
     long_vs = [v for v in comp_vs if v[0] >= max_vlen * 0.52]
     if len(long_hs) < 2 or len(long_vs) < 2:
@@ -893,6 +920,23 @@ def detect_perspective_table(
     def _seg_in_bounds(rx_px: float, ry_px: float) -> bool:
         ox, oy = apply_homography(pil_coeffs, bx0 + rx_px, by0 + ry_px)
         return 2.0 <= ox <= width - 3.0 and 2.0 <= oy <= height - 3.0
+
+    # Trim false outer rows (e.g. a paper edge parallel to a trapezoid table) whose
+    # vertical border strokes are completely absent inside the visible page bounds.
+    while rows > 2 and not any(v_edge[0]) and (
+        _seg_in_bounds(xs[0], (ys[0] + ys[1]) / 2.0) and _seg_in_bounds(xs[cols], (ys[0] + ys[1]) / 2.0)
+    ):
+        ys = ys[1:]
+        h_edge = h_edge[1:]
+        v_edge = v_edge[1:]
+        rows -= 1
+    while rows > 2 and not any(v_edge[rows - 1]) and (
+        _seg_in_bounds(xs[0], (ys[rows - 1] + ys[rows]) / 2.0) and _seg_in_bounds(xs[cols], (ys[rows - 1] + ys[rows]) / 2.0)
+    ):
+        ys = ys[:-1]
+        h_edge = h_edge[:-1]
+        v_edge = v_edge[:-1]
+        rows -= 1
 
     def _side_coverage(checks: list[tuple[bool, bool]]) -> float:
         visible = [ok for ok, vis in checks if vis]

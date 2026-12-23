@@ -460,3 +460,100 @@ def test_no_ocr_layout_mode_includes_visible_ocr_hint_in_workbook(tmp_path):
     first_texts = [str(c.value) for row in ws.iter_rows(max_row=3) for c in row if c.value not in (None, "")]
     wb.close()
     assert any("提示：" in t and "OCR" in t for t in first_texts)
+
+
+def test_border_adjacent_continuous_ocr_span_does_not_bleed_into_neighbor_column(tmp_path):
+    """A continuous OCR phrase overhanging a vertical border stays in its majority column."""
+    img = Image.new("L", (1100, 640), 248)
+    draw = ImageDraw.Draw(img)
+    xs = [120, 200, 620, 820, 980]
+    ys = [100, 190, 290, 390, 490, 580]
+    draw.rectangle([xs[0], ys[0], xs[-1], ys[-1]], outline=20, width=3)
+    for y in ys[1:-1]:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=25, width=2)
+    for x in xs[1:-1]:
+        draw.line([(x, ys[1]), (x, ys[-1])], fill=25, width=2)
+
+    # Col 1 text starts slightly left of xs[1]=200 (at x=182, overhanging by ~18px into col 0)
+    ocr_items = [
+        (460, 150, "巡检项目汇总表"),
+        (140, 245, "序号"), (360, 245, "检查项目"), (680, 245, "结果"), (860, 245, "备注"),
+        (150, 345, "1"), (182, 345, "第1项检查内容是否正常"), (680, 345, "合格"), (860, 345, "无"),
+        (150, 445, "2"), (182, 445, "第2项压力读数是否稳定"), (680, 445, "合格"), (860, 445, "无"),
+    ]
+    rot, mapped_ocr = _rotate_image_and_ocr(img, 7.0, ocr_items, fillcolor=248)
+    src = tmp_path / "border_bleed_p7.pdf"
+    out = tmp_path / "border_bleed_p7.xlsx"
+    _save_image_pdf_cjk(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    t = result.tables[0]
+    assert (t.row_count, t.col_count) == (5, 4)
+    cell_map = {(c.row, c.col): c.text.strip() for c in t.cells}
+    assert cell_map.get((2, 0)) == "1"
+    assert cell_map.get((2, 1)) == "第1项检查内容是否正常"
+    assert cell_map.get((3, 0)) == "2"
+    assert cell_map.get((3, 1)) == "第2项压力读数是否稳定"
+
+
+def test_trapezoid_table_on_gray_background_trims_false_paper_edge_top_row(tmp_path):
+    """Warped trapezoid table on a gray background must not turn the paper edge into a blank top row."""
+    base, xs, ys = _draw_merged_table(w=1100, h=760)
+    src_pts = [(0, 0), (1100, 0), (1100, 760), (0, 760)]
+    dst_pts = [(110, 45), (1010, 95), (1060, 720), (45, 690)]
+    pil_coeffs = find_perspective_coeffs(dst_pts, src_pts)
+    fwd = find_perspective_coeffs(src_pts, dst_pts)
+    assert pil_coeffs is not None and fwd is not None
+    warped = base.transform(base.size, Image.Transform.PERSPECTIVE, pil_coeffs, Image.Resampling.BICUBIC, fillcolor=190)
+    mapped_ocr = [(*apply_homography(fwd, x, y), txt) for x, y, txt in _sample_ocr_items()]
+
+    src = tmp_path / "trap_paper_edge.pdf"
+    out = tmp_path / "trap_paper_edge.xlsx"
+    _save_image_pdf(warped, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    t = result.tables[0]
+    assert (t.row_count, t.col_count) == (5, 4)
+    r0_texts = [c.text.strip() for c in t.cells if c.row == 0 and c.text.strip()]
+    assert r0_texts == ["Header"]
+
+
+@pytest.mark.parametrize("angle_deg", [13.0, -14.0])
+def test_steep_skewed_table_with_external_title_preserves_full_grid_and_title(tmp_path, angle_deg):
+    """Steep +13/-14 deg tables with an external title keep all rows/cols and do not fail layout verification."""
+    img = Image.new("L", (1300, 920), 248)
+    draw = ImageDraw.Draw(img)
+    xs = [130, 340, 620, 880, 1140]
+    ys = [180, 290, 410, 530, 650, 770, 880]
+    draw.rectangle([xs[0], ys[0], xs[-1], ys[-1]], outline=20, width=3)
+    for y in ys[1:-1]:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=25, width=2)
+    for x in xs[1:-1]:
+        draw.line([(x, ys[0]), (x, ys[-1])], fill=25, width=2)
+
+    ocr_items = [
+        (480, 105, "外部大角度独立标题"),
+        (200, 240, "编号"), (440, 240, "项目"), (710, 240, "数量"), (970, 240, "备注"),
+        (200, 355, "A1"), (440, 355, "电机检查"), (710, 355, "10"), (970, 355, "正常"),
+        (200, 475, "A2"), (440, 475, "油压检查"), (710, 475, "8"), (970, 475, "正常"),
+        (200, 595, "A3"), (440, 595, "温度检查"), (710, 595, "6"), (970, 595, "正常"),
+        (200, 715, "A4"), (440, 715, "液位检查"), (710, 715, "4"), (970, 715, "正常"),
+        (200, 830, "A5"), (440, 830, "总计复核"), (710, 830, "28"), (970, 830, "通过"),
+    ]
+    rot, mapped_ocr = _rotate_image_and_ocr(img, angle_deg, ocr_items, fillcolor=248)
+    src = tmp_path / f"steep_titleout_{int(angle_deg)}.pdf"
+    out = tmp_path / f"steep_titleout_{int(angle_deg)}.xlsx"
+    _save_image_pdf_cjk(rot, src, ocr_items=mapped_ocr)
+
+    result, _ = convert_pdf_to_excel(str(src), str(out), content_mode="editable")
+    assert len(result.tables) == 1
+    assert (result.tables[0].row_count, result.tables[0].col_count) == (6, 4)
+
+    wb = openpyxl.load_workbook(out)
+    ws = wb.active
+    all_text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
+    wb.close()
+    assert "外部大角度独立标题" in all_text
+    assert "电机检查" in all_text and "总计复核" in all_text

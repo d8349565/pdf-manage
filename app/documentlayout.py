@@ -766,12 +766,14 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
         area=p.Rect(table.bbox)
         homog=getattr(table, 'forward_homography', None)
         if homog is not None:
-            from app.pdf2excel.perspective import apply_homography
-            source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
-                           for span in line.get('spans',()) for char in span.get('chars',())
-                           if area.contains(apply_homography(homog,
-                                                             (char['bbox'][0]+char['bbox'][2])/2,
-                                                             (char['bbox'][1]+char['bbox'][3])/2)))
+            from app.pdf2excel.perspective import transform_spans
+            mapped_spans = transform_spans(extract_spans(page), homog)
+            source = ''.join(
+                char['c']
+                for span in mapped_spans
+                for char in (span.get('chars') or [{'c': span.get('text', ''), 'bbox': span['bbox']}])
+                if area.contains(((char['bbox'][0] + char['bbox'][2]) / 2, (char['bbox'][1] + char['bbox'][3]) / 2))
+            )
         else:
             source=''.join(char['c'] for block in raw.get('blocks',()) for line in block.get('lines',())
                            for span in line.get('spans',()) for char in span.get('chars',())
