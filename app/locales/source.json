@@ -460,7 +460,7 @@
     "app/ui.py:7992"
   ],
   "_增强.png": [
-    "app/scanwhiteui.py:629"
+    "app/scanwhiteui.py:681"
   ],
   "_解密.pdf": [
     "app/ui.py:7950"
@@ -887,7 +887,7 @@
     "app/ui.py:8287"
   ],
   "不能覆盖已打开的原图或 PDF。": [
-    "app/scanwhiteui.py:633"
+    "app/scanwhiteui.py:685"
   ],
   "不能覆盖已打开的来源文件，请选择新的文件名。": [
     "app/exportdialogs.py:813",
@@ -1213,7 +1213,7 @@
     "app/exportdialogs.py:109"
   ],
   "位置": [
-    "app/scanwhiteui.py:304",
+    "app/scanwhiteui.py:307",
     "app/storageui.py:168",
     "app/watermarkui.py:236"
   ],
@@ -1449,10 +1449,11 @@
     "app/deskewui.py:69"
   ],
   "保留彩色": [
-    "app/scanwhiteui.py:259"
+    "app/scanwhiteui.py:262"
   ],
   "保留整页": [
-    "app/scanwhiteui.py:289",
+    "app/scanwhiteui.py:292",
+    "app/scanwhiteui.py:518",
     "app/shortcutcommands.py:whitening.whole",
     "app/shortcutcommands.py:whitening.whole"
   ],
@@ -2314,10 +2315,10 @@
   ],
   "原图": [
     "app/colorcleanupui.py:933",
-    "app/scanwhiteui.py:327"
+    "app/scanwhiteui.py:330"
   ],
   "原图对比": [
-    "app/scanwhiteui.py:320",
+    "app/scanwhiteui.py:323",
     "app/shortcutcommands.py:whitening.compare",
     "app/shortcutcommands.py:whitening.compare"
   ],
@@ -2381,11 +2382,11 @@
     "app/pdfcompareui.py:279"
   ],
   "原页和纸张范围：拖动四角或框选；选中角点后可用方向键微调，Shift 加速": [
-    "app/scanwhiteui.py:95"
+    "app/scanwhiteui.py:97"
   ],
   "去底色强度": [
-    "app/scanwhiteui.py:286",
-    "app/scanwhiteui.py:283"
+    "app/scanwhiteui.py:289",
+    "app/scanwhiteui.py:286"
   ],
   "去掉前缀": [
     "app/namingstudio.py:159"
@@ -2471,7 +2472,7 @@
     "app/shortcutcommands.py:cleanup.apply"
   ],
   "去除灰底与阴影，保留文字、彩章和笔迹；黑白打印保留浅灰笔迹。": [
-    "app/scanwhiteui.py:261"
+    "app/scanwhiteui.py:264"
   ],
   "去除白底": [
     "app/seamstampui.py:178"
@@ -2573,7 +2574,7 @@
     "app/savesettings.py:76",
     "app/savesettings.py:135",
     "app/savesettings.py:206",
-    "app/scanwhiteui.py:360",
+    "app/scanwhiteui.py:369",
     "app/seamstampui.py:290",
     "app/shortcutui.py:270",
     "app/storageui.py:114",
@@ -2939,7 +2940,7 @@
     "app/namingstudio.py:609"
   ],
   "向内裁一点": [
-    "app/scanwhiteui.py:290",
+    "app/scanwhiteui.py:293",
     "app/shortcutcommands.py:whitening.inset",
     "app/shortcutcommands.py:whitening.inset"
   ],
@@ -2986,15 +2987,15 @@
     "app/namingstudio.py:1166"
   ],
   "四角坐标": [
-    "app/scanwhiteui.py:293",
+    "app/scanwhiteui.py:296",
     "app/shortcutcommands.py:whitening.coordinates",
     "app/shortcutcommands.py:whitening.coordinates"
   ],
   "四角范围无效，请按左上、右上、右下、左下调整。": [
-    "app/scanwhiteui.py:546"
+    "app/scanwhiteui.py:572"
   ],
   "四边向内收约 0.5%，可在原图中继续调整。": [
-    "app/scanwhiteui.py:291"
+    "app/scanwhiteui.py:294"
   ],
   "四页": [
     "app/readingsettings.py:224"
@@ -3267,17 +3268,17 @@
     "app/translation/config.py:72"
   ],
   "增强图片另存为": [
-    "app/scanwhiteui.py:629"
+    "app/scanwhiteui.py:681"
   ],
   "增强扫描版式": [
     "app/wordui.py:332"
   ],
   "增强效果": [
-    "app/scanwhiteui.py:260",
-    "app/scanwhiteui.py:329"
+    "app/scanwhiteui.py:263",
+    "app/scanwhiteui.py:332"
   ],
   "增强页转为图片，文字层不保留；原件保留，可撤销。": [
-    "app/scanwhiteui.py:353"
+    "app/scanwhiteui.py:362"
   ],
   "墨迹": [
     "app/colorcleanupui.py:45"
@@ -3294,11 +3295,11 @@
     "app/pagecropui.py:152",
     "app/pagesplitui.py:200",
     "app/pagetoolsui.py:225",
-    "app/scanwhiteui.py:264"
+    "app/scanwhiteui.py:267"
   ],
   "处理说明": [
     "app/colorcleanupui.py:1018",
-    "app/scanwhiteui.py:311",
+    "app/scanwhiteui.py:314",
     "app/shortcutcommands.py:cleanup.help",
     "app/shortcutcommands.py:whitening.help",
     "app/shortcutcommands.py:whitening.help"
@@ -3616,8 +3617,8 @@
     "app/textboxui.py:158"
   ],
   "完成裁纸": [
-    "app/scanwhiteui.py:400",
-    "app/scanwhiteui.py:413"
+    "app/scanwhiteui.py:409",
+    "app/scanwhiteui.py:422"
   ],
   "完成，用时 {p0} 秒；有差异 {p1} 组，未检出差异 {p2} 组，未配对 {p3} 页。": [
     "app/pdfcompareui.py:460"
@@ -3820,7 +3821,7 @@
     "app/namingstudio.py:1180"
   ],
   "导出当前页 PNG": [
-    "app/scanwhiteui.py:351",
+    "app/scanwhiteui.py:360",
     "app/shortcutcommands.py:whitening.png",
     "app/shortcutcommands.py:whitening.png"
   ],
@@ -4150,10 +4151,10 @@
     "app/annotcropui.py:552"
   ],
   "已取消另存，原件保留。": [
-    "app/scanwhiteui.py:659"
+    "app/scanwhiteui.py:711"
   ],
   "已取消增强，页面未修改。": [
-    "app/scanwhiteui.py:706"
+    "app/scanwhiteui.py:759"
   ],
   "已取消当前工具，返回浏览。": [
     "app/editingui.py:2365"
@@ -4215,7 +4216,7 @@
     "app/colorcleanupui.py:949"
   ],
   "已另存完整清晰度的 PNG：": [
-    "app/scanwhiteui.py:657"
+    "app/scanwhiteui.py:709"
   ],
   "已合并并保存到指定文件。": [
     "app/mergeopenui.py:567"
@@ -4255,7 +4256,7 @@
     "app/ui.py:7501"
   ],
   "已增强 {p0} 页；Ctrl+Z 可撤销，保存时另存 PDF。": [
-    "app/scanwhiteui.py:704"
+    "app/scanwhiteui.py:757"
   ],
   "已复制": [
     "app/regioncapture.py:433"
@@ -4522,8 +4523,8 @@
     "app/pagesplitui.py:258"
   ],
   "应用到文档": [
-    "app/scanwhiteui.py:358",
-    "app/scanwhiteui.py:413"
+    "app/scanwhiteui.py:367",
+    "app/scanwhiteui.py:422"
   ],
   "应用到页面": [
     "app/pagetoolsui.py:271"
@@ -4616,7 +4617,7 @@
     "app/shortcutcommands.py:markdown.convert"
   ],
   "强力去透印": [
-    "app/scanwhiteui.py:271"
+    "app/scanwhiteui.py:274"
   ],
   "当前 v{p0}": [
     "app/updateui.py:332",
@@ -5324,8 +5325,8 @@
     "app/shortcutcommands.py:tools.excel"
   ],
   "扫描件增强": [
-    "app/scanwhiteui.py:245",
-    "app/scanwhiteui.py:255",
+    "app/scanwhiteui.py:248",
+    "app/scanwhiteui.py:258",
     "app/shortcutcommands.py:scan.whiten",
     "app/shortcutcommands.py:scan.whiten"
   ],
@@ -5365,7 +5366,7 @@
     "app/shortcutcommands.py:whitening.nudge_down_fast"
   ],
   "扫描件增强说明": [
-    "app/scanwhiteui.py:388"
+    "app/scanwhiteui.py:397"
   ],
   "扫描件增强：正在调整的纸角": [
     "app/shortcutcommands.py:whitening.nudge_left",
@@ -5591,7 +5592,7 @@
     "app/editingui.py:1049"
   ],
   "拖动四角，或框选纸张": [
-    "app/scanwhiteui.py:404"
+    "app/scanwhiteui.py:413"
   ],
   "拖动封面调整文件顺序。同一文件的页面会合在一起，保留当前页序。": [
     "app/mergeopenui.py:100"
@@ -5964,8 +5965,8 @@
     "app/shortcutcommands.py:print.zoom_in"
   ],
   "放大检查": [
-    "app/scanwhiteui.py:322",
-    "app/scanwhiteui.py:442",
+    "app/scanwhiteui.py:325",
+    "app/scanwhiteui.py:451",
     "app/shortcutcommands.py:whitening.detail",
     "app/shortcutcommands.py:whitening.detail"
   ],
@@ -5982,7 +5983,7 @@
     "app/namingstudio.py:1229"
   ],
   "效果": [
-    "app/scanwhiteui.py:257"
+    "app/scanwhiteui.py:260"
   ],
   "数值越大，遮挡越强；效果按页面尺寸计算，不受阅读缩放影响。": [
     "app/editingui.py:1666",
@@ -6020,7 +6021,7 @@
     "app/watermarkui.py:242"
   ],
   "整页显示": [
-    "app/scanwhiteui.py:442"
+    "app/scanwhiteui.py:451"
   ],
   "文件": [
     "app/ui.py:3491",
@@ -6368,7 +6369,7 @@
     "app/compression.py:707"
   ],
   "无法另存图片": [
-    "app/scanwhiteui.py:661"
+    "app/scanwhiteui.py:713"
   ],
   "无法同步设置，请稍后重试。": [
     "app/namingconfig.py:99",
@@ -6377,7 +6378,7 @@
     "app/runtime.py:226"
   ],
   "无法增强扫描件": [
-    "app/scanwhiteui.py:709"
+    "app/scanwhiteui.py:762"
   ],
   "无法处理盖章": [
     "app/seamstampui.py:842"
@@ -6490,6 +6491,7 @@
   ],
   "无法读取图片，请换一张图片。": [
     "app/imageui.py:32",
+    "app/scanwhiteui.py:588",
     "app/seamstampui.py:453"
   ],
   "无法读取已保存的印章，请重新导入。": [
@@ -6527,7 +6529,9 @@
     "app/output.py:81"
   ],
   "无法预览页面": [
-    "app/fileorderui.py:95"
+    "app/fileorderui.py:95",
+    "app/pagepreviewlist.py:48",
+    "app/scanwhiteui.py:75"
   ],
   "无论默认方式如何，随时可用“文件 → 新建窗口”或右键标签页打开独立窗口。": [
     "app/settingsui.py:651"
@@ -6687,7 +6691,7 @@
     "app/seamstampui.py:236"
   ],
   "更多调整": [
-    "app/scanwhiteui.py:279",
+    "app/scanwhiteui.py:282",
     "app/shortcutcommands.py:whitening.more",
     "app/shortcutcommands.py:whitening.more"
   ],
@@ -7182,7 +7186,7 @@
     "app/namedsplitui.py:260"
   ],
   "根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。": [
-    "app/scanwhiteui.py:269"
+    "app/scanwhiteui.py:272"
   ],
   "框选 OCR 翻译": [
     "app/translation/ui.py:3480"
@@ -7337,6 +7341,9 @@
     "app/imagequick.py:206",
     "app/progress.py:57"
   ],
+  "正在准备去底色效果…": [
+    "app/scanwhiteui.py:667"
+  ],
   "正在准备工作簿": [
     "app/ui.py:2097"
   ],
@@ -7481,7 +7488,8 @@
     "app/colorcleanupui.py:486"
   ],
   "正在生成第 {p0} 页推荐范围和效果…": [
-    "app/scanwhiteui.py:557"
+    "app/scanwhiteui.py:597",
+    "app/scanwhiteui.py:532"
   ],
   "正在生成缩略图": [
     "app/fileorderui.py:95",
@@ -7492,7 +7500,7 @@
     "app/compression.py:447",
     "app/compression.py:479",
     "app/compressionpreview.py:56",
-    "app/scanwhiteui.py:318"
+    "app/scanwhiteui.py:321"
   ],
   "正在用本地 OCR 识别第 {p0} 页…": [
     "app/translation/ui.py:3523"
@@ -8485,7 +8493,7 @@
   "第 {p0} 页 · {p1}": [
     "app/pagetoolsui.py:353",
     "app/pdfio.py:537",
-    "app/scanwhiteui.py:590"
+    "app/scanwhiteui.py:519"
   ],
   "第 {p0} 页 · 区域 {p1}": [
     "app/annotcropui.py:472"
@@ -8701,6 +8709,9 @@
   ],
   "纸张面数": [
     "app/printing.py:1863"
+  ],
+  "纸边已调整": [
+    "app/scanwhiteui.py:514"
   ],
   "纸面底色": [
     "app/readingcolors.py:233"
@@ -8970,7 +8981,7 @@
     "app/updates.py:151"
   ],
   "自动拉正": [
-    "app/scanwhiteui.py:267"
+    "app/scanwhiteui.py:270"
   ],
   "自动排版（推荐）": [
     "app/wordui.py:323"
@@ -9458,7 +9469,7 @@
   ],
   "请另存副本": [
     "app/exportdialogs.py:813",
-    "app/scanwhiteui.py:633"
+    "app/scanwhiteui.py:685"
   ],
   "请另选一个新文件，以保留本次用过的原件。": [
     "app/ui.py:8287"
@@ -9657,8 +9668,8 @@
     "app/colorcleanupui.py:994"
   ],
   "调整纸边": [
-    "app/scanwhiteui.py:321",
-    "app/scanwhiteui.py:400",
+    "app/scanwhiteui.py:324",
+    "app/scanwhiteui.py:409",
     "app/shortcutcommands.py:whitening.corners"
   ],
   "调整页面大小": [
@@ -9695,7 +9706,7 @@
     "app/outputui.py:345"
   ],
   "越强去除的浅色越多，请核对铅笔等浅色笔迹。": [
-    "app/scanwhiteui.py:287"
+    "app/scanwhiteui.py:290"
   ],
   "距页边": [
     "app/outputui.py:381"
@@ -9951,7 +9962,7 @@
     "app/immersivereading.py:158"
   ],
   "适合印刷件。浅色正文和铅笔字也可能被去掉，请对比原图。": [
-    "app/scanwhiteui.py:272"
+    "app/scanwhiteui.py:275"
   ],
   "适合外发 · 150 DPI": [
     "app/compression.py:133"
@@ -9996,7 +10007,7 @@
     "app/shortcutcommands.py:cleanup.fit"
   ],
   "适用于扫描 PDF 和拍照文档。先选择效果，再核对预览并应用。\n\n纸边不合适时点“调整纸边”，拖动四角或重新框选。整页模式滚轮换页；放大后滚动检查细节。\n\n未确认的页面保留整页范围。增强页转为图片，文字层与交互信息不保留；含批注、链接或表单的页不会直接处理。\n\n原件保留，应用后可 Ctrl+Z 撤销，保存时另存 PDF。": [
-    "app/scanwhiteui.py:389"
+    "app/scanwhiteui.py:398"
   ],
   "适配当前视图": [
     "app/shortcutcommands.py:view.fit"
@@ -10346,7 +10357,7 @@
     "app/updateui.py:605"
   ],
   "重新识别纸边": [
-    "app/scanwhiteui.py:289",
+    "app/scanwhiteui.py:292",
     "app/shortcutcommands.py:whitening.detect",
     "app/shortcutcommands.py:whitening.detect"
   ],
@@ -10747,6 +10758,9 @@
   "预览已停止，请重新比较": [
     "app/pdfcontentcompareui.py:370"
   ],
+  "预览已更新": [
+    "app/scanwhiteui.py:516"
+  ],
   "预览已更新 · {p0}可拖动定位，方向键微调": [
     "app/watermarkui.py:828"
   ],
@@ -10876,7 +10890,7 @@
     "app/compression.py:465"
   ],
   "黑白打印": [
-    "app/scanwhiteui.py:259"
+    "app/scanwhiteui.py:262"
   ],
   "黑色": [
     "app/arrowstyleui.py:101"

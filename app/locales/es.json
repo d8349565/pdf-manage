@@ -3050,5 +3050,8 @@
   "配置文件已变化，请另存配置。": "El archivo de configuración ha cambiado. Guarda una copia.",
   "找不到上次的命名配置，请重新导入。": "No se encontró el último perfil de nombres. Vuelve a importarlo.",
   "配置名称": "Nombre del perfil",
-  "配置已保存在纸序 PDF 中，无需保留原文件。": "El perfil se ha guardado en ZhiXu PDF. Ya no hace falta conservar el archivo original."
+  "配置已保存在纸序 PDF 中，无需保留原文件。": "El perfil se ha guardado en ZhiXu PDF. Ya no hace falta conservar el archivo original.",
+  "正在准备去底色效果…": "Preparando eliminación de fondo…",
+  "纸边已调整": "Bordes del papel ajustados",
+  "预览已更新": "Vista previa actualizada"
 }

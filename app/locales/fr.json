@@ -3050,5 +3050,8 @@
   "配置文件已变化，请另存配置。": "Le fichier de configuration a changé. Enregistrez une copie.",
   "找不到上次的命名配置，请重新导入。": "Le dernier profil de nommage est introuvable. Importez-le à nouveau.",
   "配置名称": "Nom du profil",
-  "配置已保存在纸序 PDF 中，无需保留原文件。": "Le profil est enregistré dans ZhiXu PDF. Vous pouvez supprimer le fichier d’origine."
+  "配置已保存在纸序 PDF 中，无需保留原文件。": "Le profil est enregistré dans ZhiXu PDF. Vous pouvez supprimer le fichier d’origine.",
+  "正在准备去底色效果…": "Préparation de la suppression du fond…",
+  "纸边已调整": "Bords du papier ajustés",
+  "预览已更新": "Aperçu mis à jour"
 }
