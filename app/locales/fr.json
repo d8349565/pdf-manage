@@ -3048,5 +3048,6 @@
   "定位标签或表头": "Libellés ou en-têtes",
   "导出全部方案…": "Exporter tous les profils…",
   "导出当前方案…": "Exporter le profil actif…",
-  "配置文件已变化，请另存配置。": "Le fichier de configuration a changé. Enregistrez une copie."
+  "配置文件已变化，请另存配置。": "Le fichier de configuration a changé. Enregistrez une copie.",
+  "正在准备去底色效果…": "Préparation de la suppression du fond…"
 }

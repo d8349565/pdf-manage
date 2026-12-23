@@ -631,6 +631,110 @@ def test_enhancement_wheel_changes_one_full_page_and_keeps_views_in_sync(host,qa
     assert dialog.original.verticalScrollBar().value()==dialog.cleaned.verticalScrollBar().value()
     dialog.reject();dialog.deleteLater()
 
+def test_hidden_original_retries_until_page_preview_is_ready(host, qapp, tmp_path, monkeypatch):
+    """Without 原图对比, whitening must retry after the shared page image arrives."""
+    import app.pagepreviewlist as preview_module
+    from time import sleep
+
+    window, warnings = host
+    path = tmp_path / 'multi-scan.pdf'
+    with p.open() as doc:
+        for index in range(4):
+            image = scan()
+            draw = ImageDraw.Draw(image)
+            draw.text((40, 40), f'PAGE {index + 1}', fill=(20, 20, 20), font_size=28)
+            png = tmp_path / f'page-{index}.png'
+            image.save(png)
+            page = doc.new_page(width=300, height=420)
+            page.insert_image(page.rect, filename=str(png))
+        doc.save(path)
+    assert window.open_files_in_tabs([str(path)])
+    window.ws.select_every_page()
+
+    real_render = preview_module.PreviewRender
+
+    class SlowFirstLoads(real_render):
+        def run(self):
+            # Delay source renders so process_next can fire before images exist.
+            sleep(0.25)
+            return super().run()
+
+    monkeypatch.setattr(preview_module, 'PreviewRender', SlowFirstLoads)
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.resize(1100, 820)
+        dialog.mode.setCurrentIndex(dialog.mode.findData('bw'))
+        dialog.show()
+        assert not dialog.compare.isChecked() and not dialog.original.isVisible()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        point = dialog.cleaned.viewport().rect().center()
+        from PyQt6.QtGui import QWheelEvent
+        event = QWheelEvent(QPointF(point), QPointF(dialog.cleaned.viewport().mapToGlobal(point)),
+            QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False)
+        QApplication.sendEvent(dialog.cleaned.viewport(), event)
+        wait(qapp, lambda: dialog.current_row() == 1 and dialog.results.get(1) is not None and not dialog.busy)
+        assert dialog.save_image.isEnabled()
+        assert 1 not in dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_preview_failure_shows_error_instead_of_preparing_forever(host, qapp, tmp_path):
+    window, warnings = host
+    picture = tmp_path / 'scan.png'
+    scan().save(picture)
+    window.open_files_in_tabs([str(picture)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        dialog.finished_preview(dialog.generation, 0, None, None, '模拟预览失败：纸张识别异常', None)
+        qapp.processEvents()
+        assert 0 in dialog.preview_errors and 0 not in dialog.results
+        assert dialog.status.text() == '模拟预览失败：纸张识别异常'
+        assert not dialog.save_image.isEnabled()
+        # Force a repaint path through draw_cleaned.
+        dialog.cleaned.viewport().update()
+        qapp.processEvents()
+        assert dialog.preview_errors[0] == '模拟预览失败：纸张识别异常'
+        # Changing settings clears the error and retries.
+        dialog.strength.setValue(dialog.strength.value() + 1)
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+        assert 0 not in dialog.preview_errors
+        assert not warnings
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
+def test_clean_worker_always_releases_busy_flag(host, qapp, tmp_path, monkeypatch):
+    window, _ = host
+    picture = tmp_path / 'scan.png'
+    scan().save(picture)
+    window.open_files_in_tabs([str(picture)])
+    dialog = WhiteningDialog(window)
+    try:
+        dialog.show()
+        wait(qapp, lambda: dialog.results.get(0) is not None and not dialog.busy)
+
+        def boom(*args, **kwargs):
+            raise RuntimeError('worker boom')
+
+        monkeypatch.setattr('app.scanwhiteui.whiten_image', boom)
+        monkeypatch.setattr('app.scanwhite.whiten_image', boom)
+        dialog.invalidate()
+        wait(qapp, lambda: 0 in dialog.preview_errors and not dialog.busy)
+        assert dialog.preview_errors[0] == 'worker boom'
+        assert 0 not in dialog.results
+        # finished_preview must clear a stuck busy flag even for stale tokens.
+        dialog.busy = True
+        dialog.finished_preview(dialog.generation - 1, 0, None, None, '', None)
+        assert not dialog.busy
+    finally:
+        dialog.reject(); dialog.deleteLater()
+
+
 
 @pytest.mark.parametrize('size',[(940,760),(1380,900)])
 @pytest.mark.parametrize('landscape',[False,True])

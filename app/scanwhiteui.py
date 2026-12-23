@@ -73,7 +73,9 @@ class _Clean(QRunnable):
             pass
         except Exception as exc:
             error=str(exc)
-        self.signals.ready.emit(self.token,self.row,proposal,result,error,prepared)
+        finally:
+            # Always release WhiteningDialog.busy even if conversion fails later.
+            self.signals.ready.emit(self.token,self.row,proposal,result,error,prepared)
 
 
 class PaperPreview(ScrollablePagePreview):
@@ -237,6 +239,7 @@ class WhiteningDialog(QDialog):
         super().__init__(host)
         self.host,self.pages=host,tuple(host.ws.pages)
         self.results,self.proposals,self.manual=OrderedDict(),{},{}
+        self.preview_errors={}
         self.prepared=OrderedDict()
         self.reviewed=set()
         self.generation,self.busy,self.closed=0,False,False
@@ -331,7 +334,10 @@ class WhiteningDialog(QDialog):
         self.cleaned=ScrollablePagePreview(host.store,self.pages,draw_content=self.draw_cleaned,
             paper_size=lambda row:self.result_paper_size(row))
         self.original.peer=self.cleaned
-        self.cleaned.render_next=lambda:None
+        # Images are loaded only through self.original (shared cache). Disconnect the
+        # cleaned preview pump so it cannot race-load pages without emitting image_ready.
+        self.cleaned.pump.stop()
+        self.cleaned.pump.timeout.disconnect()
         self.cleaned.image_key=self.original.image_key
         for preview in (self.original,self.cleaned):
             preview.setMinimumSize(180,220);preview.max_paper_width=1400;preview.set_fit_page(True)
@@ -483,7 +489,8 @@ class WhiteningDialog(QDialog):
     def invalidate(self,*_):
         self.cancel.set(); self.cancel=Event(); self.generation+=1
         self.prepared.clear()
-        self.results.clear(); self.schedule(); self.cleaned.refresh_pages()
+        self.results.clear(); self.preview_errors.clear()
+        self.schedule(); self.cleaned.refresh_pages()
         self.update_buttons()
 
     def cleanup_changed(self,*_):
@@ -504,6 +511,10 @@ class WhiteningDialog(QDialog):
         self.sync_coordinates(row); self.schedule()
         if self.results.get(row) is not None:
             self.reviewed.add(row)
+        elif row in self.preview_errors:
+            self.status.setText(self.preview_errors[row])
+        elif not self.crop_button.isChecked():
+            self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
         self.update_buttons()
 
     def region_changed(self,row,quad):
@@ -548,10 +559,14 @@ class WhiteningDialog(QDialog):
     def process_next(self):
         if self.closed or self.busy or not self.isVisible() or self.crop_button.isChecked():
             return
+        waiting=False
         for position in self.original.visible_positions():
             row=self.original.rows[position]
+            if row in self.results or row in self.preview_errors:
+                continue
             image=self.original.images.get(self.original.image_key(row))
-            if image is None or row in self.results:
+            if image is None:
+                waiting=True
                 continue
             self.busy=True
             self.status.setText(tr('正在生成第 {p0} 页推荐范围和效果…', p0=f'{row + 1}'))
@@ -560,6 +575,11 @@ class WhiteningDialog(QDialog):
                 self.mode.currentData(),self.strength.value(),self.straighten.isChecked(),self.signals,self.cancel,
                 self.host.store,self.pages[row],strong_cleanup=self.strong_cleanup.isChecked()))
             return
+        if waiting:
+            # Source page not rendered yet (common when original preview is hidden).
+            # Keep asking the shared loader and retry instead of stalling on “准备中”.
+            self.original.schedule()
+            self.pump.start(120)
 
     def finished_preview(self,token,row,proposal,image,error,prepared=None):
         self.busy=False
@@ -567,8 +587,13 @@ class WhiteningDialog(QDialog):
             return
         if token==self.generation:
             if error:
-                self.results[row]=None; self.status.setText(error)
+                self.preview_errors[row]=error
+                self.results.pop(row,None)
+                if row==self.current_row():
+                    self.status.setText(error)
+                self.cleaned.refresh_pages()
             elif image is not None:
+                self.preview_errors.pop(row,None)
                 if proposal is not None:
                     self.proposals[row]=proposal
                     self.original.regions[row]=proposal.quad
@@ -614,8 +639,13 @@ class WhiteningDialog(QDialog):
         result=self.results.get(row)
         if result is not None:
             draw_fitted_page(painter,area,result)
-        else:
-            painter.drawText(area,Qt.AlignmentFlag.AlignCenter,'正在准备去底色效果…')
+            return
+        painter.save()
+        painter.setPen(QColor('#8A9A92'))
+        message=self.preview_errors.get(row) or tr('正在准备去底色效果…')
+        painter.drawText(area.adjusted(16,16,-16,-16),
+                         Qt.AlignmentFlag.AlignCenter|Qt.TextFlag.TextWordWrap,message)
+        painter.restore()
 
     def regions(self):
         return {row:self.manual.get(row,self.proposals[row].quad if row in self.proposals and row in self.reviewed else FULL_PAGE)
@@ -666,6 +696,7 @@ class WhiteningDialog(QDialog):
         self.original.images.clear()
         self.original.scaled_papers.clear()
         self.results.clear()
+        self.preview_errors.clear()
         if result != QDialog.DialogCode.Accepted:
             self.prepared.clear()
         super().done(result)
