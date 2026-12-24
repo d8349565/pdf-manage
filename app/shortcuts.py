@@ -343,8 +343,9 @@ class ShortcutManager(QObject):
             action.setShortcutContext(context)
         action.setAutoRepeat(command.repeat)
         self._bindings[token] = (self._track(action, self._bindings, token), None, None)
-        action.changed.connect(lambda: self._action_hint(token))
         self._sync_binding(token)
+        # 首次绑定会同时设置快捷键和提示，之后才需要监听变化。
+        action.changed.connect(lambda: self._action_hint(token))
         return action
 
     def bind_callback(self, identifier, owner, callback, *, enabled=None):
@@ -620,6 +621,8 @@ def install_main_shortcuts(host):
             actions[identifier] = manager.bind_action(identifier, action, host.preview_view,
                 context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
     manager.changed.connect(host._sync_shortcut_hints)
+    # 构造时由主窗口恢复偏好后的 refresh 统一同步命令状态。
+    manager.changed.connect(host._sync_controls)
     host._sync_shortcut_hints()
 
 

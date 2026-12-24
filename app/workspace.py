@@ -250,6 +250,9 @@ class Workspace:
         self.undo_stack.clear()
         self._saved = ((), None, None)
         self.protected_paths = set()
+        # Drop the memoized fingerprint too: the old pages may contain edit payloads.
+        self._dirty_pages = self._dirty_saved = self._dirty_path = self._dirty_outline = None
+        self._dirty_value = False
 
     def open_replace(self, pages: list[PageRef], path: str) -> None:
         self.pages = self._unique_pages(pages)

@@ -23,7 +23,6 @@ class ReaderInteraction(QObject):
         self.signals = RenderSignals(self)
         self.signals.done.connect(self._metadata_ready, Qt.ConnectionType.QueuedConnection)
         self.view.viewport().setMouseTracking(True)
-        QApplication.instance().installEventFilter(self)
 
     @property
     def panning(self):

@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 from app.exportdialogs import CARD_QSS, hint
 from app.i18n import LANGUAGE_KEY, LANGUAGES, mark_text, tr
 from app.icons import brand_icon, toolbar_icon
-from app.instance import WINDOW_OPEN_MODE_KEY, window_open_mode
+from app.instance import QUICK_START_KEY, WINDOW_OPEN_MODE_KEY, quick_start_enabled, window_open_mode
 from app.readinghistory import HISTORY_ENABLED_KEY
 from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
@@ -125,7 +125,7 @@ QLabel#settingsStatus {
 }
 QPushButton[themeChip="true"] {
     min-height: 32px;
-    padding: 4px 12px;
+    padding: 4px 8px;
     border-radius: 8px;
     background: #FFFFFF;
     border: 1px solid #D7E8E4;
@@ -375,7 +375,7 @@ class SettingsCenterDialog(QDialog):
             self.nav.setFocus()
 
     def filter_sections(self, text):
-        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份') + ' ' + tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小') + ' ' + tr('快速启动') + ' ' + tr('系统托盘'), tr('保存方式 保存位置 另存 备份') + ' ' + tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
                    tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
                    tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()
@@ -652,6 +652,15 @@ class SettingsCenterDialog(QDialog):
         win_layout.addWidget(win_desc)
         hint(win_layout, tr('无论默认方式如何，随时可用“文件 → 新建窗口”或右键标签页打开独立窗口。'))
 
+        self.quick_start_switch = SettingSwitch(
+            tr('快速启动'),
+            tr('关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。'),
+            win_card,
+        )
+        self.quick_start_switch.setChecked(quick_start_enabled(self.settings))
+        self._saved[QUICK_START_KEY] = self.quick_start_switch.isChecked()
+        self.quick_start_switch.toggled.connect(lambda enabled: self._stage_preference(QUICK_START_KEY, enabled))
+        win_layout.addWidget(self.quick_start_switch)
         self.history_switch = SettingSwitch(
             tr('显示并记录最近阅读'),
             tr('关闭后隐藏已有记录，暂停记录阅读位置和启动续读。重新开启可恢复原记录。'),

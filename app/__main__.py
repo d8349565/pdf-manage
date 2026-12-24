@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from app.startup import mark
+from app.startup import BENCHMARK, mark, observation
 
 mark("python_entry")
 
@@ -16,13 +16,10 @@ if sys.platform == "win32":
         windll.kernel32.SetDefaultDllDirectories(0x1000)  # LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
     os.environ.setdefault("QT_QPA_PLATFORM", "windows:dpiawareness=2")
 
-from PyQt6.QtCore import QTimer, Qt, QtMsgType, qInstallMessageHandler
-from PyQt6.QtGui import QGuiApplication, QIcon
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QCoreApplication, QTimer, Qt, QtMsgType, qInstallMessageHandler
 
 from app import APP_NAME, APP_ORGANIZATION, __version__
 from app.i18n import tr
-from app.themes import initialize_theme, set_theme_style
 
 
 def _qt_messages(mode, context, message: str) -> None:
@@ -34,7 +31,8 @@ def _qt_messages(mode, context, message: str) -> None:
     stream.write(message + "\n")
 
 
-def _window_icon() -> QIcon:
+def _window_icon():
+    from PyQt6.QtGui import QIcon
     names = []
     if getattr(sys, "frozen", False):
         names.append(Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "app.ico")
@@ -75,7 +73,6 @@ def _start_pdf_warmup() -> None:
 
 
 def main() -> None:
-    mark("qt_imports_ready")
     if len(sys.argv) == 3 and sys.argv[1] == "--pdf-worker":
         from app.pdfworker import worker_main
         worker_main(sys.argv[2])
@@ -88,6 +85,27 @@ def main() -> None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    # Only plain application launches and document opens may use the early handoff.
+    # Workers, explicit new windows and Explorer tools keep their own entry points.
+    failed_handoff = None
+    plain = not any(arg.startswith('-') for arg in sys.argv[1:])
+    direct_paths = startup_pdf_paths(sys.argv) if plain else []
+    if plain and sys.platform == 'win32':
+        QCoreApplication.setApplicationName(APP_NAME)
+        QCoreApplication.setOrganizationName(APP_ORGANIZATION)
+        from app.instance import forward_if_running
+        try:
+            if forward_if_running(direct_paths):
+                mark("forward_acknowledged")
+                return
+        except OSError:
+            pass  # The full startup path can handle profile and permission errors.
+        except RuntimeError as exc:
+            failed_handoff = str(exc)
+    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QApplication
+    from app.themes import initialize_theme, set_theme_style
+    mark("qt_imports_ready")
     qInstallMessageHandler(_qt_messages)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
@@ -110,6 +128,10 @@ def main() -> None:
     from app.i18n import initialize_language
     prefs = preferences()
     initialize_language(prefs, app)
+    if failed_handoff:
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.warning(None, tr('无法打开文件'), failed_handoff)
+        sys.exit(1)
     app.setApplicationDisplayName(tr(APP_NAME))
     initialize_theme(prefs)
     from app.shortcuts import get_manager
@@ -148,7 +170,7 @@ def main() -> None:
         sys.exit(code)
     shell_mode = {"--split-pdf": "split", "--merge-pdf": "merge"}.get(sys.argv[1] if len(sys.argv) > 1 else "")
     force_new_window = "--new-window" in sys.argv[1:]
-    paths = sys.argv[2:] if shell_mode else startup_pdf_paths(sys.argv)
+    paths = sys.argv[2:] if shell_mode else (direct_paths if plain else startup_pdf_paths(sys.argv))
     router = None
     if not shell_mode and (len(sys.argv) < 2 or sys.argv[1] not in ('--word-to-pdf', '--markdown-to-pdf')):
         from app.instance import InstanceRouter, opens_in_new_window
@@ -157,6 +179,8 @@ def main() -> None:
             try:
                 router = InstanceRouter(app)
                 if not router.start_or_forward(paths):
+                    if BENCHMARK:
+                        mark("forward_acknowledged")
                     return
             except (RuntimeError, OSError) as exc:
                 QMessageBox.warning(None, tr('无法打开文件'), str(exc))
@@ -179,6 +203,7 @@ def main() -> None:
         win.show()
         sys.exit(app.exec())
     win = MainWindow(opening_paths=paths, resume_last=not force_new_window)
+    win._allow_quick_start = not shell_mode and not force_new_window
     if router is not None:
         try:
             router.attach(win)
@@ -192,10 +217,20 @@ def main() -> None:
     # The home page offers the guide and acknowledgements without blocking a document.
     win.show()
     mark("window_shown")
+    if BENCHMARK:
+        screen = win.screen().size()
+        observation("display", dpr=win.devicePixelRatioF(),
+                    screen_dip=[screen.width(), screen.height()],
+                    window_dip=[win.width(), win.height()])
     win.updates.start()
     if paths or shell_mode:
         # 首屏已经是阅读区的加载状态，实际读取继续在后台进行。
-        QTimer.singleShot(0, lambda: win.open_startup_files(paths, shell_mode))
+        QTimer.singleShot(0, lambda w=win, files=paths: w.open_startup_files(files, shell_mode))
+    # The router or the visible top-level window owns the reader until destruction.
+    # Do not retain the first document or its arguments on the event-loop stack.
+    app._reader = win
+    win.destroyed.connect(lambda: setattr(app, '_reader', None))
+    del win, paths
     sys.exit(app.exec())
 
 

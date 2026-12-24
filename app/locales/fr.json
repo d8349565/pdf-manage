@@ -787,7 +787,7 @@
   "在右侧栏显示译文": "Afficher la traduction dans le volet de droite",
   "在右侧逐页画框，摘出需要的内容。拖动或点击两个角画框；拖动框内可移动，拖动角点可调整大小。": "Tracez des cadres à droite sur chaque page à extraire. Glissez ou cliquez deux coins pour dessiner ; glissez dedans pour déplacer ou sur les coins pour redimensionner.",
   "在当前窗口新建标签页": "Ouvrir dans un nouvel onglet de la fenêtre actuelle",
-  "在当前窗口新建标签页（默认）": "Ouvrir dans un nouvel onglet de la fenêtre actuelle (par défaut)",
+  "在当前窗口新建标签页（默认）": "Nouvel onglet dans cette fenêtre (par défaut)",
   "在当前阅读页添加书签。": "Ajouter un signet pour la page de lecture actuelle.",
   "在当前页拖选或绘制；Esc 取消工具。": "Faites glisser sur la page pour sélectionner ou dessiner ; Esc quitte l’outil.",
   "在当前页点击放置图片；Esc 取消。": "Cliquez sur la page actuelle pour placer l’image ; Échap pour annuler.",
@@ -3159,5 +3159,10 @@
   "添加表头并重试…": "Ajouter l’en-tête et réessayer…",
   "表头 {p0}": "En-tête {p0}",
   "要求 ≥ {p0}": "Seuil ≥ {p0}",
-  "多次识别一致，已取用": "Lectures concordantes, valeur retenue"
+  "多次识别一致，已取用": "Lectures concordantes, valeur retenue",
+  "快速启动": "Démarrage rapide",
+  "关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。": "Fermer la fenêtre libère les documents. Pour rouvrir plus vite, l’application reste en mémoire dans la zone de notification. Vous pouvez la quitter depuis cette zone.",
+  "系统托盘": "Zone de notification",
+  "打开纸序 PDF": "Ouvrir ZhiXu PDF",
+  "完全退出": "Quitter complètement"
 }

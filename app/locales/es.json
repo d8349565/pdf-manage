@@ -787,7 +787,7 @@
   "在右侧栏显示译文": "Mostrar la traducción en el panel derecho",
   "在右侧逐页画框，摘出需要的内容。拖动或点击两个角画框；拖动框内可移动，拖动角点可调整大小。": "Dibuje recuadros en las páginas de la derecha para extraer contenido. Arrastre o pulse dos esquinas; arrastre dentro para mover o en las esquinas para cambiar el tamaño.",
   "在当前窗口新建标签页": "Abrir en una nueva pestaña de la ventana actual",
-  "在当前窗口新建标签页（默认）": "Abrir en una nueva pestaña de la ventana actual (predeterminado)",
+  "在当前窗口新建标签页（默认）": "Nueva pestaña en esta ventana (predeterminado)",
   "在当前阅读页添加书签。": "Añadir un marcador en la página de lectura actual.",
   "在当前页拖选或绘制；Esc 取消工具。": "Arrastre en la página actual para seleccionar o dibujar; Esc desactiva la herramienta.",
   "在当前页点击放置图片；Esc 取消。": "Pulse en la página actual para colocar la imagen; Esc cancela.",
@@ -3159,5 +3159,10 @@
   "添加表头并重试…": "Añadir encabezado y reintentar…",
   "表头 {p0}": "Encabezado {p0}",
   "要求 ≥ {p0}": "Mínimo ≥ {p0}",
-  "多次识别一致，已取用": "Lecturas coincidentes, valor aceptado"
+  "多次识别一致，已取用": "Lecturas coincidentes, valor aceptado",
+  "快速启动": "Inicio rápido",
+  "关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。": "Al cerrar la ventana se liberan los documentos. La aplicación permanece en la bandeja del sistema para abrirse más rápido y consume memoria. Puedes salir desde la bandeja.",
+  "系统托盘": "Bandeja del sistema",
+  "打开纸序 PDF": "Abrir ZhiXu PDF",
+  "完全退出": "Salir por completo"
 }

@@ -45,6 +45,10 @@ class SidebarModeBar(QTabBar):
         theme_manager().changed.connect(self._sync_icons)
         self._sync_icons()
 
+    def tabSizeHint(self, index):
+        # 侧栏只有图标，点击区域始终是与栏高相同的正方形。
+        return QSize(self.height(), self.height())
+
     def _sync_icons(self):
         for index in range(self.count()):
             self.setTabIcon(index, toolbar_icon(self.tabData(index), 'text', self.iconSize().width()))
@@ -176,7 +180,6 @@ class ImmersiveReading(QObject):
         host.installEventFilter(self)
         host.stack.currentChanged.connect(self.sync)
         host.act_pages.toggled.connect(self.request_visible)
-        QApplication.instance().installEventFilter(self)
         self._change_auto(True)
         # Only explicit choices persist; full-screen temporarily changes this action.
         self.auto_action.triggered.connect(self._remember_auto)

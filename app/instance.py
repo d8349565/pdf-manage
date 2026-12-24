@@ -1,4 +1,4 @@
-"""Local, per-user/session/installation handoff; no background resident."""
+"""Local handoff, scoped to one user, session, installation and profile."""
 from collections import deque
 import hashlib
 import json
@@ -18,6 +18,7 @@ from app.runtime import (
 INSTANCE_LOCK_ERROR = '无法在当前用户可写的位置建立单实例锁。请检查本地数据目录的写入权限。'
 
 WINDOW_OPEN_MODE_KEY = 'window/open_mode'
+QUICK_START_KEY = 'window/quickStart'
 WINDOW_OPEN_MODES = ('tab', 'window')
 
 
@@ -28,6 +29,10 @@ def window_open_mode(settings) -> str:
 
 def opens_in_new_window(settings) -> bool:
     return window_open_mode(settings) == 'window'
+
+
+def quick_start_enabled(settings) -> bool:
+    return settings.value(QUICK_START_KEY, False, type=bool)
 
 
 def new_window_command(paths=None) -> list[str]:
@@ -106,6 +111,66 @@ def instance_scope():
     raise OSError(INSTANCE_LOCK_ERROR)
 
 
+def _send(socket, lock, paths, deadline, *, standby_only=False):
+    """A connected request must never be retried after an ambiguous write."""
+    if sys.platform == 'win32':
+        locked, pid, _, _ = lock.getLockInfo()
+        if locked and 0 < pid < 0xffffffff:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(pid)
+    identifier = os.urandom(16).hex()
+    payload = dict(version=1, id=identifier, paths=paths)
+    if standby_only:
+        payload['standbyOnly'] = True
+    socket.write(json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n')
+    socket.waitForBytesWritten(max(1, int((deadline - time.monotonic()) * 1000)))
+    data = bytearray()
+    while time.monotonic() < deadline:
+        data.extend(bytes(socket.readAll()))
+        if len(data) > 4096:
+            break
+        if b'\n' in data:
+            socket.disconnectFromServer()
+            try:
+                response = json.loads(data.split(b'\n', 1)[0])
+            except (ValueError, UnicodeError):
+                break
+            if isinstance(response, dict) and response.get('id') == identifier:
+                if response.get('accepted') is True:
+                    return True
+                if response.get('accepted') is False:
+                    return False
+            break
+        if not socket.waitForReadyRead(max(1, int((deadline - time.monotonic()) * 1000))):
+            if not socket.bytesAvailable():
+                break
+    socket.abort()
+    raise RuntimeError('正在运行的纸序 PDF 未确认接收文件，请稍后重新打开。')
+
+
+def forward_if_running(paths):
+    """Probe an existing listener without taking its lock or constructing QApplication."""
+    from app.runtime import preferences
+    name, path = instance_scope()
+    if not path.is_file():
+        return False
+    prefs = preferences()
+    separate = opens_in_new_window(prefs)
+    if separate and not quick_start_enabled(prefs):
+        return False
+    lock = QLockFile(str(path))
+    locked, pid, _, _ = lock.getLockInfo()
+    if not locked or not process_is_running(pid):
+        return False
+    from PyQt6.QtNetwork import QLocalSocket
+    socket = QLocalSocket()
+    socket.connectToServer(name)
+    if not socket.waitForConnected(100):
+        socket.abort()
+        return False
+    return _send(socket, lock, paths, time.monotonic() + 5, standby_only=separate)
+
+
 class InstanceRouter(QObject):
     def __init__(self, application):
         super().__init__(application)
@@ -117,6 +182,7 @@ class InstanceRouter(QObject):
         self.pending = deque()
         self.seen = deque(maxlen=256)
         self.window = None
+        self.standby = None
         self.dispatching = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -190,42 +256,15 @@ class InstanceRouter(QObject):
 
     def _forward(self, paths):
         deadline = time.monotonic() + 5
-        payload = None
         while True:
             if self.lock.tryLock(0):
                 return True
             from PyQt6.QtNetwork import QLocalSocket
-            if payload is None:
-                import uuid
-                payload = dict(version=1, id=uuid.uuid4().hex, paths=paths)
             socket = QLocalSocket()
             socket.connectToServer(self.name)
             if socket.waitForConnected(100):
-                if sys.platform == 'win32':
-                    # The reader can activate as soon as it receives the request.
-                    # An acknowledgement may arrive too late to grant permission.
-                    locked, pid, _, _ = self.lock.getLockInfo()
-                    if locked and 0 < pid < 0xffffffff:
-                        import ctypes
-                        ctypes.windll.user32.AllowSetForegroundWindow(pid)
-                socket.write(json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n')
-                remaining = max(1, int((deadline - time.monotonic()) * 1000))
-                socket.waitForBytesWritten(remaining)
-                data = bytearray()
-                while time.monotonic() < deadline:
-                    data.extend(bytes(socket.readAll()))
-                    if b'\n' in data:
-                        socket.disconnectFromServer()
-                        try:
-                            response = json.loads(data.split(b'\n', 1)[0])
-                        except (ValueError, UnicodeError):
-                            break
-                        if (isinstance(response, dict) and response.get('id') == payload['id']
-                                and response.get('accepted')):
-                            return False
-                        break
-                    socket.waitForReadyRead(max(1, int((deadline - time.monotonic()) * 1000)))
-                socket.abort()
+                if _send(socket, self.lock, paths, deadline):
+                    return False
                 raise RuntimeError('正在运行的纸序 PDF 未确认接收文件，请稍后重新打开。')
             denied = socket.error() == QLocalSocket.LocalSocketError.SocketAccessError
             socket.abort()
@@ -248,6 +287,9 @@ class InstanceRouter(QObject):
         if not self.server.listen(self.name):
             self.lock.unlock()
             raise RuntimeError('无法准备本机文件打开入口，请重新启动纸序 PDF。')
+        self.bind_window(window)
+
+    def bind_window(self, window):
         self.window = window
         window.destroyed.connect(self.close)
         if self.pending:
@@ -288,7 +330,10 @@ class InstanceRouter(QObject):
                              and len(identifier) == 32 and isinstance(paths, list)
                              and len(paths) <= 512 and all(isinstance(path, str) for path in paths)
                              and self.server.isListening()
-                             and self.window is not None and not getattr(self.window, '_closing', False))
+                             and (self.standby is not None or
+                                  (self.window is not None and not getattr(self.window, '_closing', False)))
+                             and (not request.get('standbyOnly') or
+                                  (self.standby is not None and not self.pending)))
                 except (ValueError, UnicodeError, KeyError, TypeError):
                     valid, identifier = False, ''
                 if valid and identifier not in self.seen:
@@ -306,6 +351,9 @@ class InstanceRouter(QObject):
             self.timer.start(0)
 
     def _drain(self):
+        if self.standby is not None and self.pending:
+            self.standby.wake()
+            return
         window = self.window
         if window is None or self.dispatching or not self.pending:
             return

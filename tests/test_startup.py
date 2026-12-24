@@ -150,6 +150,32 @@ def test_status_widgets_are_registered_once_while_hidden(qapp, monkeypatch):
     win.close()
 
 
+def test_main_window_sizes_status_and_syncs_commands_once_at_startup(qapp):
+    from app.ui import MainWindow
+
+    class Counts(MainWindow):
+        sizes = syncs = 0
+
+        def _size_render_label(self):
+            self.sizes += 1
+            super()._size_render_label()
+
+        def _sync_controls(self):
+            self.syncs += 1
+            super()._sync_controls()
+
+    window = Counts(resume_last=False)
+    try:
+        assert (window.sizes, window.syncs) == (1, 1)
+        assert window.render_label.width() >= window.render_label.sizeHint().width()
+        assert not window.save_action.isEnabled()
+        assert window.open_action.isEnabled()
+        window.shortcut_manager.changed.emit()
+        assert window.syncs == 2
+    finally:
+        window.close()
+
+
 def test_startup_pdf_paths_accepts_existing_pdfs(tmp_path):
     first = tmp_path / "one.pdf"
     second = tmp_path / "TWO.PDF"

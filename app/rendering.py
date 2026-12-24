@@ -8,6 +8,8 @@ from threading import Event
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
 
+from app.startup import TRACE_PAGES, observation
+
 
 _SLOW_RENDER_MS = 100
 _INPUT_YIELD_MS = 32
@@ -103,7 +105,13 @@ class _RenderJob(QRunnable):
                 result.value = self.store.text_snapshot(request.ref, include_tables=False)
             elif request.region is None:
                 render = getattr(self.store, 'render_preview', self.store.render_qimage)
+                if TRACE_PAGES:
+                    preview_started = perf_counter()
                 result.value = render(request.ref, request.width)
+                if TRACE_PAGES:
+                    observation("preview_rendered", job=round(request.submitted * 1e9),
+                                start_ns=round(preview_started * 1e9), end_ns=round(perf_counter() * 1e9),
+                                pixels=[result.value.width(), result.value.height()])
             else:
                 result.value = self.store.render_region(request.ref, *request.region, reader=True)
             if not result.cancelled:
@@ -168,6 +176,17 @@ class RenderScheduler(QObject):
                    for signal, listener_key, stale in request.listeners):
             request.listeners.append((signals, key, is_stale))
         self.diagnostics.record("request", pending=len(self.pending), priority=priority)
+        if TRACE_PAGES and kind == "page" and region is None:
+            host = self.parent()
+            role = ("current" if signals is getattr(host, "preview_signals", None) else
+                    "neighbor" if signals is getattr(host, "_neighbor_signals", None) else
+                    "thumbnail" if signals is getattr(getattr(host, "model", None), "signals", None)
+                    else "other")
+            view = getattr(host, "preview_view", None)
+            size = view.viewport().size() if view is not None else None
+            observation("preview_requested", job=round(request.submitted * 1e9), role=role,
+                        page=ref.source_page + 1, width=width, priority=priority, generation=self.generation,
+                        scrolling=self.scrolling, viewport_dip=[size.width(), size.height()] if size else None)
         self._dispatch()
 
     def prune(self):
@@ -238,6 +257,8 @@ class RenderScheduler(QObject):
             try:
                 for signals, key, stale in request.listeners:
                     if not stale():
+                        if TRACE_PAGES and request.kind == "page" and request.region is None:
+                            observation("preview_delivered", job=round(request.submitted * 1e9))
                         signals.done.emit(key, result)
                     else:
                         signals.done.emit(key, RenderResult(request.generation, cancelled=True))

@@ -3159,5 +3159,10 @@
   "添加表头并重试…": "Überschrift hinzufügen und erneut prüfen…",
   "表头 {p0}": "Überschrift {p0}",
   "要求 ≥ {p0}": "Erforderlich ≥ {p0}",
-  "多次识别一致，已取用": "Übereinstimmende Lesungen übernommen"
+  "多次识别一致，已取用": "Übereinstimmende Lesungen übernommen",
+  "快速启动": "Schnellstart",
+  "关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。": "Beim Schließen des Fensters werden die Dokumente freigegeben. Für einen schnelleren Start bleibt die App im Infobereich und belegt Arbeitsspeicher. Dort können Sie sie beenden.",
+  "系统托盘": "Infobereich",
+  "打开纸序 PDF": "ZhiXu PDF öffnen",
+  "完全退出": "Vollständig beenden"
 }

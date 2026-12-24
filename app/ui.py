@@ -144,6 +144,13 @@ ARRANGE_ZOOM_MAX = 10.0
 ARRANGE_ZOOM_STEP = 1.25
 WHEEL_ZOOM_UNIT = 120
 RESIZE_BORDER = 6
+_INPUT_EVENTS = frozenset((
+    QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick,
+    QEvent.Type.Wheel, QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride,
+    QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd,
+    QEvent.Type.TabletPress, QEvent.Type.TabletMove, QEvent.Type.TabletRelease,
+))
+_MAIN_EVENTS = _INPUT_EVENTS | {QEvent.Type.MouseMove, QEvent.Type.Paint, QEvent.Type.Resize, QEvent.Type.Show}
 
 
 def resize_hit_test(x: int, y: int, width: int, height: int, border: int) -> int:
@@ -2935,7 +2942,7 @@ class _ExportTools(QScrollArea):
 class MainWindow(QMainWindow):
     first_painted = pyqtSignal()
 
-    def __init__(self, *, opening_paths=(), resume_last: bool = True) -> None:
+    def __init__(self, *, opening_paths=(), resume_last: bool = True, standby=False) -> None:
         mark("window_init_started")
         super().__init__()
         self._window_settings = preferences(QSettings)
@@ -3100,7 +3107,15 @@ class MainWindow(QMainWindow):
         self.refresh()
         # The reading stack transfers focus to the document when its first page opens.
         self.preview_stack.currentWidget().setFocus(Qt.FocusReason.OtherFocusReason)
+        # 全局过滤器按原顺序安装，在首次显示前就绪，跳过构建控件和绑定动作时的事件。
+        app = QApplication.instance()
+        for handler in (self.reader_interaction, self.immersive, self):
+            app.installEventFilter(handler)
         mark("window_ready")
+        if not standby:
+            self.schedule_startup_tasks()
+
+    def schedule_startup_tasks(self):
         QTimer.singleShot(0, self._continue_last_reading)
         QTimer.singleShot(200, self.reading_history.check_missing)
         if self.shortcut_manager.notices:
@@ -3447,7 +3462,7 @@ class MainWindow(QMainWindow):
         # Match the status message height so rendering does not resize the reader.
         set_theme_style(self.render_label, "font-size: 13px;")
         self.render_label.ensurePolished()
-        self._size_render_label()
+        # 与主题同步时统一测量，仍在窗口首次显示前固定尺寸。
         for widget in (self.render_label, self.render_progress):
             policy = widget.sizePolicy()
             policy.setRetainSizeWhenHidden(True)
@@ -3514,7 +3529,7 @@ class MainWindow(QMainWindow):
         self.settings_action.setStatusTip(tr('集中管理常规、保存、存储、翻译、快捷键与更新设置'))
         file_menu.addAction(self.settings_action)
         file_menu.addSeparator()
-        file_menu.addAction(self._act(tr('退出'), self.close))
+        file_menu.addAction(self._act(tr('退出'), self.exit_reader))
         edit = CommandMenu.add_to(self._menubar, tr('编辑'))
         self.undo_action = self.undo_group.createUndoAction(self, tr('撤销'))
         self.redo_action = self.undo_group.createRedoAction(self, tr('重做'))
@@ -3707,7 +3722,6 @@ class MainWindow(QMainWindow):
         orb_menu.addAction(self.reading_orb.hide_action)
         self.addAction(self.act_pages)
         self.addAction(self.outline_action)
-        QApplication.instance().installEventFilter(self)
 
     def show_command_search(self):
         if not hasattr(self, 'command_search'):
@@ -4067,10 +4081,13 @@ class MainWindow(QMainWindow):
                 button.hide()
         for button in (self.review_button, self.search_button, self.translation_button):
             button.setVisible(not arrange)
-        mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
-        available = self.width() - self.workbench_bar.layout().minimumSize().width()
-        show_text = (arrange or self.width() >= 1100) and (
-            sum(mode_widths) <= available + sum(b.minimumWidth() for b in self.mode_buttons) - 6)
+        show_text = arrange or self.width() >= 1100
+        if show_text:
+            mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
+            available = self.width() - self.workbench_bar.layout().minimumSize().width()
+            show_text = sum(mode_widths) <= available + sum(b.minimumWidth() for b in self.mode_buttons) - 6
+        else:
+            mode_widths = [28] * len(self.mode_buttons)
         for button, width in zip(self.mode_buttons, mode_widths):
             button.setText(button.accessibleName() if show_text else '')
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_text
@@ -5085,7 +5102,6 @@ class MainWindow(QMainWindow):
         self.search_bar.sync_shortcut_hints()
         self.immersive.sync_shortcut_hints()
         self.tab_bar.new_tab_button.setToolTip(self.shortcut_manager.hint('file.open', tr('打开新 PDF 标签页')))
-        self._sync_controls()
 
     def focus_page_number(self) -> None:
         if self.ws.pages:
@@ -5284,6 +5300,8 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event) -> bool:
         kind = event.type()
+        if kind not in _MAIN_EVENTS:
+            return super().eventFilter(obj, event)
         if kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and self._handle_review_paste(obj, event):
             return True
         if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.TabletPress, QEvent.Type.TouchBegin):
@@ -5306,12 +5324,7 @@ class MainWindow(QMainWindow):
             self.immersive.borderless_action.setChecked(False)
             event.accept()
             return True
-        if (kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
-                     QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel,
-                     QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride,
-                     QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd,
-                     QEvent.Type.TabletPress, QEvent.Type.TabletMove, QEvent.Type.TabletRelease)
-                or (kind == QEvent.Type.MouseMove and event.buttons())):
+        if kind in _INPUT_EVENTS or (kind == QEvent.Type.MouseMove and event.buttons()):
             if isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj)):
                 self.rendering.defer_background(READING_SETTLE_MS)
         view = getattr(self, 'preview_view', None)
@@ -8815,6 +8828,13 @@ class MainWindow(QMainWindow):
                 self.open_files_in_tabs(paths)
         event.acceptProposedAction()
 
+    def exit_reader(self):
+        self._exiting = True
+        try:
+            return self.close()
+        finally:
+            self._exiting = False
+
     def install_update(self, package):
         if self.updates.managed_by_store:
             return
@@ -8905,6 +8925,12 @@ class MainWindow(QMainWindow):
             self._window_settings.setValue("mainWindow/geometry", self.immersive._geometry
                 if self.immersive.fullscreen else self.saveGeometry())
             self._window_settings.sync()
+            if (getattr(self, '_allow_quick_start', False) and not getattr(self, '_exiting', False)
+                    and package is None and not QApplication.instance().isSavingSession()):
+                from app.instance import quick_start_enabled
+                if quick_start_enabled(self._window_settings):
+                    from app.quickstart import park_reader
+                    park_reader(self)
             event.accept()
         else:
             event.ignore()

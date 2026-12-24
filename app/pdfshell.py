@@ -67,6 +67,7 @@ class _ShellController(QObject):
         self.application = application
         self.mode = mode
         self.windows = []
+        self.standby = None
         self.requested.connect(self.open_files, Qt.ConnectionType.QueuedConnection)
         self.failed.connect(self.show_error, Qt.ConnectionType.QueuedConnection)
         self.idle_timer = QTimer(self)
@@ -78,10 +79,14 @@ class _ShellController(QObject):
     def _open_in_tabs(self, paths):
         from app.instance import InstanceRouter, opens_in_new_window
         from app.runtime import preferences
-        from app.ui import MainWindow
 
+        if self.standby is not None:
+            # Never block this GUI thread waiting for its own local server.
+            self.standby.router.enqueue(paths)
+            return None
         router = None
-        if not opens_in_new_window(preferences()):
+        prefs = preferences()
+        if not opens_in_new_window(prefs):
             # A previous Explorer invocation can itself own the single-instance lock.
             for window in self.windows:
                 if window._instance_router is not None and not window._closing:
@@ -91,6 +96,11 @@ class _ShellController(QObject):
             if not router.start_or_forward(paths):
                 router.deleteLater()
                 return None
+        else:
+            from app.instance import forward_if_running, quick_start_enabled
+            if quick_start_enabled(prefs) and forward_if_running(paths):
+                return None
+        from app.ui import MainWindow
         window = MainWindow(opening_paths=paths)
         if router:
             try:
@@ -111,7 +121,7 @@ class _ShellController(QObject):
                 self.show_error(str(exc))
                 return
             if window is None:
-                if not self.windows:
+                if not self.windows and self.standby is None:
                     self.idle_timer.start()
                 return
         elif self.mode == "images":
@@ -126,24 +136,30 @@ class _ShellController(QObject):
         else:
             from app.ui import MainWindow
             window = MainWindow(opening_paths=paths)
-        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.windows.append(window)
-        window.destroyed.connect(lambda _=None, w=window: self.forget(w))
+        self.track(window)
         window.show()
         if self.mode in ("merge", "open"):
             window.updates.start()
             # COM 回调立即返回，读取和错误反馈交给窗口的正常加载流程。
             QTimer.singleShot(0, lambda: window.open_startup_files(paths, "merge" if self.mode == "merge" else ""))
 
+    def track(self, window):
+        if self.mode == "open":
+            window._allow_quick_start = True
+            window._shell_controller = self
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.windows.append(window)
+        window.destroyed.connect(lambda _=None, w=window: self.forget(w))
+
     def forget(self, window):
         self.windows.remove(window)
-        if not self.windows:
+        if not self.windows and self.standby is None:
             self.idle_timer.start()
 
     def show_error(self, message):
         title = tr('右键入口无法启动') if self.mode in ("open", "word", "print") else tr('无法打开合并入口')
         QMessageBox.warning(None, title, message)
-        if not self.windows:
+        if not self.windows and self.standby is None:
             self.idle_timer.start()
 
 
