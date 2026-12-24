@@ -1,6 +1,8 @@
 """Default save policy and the explicit, source-only overwrite confirmation."""
 from app.i18n import tr
 import os
+import re
+import time
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QTextOption
 from PyQt6.QtWidgets import (
@@ -235,3 +237,68 @@ def remember_overwrite_choice(parent, settings, remember, requested_path, result
     if (remember and os.path.normcase(os.path.abspath(requested_path)) == os.path.normcase(os.path.abspath(result_path))
             and not save_preferences(settings, {SKIP_CONFIRMATION_KEY: True})):
         QMessageBox.warning(parent, tr('文件已保存'), tr('PDF 已保存，但未能记住“不再提示”的选择，下次首次覆盖仍会提醒。'))
+
+
+# 提取页面的默认文件名
+EXTRACT_NAME_KEY = 'saving/extract_filename'
+EXTRACT_NAME_PRESETS = (
+    'extract_timestamp', 'source_extract_timestamp', 'source_pages', 'source_extract', 'fixed',
+)
+DEFAULT_EXTRACT_NAME_PRESET = 'extract_timestamp'
+SOURCE_STEM_LIMIT = 60   # 原文件名部分最多保留的字符数
+PAGE_LABEL_LIMIT = 40   # 页码部分最多保留的字符数
+
+
+def extract_name_preset(settings) -> str:
+    preset = settings.value(EXTRACT_NAME_KEY, DEFAULT_EXTRACT_NAME_PRESET)
+    return preset if preset in EXTRACT_NAME_PRESETS else DEFAULT_EXTRACT_NAME_PRESET
+
+
+def extract_preset_labels() -> list[tuple[str, str]]:
+    return [
+        ('extract_timestamp', tr('抽取 + 时间戳（默认）')),
+        ('source_extract_timestamp', tr('原文件名 + 抽取 + 时间戳')),
+        ('source_pages', tr('原文件名 + 页码范围')),
+        ('source_extract', tr('原文件名 + 抽取')),
+        ('fixed', tr('固定名称')),
+    ]
+
+
+def safe_filename_stem(name: str, limit: int = SOURCE_STEM_LIMIT) -> str:
+    """去掉 Windows 文件名不允许的字符、控制字符和结尾的点/空格，并限制长度。"""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', str(name or ''))
+    cleaned = cleaned.strip().strip('. ')[:limit]
+    return cleaned.strip('. ')
+
+
+def compact_page_label(indices, limit: int = PAGE_LABEL_LIMIT) -> str:
+    """与写出顺序一致，只合并相邻递增页，保留重复页。"""
+    from app.workspace import page_intervals
+    label = page_intervals(indices).replace('–', '-').replace(', ', ',')
+    if len(label) <= limit:
+        return label
+    end = label.rfind(',', 0, limit)
+    return label[:end if end > 0 else limit - 1] + '…'
+
+
+def extract_filename(preset: str, source_path: str | None = None, indices=(), now: float | None = None,
+                     *, preview: bool = False) -> str:
+    """侧栏用命名规则提示时间戳，打开保存框时才生成实际文件名。"""
+    if preset not in EXTRACT_NAME_PRESETS:
+        preset = DEFAULT_EXTRACT_NAME_PRESET
+    if preset == 'fixed':
+        return tr('抽取.pdf')
+    base = os.path.splitext(tr('抽取.pdf'))[0]
+    source = ''
+    if preset.startswith('source_') and source_path:
+        source = safe_filename_stem(os.path.splitext(os.path.basename(source_path))[0])
+    if preset == 'source_pages' and indices:
+        pages = tr('第{p0}页', p0=compact_page_label(indices))
+        return f'{source or base}_{pages}.pdf'
+    stem = f'{source}_{base}' if source else base
+    if preset in ('extract_timestamp', 'source_extract_timestamp'):
+        if preview:
+            return tr('{p0} + 时间戳', p0=stem)
+        stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(now))
+        stem += '_' + stamp
+    return stem + '.pdf'

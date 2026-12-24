@@ -3133,5 +3133,17 @@
   "重复值": "Valor repetido",
   "重新读取": "Volver a leer",
   "附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。": "Los títulos y encabezados se comparan con celdas completas. Una exclusión en la fila detiene la columna hasta el siguiente encabezado.",
-  "高级规则": "Reglas avanzadas"
+  "高级规则": "Reglas avanzadas",
+  "抽取 + 时间戳（默认）": "Extraer + marca de tiempo (predeterminado)",
+  "原文件名 + 抽取 + 时间戳": "Nombre original + extraer + marca de tiempo",
+  "原文件名 + 页码范围": "Nombre original + intervalo de páginas",
+  "原文件名 + 抽取": "Nombre original + extraer",
+  "固定名称": "Nombre fijo",
+  "合同": "Contrato",
+  "提取后的默认文件名": "Nombre predeterminado del archivo extraído",
+  "提取文件名": "Nombre del archivo extraído",
+  "{p0} + 时间戳": "{p0} + marca de tiempo",
+  "示例：{p0}": "Ejemplo: {p0}",
+  "第{p0}页": "Páginas {p0}",
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nombre del archivo extraído nombre de archivo marca de tiempo extraer extract filename timestamp 提取文件名 文件名 时间戳 抽取"
 }

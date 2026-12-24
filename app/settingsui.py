@@ -20,8 +20,8 @@ from app.instance import WINDOW_OPEN_MODE_KEY, window_open_mode
 from app.readinghistory import HISTORY_ENABLED_KEY
 from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
-    MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, save_preferences,
-    skips_overwrite_confirmation,
+    EXTRACT_NAME_KEY, MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, extract_filename,
+    extract_name_preset, extract_preset_labels, save_preferences, skips_overwrite_confirmation,
 )
 from app.settingwidgets import SettingSwitch
 from app.shortcuts import bind_window, conflicts as shortcut_conflicts
@@ -375,7 +375,7 @@ class SettingsCenterDialog(QDialog):
             self.nav.setFocus()
 
     def filter_sections(self, text):
-        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份'),
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份') + ' ' + tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
                    tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
                    tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()
@@ -484,6 +484,8 @@ class SettingsCenterDialog(QDialog):
                 self.host._sync_controls()
             if SKIP_CONFIRMATION_KEY in changes:
                 self._sync_overwrite_reminder()
+            if EXTRACT_NAME_KEY in changes and getattr(self.host, '_tools_ready', False):
+                self.host._update_export_controls()
             if update_keys:
                 self.host.updates.apply_preferences(update_keys)
         self.apply_button.setEnabled(False)
@@ -724,13 +726,16 @@ class SettingsCenterDialog(QDialog):
     # --- Section 2: Saving ---
 
     def _build_saving_page(self) -> QWidget:
+        from app.pagetoolsui import ElidedComboBox
+        from app.ui import ElidedTitleLabel
+
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 4, 6, 8)
         layout.setSpacing(12)
 
         mode_card, mode_layout = _card(content, tr('默认保存方式'))
-        self.save_mode_combo = QComboBox(mode_card)
+        self.save_mode_combo = ElidedComboBox()
         self.save_mode_combo.setAccessibleName(tr('默认保存方式'))
         self.save_mode_combo.addItem(tr('另存为新文件（默认）'), 'copy')
         self.save_mode_combo.addItem(tr('覆盖源文件'), 'overwrite')
@@ -748,25 +753,59 @@ class SettingsCenterDialog(QDialog):
         layout.addWidget(mode_card)
 
         remind_card, remind_layout = _card(content, tr('首次覆盖提醒'))
-        row = QHBoxLayout()
+        row = QFormLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        row.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        row.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.overwrite_reminder_label = QLabel(remind_card)
         self.restore_overwrite_btn = QPushButton(tr('重新开启覆盖提醒'), remind_card)
         self.restore_overwrite_btn.setAutoDefault(False)
         self.restore_overwrite_btn.clicked.connect(self._restore_overwrite_confirmation)
-        row.addWidget(self.overwrite_reminder_label, 1)
-        row.addWidget(self.restore_overwrite_btn)
+        row.addRow(self.overwrite_reminder_label, self.restore_overwrite_btn)
+        row.setAlignment(self.restore_overwrite_btn, Qt.AlignmentFlag.AlignRight)
         remind_layout.addLayout(row)
         hint(remind_layout, tr('同一文档保存成功后，本次打开期间不再重复确认。勾选后，其他文档及重启后的首次覆盖也不再提示。'))
         layout.addWidget(remind_card)
 
         self._saved[SKIP_CONFIRMATION_KEY] = skips_overwrite_confirmation(self.settings)
         self._sync_overwrite_reminder()
+
+        name_card, name_layout = _card(content, tr('提取文件名'))
+        self.extract_name_combo = ElidedComboBox()
+        self.extract_name_combo.setAccessibleName(tr('提取后的默认文件名'))
+        for preset, label in extract_preset_labels():
+            self.extract_name_combo.addItem(label, preset)
+        self.extract_name_combo.setCurrentIndex(
+            max(0, self.extract_name_combo.findData(extract_name_preset(self.settings))))
+        self._saved[EXTRACT_NAME_KEY] = self.extract_name_combo.currentData()
+        self.extract_name_combo.currentIndexChanged.connect(self._extract_name_changed)
+        name_form = QFormLayout()
+        name_form.setContentsMargins(0, 0, 0, 0)
+        name_form.addRow(tr('命名格式'), self.extract_name_combo)
+        name_layout.addLayout(name_form)
+        self.extract_name_preview = ElidedTitleLabel(parent=name_card)
+        self.extract_name_preview.setObjectName('hint')
+        name_layout.addWidget(self.extract_name_preview)
+        self._update_extract_name_preview()
+        layout.addWidget(name_card)
+
         layout.addStretch(1)
         return _scrollable_page(content)
+
+    def _extract_name_changed(self, _index: int) -> None:
+        self._stage_preference(EXTRACT_NAME_KEY, self.extract_name_combo.currentData())
+        self._update_extract_name_preview()
+
+    def _update_extract_name_preview(self) -> None:
+        name = extract_filename(self.extract_name_combo.currentData(), tr('合同') + '.pdf', [0, 1, 2, 4])
+        self.extract_name_preview.setFullText(tr('示例：{p0}', p0=name))
 
     def _sync_overwrite_reminder(self) -> None:
         skipped = skips_overwrite_confirmation(self.settings)
         self.restore_overwrite_btn.setEnabled(skipped)
+        self.overwrite_reminder_label.setWordWrap(False)
+        self.overwrite_reminder_label.setMinimumWidth(0)
         self.overwrite_reminder_label.setText(
             tr('首次覆盖提醒已关闭') if skipped else tr('首次覆盖前会提醒')
         )
@@ -774,6 +813,9 @@ class SettingsCenterDialog(QDialog):
     def _restore_overwrite_confirmation(self) -> None:
         self._stage_preference(SKIP_CONFIRMATION_KEY, False)
         self.restore_overwrite_btn.setEnabled(False)
+        # 待保存的说明更长，保留原状态的宽度，允许说明换行。
+        self.overwrite_reminder_label.setMinimumWidth(self.overwrite_reminder_label.sizeHint().width())
+        self.overwrite_reminder_label.setWordWrap(True)
         self.overwrite_reminder_label.setText(tr('首次覆盖前会提醒（保存设置后生效）'))
 
     # --- Section 3: Storage ---

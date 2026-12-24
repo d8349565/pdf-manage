@@ -4457,8 +4457,12 @@ class MainWindow(QMainWindow):
                 error = str(exc)
         self.extract_button.setEnabled(not error)
         self.extract_button.setToolTip(error)
-        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)) + ' · ' + tr('抽取.pdf'))
+        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)))
         self.extract_feedback.setVisible(True)
+        name = '' if error else self._extract_default_name(indices, preview=True)
+        self.extract_name_hint.setFullText(name)
+        self.extract_name_hint.setAccessibleName(name)
+        self.extract_name_hint.setVisible(not error)
 
     def _act(self, text, slot) -> QAction:
         text=text.removesuffix('…').removesuffix('...')
@@ -4858,6 +4862,10 @@ class MainWindow(QMainWindow):
         self.extract_feedback.setObjectName("exportFeedback")
         self.extract_feedback.setWordWrap(True)
         extract.addWidget(self.extract_feedback)
+        self.extract_name_hint = ElidedTitleLabel()
+        self.extract_name_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.extract_name_hint.setObjectName("exportFeedback")
+        extract.addWidget(self.extract_name_hint)
         self.extract_button = self._btn(tr('提取到新 PDF…'), self.extract, primary=True)
         extract.addWidget(self.extract_button)
         split = section(tr('拆分文件'))
@@ -8391,6 +8399,14 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, tr('默认应用设置'), str(exc))
 
+    def _extract_default_name(self, indices, *, preview=False) -> str:
+        from app.savesettings import extract_filename, extract_name_preset
+        preset = extract_name_preset(self._window_settings)
+        source = self.ws.path if preset.startswith('source_') else None
+        if source and self.store.is_temporary_source(source):
+            source = None
+        return extract_filename(preset, source, indices, preview=preview)
+
     def _extract_pages(self, range_text: str, *, delete_after: bool = False) -> None:
         if not self._allow_operation("modify") or not self._allow_operation("copy"):
             return
@@ -8405,7 +8421,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr('至少保留 1 页才能保存。'), 4000)
             return
         title = tr('提取并删除页面') if delete_after else tr('抽取为')
-        path, _ = QFileDialog.getSaveFileName(self, title, export_path(tr('抽取.pdf')), "PDF (*.pdf)")
+        suggested = Path(export_path(self._extract_default_name(indices)))
+        # 仅在已知输出目录内避让重名。用户另选目录或手动改名时沿用保存框的覆盖确认。
+        if suggested.is_absolute():
+            from app.output import available_path
+            suggested = available_path(suggested, '.pdf')
+        path, _ = QFileDialog.getSaveFileName(self, title, str(suggested), "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):

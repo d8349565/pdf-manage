@@ -3133,5 +3133,17 @@
   "重复值": "Doublon",
   "重新读取": "Relire",
   "附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。": "Les titres et en-têtes correspondent à des cellules entières. Un terme exclu interrompt la colonne jusqu’au prochain en-tête.",
-  "高级规则": "Règles avancées"
+  "高级规则": "Règles avancées",
+  "抽取 + 时间戳（默认）": "Extraire + horodatage (par défaut)",
+  "原文件名 + 抽取 + 时间戳": "Nom d’origine + extraire + horodatage",
+  "原文件名 + 页码范围": "Nom d’origine + plage de pages",
+  "原文件名 + 抽取": "Nom d’origine + extraire",
+  "固定名称": "Nom fixe",
+  "合同": "Contrat",
+  "提取后的默认文件名": "Nom par défaut du fichier extrait",
+  "提取文件名": "Nom du fichier extrait",
+  "{p0} + 时间戳": "{p0} + horodatage",
+  "示例：{p0}": "Exemple : {p0}",
+  "第{p0}页": "Pages {p0}",
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nom du fichier extrait nom de fichier horodatage extraire extract filename timestamp 提取文件名 文件名 时间戳 抽取"
 }
