@@ -3313,9 +3313,15 @@ class AnnotationTools(QWidget):
         elif kind in ("highlight", "underline"):
             quads = selection_quads(snapshot["raw"], area)
             if not quads:
-                raise ValueError(tr("选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。"))
+                # 单击或框选处没有文字：属于无效输入，在反馈栏/状态栏提示，不弹模态框打断操作。
+                self._set_feedback(tr("选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。"))
+                return
             edit = PageEdit(kind, quads, color=color, width=self.width.value(), annotation_id=identifier)
         elif kind in ("rect", "ellipse"):
+            if area.is_empty:
+                # 只单击、没有拖出形状：属于无效输入，在反馈栏/状态栏提示，不弹模态框打断操作。
+                self._set_feedback("请拖出一个有效的标注范围。")
+                return
             edit = PageEdit(kind, tuple(area), color=color, width=self.width.value(), annotation_id=identifier)
         else:
             chosen = canonical if kind == "ink" else [canonical[0], canonical[-1]]
