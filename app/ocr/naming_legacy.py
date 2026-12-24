@@ -426,7 +426,7 @@ def _candidates(profile, field, table, trace=None):
                              and index+1 < len(table) and _aligned_values(field, row[i-1], table[index+1], peers))
                 candidate = _Candidate(priority, value, score, line, column,
                                        ambiguous or location == 'unpaired', location != 'inside',
-                                       label_score=row[i-1].score if beside else None,
+                                       label=row[i-1] if beside else None,
                                        header_score=column.header.score if column and not anchor else None)
                 if field.multiple and priority >= 2:
                     loose.append(candidate)

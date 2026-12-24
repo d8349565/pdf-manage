@@ -81,6 +81,54 @@ def test_column_score_and_threshold_rounding_do_not_hide_failure():
     assert dict(item.low_scores)['Value'].text == .7
 
 
+def _label_reading(source, value='North Harbour', label='- Site:', score=.64, confidence=.999):
+    return [replace(line, source=source, full_page=source == 'full') for line in
+            (word(label, .2, .24, score=score), word(value, .45, .24, score=confidence))]
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'auto', 'inline'])
+def test_confirm_repeated_high_quality_text_without_relaxing_label_threshold(mode):
+    rule_data = rule(mode, ['Site'])
+    if mode == 'legacy':
+        del rule_data['extractionMode']
+    p = config(rule_data)
+    first = _label_reading('ocr')
+    crop = _label_reading('crop', label='• Site：')
+    full = _label_reading('full', label='Site:')
+    assert suggest(p, first, '').issues == (('Value', 'low'),)
+    item = suggest(p, first, '', diagnose=True, recheck=lambda _: [crop, full])
+    assert not item.issues and not item.low_scores and item.stem == 'North Harbour'
+    events = item.diagnostics[0][1]
+    assert [e.reason for e in events].count('low') == 3
+    assert events[-1].reason == 'agreed' and events[-1].source == 'full'
+    assert not suggest(p, first, '', recheck=lambda _: [crop]).issues
+    changed = _label_reading('full', value='South Harbour')
+    assert suggest(p, first, '', recheck=lambda _: [crop, changed]).issues == (('Value', 'conflict'),)
+
+
+def test_label_consensus_rejects_replays_weak_text_unrelated_labels_and_moved_cells():
+    p = config(rule('inline', ['Site', 'Office']))
+    first, crop = _label_reading('ocr'), _label_reading('crop')
+    for retries in ([first], [_label_reading('ocr')], [crop, []],
+                    [_label_reading('crop', confidence=.84)], [_label_reading('crop', score=.3)],
+                    [_label_reading('crop', label='Office:')], [crop, _label_reading('full', confidence=.93)],
+                    [[word('Site:', .32, .24, score=.64), crop[1]]],
+                    [[crop[0], replace(crop[1], left=.6, right=.68)]]):
+        assert suggest(p, first, '', recheck=lambda _: retries).issues == (('Value', 'low'),)
+    full = _label_reading('full')
+    assert suggest(p, full, '', recheck=lambda _: [full]).issues
+    assert suggest(config(rule('inline', ['Site']), box=False), first, '', recheck=lambda _: [crop]).issues
+    assert suggest(config(rule('inline', ['Site'], fieldRole='identifier')), first, '',
+                   recheck=lambda _: [crop]).issues
+
+
+@pytest.mark.parametrize('value', ['-12.50', 'ABC-23', '2026/10/01', '€99', '－ABC', '三十二'])
+def test_repeated_weak_labels_do_not_clear_sensitive_values(value):
+    p = config(rule('inline', ['Site']))
+    assert suggest(p, _label_reading('ocr', value), '',
+                   recheck=lambda _: [_label_reading('crop', value)]).issues == (('Value', 'low'),)
+
+
 def test_legacy_blocked_column_offers_evidence_without_silently_taking_it():
     p = config(dict(key='Destination', anchors=['Project'], multiple=True))
     lines = [word('仓库代号', y=.22), word('P24', y=.28)]

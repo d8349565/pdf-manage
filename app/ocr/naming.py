@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field as data_field, replace
+from unicodedata import category
 
 from app.i18n import tr
 from app.ocr.naming_layout import Line, _same_row, rows
 from app.ocr.naming_rules import (Field, Profile, _TOKEN, _clean, _value, load_profiles,
                                   match_profile, parse_profiles, read_config, safe_stem)
 from app.ocr.naming_legacy import _candidates as legacy_candidates, _competing_header
-from app.ocr.naming_extract import Column, Scores, Trace, candidates as configured_candidates
+from app.ocr.naming_extract import Candidate, Column, Scores, Trace, _strip_bullet, candidates as configured_candidates
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class _Choice:
     lines: tuple = ()
     header: str = ''
     scores: Scores | None = None
+    weak_label: Candidate | None = None
 
 
 def _suggest_header(profile, field, table, trace, blocked=None):
@@ -158,7 +160,8 @@ def _choose(profile, field, table, expected_items, trace=None):
                   scores=Scores.for_candidate(c, threshold) if reason == 'low' else None)
     weak = next((c for c in selected if not threshold <= c.score <= 1), None)
     if weak:
-        return _Choice(value, 'low', lines=lines, scores=Scores.for_candidate(weak, threshold))
+        return _Choice(value, 'low', lines=lines, scores=Scores.for_candidate(weak, threshold),
+                       weak_label=weak if weak.label and len(selected_candidates) == 1 else None)
     inferred = uncertain_edge or any(c.ambiguous or (c.column and not c.column.confirmed) for c in selected)
     repeatable = bool(cells and best == 2 and not inferred and all(c.score >= .90 for c in selected)
                       and _column_cells(field, cells))
@@ -285,12 +288,49 @@ def _is_full_page(choice):
     return bool(choice.lines) and all(line.full_page for line in choice.lines)
 
 
+def _confirmed_inline_value(field, readings, threshold):
+    """Resolve a weak locator only. Never promote the confidence of the value itself."""
+    if (field.kind != 'text' or field.role == 'identifier' or field.multiple or field.join_wrapped
+            or not field.bound or field.mode not in ('auto', 'inline') or len(readings) < 2):
+        return None
+    first = readings[0].weak_label
+    if not first:
+        return None
+    value = first.value
+    # Even a text rule can capture an amount, date, identifier or signed value.
+    if (sum(c.isalpha() and not c.isnumeric() for c in value) < 2
+            or any(c.isdigit() or c in '+-−%‰' or category(c) == 'Sc' for c in value)):
+        return None
+    anchors = {a.rstrip(' :') for a in field.anchors}
+    sources = set()
+    expected = _strip_bullet(_clean(first.label.text)).rstrip(' :')
+    if not expected or expected not in anchors:
+        return None
+    for reading in readings:
+        candidate = reading.weak_label
+        if (not candidate or candidate.priority or candidate.column or candidate.edge
+                or candidate.ambiguous or candidate.value != value):
+            return None
+        label, line = candidate.label, candidate.line
+        if (line.source not in ('ocr', 'crop', 'full') or label.source != line.source
+                or not .60 <= label.score < threshold or not max(.95, threshold) <= line.score <= 1
+                or _strip_bullet(_clean(label.text)).rstrip(' :') != expected
+                or _clean(line.text) != value or not _same_row(label, line) or label.x >= line.x
+                or not field.contains_header(label) or not field.contains(line)
+                or not _same_cell(first.label, label) or not _same_cell(first.line, line)):
+            return None
+        sources.add(line.source)
+    # A cached full-page read returned again is still a single observation.
+    return first if len(sources) >= 2 else None
+
+
 def _recheck(profile, field, first, retries, expected_items, trace=None):
     threshold = max(profile.threshold, .85 if field.regions else 0)
     readings = [first]
     result = first
     unresolved_spacing = False
     confirmed_spacing = None
+    all_present = True
     headers = {first.header} if first.header else set()
     for retry in retries:
         table = list(rows(retry))
@@ -298,6 +338,7 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
             trace('retry')
         other = _choose(profile, field, table, expected_items, trace)
         if other.issue == 'missing':
+            all_present = False
             if other.header:
                 headers.add(other.header)
             # A wider read can expose a competing heading even when the
@@ -360,6 +401,12 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
 
     if unresolved_spacing:
         return _Choice(result.value, 'conflict')
+    if result.issue == 'low' and all_present:
+        agreed = _confirmed_inline_value(field, readings, threshold)
+        if agreed:
+            if trace:
+                trace('agreed', readings[-1].weak_label.line, agreed.value)
+            return _Choice(agreed.value, lines=(agreed.line,))
     if (result.issue == 'position' and len(readings) > 1 and all(r.repeatable for r in readings)
             and all(_same_locations(first.cells, r.cells) for r in readings[1:])):
         agreed = _agree_cells([r.cells for r in readings])

@@ -25,6 +25,7 @@ def reasons():
                 format=tr('类型或格式不符'), ambiguous=tr('位置需核对'),
                 excluded=tr('规则已排除'), continued=tr('沿用上一页的列'),
                 joined=tr('已合并格内换行'), selected=tr('取用'), low=tr('识别分数偏低'),
+                agreed=tr('多次识别一致，已取用'),
                 lower=tr('已有更明确的值'), duplicate=tr('重复值'), limit=tr('超过提取上限'),
                 empty=tr('本页未读到文字'), no_value=tr('未找到可用值'), retry=tr('重新读取'))
 
@@ -140,6 +141,8 @@ class FieldDiagnostics(QDialog):
         if header:
             i = next((n for n, e in enumerate(self.events)
                       if e.reason == 'unknown_header' and e.text == header), 0)
+        elif any(e.reason == 'agreed' for e in self.events):
+            i = next(n for n, e in enumerate(self.events) if e.reason == 'agreed')
         else:
             choices = ('low',) if issue == 'low' else ('selected', 'low', 'ambiguous')
             i = next((n for n, e in enumerate(self.events) if e.reason in choices), 0)
@@ -175,7 +178,7 @@ class FieldDiagnostics(QDialog):
         painter.setClipRect(paper)
         if e.bounds:
             painter.fillRect(box(e.bounds[0], 0, e.bounds[1], 1), QColor(41, 90, 175, 28))
-        color = QColor('#067564' if e.reason in ('selected','label','header','grid') else '#A34D0E')
+        color = QColor('#067564' if e.reason in ('selected','agreed','label','header','grid') else '#A34D0E')
         painter.setPen(QPen(color, 2))
         painter.drawRect(box(*e.rect).adjusted(-2, -2, 2, 2))
         painter.restore()

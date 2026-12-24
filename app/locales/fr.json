@@ -3158,5 +3158,6 @@
   "添加到方案": "Ajouter au profil",
   "添加表头并重试…": "Ajouter l’en-tête et réessayer…",
   "表头 {p0}": "En-tête {p0}",
-  "要求 ≥ {p0}": "Seuil ≥ {p0}"
+  "要求 ≥ {p0}": "Seuil ≥ {p0}",
+  "多次识别一致，已取用": "Lectures concordantes, valeur retenue"
 }

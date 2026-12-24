@@ -25,8 +25,12 @@ class Candidate:
     column: Column | None = None
     ambiguous: bool = False
     edge: bool = False
-    label_score: float | None = None
+    label: Line | None = None
     header_score: float | None = None
+
+    @property
+    def label_score(self):
+        return self.label.score if self.label else None
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,7 @@ class Evidence:
 
 
 _DECISION_REASONS = frozenset((
-    'selected', 'low', 'ambiguous', 'limit', 'header', 'grid', 'label',
+    'selected', 'agreed', 'low', 'ambiguous', 'limit', 'header', 'grid', 'label',
     'start', 'end', 'continued', 'joined', 'retry', 'pattern', 'format',
     'no_value', 'empty', 'no_label', 'no_inline', 'no_box', 'wrong_mode', 'unknown_header',
 ))
@@ -128,12 +132,12 @@ def _auto_route(field, table, index, i, peers, tail):
 def _merge_cells(lines, field, trace):
     """Join only parts of the same physically bounded cell, before formatting."""
     groups = {}
-    for i, (line, col, uncertain, label_score) in enumerate(lines):
+    for i, (line, col, uncertain, label) in enumerate(lines):
         box = line.grid.cell(line) if field.join_wrapped and line.grid else None
         key = (line.page, box, col) if box else i
-        groups.setdefault(key, []).append((line, col, uncertain, label_score))
+        groups.setdefault(key, []).append((line, col, uncertain, label))
     for group in groups.values():
-        line, col, uncertain, label_score = group[0]
+        line, col, uncertain, label = group[0]
         if len(group) > 1:
             parts = [v for v, *_ in group]
             line = replace(line, text=_clean(' '.join(v.text for v in parts)),
@@ -141,10 +145,10 @@ def _merge_cells(lines, field, trace):
                            top=min(v.top for v in parts), bottom=max(v.bottom for v in parts),
                            score=min(v.score for v in parts))
             uncertain = any(a for _, _, a, _ in group)
-            label_score = min((s for *_, s in group if s is not None), default=None)
+            label = min((v for *_, v in group if v is not None), key=lambda v: v.score, default=None)
             if trace:
                 trace('joined', line, column=col)
-        yield line, col, uncertain, label_score
+        yield line, col, uncertain, label
 
 
 _BULLET = re.compile(r'^[-–—•·▪◦*]+\s*')
@@ -248,7 +252,7 @@ def candidates(profile, field, table, trace=None):
                         trace('label', label)
                     value = replace(label, text=tail) if tail else right
                     if value and field.contains(value) and value.text.rstrip(' :：') not in peers.union(anchors):
-                        pending.append((value, None, False, None if tail else label.score))
+                        pending.append((value, None, False, None if tail else label))
                     elif trace:
                         trace('outside' if value and not field.contains(value) else 'no_inline', value or label)
                 elif not tail:
@@ -299,7 +303,7 @@ def candidates(profile, field, table, trace=None):
                 below = None
     if trace and anchors and mode != 'region' and not found_label:
         trace('no_label')
-    for line, col, uncertain, label_score in _merge_cells(pending, field, trace):
+    for line, col, uncertain, label in _merge_cells(pending, field, trace):
         if any(marker in line.text for marker in field.exclude):
             if trace:
                 trace('excluded', line, column=col)
@@ -311,7 +315,7 @@ def candidates(profile, field, table, trace=None):
                 trace('pattern' if field.pattern else 'format', line, column=col)
             continue
         score = min(line.score, col.header.score) if col else line.score
-        if label_score is not None:
-            score = min(score, label_score)
-        yield Candidate(0, value, score, line, col, uncertain, label_score=label_score,
+        if label is not None:
+            score = min(score, label.score)
+        yield Candidate(0, value, score, line, col, uncertain, label=label,
                         header_score=col.header.score if col else None)

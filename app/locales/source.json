@@ -317,7 +317,7 @@
     "app/ui.py:8379"
   ],
   "PDF 文字": [
-    "app/namingdiagnostics.py:153"
+    "app/namingdiagnostics.py:156"
   ],
   "PDF 文档 (*.pdf)": [
     "app/wordui.py:568"
@@ -1708,7 +1708,7 @@
     "app/contextmenuui.py:62",
     "app/contributionui.py:85",
     "app/editingui.py:119",
-    "app/namingdiagnostics.py:92",
+    "app/namingdiagnostics.py:93",
     "app/namingstudio.py:591",
     "app/outputui.py:440",
     "app/rasterui.py:189",
@@ -1958,7 +1958,7 @@
     "app/pagesplitui.py:229"
   ],
   "列范围": [
-    "app/namingdiagnostics.py:159"
+    "app/namingdiagnostics.py:162"
   ],
   "删除": [
     "app/editingui.py:2117",
@@ -2171,7 +2171,7 @@
     "app/regioncapture.py:292"
   ],
   "区域复读": [
-    "app/namingdiagnostics.py:153"
+    "app/namingdiagnostics.py:156"
   ],
   "区域摘录": [
     "app/annotcropui.py:202",
@@ -2222,7 +2222,7 @@
     "app/wordui.py:396"
   ],
   "单元格直读": [
-    "app/namingdiagnostics.py:154"
+    "app/namingdiagnostics.py:157"
   ],
   "单击切换到原文，按住可临时对照": [
     "app/translation/ui.py:2116"
@@ -2779,7 +2779,7 @@
     "app/signatureui.py:84"
   ],
   "另有 {p0} 条未显示。": [
-    "app/namingdiagnostics.py:124"
+    "app/namingdiagnostics.py:125"
   ],
   "只显示阅读悬浮球": [
     "app/shortcutcommands.py:reader.show_orb"
@@ -3131,7 +3131,7 @@
     "app/quickstartui.py:81"
   ],
   "图像识别": [
-    "app/namingdiagnostics.py:153"
+    "app/namingdiagnostics.py:156"
   ],
   "图片": [
     "app/editingui.py:1195",
@@ -3407,7 +3407,7 @@
     "app/colorcleanupui.py:1002"
   ],
   "处理结果": [
-    "app/namingdiagnostics.py:66"
+    "app/namingdiagnostics.py:67"
   ],
   "处理范围": [
     "app/deskewui.py:26",
@@ -3488,10 +3488,13 @@
     "app/namingstudio.py:143"
   ],
   "复读已通过": [
-    "app/namingdiagnostics.py:120"
+    "app/namingdiagnostics.py:121"
   ],
   "多份 {p0} 会写入同一个 {p1} 文件。\n可采用带源扩展名的独立文件名，或返回后逐条调整输出位置。": [
     "app/wordui.py:749"
+  ],
+  "多次识别一致，已取用": [
+    "app/namingdiagnostics.py:28"
   ],
   "多行文字对齐方式": [
     "app/watermarkui.py:187"
@@ -3972,7 +3975,7 @@
   ],
   "将“{p0}”添加为“{p1}”的定位表头？": [
     "app/namedsplitui.py:407",
-    "app/namingdiagnostics.py:116"
+    "app/namingdiagnostics.py:117"
   ],
   "将复制的 PDF、图片文件或截图粘贴为新页面；可先点击缩略图或页面间隙。": [
     "app/ui.py:3531"
@@ -4482,7 +4485,7 @@
     "app/stampimagesui.py:107"
   ],
   "已有更明确的值": [
-    "app/namingdiagnostics.py:28"
+    "app/namingdiagnostics.py:29"
   ],
   "已有水印未能读取，可关闭后重新打开设置重试。": [
     "app/watermarkui.py:393"
@@ -5970,8 +5973,8 @@
     "app/namingstudio.py:158"
   ],
   "提取诊断": [
-    "app/namingdiagnostics.py:40",
-    "app/namingdiagnostics.py:65",
+    "app/namingdiagnostics.py:41",
+    "app/namingdiagnostics.py:66",
     "app/namingstudio.py:518",
     "app/namingstudio.py:1231"
   ],
@@ -6194,7 +6197,7 @@
     "app/shortcutcommands.py:reader.arrange"
   ],
   "整页复读": [
-    "app/namingdiagnostics.py:154"
+    "app/namingdiagnostics.py:157"
   ],
   "整页对照": [
     "app/translation/ui.py:2548"
@@ -6252,7 +6255,7 @@
   ],
   "文件名": [
     "app/namedsplitui.py:240",
-    "app/ocr/naming.py:397"
+    "app/ocr/naming.py:444"
   ],
   "文件名不能为空": [
     "app/ocr/named_split.py:711"
@@ -7097,7 +7100,7 @@
     "app/signatureui.py:137"
   ],
   "未找到可用值": [
-    "app/namingdiagnostics.py:29"
+    "app/namingdiagnostics.py:30"
   ],
   "未找到可用打印机": [
     "app/printing.py:1705"
@@ -7258,7 +7261,7 @@
     "app/colorcleanupui.py:1033"
   ],
   "本页未读到文字": [
-    "app/namingdiagnostics.py:29"
+    "app/namingdiagnostics.py:30"
   ],
   "本页裁后尺寸  {p0} × {p1} mm": [
     "app/pagecropui.py:261"
@@ -8107,7 +8110,7 @@
     "app/editingui.py:310"
   ],
   "添加到方案": [
-    "app/namingdiagnostics.py:88"
+    "app/namingdiagnostics.py:89"
   ],
   "添加同级书签": [
     "app/shortcutcommands.py:outline.add"
@@ -8306,7 +8309,7 @@
     "app/colorcleanupui.py:209"
   ],
   "点击记录可查看原文位置。蓝色区域为目标列。": [
-    "app/namingdiagnostics.py:123"
+    "app/namingdiagnostics.py:124"
   ],
   "点击链接跳转；拖动选择文字；": [
     "app/textselection.py:53"
@@ -9625,7 +9628,7 @@
     "app/storageui.py:154"
   ],
   "识别字段": [
-    "app/namingdiagnostics.py:49",
+    "app/namingdiagnostics.py:50",
     "app/namingstudio.py:514",
     "app/namingstudio.py:523"
   ],
@@ -9645,7 +9648,7 @@
     "app/ui.py:2076"
   ],
   "识别文字": [
-    "app/namingdiagnostics.py:66",
+    "app/namingdiagnostics.py:67",
     "app/searchui.py:130"
   ],
   "识别段 {p0}": [
@@ -10020,7 +10023,7 @@
     "app/outputui.py:345"
   ],
   "超过提取上限": [
-    "app/namingdiagnostics.py:28"
+    "app/namingdiagnostics.py:29"
   ],
   "越强去除的浅色越多，请核对铅笔等浅色笔迹。": [
     "app/scanwhiteui.py:290"
@@ -10674,7 +10677,7 @@
     "app/shortcutcommands.py:outline.rename"
   ],
   "重复值": [
-    "app/namingdiagnostics.py:28"
+    "app/namingdiagnostics.py:29"
   ],
   "重新安装本地 OCR 包…": [
     "app/ocrui.py:210"
@@ -10709,7 +10712,7 @@
     "app/shortcutcommands.py:whitening.detect"
   ],
   "重新读取": [
-    "app/namingdiagnostics.py:29"
+    "app/namingdiagnostics.py:30"
   ],
   "重试": [
     "app/namedsplitui.py:413",
@@ -10902,7 +10905,7 @@
     "app/compression.py:260",
     "app/deskewui.py:36",
     "app/namedsplitui.py:240",
-    "app/namingdiagnostics.py:66",
+    "app/namingdiagnostics.py:67",
     "app/watermarkui.py:270"
   ],
   "页码 {p0}-{p1} 超出当前 1–{p2} 页": [

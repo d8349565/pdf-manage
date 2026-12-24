@@ -3158,5 +3158,6 @@
   "添加到方案": "Añadir al perfil",
   "添加表头并重试…": "Añadir encabezado y reintentar…",
   "表头 {p0}": "Encabezado {p0}",
-  "要求 ≥ {p0}": "Mínimo ≥ {p0}"
+  "要求 ≥ {p0}": "Mínimo ≥ {p0}",
+  "多次识别一致，已取用": "Lecturas coincidentes, valor aceptado"
 }

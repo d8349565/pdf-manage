@@ -3158,5 +3158,6 @@
   "添加到方案": "Zum Profil hinzufügen",
   "添加表头并重试…": "Überschrift hinzufügen und erneut prüfen…",
   "表头 {p0}": "Überschrift {p0}",
-  "要求 ≥ {p0}": "Erforderlich ≥ {p0}"
+  "要求 ≥ {p0}": "Erforderlich ≥ {p0}",
+  "多次识别一致，已取用": "Übereinstimmende Lesungen übernommen"
 }
