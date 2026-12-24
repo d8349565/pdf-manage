@@ -3225,6 +3225,11 @@ class AnnotationTools(QWidget):
         apply_btn.clicked.connect(lambda: commit())
         cancel_btn.clicked.connect(cancel)
 
+    def _markup_hint(self, message):
+        # 连续误点不重置状态栏计时。切换工具或成功标注后可再次提示。
+        if message != self._feedback_source:
+            self._set_feedback(message)
+
     def finish(self, kind, points, state=None):
         import pymupdf as p
         from app.pdfedits import selection_quads
@@ -3313,9 +3318,16 @@ class AnnotationTools(QWidget):
         elif kind in ("highlight", "underline"):
             quads = selection_quads(snapshot["raw"], area)
             if not quads:
-                raise ValueError(tr("选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。"))
+                if any(block.get("lines") for block in snapshot["raw"].get("blocks", ())):
+                    self._markup_hint(tr("未选中文字，请拖动框选文字。"))
+                else:
+                    self._markup_hint(tr("选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。"))
+                return
             edit = PageEdit(kind, quads, color=color, width=self.width.value(), annotation_id=identifier)
         elif kind in ("rect", "ellipse"):
+            if area.is_empty:
+                self._markup_hint(tr("请拖动绘制图形。"))
+                return
             edit = PageEdit(kind, tuple(area), color=color, width=self.width.value(), annotation_id=identifier)
         else:
             chosen = canonical if kind == "ink" else [canonical[0], canonical[-1]]

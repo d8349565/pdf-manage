@@ -2355,6 +2355,8 @@
   "请先连接或安装打印机。保存 PDF 请使用“文件 → 另存为”。": "Conecte o instale una impresora. Para guardar un PDF, use Archivo → Guardar como.",
   "请先选择上级书签。": "Seleccione primero un marcador superior.",
   "请先选择页面": "Seleccione páginas primero",
+  "未选中文字，请拖动框选文字。": "No se ha seleccionado texto. Arrastre sobre el texto para seleccionarlo.",
+  "请拖动绘制图形。": "Arrastre para dibujar una forma.",
   "请划选文字": "Selecciona texto",
   "请另存副本": "Guarde una copia",
   "请另选一个新文件，以保留本次用过的原件。": "Elija un archivo nuevo para conservar los originales usados en esta operación.",

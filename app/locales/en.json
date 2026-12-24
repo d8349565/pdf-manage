@@ -2355,6 +2355,8 @@
   "请先连接或安装打印机。保存 PDF 请使用“文件 → 另存为”。": "Connect or install a printer first. To save a PDF, use File → Save As.",
   "请先选择上级书签。": "Select a parent bookmark first.",
   "请先选择页面": "Select pages first",
+  "未选中文字，请拖动框选文字。": "No text selected. Drag over the text to select it.",
+  "请拖动绘制图形。": "Drag to draw a shape.",
   "请划选文字": "Select text",
   "请另存副本": "Save a copy",
   "请另选一个新文件，以保留本次用过的原件。": "Choose a new file to preserve the originals used in this operation.",

@@ -1318,7 +1318,7 @@
     "app/annotationui.py:117",
     "app/editingui.py:105",
     "app/editingui.py:971",
-    "app/editingui.py:3353",
+    "app/editingui.py:3365",
     "app/shortcutcommands.py:review.note"
   ],
   "便签所在页已改变，草稿未保存。": [
@@ -1422,7 +1422,7 @@
     "app/settingsui.py:378"
   ],
   "保存时会移除所选旧文字并写入新文字。请核对字体和位置。": [
-    "app/editingui.py:3372"
+    "app/editingui.py:3384"
   ],
   "保存时选择新文件位置": [
     "app/ui.py:4320",
@@ -2231,7 +2231,7 @@
     "app/arrowstyleui.py:152"
   ],
   "单行文字修正": [
-    "app/editingui.py:3305",
+    "app/editingui.py:3310",
     "app/shortcutcommands.py:review.replace"
   ],
   "单面": [
@@ -2612,7 +2612,7 @@
     "app/colorcleanupui.py:1064",
     "app/deskewui.py:74",
     "app/editingui.py:119",
-    "app/editingui.py:3391",
+    "app/editingui.py:3403",
     "app/exportdialogs.py:62",
     "app/imagequick.py:137",
     "app/imagequick.py:204",
@@ -4618,7 +4618,7 @@
     "app/translation/ui.py:706"
   ],
   "应用修改": [
-    "app/editingui.py:3389"
+    "app/editingui.py:3401"
   ],
   "应用修改 (Enter)": [
     "app/editingui.py:3073"
@@ -6204,7 +6204,7 @@
   ],
   "文件名": [
     "app/namedsplitui.py:203",
-    "app/ocr/naming.py:259"
+    "app/ocr/naming.py:314"
   ],
   "文件名不能为空": [
     "app/ocr/named_split.py:711"
@@ -6263,7 +6263,7 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "文字修正预览": [
-    "app/editingui.py:3367"
+    "app/editingui.py:3379"
   ],
   "文字和表格": [
     "app/exportdialogs.py:831"
@@ -7114,6 +7114,9 @@
   "未进入目标列": [
     "app/namingdiagnostics.py:21"
   ],
+  "未选中文字，请拖动框选文字。": [
+    "app/editingui.py:3322"
+  ],
   "未选择笔迹颜色，可点选颜色、取色或直接手工擦除": [
     "app/colorcleanupui.py:1425"
   ],
@@ -7165,7 +7168,7 @@
   "本次操作未应用": [
     "app/editingui.py:2086",
     "app/editingui.py:2695",
-    "app/editingui.py:3444"
+    "app/editingui.py:3456"
   ],
   "本次未检出正文修改": [
     "app/pdfcontentcompareui.py:307",
@@ -7523,7 +7526,7 @@
   ],
   "正在准备预览…": [
     "app/compressionpreview.py:113",
-    "app/editingui.py:3526",
+    "app/editingui.py:3538",
     "app/mosaicui.py:91"
   ],
   "正在分析第 {p0} 页版面与段落…": [
@@ -7553,7 +7556,7 @@
   "正在处理本次操作，请稍候。": [
     "app/editingui.py:2200",
     "app/editingui.py:2040",
-    "app/editingui.py:3351"
+    "app/editingui.py:3363"
   ],
   "正在处理，请稍候": [
     "app/progress.py:71"
@@ -7925,7 +7928,7 @@
     "app/shortcutcommands.py:watermark.nudge_down_fast"
   ],
   "水印请在「工具 → 水印」中调整。": [
-    "app/editingui.py:3461"
+    "app/editingui.py:3473"
   ],
   "水印请在「工具 → 水印」中选择后调整或删除。": [
     "app/editingui.py:1828",
@@ -9749,6 +9752,9 @@
   "请拖入或选择 PNG、JPEG、WebP、BMP、TIFF 文件。重复文件自动忽略。": [
     "app/exportdialogs.py:442"
   ],
+  "请拖动绘制图形。": [
+    "app/editingui.py:3329"
+  ],
   "请指定有效的打印页码范围。": [
     "app/printing.py:2543"
   ],
@@ -10270,7 +10276,7 @@
     "app/annotcropui.py:223"
   ],
   "选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。": [
-    "app/editingui.py:3316"
+    "app/editingui.py:3324"
   ],
   "选填": [
     "app/outputui.py:465"
@@ -10953,7 +10959,7 @@
     "app/ocr/named_split.py:584"
   ],
   "页面暂时无法加载，请重新选择该页重试。": [
-    "app/editingui.py:3356",
+    "app/editingui.py:3368",
     "app/ui.py:6282"
   ],
   "页面栏": [
