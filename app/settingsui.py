@@ -20,8 +20,9 @@ from app.instance import QUICK_START_KEY, WINDOW_OPEN_MODE_KEY, quick_start_enab
 from app.readinghistory import HISTORY_ENABLED_KEY
 from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
-    EXTRACT_NAME_KEY, MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, extract_filename,
-    extract_name_preset, extract_preset_labels, save_preferences, skips_overwrite_confirmation,
+    EXTRACT_NAME_KEY, EXTRACT_PATTERN_KEY, EXTRACT_TEXT_KEY, MODE_KEY, SKIP_CONFIRMATION_KEY,
+    default_save_mode, extract_filename, extract_name_preset, extract_preset_labels, extract_text,
+    save_preferences, skips_overwrite_confirmation,
 )
 from app.settingwidgets import SettingSwitch
 from app.shortcuts import bind_window, conflicts as shortcut_conflicts
@@ -375,7 +376,9 @@ class SettingsCenterDialog(QDialog):
             self.nav.setFocus()
 
     def filter_sections(self, text):
-        aliases = (tr('默认打开 窗口 继续阅读 界面大小') + ' ' + tr('快速启动') + ' ' + tr('系统托盘'), tr('保存方式 保存位置 另存 备份') + ' ' + tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小') + ' ' + tr('快速启动') + ' ' + tr('系统托盘'),
+                   ' '.join((tr('保存方式 保存位置 另存 备份'), tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
+                             tr('固定文字'), tr('自定义组合'), tr('插入字段'))),
                    tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
                    tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()
@@ -484,8 +487,8 @@ class SettingsCenterDialog(QDialog):
                 self.host._sync_controls()
             if SKIP_CONFIRMATION_KEY in changes:
                 self._sync_overwrite_reminder()
-            if EXTRACT_NAME_KEY in changes and getattr(self.host, '_tools_ready', False):
-                self.host._update_export_controls()
+            if changes.keys() & {EXTRACT_NAME_KEY, EXTRACT_TEXT_KEY, EXTRACT_PATTERN_KEY} and getattr(self.host, '_tools_ready', False):
+                self.host._sync_extract_name()
             if update_keys:
                 self.host.updates.apply_preferences(update_keys)
         self.apply_button.setEnabled(False)
@@ -735,6 +738,7 @@ class SettingsCenterDialog(QDialog):
     # --- Section 2: Saving ---
 
     def _build_saving_page(self) -> QWidget:
+        from app.extractnameui import ExtractNameEditor
         from app.pagetoolsui import ElidedComboBox
         from app.ui import ElidedTitleLabel
 
@@ -792,8 +796,15 @@ class SettingsCenterDialog(QDialog):
         name_form = QFormLayout()
         name_form.setContentsMargins(0, 0, 0, 0)
         name_form.addRow(tr('命名格式'), self.extract_name_combo)
+        for key in (EXTRACT_TEXT_KEY, EXTRACT_PATTERN_KEY):
+            self._saved[key] = extract_text(self.settings, key)
+        self.extract_name_editor = editor = ExtractNameEditor(name_card)
+        name_form.addRow(editor.label, editor)
+        editor.load(self.extract_name_combo.currentData(), self.settings)
+        editor.changed.connect(self._extract_text_changed)
         name_layout.addLayout(name_form)
         self.extract_name_preview = ElidedTitleLabel(parent=name_card)
+        self.extract_name_preview.setTextFormat(Qt.TextFormat.PlainText)
         self.extract_name_preview.setObjectName('hint')
         name_layout.addWidget(self.extract_name_preview)
         self._update_extract_name_preview()
@@ -804,11 +815,22 @@ class SettingsCenterDialog(QDialog):
 
     def _extract_name_changed(self, _index: int) -> None:
         self._stage_preference(EXTRACT_NAME_KEY, self.extract_name_combo.currentData())
+        self.extract_name_editor.load(self.extract_name_combo.currentData(), self.settings, self._pending)
+        self._update_extract_name_preview()
+        if self.isVisible() and self.current_tab == 'saving':
+            self._page_widgets['saving'].ensureWidgetVisible(self.extract_name_preview)
+
+    def _extract_text_changed(self):
+        editor = self.extract_name_editor
+        self._stage_preference(editor.key, editor.value())
         self._update_extract_name_preview()
 
     def _update_extract_name_preview(self) -> None:
-        name = extract_filename(self.extract_name_combo.currentData(), tr('合同') + '.pdf', [0, 1, 2, 4])
+        name = extract_filename(self.extract_name_combo.currentData(), tr('合同') + '.pdf', [0, 1, 2, 4],
+                                text=self._pending.get(EXTRACT_TEXT_KEY, self._saved[EXTRACT_TEXT_KEY]),
+                                pattern=self._pending.get(EXTRACT_PATTERN_KEY, self._saved[EXTRACT_PATTERN_KEY]))
         self.extract_name_preview.setFullText(tr('示例：{p0}', p0=name))
+        self.extract_name_preview.setAccessibleName(self.extract_name_preview.fullText())
 
     def _sync_overwrite_reminder(self) -> None:
         skipped = skips_overwrite_confirmation(self.settings)

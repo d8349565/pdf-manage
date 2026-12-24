@@ -12,8 +12,9 @@ from PyQt6.QtWidgets import QFileDialog
 
 from app import i18n
 from app.savesettings import (
-    DEFAULT_EXTRACT_NAME_PRESET, EXTRACT_NAME_KEY, EXTRACT_NAME_PRESETS, compact_page_label,
-    extract_filename, extract_name_preset, safe_filename_stem,
+    DEFAULT_EXTRACT_NAME_PRESET, EXTRACT_NAME_KEY, EXTRACT_NAME_PRESETS, EXTRACT_TEXT_KEY,
+    EXTRACT_PATTERN_KEY, compact_page_label, extract_filename, extract_name_preset,
+    safe_filename_stem, translate_pattern,
 )
 from app.ui import MainWindow
 from test_review_ui import qapp  # noqa: F401  离屏 Qt 需要显式加载界面字体
@@ -52,7 +53,7 @@ def settings_at(tmp_path):
 def test_default_preset_is_extract_timestamp(tmp_path):
     assert DEFAULT_EXTRACT_NAME_PRESET == 'extract_timestamp'
     assert extract_name_preset(settings_at(tmp_path)) == 'extract_timestamp'
-    assert len(EXTRACT_NAME_PRESETS) == 5
+    assert len(EXTRACT_NAME_PRESETS) == 6
 
 
 @pytest.mark.parametrize('preset', EXTRACT_NAME_PRESETS)
@@ -181,6 +182,7 @@ EXPECTED = {
     'source_pages': re.compile(r'^合同_第1-3,5页\.pdf$'),
     'source_extract': re.compile(r'^合同_抽取\.pdf$'),
     'fixed': re.compile(r'^抽取\.pdf$'),
+    'custom': re.compile(r'^抽取\.pdf$'),
 }
 
 
@@ -246,6 +248,122 @@ def test_settings_page_has_preset_selector_with_live_preview(loaded_window, qapp
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_fixed_text_and_custom_fields():
+    assert extract_filename('fixed', text='归档.pdf') == '归档.pdf'
+    assert extract_filename('fixed', text='  .  ') == '抽取.pdf'
+    assert extract_filename('fixed', text='CON') == '_CON.pdf'
+    assert extract_filename('source_extract_timestamp', '合同.pdf', [0], MOMENT,
+                            text='签字页') == '合同_签字页_20261224_113900.pdf'
+    assert extract_filename('source_pages', '合同.pdf', [2, 0, 0], text='附件') == '合同_第3,1,1页.pdf'
+    pattern = '{date}_{source}_{text}_{pages}_共{count}页_{time}'
+    assert extract_filename('custom', '合同.pdf', [2, 0, 0], MOMENT, text='签字页', pattern=pattern) == (
+        '20261224_合同_签字页_第3,1,1页_共3页_113900.pdf')
+    assert extract_filename('custom', None, [0], MOMENT, pattern='{source}_{timestamp}.PDF') == (
+        '未命名_20261224_113900.pdf')
+    assert extract_filename('custom', '{date}.pdf', [0], pattern='{source}:/归档') == '{date}__归档.pdf'
+    assert len(extract_filename('custom', pattern='字' * 300)) <= 144
+
+
+@pytest.mark.parametrize('language', LANGUAGES)
+def test_field_ids_survive_language_switch(monkeypatch, language):
+    use_language(monkeypatch, language)
+    pattern = 'A_{source}_{pages}_{text}_{date}_{time}_{timestamp}_{count}'
+    assert translate_pattern(translate_pattern(pattern), for_storage=True) == pattern
+
+
+def test_custom_name_draft_sidebar_and_save_dialog(loaded_window, qapp, monkeypatch):
+    from app.settingsui import SettingsCenterDialog
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_range.setText('3,1,1')
+    dialog = SettingsCenterDialog(window, initial_tab='saving')
+    try:
+        dialog.extract_name_combo.setCurrentIndex(dialog.extract_name_combo.findData('fixed'))
+        editor = dialog.extract_name_editor
+        editor.edit.setText('签字页')
+        assert dialog.extract_name_preview.fullText() == '示例：签字页.pdf'
+        assert not window._window_settings.contains(EXTRACT_TEXT_KEY)
+        dialog.extract_name_combo.setCurrentIndex(dialog.extract_name_combo.findData('custom'))
+        editor.edit.setText('归档_{固定文字}_')
+        next(a for a in editor.insert_button.menu().actions() if a.data() == 'pages').trigger()
+        assert dialog.extract_name_preview.fullText() == '示例：归档_签字页_第1-3,5页.pdf'
+        assert dialog._apply_changes()
+        assert window.extract_name_hint.fullText() == '归档_签字页_第3,1,1页.pdf'
+        assert window._window_settings.value(EXTRACT_PATTERN_KEY) == '归档_{text}_{pages}'
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+    field = window.extract_name_editor.edit
+    field.setText('{原文件名}_归档_{页数}')
+    assert window.extract_name_hint.fullText() == '合同_归档_3.pdf'
+    field.editingFinished.emit()
+    seen = capture_dialog_default(monkeypatch)
+    window.extract()
+    assert Path(seen['default']).name == '合同_归档_3.pdf'
+    window.extract_name_combo.setCurrentIndex(window.extract_name_combo.findData('fixed'))
+    assert field.text() == '签字页'
+    assert window.extract_name_hint.fullText() == '签字页.pdf'
+    saved = QSettings(window._window_settings.fileName(), QSettings.Format.IniFormat)
+    assert saved.value(EXTRACT_PATTERN_KEY) == '{source}_归档_{count}'
+    assert saved.value(EXTRACT_TEXT_KEY) == '签字页'
+
+
+def test_failed_sidebar_text_write_restores_previous_name(loaded_window, monkeypatch):
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_name_combo.setCurrentIndex(window.extract_name_combo.findData('fixed'))
+    field = window.extract_name_editor.edit
+    field.setText('附件')
+    field.editingFinished.emit()
+    monkeypatch.setattr('app.savesettings.save_preferences', lambda *_: False)
+    field.setText('未保存')
+    field.editingFinished.emit()
+    assert field.text() == '附件'
+    assert window._extract_default_name([0]) == '附件.pdf'
+
+
+def test_sidebar_commits_on_enter_and_updates_after_settings_change(loaded_window, qapp):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from app.settingsui import SettingsCenterDialog
+
+    win = loaded_window
+    win.open_export_tool(0)
+    win.extract_range.setText('1,3')
+    field = win.extract_name_editor.edit
+    field.setFocus()
+    QTest.keyClicks(field, 'Invoice')
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert win._window_settings.value(EXTRACT_TEXT_KEY) == 'Invoice'
+    assert win.extract_name_hint.fullText() == 'Invoice + 时间戳'
+    assert win.extract_name_hint.isVisible()
+    dlg = SettingsCenterDialog(win, initial_tab='saving')
+    try:
+        assert dlg.extract_name_editor.edit.text() == 'Invoice'
+        dlg.extract_name_editor.edit.setText('收据')
+        assert win.extract_name_hint.fullText() == 'Invoice + 时间戳'
+        assert dlg._apply_changes()
+        assert win.extract_name_hint.fullText() == '收据 + 时间戳'
+        assert field.text() == '收据'
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        qapp.processEvents()
+
+
+def test_custom_no_temporary_source_or_duplicate_extension(loaded_window, monkeypatch):
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_range.setText('1-3')
+    monkeypatch.setattr(window.store, 'is_temporary_source', lambda _: True)
+    window.extract_name_combo.setCurrentIndex(window.extract_name_combo.findData('custom'))
+    window.extract_name_editor.edit.setText('{原文件名}_附件_{页数}.PDF')
+    seen = capture_dialog_default(monkeypatch)
+    window.extract()
+    assert window.extract_name_hint.fullText() == Path(seen['default']).name == '未命名_附件_3.pdf'
 
 
 def test_sidebar_selects_and_remembers_name_without_opening_settings(loaded_window, qapp, monkeypatch):

@@ -8,7 +8,7 @@ from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (QAbstractSpinBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                              QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox, QToolTip,
-                             QStyle, QStyleOptionComboBox, QStyleOptionSpinBox,
+                             QStyle, QStyleOptionComboBox, QStyleOptionFrame, QStyleOptionSpinBox,
                              QVBoxLayout, QWidget)
 
 from app.pagegeometry import PT_PER_MM
@@ -108,6 +108,20 @@ class ElidedComboBox(ClearComboBox):
         width = widest + 46 + view.verticalScrollBar().sizeHint().width()
         view.setMinimumWidth(min(width, self.screen().availableGeometry().width()))
         super().showPopup()
+
+
+class ElidedLineEdit(QLineEdit):
+    def paintEvent(self, event):
+        opt = QStyleOptionFrame()
+        self.initStyleOption(opt)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_LineEditContents, opt, self).adjusted(2, 0, -2, 0)
+        if self.hasFocus() or not self.text() or self.fontMetrics().horizontalAdvance(self.text()) <= rect.width():
+            return super().paintEvent(event)
+        painter = QPainter(self)
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_PanelLineEdit, opt, painter, self)
+        painter.setPen(self.palette().text().color())
+        painter.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width()))
 
 
 class ElidedButton(QPushButton):

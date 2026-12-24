@@ -241,8 +241,10 @@ def remember_overwrite_choice(parent, settings, remember, requested_path, result
 
 # 提取页面的默认文件名
 EXTRACT_NAME_KEY = 'saving/extract_filename'
+EXTRACT_TEXT_KEY = 'saving/extract_text'
+EXTRACT_PATTERN_KEY = 'saving/extract_pattern'
 EXTRACT_NAME_PRESETS = (
-    'extract_timestamp', 'source_extract_timestamp', 'source_pages', 'source_extract', 'fixed',
+    'extract_timestamp', 'source_extract_timestamp', 'source_pages', 'source_extract', 'fixed', 'custom',
 )
 DEFAULT_EXTRACT_NAME_PRESET = 'extract_timestamp'
 SOURCE_STEM_LIMIT = 60   # 原文件名部分最多保留的字符数
@@ -256,12 +258,31 @@ def extract_name_preset(settings) -> str:
 
 def extract_preset_labels() -> list[tuple[str, str]]:
     return [
-        ('extract_timestamp', tr('抽取 + 时间戳（默认）')),
-        ('source_extract_timestamp', tr('原文件名 + 抽取 + 时间戳')),
+        ('extract_timestamp', tr('固定文字 + 时间戳（默认）')),
+        ('source_extract_timestamp', tr('原文件名 + 固定文字 + 时间戳')),
         ('source_pages', tr('原文件名 + 页码范围')),
-        ('source_extract', tr('原文件名 + 抽取')),
-        ('fixed', tr('固定名称')),
+        ('source_extract', tr('原文件名 + 固定文字')),
+        ('fixed', tr('仅固定文字')),
+        ('custom', tr('自定义组合')),
     ]
+
+
+def extract_fields():
+    return dict(source=tr('原文件名'), text=tr('固定文字'), pages=tr('页码范围'),
+                count=tr('页数'), date=tr('日期'), time=tr('时间'), timestamp=tr('时间戳'))
+
+
+def translate_pattern(pattern, *, for_storage=False):
+    """Store stable field IDs so custom names survive an interface language change."""
+    names = extract_fields()
+    if for_storage:
+        names = {label: key for key, label in names.items()}
+    return re.sub(r'\{([^{}]+)\}', lambda m: '{' + names.get(m[1], m[1]) + '}', pattern)
+
+
+def extract_text(settings, key):
+    value = settings.value(key, '')
+    return value if isinstance(value, str) else ''
 
 
 def safe_filename_stem(name: str, limit: int = SOURCE_STEM_LIMIT) -> str:
@@ -282,23 +303,39 @@ def compact_page_label(indices, limit: int = PAGE_LABEL_LIMIT) -> str:
 
 
 def extract_filename(preset: str, source_path: str | None = None, indices=(), now: float | None = None,
-                     *, preview: bool = False) -> str:
-    """侧栏用命名规则提示时间戳，打开保存框时才生成实际文件名。"""
+                     *, preview: bool = False, text: str = '', pattern: str = '') -> str:
+    """常用格式在侧栏提示时间戳，自定义组合显示样例，打开保存框时重新取时。"""
     if preset not in EXTRACT_NAME_PRESETS:
         preset = DEFAULT_EXTRACT_NAME_PRESET
-    if preset == 'fixed':
-        return tr('抽取.pdf')
-    base = os.path.splitext(tr('抽取.pdf'))[0]
+    from app.ocr.naming_rules import safe_stem
+    default = os.path.splitext(tr('抽取.pdf'))[0]
+    base = safe_stem(text)[:SOURCE_STEM_LIMIT].rstrip(' .') or default
     source = ''
-    if preset.startswith('source_') and source_path:
+    if (preset.startswith('source_') or preset == 'custom') and source_path:
         source = safe_filename_stem(os.path.splitext(os.path.basename(source_path))[0])
+    if preset == 'custom':
+        moment = time.localtime(now)
+        formats = {'date': '%Y%m%d', 'time': '%H%M%S', 'timestamp': '%Y%m%d_%H%M%S'}
+        fields = {'source': source or tr('未命名'), 'text': base, 'count': str(len(indices))}
+
+        def resolve(match):
+            key = match[1]
+            if key in formats:
+                return time.strftime(formats[key], moment)
+            if key == 'pages':
+                return tr('第{p0}页', p0=compact_page_label(indices)) if indices else ''
+            return fields.get(key, match[0])
+
+        # Expand only known fields once. Literal text and document names are never evaluated.
+        stem = re.sub(r'\{([^{}]+)\}', resolve, pattern)
+        return (safe_stem(stem) or base) + '.pdf'
     if preset == 'source_pages' and indices:
         pages = tr('第{p0}页', p0=compact_page_label(indices))
-        return f'{source or base}_{pages}.pdf'
+        return f'{source or default}_{pages}.pdf'
     stem = f'{source}_{base}' if source else base
     if preset in ('extract_timestamp', 'source_extract_timestamp'):
         if preview:
             return tr('{p0} + 时间戳', p0=stem)
         stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(now))
         stem += '_' + stamp
-    return stem + '.pdf'
+    return safe_stem(stem) + '.pdf'

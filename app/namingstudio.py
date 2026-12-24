@@ -9,11 +9,11 @@ from threading import Event
 from uuid import uuid4
 
 from PyQt6.QtCore import QSignalBlocker, QThread, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QFrame,
-                             QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
+                             QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
                              QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
-                             QStyle, QStyleOptionFrame, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                             QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
@@ -27,7 +27,7 @@ from app.ocr.named_split import preview_reader, recognize_groups
 from app.ocr.naming import parse_profiles, read_config, safe_stem
 from app.ocr.naming_rules import MODES, ROLES, OPTIONS
 from app.output import OperationCancelled, stamp
-from app.pagetoolsui import ClearDoubleSpinBox, ClearSpinBox, ElidedComboBox
+from app.pagetoolsui import ClearDoubleSpinBox, ClearSpinBox, ElidedComboBox, ElidedLineEdit
 from app.pdfio import PdfError
 from app.progress import TaskProgressDialog, run_operation
 from app.storage import export_path
@@ -80,22 +80,8 @@ def _row(*items):
     return row
 
 
-class _RuleEdit(QLineEdit):
-    def paintEvent(self, event):
-        opt = QStyleOptionFrame()
-        self.initStyleOption(opt)
-        rect = self.style().subElementRect(QStyle.SubElement.SE_LineEditContents, opt, self).adjusted(2, 0, -2, 0)
-        if self.hasFocus() or not self.text() or self.fontMetrics().horizontalAdvance(self.text()) <= rect.width():
-            return super().paintEvent(event)
-        painter = QPainter(self)
-        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_PanelLineEdit, opt, painter, self)
-        painter.setPen(self.palette().text().color())
-        painter.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width()))
-
-
 def _line(text=''):
-    edit = _RuleEdit(text)
+    edit = ElidedLineEdit(text)
     edit.setToolTip(text)
     edit.textChanged.connect(edit.setToolTip)
     edit.setMinimumWidth(65)

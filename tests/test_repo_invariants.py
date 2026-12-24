@@ -134,6 +134,14 @@ def test_linter_enforces_changelog_rules():
     assert any("out of newest-to-oldest order" in e for e in errors)
 
 
+def test_unreleased_notes_follow_update_window_format():
+    prefix = "# 更新记录\n\n**未发布**\n\n"
+    notes = "- 新增：提取页面可设置固定文字。\n- 说明：快速启动默认关闭。\n"
+    assert not repo_lint.check_changelog_text(prefix + notes)
+    for invalid in ("### 提取页面", "提取页面", "- 提取页面", "- 优化："):
+        assert repo_lint.check_changelog_text(prefix + invalid + "\n" + notes), invalid
+
+
 def test_linter_rejects_lf_batch_file(tmp_path):
     (tmp_path / "build.bat").write_bytes(b"@echo off\npython -m app\n")
     errors = repo_lint.check_batch_files(tmp_path)

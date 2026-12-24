@@ -3164,5 +3164,20 @@
   "关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。": "Fermer la fenêtre libère les documents. Pour rouvrir plus vite, l’application reste en mémoire dans la zone de notification. Vous pouvez la quitter depuis cette zone.",
   "系统托盘": "Zone de notification",
   "打开纸序 PDF": "Ouvrir ZhiXu PDF",
-  "完全退出": "Quitter complètement"
+  "完全退出": "Quitter complètement",
+  "仅固定文字": "Texte fixe seul",
+  "原文件名": "Nom d’origine",
+  "原文件名 + 固定文字": "Nom d’origine + texte fixe",
+  "原文件名 + 固定文字 + 时间戳": "Nom d’origine + texte fixe + horodatage",
+  "固定文字": "Texte fixe",
+  "固定文字 + 时间戳（默认）": "Texte fixe + horodatage (par défaut)",
+  "插入字段": "Insérer un champ",
+  "时间": "Heure",
+  "时间戳": "Horodatage",
+  "自定义内容": "Modèle",
+  "自定义组合": "Modèle personnalisé",
+  "输入文字或插入字段": "Saisir du texte ou insérer un champ",
+  "页数": "Nombre de pages",
+  "页码范围": "Plage de pages",
+  "插入": "Insérer"
 }

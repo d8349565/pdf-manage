@@ -5,7 +5,7 @@
 
 ## 安装与使用
 
-**v1.6.2 继续使用 v1.6.1 的 OCR 包。已安装该包的用户无需重新下载。** 已装旧包时，打开 PDF，进入“工具 → 文字识别（OCR）→ 管理组件”，点“GitHub 下载”并按提示安装。离线安装请使用 [v1.6.1 的 OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip)（约 14.6 MB）。新旧包同名，请核对下载版本。
+**v1.6.3 继续使用 v1.6.1 的 OCR 包。已安装该包的用户无需重新下载。** 已装旧包时，打开 PDF，进入“工具 → 文字识别（OCR）→ 管理组件”，点“GitHub 下载”并按提示安装。离线安装请使用 [v1.6.1 的 OCR 包](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip)（约 14.6 MB）。新旧包同名，请核对下载版本。
 
 1. 在“工具 → 文字识别（OCR）”或“帮助与关于 → 操作指南”第 6 页优先点“GitHub 下载”。安装版和绿色版下载失败时会尝试 Gitee，校验完成后由你选择安装位置。商店版在浏览器中下载，GitHub 访问不便时点旁边的“Gitee 下载”。已有兼容 OCR 包可从第 3 步开始。
 2. 如果已有官方 `ZhiXuPDF-OCR-win-x64.zip`，在指南首页或第 6 页点“导入 OCR 包…”，选中 ZIP，确认目录后点“安装到此位置”。文字识别和 PDF 转 Word 窗口也提供本地安装入口。

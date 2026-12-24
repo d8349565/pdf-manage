@@ -3164,5 +3164,20 @@
   "关闭窗口后释放文档，在系统托盘待命以加快下次打开。待命会占用内存，可从托盘完全退出。": "Closing the window releases your documents and keeps the app in the system tray for faster reopening. This uses memory. You can quit from the tray.",
   "系统托盘": "System tray",
   "打开纸序 PDF": "Open ZhiXu PDF",
-  "完全退出": "Quit completely"
+  "完全退出": "Quit completely",
+  "仅固定文字": "Fixed text only",
+  "原文件名": "Original name",
+  "原文件名 + 固定文字": "Original name + fixed text",
+  "原文件名 + 固定文字 + 时间戳": "Original name + fixed text + timestamp",
+  "固定文字": "Fixed text",
+  "固定文字 + 时间戳（默认）": "Fixed text + timestamp (default)",
+  "插入字段": "Insert field",
+  "时间": "Time",
+  "时间戳": "Timestamp",
+  "自定义内容": "Name pattern",
+  "自定义组合": "Custom pattern",
+  "输入文字或插入字段": "Type text or insert a field",
+  "页数": "Page count",
+  "页码范围": "Page range",
+  "插入": "Insert"
 }

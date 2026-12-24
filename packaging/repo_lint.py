@@ -196,6 +196,9 @@ def check_changelog_text(text: str, filename: str = "CHANGELOG.md") -> list[str]
     cur_ver: str | None = None
     prev_sort_key: tuple[int, int, int, int] | None = None
     for lineno, line in enumerate(text.splitlines(), 1):
+        if line.strip() == "**未发布**" and prev_sort_key is None:
+            cur_ver = "未发布"
+            continue
         if line.startswith("## "):
             m = CHANGELOG_HEADING_RE.match(line)
             if not m:
@@ -215,6 +218,12 @@ def check_changelog_text(text: str, filename: str = "CHANGELOG.md") -> list[str]
             continue
         if not in_modern or cur_ver is None:
             continue
+        if cur_ver == "未发布" and line.strip():
+            # 发布时直接复制这段正文。应用会把无分类的标题或段落移到所有分组之前。
+            prefix = CHANGELOG_BULLET_RE.match(line)
+            if not prefix or not line[prefix.end():].strip():
+                errors.append(f"{filename}:{lineno} (未发布): 请使用非空的新增、优化、修复或说明条目")
+                continue
         if line.startswith("### "):
             errors.append(f"{filename}:{lineno} (v{cur_ver}): nested ### heading not allowed in modern changelog")
         elif line.startswith("- "):

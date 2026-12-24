@@ -4457,14 +4457,32 @@ class MainWindow(QMainWindow):
         self.search_bar.open_search()
 
     def _change_extract_name(self) -> None:
-        from app.savesettings import EXTRACT_NAME_KEY, save_preferences
+        from app.savesettings import EXTRACT_NAME_KEY, extract_text, save_preferences
         preset = self.extract_name_combo.currentData()
-        saved = save_preferences(self._window_settings, {EXTRACT_NAME_KEY: preset})
-        self._update_export_controls()
+        editor = self.extract_name_editor
+        changes = {EXTRACT_NAME_KEY: preset}
+        if editor.value() != extract_text(self._window_settings, editor.key):
+            changes[editor.key] = editor.value()
+        saved = save_preferences(self._window_settings, changes)
+        self._sync_extract_name()
         if saved:
             self.statusBar().showMessage(tr('设置已保存并应用。'), 3000)
         else:
             self.statusBar().showMessage(tr('无法保存设置，请检查当前用户的写入权限。'), 6000)
+
+    def _commit_extract_text(self):
+        from app.savesettings import extract_text, save_preferences
+        editor = self.extract_name_editor
+        if editor.value() == extract_text(self._window_settings, editor.key):
+            return
+        if not save_preferences(self._window_settings, {editor.key: editor.value()}):
+            self._sync_extract_name()
+            self.statusBar().showMessage(tr('无法保存设置，请检查当前用户的写入权限。'), 6000)
+
+    def _sync_extract_name(self):
+        from app.savesettings import extract_name_preset
+        self.extract_name_editor.load(extract_name_preset(self._window_settings), self._window_settings)
+        self._update_export_controls()
 
     def _update_export_controls(self) -> None:
         if not self._tools_ready:
@@ -4474,6 +4492,7 @@ class MainWindow(QMainWindow):
         if self.extract_name_combo.currentData() != preset:
             with QSignalBlocker(self.extract_name_combo):
                 self.extract_name_combo.setCurrentIndex(self.extract_name_combo.findData(preset))
+            self.extract_name_editor.load(preset, self._window_settings)
         count = len(self.ws.pages)
         copy_reason = self.store.operation_reason(self.ws.pages, 'copy')
         split_reason = copy_reason or self.store.operation_reason(self.ws.pages, 'modify')
@@ -4495,7 +4514,7 @@ class MainWindow(QMainWindow):
         name = '' if error else self._extract_default_name(indices, preview=True)
         self.extract_name_hint.setFullText(name)
         self.extract_name_hint.setAccessibleName(name)
-        self.extract_name_hint.setVisible(not error and preset != 'extract_timestamp')
+        self.extract_name_hint.setVisible(not error and (preset != 'extract_timestamp' or bool(self.extract_name_editor.value())))
 
     def _act(self, text, slot) -> QAction:
         text=text.removesuffix('…').removesuffix('...')
@@ -4835,9 +4854,10 @@ class MainWindow(QMainWindow):
 
     def _tools(self) -> QWidget:
         from PyQt6.QtWidgets import QFormLayout
+        from app.extractnameui import ExtractNameEditor
         from app.exportdialogs import ExcelExportOptions
         from app.pagetoolsui import ElidedButton, ElidedComboBox
-        from app.savesettings import extract_preset_labels
+        from app.savesettings import extract_name_preset, extract_preset_labels
 
         box = QFrame()
         box.setObjectName("exportSidebar")
@@ -4905,6 +4925,13 @@ class MainWindow(QMainWindow):
             self.extract_name_combo.addItem(label, preset)
         self.extract_name_combo.currentIndexChanged.connect(self._change_extract_name)
         extract.addWidget(self.extract_name_combo)
+        self.extract_name_editor = editor = ExtractNameEditor(compact=True)
+        editor.label.setObjectName('hint')
+        extract.addWidget(editor.label)
+        extract.addWidget(editor)
+        editor.load(extract_name_preset(self._window_settings), self._window_settings)
+        editor.changed.connect(self._update_export_controls)
+        editor.committed.connect(self._commit_extract_text)
         summary = QFormLayout()
         summary.setContentsMargins(0, 0, 0, 0)
         summary.setVerticalSpacing(4)
@@ -5597,9 +5624,11 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, 'reading_history'):
             self.reading_history.refresh()
             if getattr(self, '_tools_ready', False):
-                from app.savesettings import extract_name_preset
-                if self.extract_name_combo.currentData() != extract_name_preset(self._window_settings):
-                    self._update_export_controls()
+                from app.savesettings import extract_name_preset, extract_text
+                editor = self.extract_name_editor
+                if (self.extract_name_combo.currentData() != extract_name_preset(self._window_settings)
+                        or editor.value() != extract_text(self._window_settings, editor.key)):
+                    self._sync_extract_name()
             if getattr(self, 'recent_files', None) is not None:
                 self.recent_files.sync_resume()
         if event.type() == QEvent.Type.WindowStateChange:
@@ -8454,12 +8483,17 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr('默认应用设置'), str(exc))
 
     def _extract_default_name(self, indices, *, preview=False) -> str:
-        from app.savesettings import extract_filename, extract_name_preset
+        from app.savesettings import EXTRACT_PATTERN_KEY, EXTRACT_TEXT_KEY, extract_filename, extract_name_preset, extract_text
         preset = extract_name_preset(self._window_settings)
-        source = self.ws.path if preset.startswith('source_') else None
+        source = self.ws.path if preset.startswith('source_') or preset == 'custom' else None
         if source and self.store.is_temporary_source(source):
             source = None
-        return extract_filename(preset, source, indices, preview=preview)
+        values = {key: extract_text(self._window_settings, key) for key in (EXTRACT_TEXT_KEY, EXTRACT_PATTERN_KEY)}
+        if self._tools_ready and self.extract_name_combo.currentData() == preset:
+            editor = self.extract_name_editor
+            values[editor.key] = editor.value()
+        return extract_filename(preset, source, indices, preview=preview,
+                                text=values[EXTRACT_TEXT_KEY], pattern=values[EXTRACT_PATTERN_KEY])
 
     def _extract_pages(self, range_text: str, *, delete_after: bool = False) -> None:
         if not self._allow_operation("modify") or not self._allow_operation("copy"):
