@@ -39,17 +39,30 @@ class Evidence:
     score: float
 
 
+_DECISION_REASONS = frozenset((
+    'selected', 'low', 'ambiguous', 'limit', 'header', 'grid', 'label',
+    'start', 'end', 'continued', 'joined', 'retry', 'pattern', 'format',
+    'no_value', 'empty', 'no_label', 'no_inline', 'no_box', 'wrong_mode',
+))
+
+
 class Trace:
     """Bounded, transient evidence for one field. Never serialize page text to logs."""
     def __init__(self):
         self.events = []
         self.skipped = 0
+        self._decisions = 0
+        self._noise = 0
 
     def __call__(self, reason, line=None, value='', column=None):
-        important = reason in ('selected', 'header', 'grid', 'continued', 'retry', 'end', 'pattern', 'ambiguous')
-        if len(self.events) >= (160 if important else 90):
+        decision = reason in _DECISION_REASONS
+        if (self._decisions >= 160) if decision else (self._noise >= 90):
             self.skipped += 1
             return
+        if decision:
+            self._decisions += 1
+        else:
+            self._noise += 1
         bounds = (column.left, column.right) if column else ()
         self.events.append(Evidence(reason, line.page if line else 0,
                                     line.text[:240] if line else '', value[:240],
@@ -118,6 +131,13 @@ def _merge_cells(lines, field, trace):
         yield line, col, uncertain
 
 
+_BULLET = re.compile(r'^[-–—•·▪◦*]+\s*')
+
+
+def _strip_bullet(text):
+    return _BULLET.sub('', text)
+
+
 def _entity_text(text, stop_labels):
     """End at another configured label; do not assume an organization name or language."""
     positions = [i for label in stop_labels if (i := text.find(label+':', 1)) > 0]
@@ -166,7 +186,7 @@ def candidates(profile, field, table, trace=None):
             active, column, below = True, None, None
             if trace:
                 trace('start', next(v for v in scoped if any(m in v.text for m in field.start)))
-            if not any(v.text.rstrip(' :：') in anchors for v in row):
+            if not any(_strip_bullet(_clean(v.text)).rstrip(' :') in anchors for v in row):
                 continue
         if not active:
             if trace and scoped:
@@ -182,11 +202,13 @@ def candidates(profile, field, table, trace=None):
         if mode != 'region':
             for i, v in enumerate(row):
                 text = _clean(v.text)
+                stripped = _strip_bullet(text)
                 for a in anchors:
-                    if (text.rstrip(' :') == a or text.startswith(a+':')
-                            or (not column and not below and text.startswith(a+' '))):
+                    candidate = text if text.startswith(a) else stripped
+                    if (candidate.rstrip(' :') == a or candidate.startswith(a+':')
+                            or (not column and not below and candidate.startswith(a+' '))):
                         if field.contains_header(v):
-                            hits.append((i, v, a, text[len(a):].lstrip(' :')))
+                            hits.append((i, v, a, candidate[len(a):].lstrip(' :')))
                         elif trace:
                             trace('outside', v)
                         break

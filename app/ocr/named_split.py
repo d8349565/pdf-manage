@@ -77,7 +77,7 @@ def _focus(image, profiles, number):
     if not fields or any(not f.regions for f in fields):
         return image
     boxes = {(x, y, r, b) for f in fields for _, x, y, r, b in f.boxes(number)}
-    if number == 1:
+    if number == 1 and any(p.keywords for p in profiles):
         boxes.add((0, 0, 1, .16))
     w, h = image.size
     result = Image.new('L', image.size, 255)
@@ -115,8 +115,8 @@ def _pack(image):
         packed.paste(image.crop(box), (0, offset))
         mapping.append((offset, offset+bottom-y, x, y-offset))
         offset += bottom-y
-    # Keep the same aspect ratio. A failed match is retried at full resolution.
-    packed.thumbnail((980, 1280))
+    # Keep orientation-independent legibility for both portrait and landscape sheets.
+    packed.thumbnail((1440, 1440))
     return packed, (width, height), [(top/height, bottom/height, x, y) for top, bottom, x, y in mapping]
 
 

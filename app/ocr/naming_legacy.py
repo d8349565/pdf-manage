@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from app.ocr.naming_layout import Line
 from app.ocr.naming_rules import _DATE, _clean, _value
-from app.ocr.naming_extract import Candidate as _Candidate
+from app.ocr.naming_extract import Candidate as _Candidate, _strip_bullet
 
 
 _preset = json.loads(Path(__file__).with_name('naming_legacy.json').read_text(encoding='utf-8'))
@@ -288,10 +288,11 @@ def _candidates(profile, field, table, trace=None):
         for i, line in enumerate(row):
             text = _clean(line.text) if buyer else line.text
             prev = row[i-1].text if i else ''
+            stripped = _strip_bullet(_clean(text))
             if buyer:
-                cleaned = _rules['NUMBERING'].sub('', text)
-                if cleaned.startswith(anchors):
-                    text = cleaned
+                stripped = _rules['NUMBERING'].sub('', stripped)
+            if not text.startswith(anchors) and stripped.startswith(anchors):
+                text = stripped
             anchor = next((a for a in anchors if text.startswith(a)), '')
             if ((column or closed_page == line.page) and anchor
                     and not text[len(anchor):].lstrip().startswith((':', '：'))):
@@ -304,7 +305,10 @@ def _candidates(profile, field, table, trace=None):
                 if trace:
                     trace('outside', line)
                 continue
-            beside = prev.rstrip(' :：') in anchors
+            prev_label = _strip_bullet(_clean(prev)).rstrip(' :')
+            if buyer:
+                prev_label = _rules['NUMBERING'].sub('', prev_label)
+            beside = prev.rstrip(' :：') in anchors or prev_label in anchors
             # An independent labeled line starts a new section. Configured
             # prefixes still belong to the value, as do explicit field labels.
             labeled = _labeled_line(text) and not text.startswith(field.prefixes)
@@ -340,7 +344,8 @@ def _candidates(profile, field, table, trace=None):
                 loose.clear()
                 continue
             if buyer:
-                previous_label = line if text.rstrip(' :') in anchors or _rules['OTHER'].fullmatch(text.rstrip(' :')) else None
+                label_head = _rules['NUMBERING'].sub('', _strip_bullet(text)).rstrip(' :')
+                previous_label = line if label_head in anchors or _rules['OTHER'].fullmatch(label_head) else None
             if (text in profile.headers or text in profile.titles or _rules['HEADERS'].fullmatch(text)
                     or text in profile.keywords or field.multiple and text in peers):
                 if trace:

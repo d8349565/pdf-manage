@@ -33,6 +33,7 @@ class _Choice:
     cells: tuple = ()
     column: Column | None = None
     repeatable: bool = False
+    lines: tuple = ()
 
 
 def _choose(profile, field, table, expected_items, trace=None):
@@ -70,6 +71,7 @@ def _choose(profile, field, table, expected_items, trace=None):
     if expected_items is not None and field.multiple and len(selected) != expected_items:
         return _Choice(value, 'missing')
     cells = tuple((c.value, c.line) for c in selected) if field.bound_column else ()
+    lines = tuple(c.line for c in selected)
     if field.legacy and cells and best >= 2 and _competes(profile, field, table, cells):
         if trace:
             trace('neighbor', selected[0].line)
@@ -80,15 +82,17 @@ def _choose(profile, field, table, expected_items, trace=None):
             if c.priority != best:
                 trace('lower', c.line, c.value, c.column)
         for i, c in enumerate(found.values()):
-            reason = ('limit' if i >= field.limit else 'low' if c.score < threshold else
-                      'ambiguous' if c.ambiguous or c.edge and uncertain_edge else 'selected')
+            uncertain = (best >= 2 or c.ambiguous or (c.edge and uncertain_edge)
+                         or bool(c.column and not c.column.confirmed))
+            reason = ('limit' if i >= field.limit else 'low' if not threshold <= c.score <= 1 else
+                      'ambiguous' if uncertain else 'selected')
             trace(reason, c.line, c.value, c.column)
     if any(not threshold <= c.score <= 1 for c in selected):
-        return _Choice(value, 'low')
+        return _Choice(value, 'low', lines=lines)
     inferred = uncertain_edge or any(c.ambiguous or (c.column and not c.column.confirmed) for c in selected)
     repeatable = bool(cells and best == 2 and not inferred and all(c.score >= .90 for c in selected)
                       and _column_cells(field, cells))
-    return _Choice(value, 'position' if inferred or best >= 2 else '', cells, selected[0].column, repeatable)
+    return _Choice(value, 'position' if inferred or best >= 2 else '', cells, selected[0].column, repeatable, lines)
 
 
 def _competes(profile, field, table, cells):
@@ -198,9 +202,23 @@ def confirms_upright(profiles, profile, lines, item, size):
     return False
 
 
+def _same_text_lines(first, second):
+    """Two readings of the same physical cell(s) with identical non-space characters."""
+    return (bool(first.lines) and len(first.lines) == len(second.lines)
+            and all(_same_cell(a, b) and a.text.replace(' ', '') == b.text.replace(' ', '')
+                    for a, b in zip(first.lines, second.lines)))
+
+
+def _is_full_page(choice):
+    return bool(choice.lines) and all(line.full_page for line in choice.lines)
+
+
 def _recheck(profile, field, first, retries, expected_items, trace=None):
+    threshold = max(profile.threshold, .85 if field.regions else 0)
     readings = [first]
     result = first
+    unresolved_spacing = False
+    confirmed_spacing = None
     for retry in retries:
         table = list(rows(retry))
         if trace:
@@ -223,12 +241,49 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
         if other.issue == 'position' and field.bound_column:
             readings.append(other)
             continue
-        if other.issue == 'conflict' or (result.issue != 'missing' and result.value != other.value):
+        if other.issue == 'conflict':
             return _Choice(result.value, 'conflict')
+        if result.issue != 'missing' and result.value != other.value:
+            if not _same_text_lines(result, other):
+                return _Choice(result.value, 'conflict')
+            same_compact = result.value.replace(' ', '') == other.value.replace(' ', '')
+            if not same_compact and not (_is_full_page(other) or _is_full_page(result)):
+                unresolved_spacing = True
+                if not other.issue:
+                    confirmed_spacing = other
+                readings.append(other)
+                continue
+            unresolved_spacing = False
+            keep_result = _is_full_page(result) and not _is_full_page(other)
+            value = result.value if keep_result else other.value
+            lines = result.lines if keep_result else other.lines
+            if not other.issue:
+                return _Choice(value, '', other.cells, other.column, other.repeatable, lines)
+            if (confirmed_spacing is not None and _is_full_page(other)
+                    and _same_text_lines(confirmed_spacing, other)
+                    and all(threshold <= line.score <= 1 for line in other.lines)):
+                return _Choice(other.value, '', confirmed_spacing.cells,
+                               confirmed_spacing.column, confirmed_spacing.repeatable, other.lines)
+            if result.issue == 'low' or _is_full_page(other):
+                issue = other.issue if result.issue == 'low' else result.issue
+                result = _Choice(value, issue, other.cells or result.cells,
+                                 other.column or result.column, other.repeatable, lines)
+            readings.append(other)
+            continue
+        if _is_full_page(other):
+            unresolved_spacing = False
+            if (confirmed_spacing is not None and _same_text_lines(confirmed_spacing, other)
+                    and all(threshold <= line.score <= 1 for line in other.lines)):
+                return _Choice(other.value, '', confirmed_spacing.cells,
+                               confirmed_spacing.column, confirmed_spacing.repeatable, other.lines)
         if not other.issue:
             return other
+        if result.issue == 'low' and other.issue == 'position':
+            result = other
         readings.append(other)
 
+    if unresolved_spacing:
+        return _Choice(result.value, 'conflict')
     if (result.issue == 'position' and len(readings) > 1 and all(r.repeatable for r in readings)
             and all(_same_locations(first.cells, r.cells) for r in readings[1:])):
         agreed = _agree_cells([r.cells for r in readings])
