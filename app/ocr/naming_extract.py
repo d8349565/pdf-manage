@@ -131,6 +131,13 @@ def _merge_cells(lines, field, trace):
         yield line, col, uncertain
 
 
+_BULLET = re.compile(r'^[-–—•·▪◦*]+\s*')
+
+
+def _strip_bullet(text):
+    return _BULLET.sub('', text)
+
+
 def _entity_text(text, stop_labels):
     """End at another configured label; do not assume an organization name or language."""
     positions = [i for label in stop_labels if (i := text.find(label+':', 1)) > 0]
@@ -179,7 +186,7 @@ def candidates(profile, field, table, trace=None):
             active, column, below = True, None, None
             if trace:
                 trace('start', next(v for v in scoped if any(m in v.text for m in field.start)))
-            if not any(v.text.rstrip(' :：') in anchors for v in row):
+            if not any(_strip_bullet(_clean(v.text)).rstrip(' :') in anchors for v in row):
                 continue
         if not active:
             if trace and scoped:
@@ -195,11 +202,13 @@ def candidates(profile, field, table, trace=None):
         if mode != 'region':
             for i, v in enumerate(row):
                 text = _clean(v.text)
+                stripped = _strip_bullet(text)
                 for a in anchors:
-                    if (text.rstrip(' :') == a or text.startswith(a+':')
-                            or (not column and not below and text.startswith(a+' '))):
+                    candidate = text if text.startswith(a) else stripped
+                    if (candidate.rstrip(' :') == a or candidate.startswith(a+':')
+                            or (not column and not below and candidate.startswith(a+' '))):
                         if field.contains_header(v):
-                            hits.append((i, v, a, text[len(a):].lstrip(' :')))
+                            hits.append((i, v, a, candidate[len(a):].lstrip(' :')))
                         elif trace:
                             trace('outside', v)
                         break

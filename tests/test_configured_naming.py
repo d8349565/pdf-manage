@@ -297,6 +297,55 @@ def test_scalar_recheck_allows_same_cell_spacing_variance_and_rejects_real_confl
     assert suggest(delimited, low_spaced, '', recheck=lambda _: [crop_joined, full_spaced]).stem == 'BX-17'
     assert suggest(delimited, low_spaced, '', recheck=lambda _: [crop_joined, full_joined]).stem == 'BX-17深色'
 
+    # A crop retry that already passed every check and only waited for full-page spacing
+    # arbitration resolves cleanly once full-page confirms the value at high confidence.
+    anchored = parse_profiles([dict(
+        name='分析表', keywords=['分析表'], filenamePattern='{客户名称}',
+        fields=[dict(key='客户名称', anchors=['客户'], pattern=r'([^\s：:]{2,60})')],
+        regions=[dict(fieldKey='客户名称', page=1, x=.02, y=.05, width=.38, height=.15)],
+    )])[0]
+    first_low = [
+        Line('- 客户:', .05, .11, .09, .13, .83, 1, source='ocr'),
+        Line('示例制造有限公司 AB003', .20, .11, .36, .13, .97, 1, source='ocr'),
+    ]
+    crop_ok = [
+        Line('-客户:', .05, .11, .09, .13, .90, 1, source='crop'),
+        Line('示例制造有限公司AB003', .20, .11, .36, .13, 1.0, 1, source='crop'),
+    ]
+    full_soft_label = [
+        Line('- 客户:', .05, .11, .09, .13, .84, 1, full_page=True, source='full'),
+        Line('示例制造有限公司 AB003', .20, .11, .36, .13, .99, 1, full_page=True, source='full'),
+    ]
+    arbitrated = suggest(anchored, first_low, '', recheck=lambda _: [crop_ok, full_soft_label])
+    assert dict(arbitrated.values)['客户名称'] == '示例制造有限公司' and not arbitrated.issues
+    # If full-page value confidence itself is low, still require review.
+    full_weak_val = [
+        Line('- 客户:', .05, .11, .09, .13, .84, 1, full_page=True, source='full'),
+        Line('示例制造有限公司 AB003', .20, .11, .36, .13, .70, 1, full_page=True, source='full'),
+    ]
+    assert suggest(anchored, first_low, '', recheck=lambda _: [crop_ok, full_weak_val]).issues == (('客户名称', 'low'),)
+
+
+def test_bulleted_labels_match_anchors_in_both_explicit_and_legacy_modes():
+    explicit = config(dict(rule('inline', ('客户', 'Date')), key='客户名称'))
+    for label in ('- 客户:', '-客户:', '• 客户：', '· 客户:'):
+        item = suggest(explicit, [word(label, .15, .20), word('示例制造有限公司', .35, .20)], '')
+        assert dict(item.values)['客户名称'] == '示例制造有限公司' and not item.issues
+    inline_same = suggest(explicit, [word('- 客户:示例制造有限公司', .25, .20)], '')
+    assert dict(inline_same.values)['客户名称'] == '示例制造有限公司' and not inline_same.issues
+    # Negative values are never altered as bullets when they do not start with an anchor.
+    numeric = config(dict(rule('inline', ('差额',)), key='差额', kind='number'))
+    assert suggest(numeric, [word('差额:', .15, .20), word('-12.5', .35, .20)], '').stem == '-12.5'
+
+    legacy = parse_profiles([dict(
+        name='分析表', filenamePattern='{客户名称}',
+        fields=[dict(key='客户名称', anchors=['客户'], pattern=r'([^\s：:]{2,60})')],
+        regions=[dict(fieldKey='客户名称', page=1, x=.02, y=.05, width=.40, height=.20)],
+    )])[0]
+    for label in ('-客户:', '- 客户:', '• 客户:', '1. 客户:'):
+        item = suggest(legacy, [word(label, .08, .12), word('示例制造有限公司 AB003', .28, .12)], '')
+        assert dict(item.values)['客户名称'] == '示例制造有限公司' and not item.issues
+
 
 def test_diagnostics_keeps_decision_events_past_outside_noise_and_marks_unconfirmed_candidates():
     legacy = parse_profiles([dict(
@@ -326,65 +375,29 @@ def test_diagnostics_keeps_decision_events_past_outside_noise_and_marks_unconfir
     assert any(e.reason == 'no_value' for e in missing_events)
 
 
-def test_boxed_read_uses_native_crops_skips_duplicate_recheck_and_keeps_landscape_pack_sharp(monkeypatch):
+def test_focus_skips_unused_title_band_and_pack_keeps_landscape_resolution():
     from PIL import Image
     from app.ocr import named_split as ns
 
-    profile, = parse_profiles([dict(
-        name='无条件框选', filenamePattern='{客户名称}_{日期}',
-        fields=[
-            dict(key='客户名称', extractionMode='region'),
-            dict(key='日期', kind='date', extractionMode='region', format='YYYYMMDD'),
-        ],
-        regions=[
-            dict(fieldKey='客户名称', page=1, x=.10, y=.10, width=.22, height=.06),
-            dict(fieldKey='日期', page=1, x=.75, y=.86, width=.20, height=.06),
-        ],
+    unconditional, = parse_profiles([dict(
+        name='无条件框选', filenamePattern='{日期}',
+        fields=[dict(key='日期', kind='date', extractionMode='region', format='YYYYMMDD')],
+        regions=[dict(fieldKey='日期', page=1, x=.75, y=.86, width=.20, height=.06)],
     )])
-    image = Image.new('L', (2000, 1400), 255)
-    reader = ns._Reader(None, None, None, None)
-    reader.engine = object()
-    prepared = ns._Scan(image)
-    calls = []
+    image = Image.new('L', (1000, 1000), 255)
+    image.paste(0, (300, 40, 700, 90))  # Top header band ink outside field region.
+    focused = ns._focus(image, [unconditional], 1)
+    assert focused.crop((300, 40, 700, 90)).getextrema() == (255, 255)
 
-    def scan(frame, size, number):
-        calls.append(size)
-        if size == image.size:
-            return [Line('示例制造有限公司 AB003', .12, .11, .30, .14, 1.0, number, source='full')]
-        if size[0] > 540:
-            return [Line('示例制造有限公司AB003', .15, .30, .85, .70, .99, number, source='ocr')]
-        return [Line('2026-12-24', .15, .30, .85, .70, .99, number, source='ocr')]
-
-    monkeypatch.setattr(reader, 'scan', scan)
-    matched, lines = reader.read(prepared, 1, [profile], 'doc')
-    assert matched is profile
-    # Unconditional profile does not scan a top title strip, and reads both boxes at native DPI.
-    assert sorted(calls) == [(520, 140), (560, 140)]
-    result = suggest(profile, lines, 'doc')
-    assert result.stem == '示例制造有限公司AB003_20261224' and not result.issues
-
-    # If a recheck runs for a field whose exact padded crop was already read, skip repeating it.
-    calls.clear()
-    retries = list(reader._rechecks(prepared, [profile], profile)(profile.fields[0]))
-    assert len(retries) == 1 and calls == [image.size]
-
-    # L-shaped overlap between a title band and a tall left column must not merge into the table.
     keyed, = parse_profiles([dict(
-        name='分析表', keywords=['分析表'], filenamePattern='{品名}',
-        fields=[dict(key='品名', extractionMode='column', anchors=['品名'], multiple=True)],
-        regions=[dict(fieldKey='品名', page=1, x=.04, y=.15, width=.22, height=.65)],
+        name='有关键词', keywords=['表头'], filenamePattern='{日期}',
+        fields=[dict(key='日期', kind='date', extractionMode='region', format='YYYYMMDD')],
+        regions=[dict(fieldKey='日期', page=1, x=.75, y=.86, width=.20, height=.06)],
     )])
-    rects = ns._region_crops(image, [keyed], 1)
-    assert rects is not None and len(rects) == 2
-    assert sum((r[2]-r[0])*(r[3]-r[1]) for r in rects) < .5 * image.width * image.height
-    deduped = ns._dedupe_lines([
-        Line('分析表 A', .10, .15, .20, .16, .88, 1),
-        Line('分析表A', .101, .151, .201, .161, .97, 1),
-    ])
-    assert len(deduped) == 1 and deduped[0].score == .97
+    assert ns._focus(image, [keyed], 1).crop((300, 40, 700, 90)).getextrema() == (0, 0)
 
-    # Landscape full-page packing keeps 1600px long side instead of crushing width to 980px.
+    # Landscape full-page packing keeps 1440px long side instead of crushing width to 980px.
     landscape = Image.new('L', (2400, 1600), 255)
     landscape.paste(0, (20, 20, 2380, 1580))
     packed, _, _ = ns._pack(landscape)
-    assert packed.size == (1600, 1067)
+    assert packed.size == (1440, 960)

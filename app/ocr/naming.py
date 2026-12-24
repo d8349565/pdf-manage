@@ -214,9 +214,11 @@ def _is_full_page(choice):
 
 
 def _recheck(profile, field, first, retries, expected_items, trace=None):
+    threshold = max(profile.threshold, .85 if field.regions else 0)
     readings = [first]
     result = first
     unresolved_spacing = False
+    confirmed_spacing = None
     for retry in retries:
         table = list(rows(retry))
         if trace:
@@ -247,6 +249,8 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
             same_compact = result.value.replace(' ', '') == other.value.replace(' ', '')
             if not same_compact and not (_is_full_page(other) or _is_full_page(result)):
                 unresolved_spacing = True
+                if not other.issue:
+                    confirmed_spacing = other
                 readings.append(other)
                 continue
             unresolved_spacing = False
@@ -255,6 +259,11 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
             lines = result.lines if keep_result else other.lines
             if not other.issue:
                 return _Choice(value, '', other.cells, other.column, other.repeatable, lines)
+            if (confirmed_spacing is not None and _is_full_page(other)
+                    and _same_text_lines(confirmed_spacing, other)
+                    and all(threshold <= line.score <= 1 for line in other.lines)):
+                return _Choice(other.value, '', confirmed_spacing.cells,
+                               confirmed_spacing.column, confirmed_spacing.repeatable, other.lines)
             if result.issue == 'low' or _is_full_page(other):
                 issue = other.issue if result.issue == 'low' else result.issue
                 result = _Choice(value, issue, other.cells or result.cells,
@@ -263,6 +272,10 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
             continue
         if _is_full_page(other):
             unresolved_spacing = False
+            if (confirmed_spacing is not None and _same_text_lines(confirmed_spacing, other)
+                    and all(threshold <= line.score <= 1 for line in other.lines)):
+                return _Choice(other.value, '', confirmed_spacing.cells,
+                               confirmed_spacing.column, confirmed_spacing.repeatable, other.lines)
         if not other.issue:
             return other
         if result.issue == 'low' and other.issue == 'position':
