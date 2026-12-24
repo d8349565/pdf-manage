@@ -1,4 +1,4 @@
-"""Issue #122: 提取结果的默认文件名可在「应用设置 → 保存与备份」选择预设，默认带本地时间戳。"""
+"""提取文件名可在侧栏和应用设置中选择，默认带本地时间戳。"""
 import json
 import os
 import re
@@ -236,14 +236,76 @@ def test_settings_page_has_preset_selector_with_live_preview(loaded_window, qapp
         assert dialog._pending.get(EXTRACT_NAME_KEY) == 'source_pages'
         combo.setCurrentIndex(combo.findData('fixed'))
         assert dialog.extract_name_preview.fullText() == '示例：抽取.pdf'
+        assert window.extract_name_combo.currentData() == DEFAULT_EXTRACT_NAME_PRESET
         assert dialog._apply_changes()
         assert extract_name_preset(window._window_settings) == 'fixed'
+        assert window.extract_name_combo.currentData() == 'fixed'
         window.extract_range.setText('1-3')
         assert window.extract_name_hint.fullText() == '抽取.pdf'
     finally:
         dialog.close()
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_sidebar_selects_and_remembers_name_without_opening_settings(loaded_window, qapp, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from app.settingsui import SettingsCenterDialog
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_range.setText('3,1,1')
+    qapp.processEvents()
+    combo = window.extract_name_combo
+    assert combo.isVisible() and combo.size() == window.extract_range.size()
+    assert [combo.itemData(i) for i in range(combo.count())] == list(EXTRACT_NAME_PRESETS)
+    assert combo.currentData() == DEFAULT_EXTRACT_NAME_PRESET
+    combo.setFocus()
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    assert combo.currentData() == 'source_pages'
+    assert window.extract_name_hint.fullText() == '合同_第3,1,1页.pdf'
+    seen = capture_dialog_default(monkeypatch)
+    window.extract()
+    assert Path(seen['default']).name == '合同_第3,1,1页.pdf'
+    assert window.extract_range.text() == '3,1,1'
+    saved = QSettings(window._window_settings.fileName(), QSettings.Format.IniFormat)
+    assert extract_name_preset(saved) == 'source_pages'
+    dialog = SettingsCenterDialog(window, initial_tab='saving')
+    try:
+        assert dialog.extract_name_combo.currentData() == 'source_pages'
+        assert not dialog.apply_button.isEnabled()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_sidebar_rolls_back_name_if_saving_fails(loaded_window, monkeypatch):
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_range.setText('1-2')
+    monkeypatch.setattr('app.savesettings.save_preferences', lambda *_: False)
+    combo = window.extract_name_combo
+    combo.setCurrentIndex(combo.findData('fixed'))
+    assert combo.currentData() == DEFAULT_EXTRACT_NAME_PRESET
+    assert window.extract_name_hint.fullText() == '抽取 + 时间戳'
+    assert '无法保存设置' in window.statusBar().currentMessage()
+    assert window.extract_button.isEnabled()
+
+
+def test_sidebar_syncs_other_window_without_writing_back(loaded_window, monkeypatch):
+    from PyQt6.QtCore import QEvent
+    window = loaded_window
+    window.open_export_tool(0)
+    window.extract_range.setText('1-2')
+    other = QSettings(window._window_settings.fileName(), QSettings.Format.IniFormat)
+    other.setValue(EXTRACT_NAME_KEY, 'source_pages')
+    other.sync()
+    monkeypatch.setattr(window, 'isActiveWindow', lambda: True)
+    monkeypatch.setattr('app.savesettings.save_preferences', lambda *_: pytest.fail('unexpected write'))
+    window.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert window.extract_name_combo.currentData() == 'source_pages'
+    assert window.extract_name_hint.fullText() == '合同_第1-2页.pdf'
 
 
 def test_page_name_matches_exported_order_and_repetitions(loaded_window, monkeypatch, tmp_path):

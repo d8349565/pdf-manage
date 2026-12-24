@@ -4439,9 +4439,24 @@ class MainWindow(QMainWindow):
             self.immersive.borderless_action.setChecked(False)
         self.search_bar.open_search()
 
+    def _change_extract_name(self) -> None:
+        from app.savesettings import EXTRACT_NAME_KEY, save_preferences
+        preset = self.extract_name_combo.currentData()
+        saved = save_preferences(self._window_settings, {EXTRACT_NAME_KEY: preset})
+        self._update_export_controls()
+        if saved:
+            self.statusBar().showMessage(tr('设置已保存并应用。'), 3000)
+        else:
+            self.statusBar().showMessage(tr('无法保存设置，请检查当前用户的写入权限。'), 6000)
+
     def _update_export_controls(self) -> None:
         if not self._tools_ready:
             return
+        from app.savesettings import extract_name_preset
+        preset = extract_name_preset(self._window_settings)
+        if self.extract_name_combo.currentData() != preset:
+            with QSignalBlocker(self.extract_name_combo):
+                self.extract_name_combo.setCurrentIndex(self.extract_name_combo.findData(preset))
         count = len(self.ws.pages)
         copy_reason = self.store.operation_reason(self.ws.pages, 'copy')
         split_reason = copy_reason or self.store.operation_reason(self.ws.pages, 'modify')
@@ -4456,13 +4471,14 @@ class MainWindow(QMainWindow):
             except ValueError as exc:
                 error = str(exc)
         self.extract_button.setEnabled(not error)
-        self.extract_button.setToolTip(error)
+        self.extract_button.setToolTip(error or self.extract_button.accessibleName())
+        self.extract_feedback.setWordWrap(bool(error))
         self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)))
         self.extract_feedback.setVisible(True)
         name = '' if error else self._extract_default_name(indices, preview=True)
         self.extract_name_hint.setFullText(name)
         self.extract_name_hint.setAccessibleName(name)
-        self.extract_name_hint.setVisible(not error)
+        self.extract_name_hint.setVisible(not error and preset != 'extract_timestamp')
 
     def _act(self, text, slot) -> QAction:
         text=text.removesuffix('…').removesuffix('...')
@@ -4801,7 +4817,10 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def _tools(self) -> QWidget:
+        from PyQt6.QtWidgets import QFormLayout
         from app.exportdialogs import ExcelExportOptions
+        from app.pagetoolsui import ElidedButton, ElidedComboBox
+        from app.savesettings import extract_preset_labels
 
         box = QFrame()
         box.setObjectName("exportSidebar")
@@ -4858,15 +4877,32 @@ class MainWindow(QMainWindow):
         self.extract_range.setAccessibleName(tr('提取页码范围'))
         hint.setBuddy(self.extract_range)
         extract.addWidget(self.extract_range)
+        name_label = QLabel(tr('命名格式'))
+        name_label.setObjectName('hint')
+        extract.addWidget(name_label)
+        self.extract_name_combo = ElidedComboBox()
+        set_theme_style(self.extract_name_combo, 'QComboBox { min-height: 28px; border-radius: 7px; }')
+        self.extract_name_combo.setAccessibleName(tr('提取后的默认文件名'))
+        name_label.setBuddy(self.extract_name_combo)
+        for preset, label in extract_preset_labels():
+            self.extract_name_combo.addItem(label, preset)
+        self.extract_name_combo.currentIndexChanged.connect(self._change_extract_name)
+        extract.addWidget(self.extract_name_combo)
+        summary = QFormLayout()
+        summary.setContentsMargins(0, 0, 0, 0)
+        summary.setVerticalSpacing(4)
+        summary.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        summary.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.extract_feedback = QLabel("")
         self.extract_feedback.setObjectName("exportFeedback")
-        self.extract_feedback.setWordWrap(True)
-        extract.addWidget(self.extract_feedback)
         self.extract_name_hint = ElidedTitleLabel()
         self.extract_name_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.extract_name_hint.setObjectName("exportFeedback")
-        extract.addWidget(self.extract_name_hint)
-        self.extract_button = self._btn(tr('提取到新 PDF…'), self.extract, primary=True)
+        self.extract_name_hint.setMinimumWidth(112)
+        self.extract_name_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        summary.addRow(self.extract_feedback, self.extract_name_hint)
+        extract.addLayout(summary)
+        self.extract_button = self._btn(tr('提取到新 PDF…'), self.extract, primary=True, button_type=ElidedButton)
         extract.addWidget(self.extract_button)
         split = section(tr('拆分文件'))
         from app.filesplitui import SplitOptions
@@ -4996,9 +5032,10 @@ class MainWindow(QMainWindow):
         primary: bool = False,
         danger: bool = False,
         icon: str | None = None,
+        button_type=QPushButton,
     ) -> QPushButton:
         text=text.removesuffix('…').removesuffix('...')
-        btn = QPushButton(text)
+        btn = button_type(text)
         btn.setAccessibleName(text)
         btn.setToolTip(text)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5546,6 +5583,10 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, 'reading_history'):
             self.reading_history.refresh()
+            if getattr(self, '_tools_ready', False):
+                from app.savesettings import extract_name_preset
+                if self.extract_name_combo.currentData() != extract_name_preset(self._window_settings):
+                    self._update_export_controls()
             if getattr(self, 'recent_files', None) is not None:
                 self.recent_files.sync_resume()
         if event.type() == QEvent.Type.WindowStateChange:
