@@ -3145,5 +3145,18 @@
   "{p0} + 时间戳": "{p0} + Zeitstempel",
   "示例：{p0}": "Beispiel: {p0}",
   "第{p0}页": "Seiten {p0}",
-  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "Name der extrahierten Datei Dateiname Zeitstempel extrahieren extract filename timestamp 提取文件名 文件名 时间戳 抽取"
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "Name der extrahierten Datei Dateiname Zeitstempel extrahieren extract filename timestamp 提取文件名 文件名 时间戳 抽取",
+  "仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。": "Nur die {p1} Dateien mit diesem Hinweis im Profil „{p0}“ erneut prüfen. Manuell geänderte Dateinamen bleiben erhalten.",
+  "同时保存到当前配置": "Auch in der aktuellen Konfiguration speichern",
+  "复读已通过": "Beim erneuten Lesen bestätigt",
+  "将“{p0}”添加为“{p1}”的定位表头？": "„{p0}“ als weitere Spaltenüberschrift für „{p1}“ hinzufügen?",
+  "已重新识别，请核对文件名。": "Erneut gelesen. Bitte die Dateinamen prüfen.",
+  "文字 {p0}": "Text {p0}",
+  "未配置的表头": "Nicht konfigurierte Überschrift",
+  "标签 {p0}": "Beschriftung {p0}",
+  "检测到未配置的表头“{p0}”": "Nicht konfigurierte Überschrift „{p0}“ erkannt",
+  "添加到方案": "Zum Profil hinzufügen",
+  "添加表头并重试…": "Überschrift hinzufügen und erneut prüfen…",
+  "表头 {p0}": "Überschrift {p0}",
+  "要求 ≥ {p0}": "Erforderlich ≥ {p0}"
 }

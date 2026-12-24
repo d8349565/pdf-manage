@@ -1,4 +1,5 @@
 """Optional rule-based names for the existing split groups and PDF writer."""
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
@@ -8,12 +9,12 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
 
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
-from app.namingconfig import current_config, import_config, remember_config, saved_configs
+from app.namingconfig import current_config, import_config, remember_config, saved_configs, update_config
 from app.naminglibrary import manage_configs
 from app.ocr.contracts import OCRError
 from app.ocr.named_split import recognize_groups, unique_stems
-from app.ocr.naming import load_profiles, safe_stem
-from app.output import OperationCancelled
+from app.ocr.naming import load_profiles, read_config, safe_stem, with_header
+from app.output import OperationCancelled, stamp
 from app.pagepreviewlist import ScrollablePagePreview
 from app.pagetoolsui import ElidedComboBox
 from app.pdfio import PdfError
@@ -29,8 +30,43 @@ def review_reason(code):
             'filename': tr('文件名为空或过长')}.get(code, '')
 
 
+def score_parts(scores):
+    threshold = f'{scores.threshold*100:.6f}'.rstrip('0').rstrip('.') + '%'
+
+    def percent(value):
+        # Preserve the side of the threshold even at 84.999% or 99.999%.
+        if not 0 <= value <= 1:
+            return '—'
+        if value < scores.threshold <= round(value, 4):
+            return '<' + threshold
+        return f'{value*100:.2f}'.rstrip('0').rstrip('.') + '%'
+
+    parts = []
+    if scores.label is not None:
+        parts.append((scores.label, tr('标签 {p0}', p0=percent(scores.label))))
+    if scores.header is not None:
+        parts.append((scores.header, tr('表头 {p0}', p0=percent(scores.header))))
+    parts.append((scores.text, tr('文字 {p0}', p0=percent(scores.text))))
+    parts.sort(key=lambda pair: pair[0] if 0 <= pair[0] <= 1 else -1)
+    return [label for _, label in parts] + [tr('要求 ≥ {p0}', p0=threshold)]
+
+
+def field_reason(item, key, code):
+    if code == 'missing' and (header := dict(item.headers).get(key)):
+        return tr('检测到未配置的表头“{p0}”', p0=header)
+    if code == 'low' and (scores := dict(item.low_scores).get(key)):
+        return ' · '.join(score_parts(scores))
+    return review_reason(code)
+
+
 def review_detail(item):
-    return '　·　'.join(f'{key}  {review_reason(code)}' for key, code in item.issues) or item.review
+    return '　·　'.join(f'{key}  {field_reason(item, key, code)}' for key, code in item.issues) or item.review
+
+
+def add_header(data, index, key, header):
+    field = next(f for f in data[index]['fields'] if f['key'].strip() == key)
+    if header not in field['anchors']:
+        field['anchors'].append(header)
 
 
 def orientation_box(prefs):
@@ -195,7 +231,8 @@ class NamingSettings(QDialog):
 class _Names(QAbstractTableModel):
     def __init__(self, groups, items, parent):
         super().__init__(parent)
-        self.groups, self.items = groups, items
+        self.groups, self.items = groups, list(items)
+        self.edited = set()
         self.raw = [item.stem for item in items]
         self.names = unique_stems(self.raw)
         self.pending = [i for i, item in enumerate(items) if item.review]
@@ -237,14 +274,24 @@ class _Names(QAbstractTableModel):
         if role != Qt.ItemDataRole.EditRole or index.column() != 1 or not safe_stem(value):
             return False
         self.raw[self.visible[index.row()]] = safe_stem(value)
-        self.names = unique_stems(self.raw)
+        self.edited.add(self.visible[index.row()])
+        self.refresh_names()
         self.dataChanged.emit(self.index(0, 1), self.index(self.rowCount()-1, 1))
         return True
 
+    def refresh_names(self):
+        # 先为手改名称占位，重试得到的同名文件再编号，表格和导出顺序不变。
+        order = sorted(range(len(self.raw)), key=lambda i: i not in self.edited)
+        for i, name in zip(order, unique_stems(self.raw[i] for i in order)):
+            self.names[i] = name
+
 
 class ReviewNames(QDialog):
-    def __init__(self, host, pages, groups, items):
+    def __init__(self, host, pages, groups, items, *, profiles=(), config_path=''):
         super().__init__(host)
+        self.profiles = profiles
+        self.config_path = config_path
+        self.store = host.store
         self.pages = list(pages)
         self.current_page = None
         self.setWindowTitle(tr('核对文件名'))
@@ -253,9 +300,9 @@ class ReviewNames(QDialog):
         layout.setSpacing(12)
         self.model = _Names(groups, items, self)
         count = len(self.model.pending)
-        hint(layout, tr('共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。', p0=len(items), p1=count))
+        self.summary = hint(layout, '')
         self.only_pending = QCheckBox(tr('只看待核对项'))
-        self.only_pending.setVisible(0 < count < len(items))
+        self._summary()
         self.only_pending.toggled.connect(self.filter)
         layout.addWidget(self.only_pending)
         splitter = QSplitter()
@@ -296,6 +343,11 @@ class ReviewNames(QDialog):
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         info = QHBoxLayout()
         info.addWidget(self.detail, 1)
+        self.add_button = QPushButton(tr('添加表头并重试…'))
+        self.add_button.setAutoDefault(False)
+        self.add_button.clicked.connect(self.retry_header)
+        self.add_button.hide()
+        info.addWidget(self.add_button)
         for angle, text in ((-90, tr('向左旋转 90°')), (90, tr('向右旋转 90°'))):
             rotate = QPushButton(text)
             rotate.setAutoDefault(False)
@@ -304,6 +356,13 @@ class ReviewNames(QDialog):
         layout.addLayout(info)
         buttons(self, layout, tr('拆分为 {p0} 个文件', p0=len(items))).setDefault(True)
         table.setCurrentIndex(self.model.index(self.model.pending[0] if count else 0, 1))
+        self.model.dataChanged.connect(self._show_issue)
+
+    def _summary(self):
+        count = len(self.model.pending)
+        total = len(self.model.items)
+        self.summary.setText(tr('共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。', p0=total, p1=count))
+        self.only_pending.setVisible(0 < count < total)
 
     def filter(self, pending):
         self.model.beginResetModel()
@@ -316,8 +375,86 @@ class ReviewNames(QDialog):
             row = self.model.visible[current.row()]
             self.current_page = self.model.groups[row][0]
             self.preview.set_rows(self.model.groups[row])
-            self.detail.setFullText(review_detail(self.model.items[row]))
+            self._show_issue()
             self.preview.scrollToTop()
+
+    def _show_issue(self):
+        index = self.table.currentIndex()
+        if not index.isValid():
+            self.add_button.hide()
+            return
+        row = self.model.visible[index.row()]
+        item = self.model.items[row]
+        self.detail.setFullText(review_detail(item))
+        self.add_button.setVisible(bool(self.profiles and self._can_retry(row)))
+
+    def _can_retry(self, row):
+        item = self.model.items[row]
+        return (item.headers and item.profile_index is not None and row not in self.model.edited
+                and not any(code == 'direction' for _, code in item.issues))
+
+    def retry_header(self):
+        model = self.model
+        row = model.visible[self.table.currentIndex().row()]
+        item = model.items[row]
+        index = item.profile_index
+        key, header = item.headers[0]
+        targets = [i for i in model.pending if self._can_retry(i) and model.items[i].profile_index == index
+                   and (key, header) in model.items[i].headers]
+        profile = self.profiles[index]
+        box = QMessageBox(QMessageBox.Icon.Question, tr('添加表头并重试…'), '', parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(tr('将“{p0}”添加为“{p1}”的定位表头？', p0=header, p1=key))
+        box.setInformativeText(tr('仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。',
+                                  p0=profile.name, p1=len(targets)))
+        save = QCheckBox(tr('同时保存到当前配置'))
+        if self.config_path:
+            box.setCheckBox(save)
+        retry = box.addButton(tr('重试'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr('取消'), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not retry:
+            return
+        profiles = list(self.profiles)
+        fields = tuple(with_header(f, header) if f.key == key else f for f in profile.fields)
+        profiles[index] = replace(profile, fields=fields)
+        try:
+            if save.isChecked():
+                expected = stamp(self.config_path)
+                data, single, saved = read_config(self.config_path)
+                if not expected or saved != tuple(self.profiles):
+                    raise ValueError(tr('配置文件已变化，请另存配置。'))
+                add_header(data, index, key, header)
+            # Use the already oriented copies, including any manual corrections.
+            results = run_operation(self, tr('识别命名并拆分'), lambda progress, cancel:
+                recognize_groups(self.store, self.pages, [model.groups[i] for i in targets],
+                                 profiles, progress, cancel, auto_rotate=False),
+                cancellable=True, show_delay_ms=0)
+            if any(result.profile_index != index for result in results):
+                raise ValueError(tr('未匹配到唯一规则'))
+            if save.isChecked():
+                update_config(self.config_path, data, single, expected)
+            else:
+                self.config_path = ''
+        except OperationCancelled:
+            return
+        except (OSError, ValueError, PdfError, RuntimeError) as exc:
+            QMessageBox.warning(self, self.windowTitle(), str(exc))
+            return
+        self.profiles = tuple(profiles)
+        for i, result in zip(targets, results):
+            model.items[i] = result
+            model.raw[i] = result.stem
+        model.refresh_names()
+        model.pending = [i for i, result in enumerate(model.items) if result.review]
+        self._summary()
+        if not self.only_pending.isVisible():
+            self.only_pending.setChecked(False)
+        self.filter(self.only_pending.isChecked())
+        if row in model.visible:
+            self.table.setCurrentIndex(model.index(model.visible.index(row), 1))
+            if not model.items[row].review:
+                self.detail.setFullText(tr('已重新识别，请核对文件名。'))
 
     def _page_changed(self, index):
         self.current_page = index
@@ -378,13 +515,15 @@ def open_studio(host, *, settings=None):
                 QMessageBox.warning(host, tr('拆分失败'), tr('工作区页面已变化，请重新打开识别命名并拆分。'))
                 return None
             open_named_split(host, profiles=dialog.profiles, groups=dialog.output_groups,
+                             config_path=dialog.path if dialog.original == dialog.data else '',
                              previews=dialog.matches, manual_turns=dialog.output_turns)
         return dialog.saved_path
     finally:
         dialog.deleteLater()
 
 
-def open_named_split(host, *, settings=False, profiles=None, groups=None, previews=None, manual_turns=None):
+def open_named_split(host, *, settings=False, profiles=None, groups=None, previews=None, manual_turns=None,
+                     config_path=''):
     if not settings and (not host.ws.pages or not host._allow_operation('modify')
                          or not host._allow_operation('copy')):
         return
@@ -392,8 +531,8 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
     initial_error = ''
     if profiles is None:
         try:
-            path = '' if settings else current_config(prefs)
-            profiles = load_profiles(path) if path else ()
+            config_path = '' if settings else current_config(prefs)
+            profiles = load_profiles(config_path) if config_path else ()
         except (ValueError, OSError) as exc:
             # Legacy migration may already have cleared an invalid path.
             initial_error = config_error(exc)
@@ -404,6 +543,7 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
             if not dialog.exec() or settings:
                 return
             profiles = dialog.profiles
+            config_path = dialog.config
         finally:
             dialog.deleteLater()
     try:
@@ -431,7 +571,7 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
             if angle:
                 pages[index] = pages[index].rotated(angle)
         if any(item.review for item in items) or prefs.value('split/review', False, type=bool):
-            review = ReviewNames(host, pages, groups, items)
+            review = ReviewNames(host, pages, groups, items, profiles=profiles, config_path=config_path)
             try:
                 if not review.exec():
                     return

@@ -3145,5 +3145,18 @@
   "{p0} + 时间戳": "{p0} + horodatage",
   "示例：{p0}": "Exemple : {p0}",
   "第{p0}页": "Pages {p0}",
-  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nom du fichier extrait nom de fichier horodatage extraire extract filename timestamp 提取文件名 文件名 时间戳 抽取"
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nom du fichier extrait nom de fichier horodatage extraire extract filename timestamp 提取文件名 文件名 时间戳 抽取",
+  "仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。": "Seuls les {p1} fichiers du profil « {p0} » signalés ici seront retraités. Les noms modifiés manuellement seront conservés.",
+  "同时保存到当前配置": "Enregistrer aussi dans la configuration actuelle",
+  "复读已通过": "Confirmé à la relecture",
+  "将“{p0}”添加为“{p1}”的定位表头？": "Ajouter « {p0} » comme en-tête de colonne pour « {p1} » ?",
+  "已重新识别，请核对文件名。": "Relecture terminée. Vérifiez les noms de fichiers.",
+  "文字 {p0}": "Texte {p0}",
+  "未配置的表头": "En-tête non configuré",
+  "标签 {p0}": "Libellé {p0}",
+  "检测到未配置的表头“{p0}”": "En-tête non configuré détecté « {p0} »",
+  "添加到方案": "Ajouter au profil",
+  "添加表头并重试…": "Ajouter l’en-tête et réessayer…",
+  "表头 {p0}": "En-tête {p0}",
+  "要求 ≥ {p0}": "Seuil ≥ {p0}"
 }

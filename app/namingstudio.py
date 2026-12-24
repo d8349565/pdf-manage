@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
 from app.icons import toolbar_icon
-from app.namedsplitui import ConfigPicker, config_error, orientation_box, review_detail, review_reason
+from app.namedsplitui import ConfigPicker, add_header, config_error, field_reason, orientation_box, review_detail
 from app.namingconfig import (create_config, current_config, import_config, remember_config,
                               save_copy, update_config)
 from app.namingpreview import BOX_COLORS, NamingPreview, region_rect
@@ -964,7 +964,7 @@ class NamingStudio(QDialog):
                 self.table.setItem(i, 0, title)
                 text = values.get(key) or '—'
                 if key in issues:
-                    text += ' · '+review_reason(issues[key])
+                    text += ' · '+field_reason(self.sample, key, issues[key])
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(i, 1, item)
@@ -1222,7 +1222,8 @@ class NamingStudio(QDialog):
         if not self.current_group or not self.validate():
             return
         group = tuple(self.current_group)
-        chosen = self.profiles[self.selected]
+        chosen_index = self.selected
+        chosen = self.profiles[chosen_index]
         automatic = self.sample is not None and self.matches.get(group) is self.sample
         profiles = self.profiles if automatic else (replace(chosen, keywords=()),)
         selected = self.field
@@ -1240,7 +1241,18 @@ class NamingStudio(QDialog):
             return
         dialog = FieldDiagnostics(self, group, result, min(selected, len(result.diagnostics)-1))
         try:
-            dialog.exec()
+            if dialog.exec() and dialog.requested_header:
+                key, header = dialog.requested_header
+                index = result.profile_index if automatic else chosen_index
+                self.remember()
+                add_header(self.data, index, key, header)
+                self.selected, self.region = index, -1
+                self.field = next(i for i, f in enumerate(self.profile['fields']) if f['key'].strip() == key)
+                self.refresh()
+                if automatic:
+                    self._match_current()
+                else:
+                    self.try_read(force=True)
         finally:
             dialog.deleteLater()
 

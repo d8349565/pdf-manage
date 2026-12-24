@@ -3145,5 +3145,18 @@
   "{p0} + 时间戳": "{p0} + timestamp",
   "示例：{p0}": "Example: {p0}",
   "第{p0}页": "Pages {p0}",
-  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "extracted file name filename timestamp extract 提取文件名 文件名 时间戳 抽取 extract filename timestamp"
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "extracted file name filename timestamp extract 提取文件名 文件名 时间戳 抽取 extract filename timestamp",
+  "仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。": "Retry only the {p1} files with this warning in profile “{p0}”. Manually edited names will be kept.",
+  "同时保存到当前配置": "Also save to the current configuration",
+  "复读已通过": "Verified on retry",
+  "将“{p0}”添加为“{p1}”的定位表头？": "Use “{p0}” as an additional column header for “{p1}”?",
+  "已重新识别，请核对文件名。": "Reread complete. Check the file names.",
+  "文字 {p0}": "Text {p0}",
+  "未配置的表头": "Unconfigured header",
+  "标签 {p0}": "Label {p0}",
+  "检测到未配置的表头“{p0}”": "Found unconfigured header “{p0}”",
+  "添加到方案": "Add to profile",
+  "添加表头并重试…": "Add header and retry…",
+  "表头 {p0}": "Header {p0}",
+  "要求 ≥ {p0}": "Required ≥ {p0}"
 }

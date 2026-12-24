@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHeaderView, QHBoxLayou
 
 from app.exportdialogs import hint
 from app.i18n import tr
-from app.namedsplitui import review_reason
+from app.namedsplitui import field_reason, score_parts
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pagetoolsui import ElidedComboBox
 from app.storageui import SETTINGS_QSS
@@ -16,6 +16,7 @@ from app.ui import ElidedTitleLabel
 
 def reasons():
     return dict(header=tr('按表头定位'), grid=tr('按表格线定位'), label=tr('匹配标签'),
+                unknown_header=tr('未配置的表头'),
                 start=tr('匹配开始标记'), end=tr('到达表尾'), inactive=tr('范围之外'),
                 outside=tr('框外文字'), neighbor=tr('相邻列'), noise=tr('命中排除词'),
                 unlocated=tr('未进入目标列'), no_label=tr('没有匹配的标签'),
@@ -35,6 +36,7 @@ class FieldDiagnostics(QDialog):
         self.group = group
         self.events = ()
         self.current = None
+        self.requested_header = None
         self.setWindowTitle(tr('提取诊断'))
         self.setObjectName('ocrSettings')
         set_theme_style(self, SETTINGS_QSS)
@@ -83,6 +85,10 @@ class FieldDiagnostics(QDialog):
         foot = QHBoxLayout()
         self.note = hint(foot, '')
         foot.setStretch(0, 1)
+        self.add_button = QPushButton(tr('添加到方案'))
+        self.add_button.setAutoDefault(False)
+        self.add_button.clicked.connect(self.request_header)
+        foot.addWidget(self.add_button)
         close = QPushButton(tr('关闭'))
         close.clicked.connect(self.accept)
         foot.addWidget(close)
@@ -92,13 +98,27 @@ class FieldDiagnostics(QDialog):
         self.fields.setCurrentIndex(index)
         self.display(self.fields.currentIndex())
 
+    def request_header(self):
+        key = self.result.diagnostics[self.fields.currentIndex()][0]
+        self.requested_header = key, dict(self.result.headers)[key]
+        self.accept()
+
     def display(self, index):
         if index < 0:
             return
         key, self.events, skipped = self.result.diagnostics[index]
         issue = dict(self.result.issues).get(key)
         text = dict(self.result.values).get(key) or '—'
-        self.value.setFullText(text + (' · '+review_reason(issue) if issue else ''))
+        header = dict(self.result.headers).get(key)
+        self.add_button.setVisible(bool(header))
+        if header:
+            text = field_reason(self.result, key, issue)
+            self.add_button.setToolTip(tr('将“{p0}”添加为“{p1}”的定位表头？', p0=header, p1=key))
+        elif issue:
+            text += ' · ' + field_reason(self.result, key, issue)
+        elif any(e.reason == 'retry' for e in self.events):
+            text += ' · ' + tr('复读已通过')
+        self.value.setFullText(text)
         self.fields.setToolTip(key)
         self.note.setText(tr('点击记录可查看原文位置。蓝色区域为目标列。')+
                           (tr('另有 {p0} 条未显示。', p0=skipped) if skipped else ''))
@@ -108,12 +128,21 @@ class FieldDiagnostics(QDialog):
         self.table.setRowCount(len(self.events))
         for i, e in enumerate(self.events):
             page = str(self.group[e.page-1]+1) if 0 < e.page <= len(self.group) else '—'
-            for j, value in enumerate((page, e.text or '—', labels[e.reason])):
+            reason = labels[e.reason]
+            if e.scores:
+                parts = score_parts(e.scores)
+                reason = parts[0] + ' · ' + parts[-1]
+            for j, value in enumerate((page, e.text or '—', reason)):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 self.table.setItem(i, j, item)
         self.table.blockSignals(False)
-        i = next((n for n, e in enumerate(self.events) if e.reason in ('selected','low','ambiguous')), 0)
+        if header:
+            i = next((n for n, e in enumerate(self.events)
+                      if e.reason == 'unknown_header' and e.text == header), 0)
+        else:
+            choices = ('low',) if issue == 'low' else ('selected', 'low', 'ambiguous')
+            i = next((n for n, e in enumerate(self.events) if e.reason in choices), 0)
         self.table.setCurrentCell(i, 1)
         self.focus_event(i)
 
@@ -123,12 +152,14 @@ class FieldDiagnostics(QDialog):
         self.current = e = self.events[row]
         source = dict(text=tr('PDF 文字'), ocr=tr('图像识别'), crop=tr('区域复读'),
                       full=tr('整页复读'), direct=tr('单元格直读')).get(e.source, '')
-        parts = [source, e.value]
-        if e.source not in ('', 'text'):
+        parts = [source, *score_parts(e.scores)] if e.scores else [source, e.value]
+        if not e.scores and e.source not in ('', 'text'):
             parts.append(f'{e.score:.0%}')
         if e.bounds:
             parts.append(tr('列范围')+f' {e.bounds[0]:.1%} – {e.bounds[1]:.1%}')
         self.detail.setFullText(' · '.join(x for x in parts if x) or reasons()[e.reason])
+        if e.scores and e.value:
+            self.detail.setToolTip(self.detail.fullText() + ' · ' + e.value)
         self.preview.set_rows([max(0, e.page-1)])
         self.preview.viewport().update()
 

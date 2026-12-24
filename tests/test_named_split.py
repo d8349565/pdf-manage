@@ -1039,6 +1039,94 @@ def test_review_filter_edit_and_cancel_leave_no_output(window, tmp_path, monkeyp
     assert not _sibling_folders(tmp_path)
 
 
+def _inventory(tmp_path):
+    from app.namingconfig import create_config
+    raw = dict(name='List', filenamePattern='List_{Shelf}',
+               fields=[dict(key='Shelf', anchors=['Rack'], extractionMode='column', columnHeaders=['Qty'])],
+               regions=[dict(fieldKey='Shelf', page=1, x=.05, y=.12, width=.35, height=.5)])
+    path = create_config('Library', [raw], True)
+    source = tmp_path / 'inventory.pdf'
+    with pdf.open() as doc:
+        for number in range(3):
+            page = doc.new_page(width=400, height=550)
+            page.insert_text((40, 105), 'Bin')
+            page.insert_text((210, 105), 'Qty')
+            page.insert_text((40, 145), f'X{number}')
+        doc.save(source)
+    return path, source
+
+
+def test_diagnostic_add_header_refreshes_and_supports_undo(window, tmp_path, monkeypatch):
+    from app.namingdiagnostics import FieldDiagnostics
+    from app.namingstudio import NamingStudio
+    path, source = _inventory(tmp_path)
+    window.ws.reset()
+    assert window.open_shell_files([str(source)], 'split')
+    window._window_settings.setValue('split/profile', Path(path).name)
+    editor = NamingStudio(window)
+    editor.show()
+
+    def add(dialog):
+        assert dialog.current.reason == 'unknown_header' and dialog.current.text == 'Bin'
+        dialog.add_button.click()
+        assert dialog.requested_header == ('Shelf', 'Bin')
+        return 1
+
+    monkeypatch.setattr(FieldDiagnostics, 'exec', add)
+    try:
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.headers == (('Shelf', 'Bin'),)
+        editor.diagnose()
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.stem == 'List_X0'
+        assert editor.profile['fields'][0]['anchors'] == ['Rack', 'Bin']
+        assert load_profiles(path)[0].fields[0].anchors == ('Rack',)
+        editor.undo.click()
+        assert editor.data == editor.original
+    finally:
+        editor.reject()
+
+
+@pytest.mark.parametrize('save', [False, True])
+@pytest.mark.parametrize('edited_row, manual, expected', [
+    (0, 'Manual', ['Manual', 'List_X1', 'List_X2']),
+    (2, 'List_X0', ['List_X0 (2)', 'List_X1', 'List_X0']),
+])
+def test_retry_header_only_changes_confirmed_unedited_names(
+        window, tmp_path, monkeypatch, save, edited_row, manual, expected):
+    path, source = _inventory(tmp_path)
+    rules = load_profiles(path)
+    pages = window.store.load(str(source))
+    groups = [[0], [1], [2]]
+    items = recognize_groups(window.store, pages, groups, rules)
+    assert all(item.headers == (('Shelf', 'Bin'),) for item in items)
+    dialog = ReviewNames(window, pages, groups, items, profiles=rules, config_path=path)
+    dialog.show()
+    try:
+        model = dialog.model
+        dialog.table.setCurrentIndex(model.index(edited_row, 1))
+        assert model.setData(model.index(edited_row, 1), manual, Qt.ItemDataRole.EditRole)
+        assert dialog.add_button.isHidden()
+        dialog.table.setCurrentIndex(model.index(1, 1))
+        assert not dialog.add_button.isHidden() and 'Bin' in dialog.detail.fullText()
+        def confirm(box):
+            assert not box.checkBox().isChecked()
+            box.checkBox().setChecked(save)
+            next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.AcceptRole).click()
+
+        monkeypatch.setattr(QMessageBox, 'exec', lambda box: box.reject())
+        dialog.add_button.click()
+        assert model.pending == [0, 1, 2] and load_profiles(path) == rules
+        monkeypatch.setattr(QMessageBox, 'exec', confirm)
+        dialog.add_button.click()
+        assert model.names == expected
+        assert model.pending == [edited_row] and not dialog.only_pending.isHidden()
+        assert ('Bin' in load_profiles(path)[0].fields[0].anchors) == save
+        assert not dialog.profiles[0].fields[0].legacy
+    finally:
+        dialog.reject()
+
+
 def test_exclusive_writer_refuses_an_existing_pdf(tmp_path):
     store = PdfStore()
     pages = store.load(str(_native_source(tmp_path)))

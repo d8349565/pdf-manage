@@ -425,7 +425,9 @@ def _candidates(profile, field, table, trace=None):
                 ambiguous = (field.multiple and beside and not column and not prev.endswith((':', '：'))
                              and index+1 < len(table) and _aligned_values(field, row[i-1], table[index+1], peers))
                 candidate = _Candidate(priority, value, score, line, column,
-                                       ambiguous or location == 'unpaired', location != 'inside')
+                                       ambiguous or location == 'unpaired', location != 'inside',
+                                       label_score=row[i-1].score if beside else None,
+                                       header_score=column.header.score if column and not anchor else None)
                 if field.multiple and priority >= 2:
                     loose.append(candidate)
                 else:
@@ -444,5 +446,5 @@ def _competing_header(profile, field, table, first):
             if (line.page == first.page and line.y < first.y and field.contains_header(line)
                     and line.right > first.left and line.left < first.right
                     and _is_header(line.text.split(':', 1)[0].strip(), peers)):
-                return True
-    return False
+                return line
+    return None

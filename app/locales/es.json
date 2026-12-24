@@ -3145,5 +3145,18 @@
   "{p0} + 时间戳": "{p0} + marca de tiempo",
   "示例：{p0}": "Ejemplo: {p0}",
   "第{p0}页": "Páginas {p0}",
-  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nombre del archivo extraído nombre de archivo marca de tiempo extraer extract filename timestamp 提取文件名 文件名 时间戳 抽取"
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nombre del archivo extraído nombre de archivo marca de tiempo extraer extract filename timestamp 提取文件名 文件名 时间戳 抽取",
+  "仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。": "Solo se reintentarán los {p1} archivos con este aviso en el perfil «{p0}». Se conservarán los nombres editados a mano.",
+  "同时保存到当前配置": "Guardar también en la configuración actual",
+  "复读已通过": "Verificado al volver a leer",
+  "将“{p0}”添加为“{p1}”的定位表头？": "¿Añadir «{p0}» como encabezado de columna para «{p1}»?",
+  "已重新识别，请核对文件名。": "Lectura completada. Revisa los nombres de archivo.",
+  "文字 {p0}": "Texto {p0}",
+  "未配置的表头": "Encabezado sin configurar",
+  "标签 {p0}": "Etiqueta {p0}",
+  "检测到未配置的表头“{p0}”": "Se detectó el encabezado sin configurar «{p0}»",
+  "添加到方案": "Añadir al perfil",
+  "添加表头并重试…": "Añadir encabezado y reintentar…",
+  "表头 {p0}": "Encabezado {p0}",
+  "要求 ≥ {p0}": "Mínimo ≥ {p0}"
 }

@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field as data_field
+from dataclasses import dataclass, field as data_field, replace
 
 from app.i18n import tr
 from app.ocr.naming_layout import Line, _same_row, rows
 from app.ocr.naming_rules import (Field, Profile, _TOKEN, _clean, _value, load_profiles,
                                   match_profile, parse_profiles, read_config, safe_stem)
 from app.ocr.naming_legacy import _candidates as legacy_candidates, _competing_header
-from app.ocr.naming_extract import Column, Trace, candidates as configured_candidates
+from app.ocr.naming_extract import Column, Scores, Trace, candidates as configured_candidates
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,8 @@ class Suggestion:
     # Both switch positions would read the same pages in the same orientation.
     orientation_independent: bool = False
     diagnostics: tuple = data_field(default=(), compare=False, repr=False)
+    headers: tuple = ()
+    low_scores: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,67 @@ class _Choice:
     column: Column | None = None
     repeatable: bool = False
     lines: tuple = ()
+    header: str = ''
+    scores: Scores | None = None
+
+
+def _suggest_header(profile, field, table, trace, blocked=None):
+    """Only offer a label that locates a real value when tried on this same reading."""
+    if (not field.bound or not field.anchors or len(field.anchors) >= 100
+            or field.mode not in ('column', 'auto', 'below')
+            or (field.mode == 'auto' and not field.multiple)):
+        return ''
+    anchors = {a.rstrip(' :') for a in field.anchors}
+    known = {a.rstrip(' :') for f in profile.fields for a in f.anchors}
+    peers = set(field.peers + profile.headers)
+    excluded = known | peers | set(profile.titles + profile.keywords)
+    if blocked:
+        header = blocked
+    else:
+        # A box alone doesn't tell us which line is a heading. Require a ruled
+        # cell or a configured adjacent header, and never guess between columns.
+        header = None
+        for row in table:
+            scoped = [v for v in row if field.contains_header(v)]
+            if any(v.text.rstrip(' :') in anchors for v in scoped):
+                return ''
+            if header or not scoped:
+                continue
+            unknown = [v for v in scoped if v.text not in peers]
+            if len(unknown) != 1:
+                if any(v.grid and v.grid.cell(v) for v in scoped):
+                    return ''
+                continue
+            v = unknown[0]
+            if not any(y-.06 < v.y <= y+.12 for _, _, y, _, _ in field.boxes(v.page)):
+                continue
+            cell = v.grid.cell(v) if v.grid else None
+            first_cell = cell and not any(y < cell[1] and left <= v.x <= right
+                                          for y, left, right in v.grid.horizontal)
+            if first_cell or any(other.text in peers for other in row if other != v):
+                header = v
+        if not header:
+            return ''
+    name = header.text.strip()
+    if (not 1 <= len(name) <= 60 or not any(c.isalpha() for c in name)
+            or any(c in name for c in ':：\r\n') or name in excluded
+            or any(m in name for m in profile.noise + field.exclude + field.start + field.end)
+            or not max(profile.threshold, .85) <= header.score <= 1):
+        return ''
+    trial = with_header(field, name)
+    trial_profile = replace(profile, fields=tuple(trial if f is field else f for f in profile.fields))
+    extract = legacy_candidates if field.legacy else configured_candidates
+    if not any(c.column and c.column.header is header and not c.ambiguous and not c.edge
+               and c.line.page == header.page and c.line.y > header.y
+               for c in extract(trial_profile, trial, table)):
+        return ''
+    if trace:
+        trace('unknown_header', header)
+    return name
+
+
+def with_header(field, name):
+    return replace(field, anchors=tuple(sorted((*field.anchors, name), key=len, reverse=True)))
 
 
 def _choose(profile, field, table, expected_items, trace=None):
@@ -45,6 +108,8 @@ def _choose(profile, field, table, expected_items, trace=None):
     required = field.required or field.fallback or expected_items is not None
     missing = _Choice(field.fallback, 'missing' if required else '')
     if not candidates:
+        if required and not field.legacy:
+            missing = replace(missing, header=_suggest_header(profile, field, table, trace))
         if trace:
             trace('no_value' if table else 'empty')
         return missing
@@ -71,11 +136,14 @@ def _choose(profile, field, table, expected_items, trace=None):
     if expected_items is not None and field.multiple and len(selected) != expected_items:
         return _Choice(value, 'missing')
     cells = tuple((c.value, c.line) for c in selected) if field.bound_column else ()
-    lines = tuple(c.line for c in selected)
-    if field.legacy and cells and best >= 2 and _competes(profile, field, table, cells):
+    # Inline extraction historically carried the label minimum into spacing rechecks.
+    lines = tuple(replace(c.line, score=c.score) if not field.legacy and c.label_score is not None
+                  else c.line for c in selected)
+    blocked = field.legacy and cells and best >= 2 and _competes(profile, field, table, cells)
+    if blocked:
         if trace:
             trace('neighbor', selected[0].line)
-        return missing
+        return replace(missing, header=_suggest_header(profile, field, table, trace, blocked) if required else '')
     threshold = max(profile.threshold, .85 if field.regions else 0)
     if trace:
         for c in candidates:
@@ -86,9 +154,11 @@ def _choose(profile, field, table, expected_items, trace=None):
                          or bool(c.column and not c.column.confirmed))
             reason = ('limit' if i >= field.limit else 'low' if not threshold <= c.score <= 1 else
                       'ambiguous' if uncertain else 'selected')
-            trace(reason, c.line, c.value, c.column)
-    if any(not threshold <= c.score <= 1 for c in selected):
-        return _Choice(value, 'low', lines=lines)
+            trace(reason, c.line, c.value, c.column,
+                  scores=Scores.for_candidate(c, threshold) if reason == 'low' else None)
+    weak = next((c for c in selected if not threshold <= c.score <= 1), None)
+    if weak:
+        return _Choice(value, 'low', lines=lines, scores=Scores.for_candidate(weak, threshold))
     inferred = uncertain_edge or any(c.ambiguous or (c.column and not c.column.confirmed) for c in selected)
     repeatable = bool(cells and best == 2 and not inferred and all(c.score >= .90 for c in selected)
                       and _column_cells(field, cells))
@@ -98,10 +168,12 @@ def _choose(profile, field, table, expected_items, trace=None):
 def _competes(profile, field, table, cells):
     checked = set()
     for _, line in cells:
-        if line.page not in checked and _competing_header(profile, field, table, line):
-            return True
+        if line.page not in checked:
+            header = _competing_header(profile, field, table, line)
+            if header:
+                return header
         checked.add(line.page)
-    return False
+    return None
 
 
 def _column_cells(field, cells):
@@ -219,12 +291,15 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
     result = first
     unresolved_spacing = False
     confirmed_spacing = None
+    headers = {first.header} if first.header else set()
     for retry in retries:
         table = list(rows(retry))
         if trace:
             trace('retry')
         other = _choose(profile, field, table, expected_items, trace)
         if other.issue == 'missing':
+            if other.header:
+                headers.add(other.header)
             # A wider read can expose a competing heading even when the
             # target itself is missing. Repeated crops cannot overrule it.
             if field.legacy and first.cells and _competes(profile, field, table, first.cells):
@@ -267,7 +342,8 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
             if result.issue == 'low' or _is_full_page(other):
                 issue = other.issue if result.issue == 'low' else result.issue
                 result = _Choice(value, issue, other.cells or result.cells,
-                                 other.column or result.column, other.repeatable, lines)
+                                 other.column or result.column, other.repeatable, lines,
+                                 scores=other.scores if issue == 'low' else None)
             readings.append(other)
             continue
         if _is_full_page(other):
@@ -290,6 +366,8 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
         if not agreed:
             return _Choice(result.value, 'conflict')
         return _Choice(field.separator.join(agreed))
+    if result.issue == 'missing':
+        return replace(result, header=next(iter(headers)) if len(headers) == 1 else '')
     return result
 
 
@@ -298,6 +376,7 @@ def suggest(profile, lines, original, *, expected_items=None, recheck=None, diag
     values = {'原文件名': original}
     issues = []
     diagnostics = []
+    headers, low_scores = [], []
     for field in profile.fields:
         trace = Trace() if diagnose else None
         choice = _choose(profile, field, table, expected_items, trace)
@@ -308,10 +387,14 @@ def suggest(profile, lines, original, *, expected_items=None, recheck=None, diag
         values[field.key] = choice.value
         if choice.issue:
             issues.append((field.key, choice.issue))
+            if choice.header:
+                headers.append((field.key, choice.header))
+            if choice.scores:
+                low_scores.append((field.key, choice.scores))
     raw = _TOKEN.sub(lambda m: values[m[1]], profile.template)
     stem = safe_stem(raw)
     if not stem or len(raw.encode('utf-16-le', 'ignore')) > 280:
         issues.append((tr('文件名'), 'filename'))
     return Suggestion(stem, profile.name, '、'.join(key for key, _ in issues),
                       tuple((f.key, values[f.key]) for f in profile.fields), tuple(issues),
-                      diagnostics=tuple(diagnostics))
+                      diagnostics=tuple(diagnostics), headers=tuple(headers), low_scores=tuple(low_scores))

@@ -50,6 +50,62 @@ def test_generic_role_is_independent_of_field_name(key):
     assert suggest(p, [word('To: 张三')], '').stem == '张三'
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_low_label_keeps_text_score_and_successful_retry_clears_warning(legacy):
+    from app.namedsplitui import review_detail
+    field = rule('inline')
+    if legacy:
+        del field['extractionMode']
+    p = config(field)
+    lines = [word('Title:', score=.64), word('Example', .48, score=.99994)]
+    item = suggest(p, lines, '', diagnose=True)
+    assert item.issues == (('Value', 'low'),)
+    weak = next(e for e in item.diagnostics[0][1] if e.reason == 'low')
+    assert weak.scores.text == .99994 and weak.scores.label == .64 and weak.scores.threshold == .85
+    assert weak.scores == dict(item.low_scores)['Value']
+    assert all(x in review_detail(item) for x in ('64%', '99.99%', '85%'))
+    good = [replace(lines[0], score=.88), lines[1]]
+    retry = suggest(p, lines, '', diagnose=True, recheck=lambda _: [good])
+    assert not retry.low_scores and not retry.issues
+    assert any(e.reason == 'low' and e.scores == weak.scores for e in retry.diagnostics[0][1])
+
+
+def test_column_score_and_threshold_rounding_do_not_hide_failure():
+    from app.namedsplitui import review_detail
+    p = config(rule('column'), threshold=.92)
+    item = suggest(p, [word('Title', score=.919999), word('Entry', y=.42)], '')
+    scores = dict(item.low_scores)['Value']
+    assert scores.header == .919999 and scores.text == 1 and scores.threshold == .92
+    assert '<92%' in review_detail(item)
+    item = suggest(p, [word('Title'), word('Entry', y=.42, score=.7)], '')
+    assert dict(item.low_scores)['Value'].text == .7
+
+
+def test_legacy_blocked_column_offers_evidence_without_silently_taking_it():
+    p = config(dict(key='Destination', anchors=['Project'], multiple=True))
+    lines = [word('仓库代号', y=.22), word('P24', y=.28)]
+    item = suggest(p, lines, '', diagnose=True)
+    assert item.headers == (('Destination', '仓库代号'),) and not item.stem
+    assert ('Destination', 'missing') in item.issues
+    assert any(e.reason == 'unknown_header' and e.text == '仓库代号' for e in item.diagnostics[0][1])
+    assert not suggest(p, lines, '', recheck=lambda _: [[word('仓库编号', y=.22), lines[1]]]).headers
+    assert not suggest(p, [replace(lines[0], score=.6), lines[1]], '').headers
+    assert not suggest(replace(p, headers=('仓库代号',)), lines, '').headers
+    assert not suggest(p, lines, '', recheck=lambda _: [[word('Project', y=.22), lines[1]]]).headers
+
+
+def test_configured_header_requires_layout_and_usable_values():
+    p = config(rule('column', columnHeaders=['Count'], pattern=r'^D\d+$'))
+    title, adjacent = word('Location', y=.2), word('Count', .7, .2)
+    data = word('D34', y=.32)
+    result = suggest(p, [title, adjacent, data], '')
+    assert result.headers == (('Value', 'Location'),) and result.issues
+    for lines in ([title, data], [title, adjacent], [title, adjacent, word('X', y=.32)],
+                  [title, adjacent, word('Depot', .4, .2), data], [title, adjacent, data, word('Title', y=.45)]):
+        assert not suggest(p, lines, '').headers
+    assert not suggest(config(rule('inline', columnHeaders=['Count'])), [title, adjacent, data], '').headers
+
+
 def test_field_roles_and_exclusions_are_local():
     a = dict(rule('inline', ['To'], fieldRole='entity', columnHeaders=['Contact']), key='Party')
     b = dict(rule('inline', ['No'], fieldRole='identifier'), key='Code')

@@ -25,6 +25,20 @@ class Candidate:
     column: Column | None = None
     ambiguous: bool = False
     edge: bool = False
+    label_score: float | None = None
+    header_score: float | None = None
+
+
+@dataclass(frozen=True)
+class Scores:
+    text: float
+    label: float | None
+    header: float | None
+    threshold: float
+
+    @classmethod
+    def for_candidate(cls, candidate, threshold):
+        return cls(candidate.line.score, candidate.label_score, candidate.header_score, threshold)
 
 
 @dataclass(frozen=True)
@@ -37,12 +51,13 @@ class Evidence:
     rect: tuple
     bounds: tuple
     score: float
+    scores: Scores | None = None
 
 
 _DECISION_REASONS = frozenset((
     'selected', 'low', 'ambiguous', 'limit', 'header', 'grid', 'label',
     'start', 'end', 'continued', 'joined', 'retry', 'pattern', 'format',
-    'no_value', 'empty', 'no_label', 'no_inline', 'no_box', 'wrong_mode',
+    'no_value', 'empty', 'no_label', 'no_inline', 'no_box', 'wrong_mode', 'unknown_header',
 ))
 
 
@@ -54,7 +69,7 @@ class Trace:
         self._decisions = 0
         self._noise = 0
 
-    def __call__(self, reason, line=None, value='', column=None):
+    def __call__(self, reason, line=None, value='', column=None, *, scores=None):
         decision = reason in _DECISION_REASONS
         if (self._decisions >= 160) if decision else (self._noise >= 90):
             self.skipped += 1
@@ -68,7 +83,7 @@ class Trace:
                                     line.text[:240] if line else '', value[:240],
                                     line.source if line else '',
                                     (line.left, line.top, line.right, line.bottom) if line else (),
-                                    bounds, line.score if line else 0))
+                                    bounds, line.score if line else 0, scores))
 
 
 def _box(field, line):
@@ -113,22 +128,23 @@ def _auto_route(field, table, index, i, peers, tail):
 def _merge_cells(lines, field, trace):
     """Join only parts of the same physically bounded cell, before formatting."""
     groups = {}
-    for i, (line, col, uncertain) in enumerate(lines):
+    for i, (line, col, uncertain, label_score) in enumerate(lines):
         box = line.grid.cell(line) if field.join_wrapped and line.grid else None
         key = (line.page, box, col) if box else i
-        groups.setdefault(key, []).append((line, col, uncertain))
+        groups.setdefault(key, []).append((line, col, uncertain, label_score))
     for group in groups.values():
-        line, col, uncertain = group[0]
+        line, col, uncertain, label_score = group[0]
         if len(group) > 1:
-            parts = [v for v, _, _ in group]
+            parts = [v for v, *_ in group]
             line = replace(line, text=_clean(' '.join(v.text for v in parts)),
                            left=min(v.left for v in parts), right=max(v.right for v in parts),
                            top=min(v.top for v in parts), bottom=max(v.bottom for v in parts),
                            score=min(v.score for v in parts))
-            uncertain = any(a for _, _, a in group)
+            uncertain = any(a for _, _, a, _ in group)
+            label_score = min((s for *_, s in group if s is not None), default=None)
             if trace:
                 trace('joined', line, column=col)
-        yield line, col, uncertain
+        yield line, col, uncertain, label_score
 
 
 _BULLET = re.compile(r'^[-–—•·▪◦*]+\s*')
@@ -232,7 +248,7 @@ def candidates(profile, field, table, trace=None):
                         trace('label', label)
                     value = replace(label, text=tail) if tail else right
                     if value and field.contains(value) and value.text.rstrip(' :：') not in peers.union(anchors):
-                        pending.append((replace(value, score=min(value.score, label.score)), None, False))
+                        pending.append((value, None, False, None if tail else label.score))
                     elif trace:
                         trace('outside' if value and not field.contains(value) else 'no_inline', value or label)
                 elif not tail:
@@ -276,14 +292,14 @@ def candidates(profile, field, table, trace=None):
         ambiguous = bool(col and len(eligible) > 1 and not (field.join_wrapped and eligible[0].grid
                          and eligible[0].grid.cell(eligible[0]) and
                          len({v.grid.cell(v) if v.grid else None for v in eligible}) == 1))
-        pending.extend((v, col, ambiguous) for v in eligible)
+        pending.extend((v, col, ambiguous, None) for v in eligible)
         if below and not field.multiple:
             first_below = eligible[0].grid.cell(eligible[0]) if field.join_wrapped and eligible[0].grid else None
             if not first_below:
                 below = None
     if trace and anchors and mode != 'region' and not found_label:
         trace('no_label')
-    for line, col, uncertain in _merge_cells(pending, field, trace):
+    for line, col, uncertain, label_score in _merge_cells(pending, field, trace):
         if any(marker in line.text for marker in field.exclude):
             if trace:
                 trace('excluded', line, column=col)
@@ -295,4 +311,7 @@ def candidates(profile, field, table, trace=None):
                 trace('pattern' if field.pattern else 'format', line, column=col)
             continue
         score = min(line.score, col.header.score) if col else line.score
-        yield Candidate(0, value, score, line, col, uncertain)
+        if label_score is not None:
+            score = min(score, label_score)
+        yield Candidate(0, value, score, line, col, uncertain, label_score=label_score,
+                        header_score=col.header.score if col else None)
