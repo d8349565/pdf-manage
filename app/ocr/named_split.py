@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field as data_field, replace
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Lock
@@ -14,7 +14,8 @@ from app.i18n import tr
 from app.ocr.contracts import OCRError
 from app.ocr.naming_layout import _with_dividers, vector_grid
 from app.ocr.naming_legacy import date_aliases
-from app.ocr.naming import Line, Suggestion, _clean, confirms_upright, match_profile, rows, safe_stem, suggest
+from app.ocr.naming import (Line, Suggestion, _clean, _same_cell, confirms_upright,
+                            match_profile, rows, safe_stem, suggest)
 from app.output import check_cancel
 
 
@@ -71,13 +72,78 @@ def _pixels(store, ref, dpi, cancel):
         return Image.frombytes('L', (pix.width, pix.height), pix.samples_mv)
 
 
+def _padded_rect(w, h, box):
+    x, y, right, bottom = box
+    return (max(0, int(w*(x-.03))), max(0, int(h*(y-.02))),
+            min(w, round(w*(right+.03))), min(h, round(h*(bottom+.02))))
+
+
+def _merge_rects(rects):
+    """Merge overlapping crops only when their union does not swallow large blank or table areas."""
+    def area(r):
+        return max(0, r[2]-r[0]) * max(0, r[3]-r[1])
+
+    merged = list(dict.fromkeys(rects))
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(merged)):
+            for j in range(i+1, len(merged)):
+                a, b = merged[i], merged[j]
+                if a[0] <= b[2]+8 and b[0] <= a[2]+8 and a[1] <= b[3]+8 and b[1] <= a[3]+8:
+                    union = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    if area(union) <= (area(a) + area(b)) * 1.15:
+                        merged[i] = union
+                        merged.pop(j)
+                        changed = True
+                        break
+            if changed:
+                break
+    return merged
+
+
+def _region_crops(image, profiles, number):
+    """Read boxed regions directly at native resolution when they cover bounded sub-areas."""
+    fields = [f for p in profiles if p.reads(number) for f in p.fields]
+    if not fields or any(not f.regions for f in fields):
+        return None
+    boxes = {(x, y, r, b) for f in fields for _, x, y, r, b in f.boxes(number)}
+    if not boxes:
+        return None
+    w, h = image.size
+    rects = [_padded_rect(w, h, box) for box in sorted(boxes)]
+    if number == 1 and any(p.keywords for p in profiles):
+        rects.append((0, 0, w, min(h, round(h*.16))))
+    merged = _merge_rects(rects)
+    if not merged or len(merged) > 6:
+        return None
+    if any(r[2]-r[0] < 32 or r[3]-r[1] < 32 or r == (0, 0, w, h) for r in merged):
+        return None
+    if sum((r[2]-r[0])*(r[3]-r[1]) for r in merged) >= .8 * w * h:
+        return None
+    return merged
+
+
+def _dedupe_lines(lines):
+    unique = []
+    for line in lines:
+        compact = line.text.replace(' ', '')
+        match = next((i for i, prev in enumerate(unique)
+                      if prev.text.replace(' ', '') == compact and _same_cell(prev, line)), None)
+        if match is None:
+            unique.append(line)
+        elif line.score > unique[match].score:
+            unique[match] = line
+    return unique
+
+
 def _focus(image, profiles, number):
     """Recognize the title and the union of the requested boxes in one pass."""
     fields = [f for p in profiles if p.reads(number) for f in p.fields]
     if not fields or any(not f.regions for f in fields):
         return image
     boxes = {(x, y, r, b) for f in fields for _, x, y, r, b in f.boxes(number)}
-    if number == 1:
+    if number == 1 and any(p.keywords for p in profiles):
         boxes.add((0, 0, 1, .16))
     w, h = image.size
     result = Image.new('L', image.size, 255)
@@ -115,8 +181,8 @@ def _pack(image):
         packed.paste(image.crop(box), (0, offset))
         mapping.append((offset, offset+bottom-y, x, y-offset))
         offset += bottom-y
-    # Keep the same aspect ratio. A failed match is retried at full resolution.
-    packed.thumbnail((980, 1280))
+    # Keep orientation-independent legibility for both portrait and landscape sheets.
+    packed.thumbnail((1600, 1600))
     return packed, (width, height), [(top/height, bottom/height, x, y) for top, bottom, x, y in mapping]
 
 
@@ -156,6 +222,7 @@ class _Scan:
     title: list | None = None
     verified: Suggestion | None = None
     full: list | None = None
+    scanned_rects: set = data_field(default_factory=set)
 
 
 def _boxed(profile, *, sole=False):
@@ -359,16 +426,32 @@ class _Reader:
         # Discard speculative fields but keep the same oriented pixels for
         # the detector, independent field retries and a single full-page retry.
         image = prepared.original
-        packed, (pw, ph), mapping = _pack(_focus(image, profiles, number))
-        scanned = []
-        for line in self.scan(packed, packed.size, number):
-            for top, bottom, x, y in mapping:
-                if top <= line.y < bottom:
-                    w, h = image.size
-                    scanned.append(Line(line.text, (line.left*pw+x)/w, (line.top*ph+y)/h,
-                                        (line.right*pw+x)/w, (line.bottom*ph+y)/h,
+        rects = _region_crops(image, profiles, number)
+        if rects:
+            w, h = image.size
+            scanned = []
+            for rect in rects:
+                left, top, right, bottom = rect
+                crop = image.crop(rect)
+                for line in self.scan(crop, crop.size, number):
+                    scanned.append(Line(line.text, (left+line.left*crop.width)/w,
+                                        (top+line.top*crop.height)/h,
+                                        (left+line.right*crop.width)/w,
+                                        (top+line.bottom*crop.height)/h,
                                         line.score, number, source='ocr'))
-                    break
+                prepared.scanned_rects.add(rect)
+            scanned = _dedupe_lines(scanned)
+        else:
+            packed, (pw, ph), mapping = _pack(_focus(image, profiles, number))
+            scanned = []
+            for line in self.scan(packed, packed.size, number):
+                for top, bottom, x, y in mapping:
+                    if top <= line.y < bottom:
+                        w, h = image.size
+                        scanned.append(Line(line.text, (line.left*pw+x)/w, (line.top*ph+y)/h,
+                                            (line.right*pw+x)/w, (line.bottom*ph+y)/h,
+                                            line.score, number, source='ocr'))
+                        break
         if number == 1:
             profile = match_profile(profiles, scanned)
             if not profile:
@@ -399,16 +482,17 @@ class _Reader:
                 w, h = image.size
                 # Pad the crop so labels near the edge remain legible.
                 # Map back to page space so Field.contains still enforces the original box.
-                left, top = max(0, int(w*(x-.03))), max(0, int(h*(y-.02)))
-                rect = left, top, min(w, round(w*(right+.03))), min(h, round(h*(bottom+.02)))
-                crop = image.crop(rect)
-                if min(crop.size) >= 32 and max(crop.size) <= 5*min(crop.size):
-                    lines = self.scan(crop, crop.size, number)
-                    mapped = [Line(l.text, (left+l.left*crop.width)/w, (top+l.top*crop.height)/h,
-                                   (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score,
-                                   number, source='crop')
-                              for l in lines]
-                    yield _with_dividers(mapped, profile, lambda: image)
+                rect = _padded_rect(w, h, (x, y, right, bottom))
+                if rect not in prepared.scanned_rects:
+                    left, top = rect[0], rect[1]
+                    crop = image.crop(rect)
+                    if min(crop.size) >= 32 and max(crop.size) <= 5*min(crop.size):
+                        lines = self.scan(crop, crop.size, number)
+                        mapped = [Line(l.text, (left+l.left*crop.width)/w, (top+l.top*crop.height)/h,
+                                       (left+l.right*crop.width)/w, (top+l.bottom*crop.height)/h, l.score,
+                                       number, source='crop')
+                                  for l in lines]
+                        yield _with_dividers(mapped, profile, lambda: image)
             if prepared.full is None:
                 prepared.full = self._full_page(prepared, number)
                 if number == 1 and match_profile(profiles, prepared.full) != profile:

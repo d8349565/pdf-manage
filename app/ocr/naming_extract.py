@@ -39,17 +39,30 @@ class Evidence:
     score: float
 
 
+_DECISION_REASONS = frozenset((
+    'selected', 'low', 'ambiguous', 'limit', 'header', 'grid', 'label',
+    'start', 'end', 'continued', 'joined', 'retry', 'pattern', 'format',
+    'no_value', 'empty', 'no_label', 'no_inline', 'no_box', 'wrong_mode',
+))
+
+
 class Trace:
     """Bounded, transient evidence for one field. Never serialize page text to logs."""
     def __init__(self):
         self.events = []
         self.skipped = 0
+        self._decisions = 0
+        self._noise = 0
 
     def __call__(self, reason, line=None, value='', column=None):
-        important = reason in ('selected', 'header', 'grid', 'continued', 'retry', 'end', 'pattern', 'ambiguous')
-        if len(self.events) >= (160 if important else 90):
+        decision = reason in _DECISION_REASONS
+        if (self._decisions >= 160) if decision else (self._noise >= 90):
             self.skipped += 1
             return
+        if decision:
+            self._decisions += 1
+        else:
+            self._noise += 1
         bounds = (column.left, column.right) if column else ()
         self.events.append(Evidence(reason, line.page if line else 0,
                                     line.text[:240] if line else '', value[:240],
