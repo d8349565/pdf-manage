@@ -5941,6 +5941,9 @@
   "提取文件名": [
     "app/settingsui.py:752"
   ],
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": [
+    "app/settingsui.py:378"
+  ],
   "提取模式": [
     "app/namingstudio.py:154",
     "app/namingstudio.py:158"

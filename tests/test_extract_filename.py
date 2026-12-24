@@ -194,8 +194,9 @@ def test_dialog_default_and_sidebar_hint_follow_preset(loaded_window, monkeypatc
     window.extract_range.setText('1-3,5')
     window._update_export_controls()
     hint = window.extract_feedback.text()
-    assert hint.startswith('已选 4 页 · '), hint
-    shown = hint.split(' · ', 1)[1]
+    assert hint.startswith('已选 4 页\n'), hint
+    assert ' · ' not in hint
+    shown = hint.split('\n', 1)[1]
     assert EXPECTED[preset].fullmatch(shown), hint
     window._extract_pages('5,1-3', delete_after=delete_after)
     default = Path(seen['default']).name
@@ -212,7 +213,7 @@ def test_sidebar_hint_uses_selected_pages_when_range_is_empty(loaded_window):
     window._update_export_controls()
     hint = window.extract_feedback.text()
     indices = window.ws.extract_indices('')
-    assert hint.endswith('合同_第' + compact_page_label(indices) + '页.pdf'), hint
+    assert hint.endswith('\n合同_第' + compact_page_label(indices) + '页.pdf'), hint
 
 
 def test_unsaved_document_falls_back_in_ui(loaded_window, monkeypatch):
@@ -241,7 +242,43 @@ def test_settings_page_has_preset_selector_with_live_preview(loaded_window, qapp
         assert dialog._apply_changes()
         assert extract_name_preset(window._window_settings) == 'fixed'
         window.extract_range.setText('1-3')
-        assert window.extract_feedback.text().endswith('· 抽取.pdf')
+        assert window.extract_feedback.text().endswith('\n抽取.pdf')
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        qapp.processEvents()
+
+
+# --- 打磨：侧栏两行显示与设置搜索别名 ---------------------------------------
+
+
+def test_sidebar_feedback_puts_filename_on_second_line(loaded_window):
+    window = loaded_window
+    window._window_settings.setValue(EXTRACT_NAME_KEY, 'extract_timestamp')
+    window.extract_range.setText('1-3,5')
+    window._update_export_controls()
+    lines = window.extract_feedback.text().split('\n')
+    assert len(lines) == 2, lines
+    assert lines[0] == '已选 4 页'
+    assert re.fullmatch(rf'抽取_{STAMP}\.pdf', lines[1]), lines
+
+
+def visible_sections(dialog):
+    from PyQt6.QtCore import Qt
+    return [dialog.nav.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(dialog.nav.count()) if not dialog.nav.item(row).isHidden()]
+
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+@pytest.mark.parametrize('query', ['提取文件名', '文件名', '时间戳', '抽取', 'extract', 'filename', 'timestamp', 'Filename'])
+def test_settings_search_finds_saving_by_extract_filename_aliases(loaded_window, monkeypatch, qapp, language, query):
+    from app.settingsui import SettingsCenterDialog
+    use_language(monkeypatch, language)
+    dialog = SettingsCenterDialog(loaded_window, initial_tab='saving')
+    try:
+        dialog.search.setText(query)
+        dialog.filter_sections(query)
+        assert 'saving' in visible_sections(dialog), (language, query, visible_sections(dialog))
     finally:
         dialog.close()
         dialog.deleteLater()

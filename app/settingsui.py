@@ -375,7 +375,7 @@ class SettingsCenterDialog(QDialog):
             self.nav.setFocus()
 
     def filter_sections(self, text):
-        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份'),
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小'), tr('保存方式 保存位置 另存 备份') + ' ' + tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
                    tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
                    tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()

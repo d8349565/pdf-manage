@@ -3142,5 +3142,6 @@
   "提取文件名": "Extracted file name",
   "用于「提取页面」保存对话框的默认文件名，侧栏的提取提示也会同步显示。示例按原文件「合同」和第 1-3,5 页计算。": "Used as the default file name in the Extract pages save dialog; the extraction hint in the sidebar shows the same name. The example assumes the original file \"Contract\" and pages 1-3,5.",
   "示例：{p0}": "Example: {p0}",
-  "第{p0}页": "Pages {p0}"
+  "第{p0}页": "Pages {p0}",
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "extracted file name filename timestamp extract 提取文件名 文件名 时间戳 抽取 extract filename timestamp"
 }

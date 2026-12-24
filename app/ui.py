@@ -4457,7 +4457,7 @@ class MainWindow(QMainWindow):
                 error = str(exc)
         self.extract_button.setEnabled(not error)
         self.extract_button.setToolTip(error)
-        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)) + ' · ' + self._extract_default_name(indices))
+        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)) + '\n' + self._extract_default_name(indices))
         self.extract_feedback.setVisible(True)
 
     def _act(self, text, slot) -> QAction:

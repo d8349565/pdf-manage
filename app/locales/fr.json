@@ -3142,5 +3142,6 @@
   "提取文件名": "Nom du fichier extrait",
   "用于「提取页面」保存对话框的默认文件名，侧栏的提取提示也会同步显示。示例按原文件「合同」和第 1-3,5 页计算。": "Utilisé comme nom de fichier par défaut dans la boîte d’enregistrement « Extraire les pages » ; l’indication d’extraction de la barre latérale affiche le même nom. L’exemple suppose le fichier d’origine « Contrat » et les pages 1-3,5.",
   "示例：{p0}": "Exemple : {p0}",
-  "第{p0}页": "Pages {p0}"
+  "第{p0}页": "Pages {p0}",
+  "提取文件名 文件名 时间戳 抽取 extract filename timestamp": "nom du fichier extrait nom de fichier horodatage extraire extract filename timestamp 提取文件名 文件名 时间戳 抽取 extract filename timestamp"
 }
