@@ -1,6 +1,8 @@
 """Default save policy and the explicit, source-only overwrite confirmation."""
 from app.i18n import tr
 import os
+import re
+import time
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QTextOption
 from PyQt6.QtWidgets import (
@@ -235,3 +237,86 @@ def remember_overwrite_choice(parent, settings, remember, requested_path, result
     if (remember and os.path.normcase(os.path.abspath(requested_path)) == os.path.normcase(os.path.abspath(result_path))
             and not save_preferences(settings, {SKIP_CONFIRMATION_KEY: True})):
         QMessageBox.warning(parent, tr('文件已保存'), tr('PDF 已保存，但未能记住“不再提示”的选择，下次首次覆盖仍会提醒。'))
+
+
+# --- 提取页面的默认文件名（issue #122） ---
+EXTRACT_NAME_KEY = 'saving/extract_filename'
+EXTRACT_NAME_PRESETS = (
+    'extract_timestamp', 'source_extract_timestamp', 'source_pages', 'source_extract', 'fixed',
+)
+DEFAULT_EXTRACT_NAME_PRESET = 'extract_timestamp'
+SOURCE_STEM_LIMIT = 60   # 原文件名部分最多保留的字符数
+PAGE_LABEL_LIMIT = 40   # 页码部分最多保留的字符数
+
+
+def extract_name_preset(settings) -> str:
+    preset = settings.value(EXTRACT_NAME_KEY, DEFAULT_EXTRACT_NAME_PRESET)
+    return preset if preset in EXTRACT_NAME_PRESETS else DEFAULT_EXTRACT_NAME_PRESET
+
+
+def extract_preset_labels() -> list[tuple[str, str]]:
+    return [
+        ('extract_timestamp', tr('抽取 + 时间戳（默认）')),
+        ('source_extract_timestamp', tr('原文件名 + 抽取 + 时间戳')),
+        ('source_pages', tr('原文件名 + 页码范围')),
+        ('source_extract', tr('原文件名 + 抽取')),
+        ('fixed', tr('固定名称（旧默认）')),
+    ]
+
+
+def safe_filename_stem(name: str, limit: int = SOURCE_STEM_LIMIT) -> str:
+    """去掉 Windows 文件名不允许的字符、控制字符和结尾的点/空格，并限制长度。"""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', str(name or ''))
+    cleaned = cleaned.strip().strip('. ')[:limit]
+    return cleaned.strip('. ')
+
+
+def compact_page_label(indices, limit: int = PAGE_LABEL_LIMIT) -> str:
+    """0 起的页索引 -> '1-3,5'；连续页合并，过长时在逗号处截断并加省略号。"""
+    pages = sorted({int(i) + 1 for i in indices})
+    parts: list[str] = []
+    start = previous = None
+    for page in pages:
+        if previous is not None and page == previous + 1:
+            previous = page
+            continue
+        if start is not None:
+            parts.append(str(start) if start == previous else f'{start}-{previous}')
+        start = previous = page
+    if start is not None:
+        parts.append(str(start) if start == previous else f'{start}-{previous}')
+    label = ','.join(parts)
+    if len(label) <= limit:
+        return label
+    kept: list[str] = []
+    length = 0
+    for part in parts:
+        extra = len(part) + (1 if kept else 0)
+        if length + extra > limit - 1:
+            break
+        kept.append(part)
+        length += extra
+    return (','.join(kept) if kept else parts[0][:limit - 1]) + '…'
+
+
+def extract_filename(preset: str, source_path: str | None = None, indices=(), now: float | None = None) -> str:
+    """按设置的预设生成提取结果的默认文件名（已翻译、已清理非法字符）。"""
+    if preset not in EXTRACT_NAME_PRESETS:
+        preset = DEFAULT_EXTRACT_NAME_PRESET
+    base, ext = os.path.splitext(tr('抽取.pdf'))
+    ext = ext or '.pdf'
+    source = ''
+    if source_path:
+        source = safe_filename_stem(os.path.splitext(os.path.basename(str(source_path)))[0])
+    stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(now))
+    if preset == 'fixed':
+        return base + ext
+    if preset == 'extract_timestamp' or (preset == 'source_extract_timestamp' and not source):
+        return f'{base}_{stamp}{ext}'
+    if preset == 'source_extract_timestamp':
+        return f'{source}_{base}_{stamp}{ext}'
+    if preset == 'source_extract':
+        return f'{source}_{base}{ext}' if source else base + ext
+    pages = compact_page_label(indices) if indices else ''
+    page_part = tr('第{p0}页', p0=pages) if pages else base
+    return f'{source or base}_{page_part}{ext}'

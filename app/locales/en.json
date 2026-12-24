@@ -3131,5 +3131,16 @@
   "重复值": "Duplicate",
   "重新读取": "Reread",
   "附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。": "Titles and headers match whole cells. An exclusion term anywhere in a row ends the column until the next header.",
-  "高级规则": "Advanced rules"
+  "高级规则": "Advanced rules",
+  "抽取 + 时间戳（默认）": "Extract + timestamp (default)",
+  "原文件名 + 抽取 + 时间戳": "Original file name + extract + timestamp",
+  "原文件名 + 页码范围": "Original file name + page range",
+  "原文件名 + 抽取": "Original file name + extract",
+  "固定名称（旧默认）": "Fixed name (previous default)",
+  "合同": "Contract",
+  "提取后的默认文件名": "Default extracted file name",
+  "提取文件名": "Extracted file name",
+  "用于「提取页面」保存对话框的默认文件名，侧栏的提取提示也会同步显示。示例按原文件「合同」和第 1-3,5 页计算。": "Used as the default file name in the Extract pages save dialog; the extraction hint in the sidebar shows the same name. The example assumes the original file \"Contract\" and pages 1-3,5.",
+  "示例：{p0}": "Example: {p0}",
+  "第{p0}页": "Pages {p0}"
 }

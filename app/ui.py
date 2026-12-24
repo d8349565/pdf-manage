@@ -4457,7 +4457,7 @@ class MainWindow(QMainWindow):
                 error = str(exc)
         self.extract_button.setEnabled(not error)
         self.extract_button.setToolTip(error)
-        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)) + ' · ' + tr('抽取.pdf'))
+        self.extract_feedback.setText(error or tr('已选 {p0} 页', p0=len(indices)) + ' · ' + self._extract_default_name(indices))
         self.extract_feedback.setVisible(True)
 
     def _act(self, text, slot) -> QAction:
@@ -8391,6 +8391,15 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, tr('默认应用设置'), str(exc))
 
+    def _extract_default_name(self, indices, source_path: str | None = None) -> str:
+        """按「应用设置 → 保存与备份」里选择的预设生成提取结果的默认文件名。"""
+        from app.savesettings import extract_filename, extract_name_preset
+        if source_path is None:
+            source_path = self.ws.path
+        if source_path and self.store.is_temporary_source(source_path):
+            source_path = None  # 附件等临时来源没有用户可见的原文件名
+        return extract_filename(extract_name_preset(self._window_settings), source_path, indices)
+
     def _extract_pages(self, range_text: str, *, delete_after: bool = False) -> None:
         if not self._allow_operation("modify") or not self._allow_operation("copy"):
             return
@@ -8405,7 +8414,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr('至少保留 1 页才能保存。'), 4000)
             return
         title = tr('提取并删除页面') if delete_after else tr('抽取为')
-        path, _ = QFileDialog.getSaveFileName(self, title, export_path(tr('抽取.pdf')), "PDF (*.pdf)")
+        path, _ = QFileDialog.getSaveFileName(self, title, export_path(self._extract_default_name(indices, workspace.path)), "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):

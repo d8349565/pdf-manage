@@ -20,8 +20,8 @@ from app.instance import WINDOW_OPEN_MODE_KEY, window_open_mode
 from app.readinghistory import HISTORY_ENABLED_KEY
 from app.runtime import portable_root, preferences, settings_lock
 from app.savesettings import (
-    MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, save_preferences,
-    skips_overwrite_confirmation,
+    EXTRACT_NAME_KEY, MODE_KEY, SKIP_CONFIRMATION_KEY, default_save_mode, extract_filename,
+    extract_name_preset, extract_preset_labels, save_preferences, skips_overwrite_confirmation,
 )
 from app.settingwidgets import SettingSwitch
 from app.shortcuts import bind_window, conflicts as shortcut_conflicts
@@ -484,6 +484,8 @@ class SettingsCenterDialog(QDialog):
                 self.host._sync_controls()
             if SKIP_CONFIRMATION_KEY in changes:
                 self._sync_overwrite_reminder()
+            if EXTRACT_NAME_KEY in changes and getattr(self.host, '_tools_ready', False):
+                self.host._update_export_controls()
             if update_keys:
                 self.host.updates.apply_preferences(update_keys)
         self.apply_button.setEnabled(False)
@@ -747,6 +749,27 @@ class SettingsCenterDialog(QDialog):
         hint(mode_layout, tr('把其他文件插入当前文档时，覆盖保存到当前文档。“合并已打开文件”默认另存，也可选择覆盖目标；其他源文件保留。'))
         layout.addWidget(mode_card)
 
+        name_card, name_layout = _card(content, tr('提取文件名'))
+        self.extract_name_combo = QComboBox(name_card)
+        self.extract_name_combo.setAccessibleName(tr('提取后的默认文件名'))
+        for preset, label in extract_preset_labels():
+            self.extract_name_combo.addItem(label, preset)
+        self.extract_name_combo.setCurrentIndex(
+            max(0, self.extract_name_combo.findData(extract_name_preset(self.settings))))
+        self._saved[EXTRACT_NAME_KEY] = self.extract_name_combo.currentData()
+        self.extract_name_combo.currentIndexChanged.connect(self._extract_name_changed)
+        name_form = QFormLayout()
+        name_form.setContentsMargins(0, 0, 0, 0)
+        name_form.addRow(tr('提取后的默认文件名'), self.extract_name_combo)
+        name_layout.addLayout(name_form)
+        self.extract_name_preview = QLabel(name_card)
+        self.extract_name_preview.setObjectName('hint')
+        self.extract_name_preview.setWordWrap(True)
+        name_layout.addWidget(self.extract_name_preview)
+        self._update_extract_name_preview()
+        hint(name_layout, tr('用于「提取页面」保存对话框的默认文件名，侧栏的提取提示也会同步显示。示例按原文件「合同」和第 1-3,5 页计算。'))
+        layout.addWidget(name_card)
+
         remind_card, remind_layout = _card(content, tr('首次覆盖提醒'))
         row = QHBoxLayout()
         self.overwrite_reminder_label = QLabel(remind_card)
@@ -763,6 +786,14 @@ class SettingsCenterDialog(QDialog):
         self._sync_overwrite_reminder()
         layout.addStretch(1)
         return _scrollable_page(content)
+
+    def _extract_name_changed(self, _index: int) -> None:
+        self._stage_preference(EXTRACT_NAME_KEY, self.extract_name_combo.currentData())
+        self._update_extract_name_preview()
+
+    def _update_extract_name_preview(self) -> None:
+        name = extract_filename(self.extract_name_combo.currentData(), tr('合同') + '.pdf', [0, 1, 2, 4])
+        self.extract_name_preview.setText(tr('示例：{p0}', p0=name))
 
     def _sync_overwrite_reminder(self) -> None:
         skipped = skips_overwrite_confirmation(self.settings)

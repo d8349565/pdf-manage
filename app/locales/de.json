@@ -3131,5 +3131,16 @@
   "重复值": "Doppelter Wert",
   "重新读取": "Erneut lesen",
   "附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。": "Titel und Überschriften gelten für ganze Zellen. Ein Ausschlusswort beendet die Spalte bis zur nächsten Überschrift.",
-  "高级规则": "Erweiterte Regeln"
+  "高级规则": "Erweiterte Regeln",
+  "抽取 + 时间戳（默认）": "Extrahieren + Zeitstempel (Standard)",
+  "原文件名 + 抽取 + 时间戳": "Ursprünglicher Dateiname + Extrahieren + Zeitstempel",
+  "原文件名 + 页码范围": "Ursprünglicher Dateiname + Seitenbereich",
+  "原文件名 + 抽取": "Ursprünglicher Dateiname + Extrahieren",
+  "固定名称（旧默认）": "Fester Name (bisheriger Standard)",
+  "合同": "Vertrag",
+  "提取后的默认文件名": "Standardname der extrahierten Datei",
+  "提取文件名": "Name der extrahierten Datei",
+  "用于「提取页面」保存对话框的默认文件名，侧栏的提取提示也会同步显示。示例按原文件「合同」和第 1-3,5 页计算。": "Wird als Standarddateiname im Speicherdialog von „Seiten extrahieren“ verwendet; der Hinweis in der Seitenleiste zeigt denselben Namen. Das Beispiel geht von der Originaldatei „Vertrag“ und den Seiten 1-3,5 aus.",
+  "示例：{p0}": "Beispiel: {p0}",
+  "第{p0}页": "Seiten {p0}"
 }
