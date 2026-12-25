@@ -1,4 +1,4 @@
-"""Product information, suggestions and optional support, opened from the About menu."""
+"""Product information, suggestions and the optional author support page."""
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import set_theme_style
@@ -33,12 +33,11 @@ def suggestion_url() -> QUrl:
     return QUrl(f'{APP_PROJECT_URL}/issues/new?{query}')
 
 
-class AboutDialog(QDialog):
-    def __init__(self, parent=None, updates=None):
+class _InfoDialog(QDialog):
+    def __init__(self, parent, title_text, close_label):
         super().__init__(parent)
-        self.updates = updates if updates is not None else UpdateChecker(preferences(QSettings), self)
         self.setObjectName("aboutDialog")
-        self.setWindowTitle(tr('关于 {p0}', p0=tr(APP_NAME)))
+        self.setWindowTitle(title_text)
         self.setWindowIcon(brand_icon())
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -53,6 +52,10 @@ class AboutDialog(QDialog):
             QDialog#aboutDialog QLabel#aboutTitle { font-size: 24px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutName { font-size: 22px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutMuted { color: #65796E; }
+            QDialog#aboutDialog QLabel#supportNote { color: #4D6B67; font-size: 13px; }
+            QDialog#aboutDialog QFrame#supportCodeCard {
+                background: rgb(255, 255, 255); border: 1px solid #D7E8E4; border-radius: 12px;
+            }
             QDialog#aboutDialog QLabel#aboutUpdateHint { color: #4D6B67; font-size: 12px; }
             QDialog#aboutDialog QLabel#aboutSection { font-size: 18px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutVersion { font-size: 16px; font-weight: 600; }
@@ -101,16 +104,16 @@ class AboutDialog(QDialog):
         layout.setContentsMargins(1, 1, 1, 1)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
+        header = self.header = QHBoxLayout()
         header.setContentsMargins(24, 14, 18, 14)
-        title = QLabel(tr('关于'))
+        title = QLabel(title_text)
         title.setObjectName("aboutTitle")
         header.addWidget(title, 1)
         close_icon = QToolButton()
         close_icon.setIcon(toolbar_icon("win-close", "#536762"))
         close_icon.setIconSize(QSize(20, 20))
         close_icon.setToolTip(tr('关闭'))
-        close_icon.setAccessibleName(tr('关闭关于窗口'))
+        close_icon.setAccessibleName(close_label)
         close_icon.clicked.connect(self.reject)
         header.addWidget(close_icon)
         layout.addLayout(header)
@@ -123,12 +126,51 @@ class AboutDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
-        content = QVBoxLayout(body)
+        content = self.content = QVBoxLayout(body)
         content.setContentsMargins(24, 18, 24, 18)
         content.setSpacing(14)
         scroll.setWidget(body)
         layout.addWidget(scroll, 1)
 
+        divider = QFrame()
+        divider.setObjectName("aboutDivider")
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        footer = self.footer = QHBoxLayout()
+        footer.setContentsMargins(24, 14, 24, 14)
+        footer.addStretch()
+        close_button = QPushButton(tr('关闭'))
+        close_button.setObjectName("aboutClose")
+        close_button.setDefault(True)
+        close_button.clicked.connect(self.accept)
+        footer.addWidget(close_button)
+        layout.addLayout(footer)
+        close_button.setFocus()
+
+    def _fit_content(self, width):
+        self.ensurePolished()
+        screen = self.screen().availableGeometry()
+        width = min(width, screen.width() - 48)
+        # Account for panel borders, layout margins and both dividers.
+        body = self.content.heightForWidth(width - 4)
+        frame = self.header.sizeHint().height() + self.footer.sizeHint().height() + 6
+        self.resize(width, min(body + frame, screen.height() - 48))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 68:
+            handle = self.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
+class AboutDialog(_InfoDialog):
+    def __init__(self, parent=None, updates=None):
+        super().__init__(parent, tr('关于'), tr('关闭关于窗口'))
+        self.setWindowTitle(tr('关于 {p0}', p0=tr(APP_NAME)))
+        self.updates = updates if updates is not None else UpdateChecker(preferences(QSettings), self)
+        content = self.content
         brand = QHBoxLayout()
         brand.setSpacing(14)
         logo = QLabel()
@@ -207,71 +249,13 @@ class AboutDialog(QDialog):
         feedback.addWidget(suggest, 0, 1, 2, 1, Qt.AlignmentFlag.AlignVCenter)
         content.addLayout(feedback)
 
-        support_divider = QFrame()
-        support_divider.setObjectName("aboutDivider")
-        support_divider.setFixedHeight(1)
-        content.addWidget(support_divider)
-        support = QVBoxLayout()
-        support.setSpacing(8)
-        heading = QLabel(tr('♡  赞赏项目'))
-        heading.setObjectName("aboutSection")
-        support.addWidget(heading)
-        note = QLabel(tr('如果{p0} 帮到了你，欢迎支持项目的持续维护。赞赏完全自愿。', p0=tr(APP_NAME)))
-        note.setWordWrap(True)
-        note.setObjectName("aboutMuted")
-        support.addWidget(note)
-        content.addLayout(support)
-
-        donation = QFrame()
-        donation.setObjectName("aboutCard")
-        donation.setFixedWidth(300)
-        donation_layout = QVBoxLayout(donation)
-        donation_layout.setContentsMargins(20, 14, 20, 14)
-        donation_layout.setSpacing(10)
-        donation_layout.addWidget(QLabel(tr('微信赞赏')), 0, Qt.AlignmentFlag.AlignHCenter)
-        code = QLabel()
-        code.setObjectName("aboutDonationCode")
-        code.setAccessibleName(tr('微信赞赏码，使用微信扫一扫'))
-        pixmap = QPixmap(str(Path(__file__).resolve().parent / "assets" / "donation.png"))
-        if not pixmap.isNull():
-            ratio = self.devicePixelRatioF()
-            pixmap = pixmap.scaled(
-                QSize(round(256 * ratio), round(256 * ratio)),
-                Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
-            )
-            pixmap.setDevicePixelRatio(ratio)
-        code.setPixmap(pixmap)
-        donation_layout.addWidget(code, 0, Qt.AlignmentFlag.AlignHCenter)
-        scan_hint = QLabel(tr('使用微信扫一扫'))
-        scan_hint.setObjectName("aboutMuted")
-        donation_layout.addWidget(scan_hint, 0, Qt.AlignmentFlag.AlignHCenter)
-        content.addWidget(donation, 0, Qt.AlignmentFlag.AlignHCenter)
-        # 私人赞赏图片不随源码发布；缺少图片时隐藏整块，不显示空白卡片。
-        if pixmap.isNull():
-            support_divider.hide()
-            heading.hide()
-            note.hide()
-            donation.hide()
-            support.setSpacing(0)
         content.addStretch()
-
-        divider = QFrame()
-        divider.setObjectName("aboutDivider")
-        divider.setFixedHeight(1)
-        layout.addWidget(divider)
-        footer = QHBoxLayout()
-        footer.setContentsMargins(24, 14, 24, 14)
-        footer.addStretch()
-        close_button = QPushButton(tr('关闭'))
-        close_button.setObjectName("aboutClose")
-        close_button.setDefault(True)
-        close_button.clicked.connect(self.accept)
-        footer.addWidget(close_button)
-        layout.addLayout(footer)
-        close_button.setFocus()
-        height = 365 if self.updates.managed_by_store else 480
-        height += 340 if not pixmap.isNull() else 72
-        self.resize(620, min(height, self.screen().availableGeometry().height() - 48))
+        support = QPushButton(tr('支持作者'))
+        support.setObjectName('aboutSuggest')
+        support.setCursor(Qt.CursorShape.PointingHandCursor)
+        support.clicked.connect(lambda: show_support(self))
+        self.footer.insertWidget(0, support)
+        self._fit_content(620)
 
     def _open_suggestion(self) -> None:
         if QDesktopServices.openUrl(suggestion_url()):
@@ -366,10 +350,88 @@ class AboutDialog(QDialog):
     def _open_lanzou_download(self) -> None:
         self.lanzou_status.setText(open_lanzou_download())
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 68:
-            handle = self.windowHandle()
-            if handle is not None and handle.startSystemMove():
-                event.accept()
-                return
-        super().mousePressEvent(event)
+
+def show_support(parent):
+    dialog = SupportDialog(parent)
+    dialog.exec()
+    dialog.deleteLater()
+
+
+class SupportDialog(_InfoDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent, tr('支持作者'), tr('关闭'))
+        from app.projecthistory import project_age, commit_snapshot
+        from app.supporters import supporter_grid
+
+        self.content.setContentsMargins(24, 16, 24, 16)
+        self.content.setSpacing(12)
+
+        def text(value, style=''):
+            label = QLabel(value)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setObjectName(style)
+            return label
+
+        started, days = project_age()
+        history = tr('始于 {p0}，已走过 {p1} 天', p0=started, p1=days)
+        snapshot = commit_snapshot()
+        if snapshot:
+            history += '   ·   ' + tr('截至 {p0}，共 {p1} 次代码提交', p0=snapshot[0], p1=snapshot[1])
+        self.footer.insertWidget(0, text(history, 'supportNote'), 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        letter = QVBoxLayout()
+        letter.setSpacing(10)
+        letter.addWidget(text(tr('开发者的话'), 'aboutSection'))
+        for paragraph in (
+            tr('你好，我是纸序 PDF 的开发者。'),
+            tr('从最初的想法、界面设计、功能开发，到每一次更新和反复测试，纸序一直由我一个人完成。'),
+            tr('我希望每个人都能用上一款简单、干净、好用的 PDF 工具。这也是我选择免费和开源的初衷。'),
+            tr('持续维护纸序需要投入不少时间，也会产生 AI 辅助开发和测试等费用。'),
+            tr('如果纸序曾经帮你省下了一些时间，你的支持，也能让我更有底气把它一直做下去。'),
+            tr('当然，一次推荐、一条建议，甚至一句「挺好用的」，对我来说都是很大的鼓励。'),
+        ):
+            letter.addWidget(text(paragraph))
+        row.addLayout(letter, 1)
+
+        # The private QR image is optional and is never distributed with the source.
+        pixmap = QPixmap(str(Path(__file__).parent / 'assets' / 'donation.png'))
+        if not pixmap.isNull():
+            donation = QVBoxLayout()
+            donation.setSpacing(6)
+            card = QFrame()
+            card.setObjectName('supportCodeCard')
+            padding = QVBoxLayout(card)
+            padding.setContentsMargins(8, 8, 8, 8)
+            code = QLabel()
+            code.setObjectName('aboutDonationCode')
+            code.setAccessibleName(tr('微信赞赏码，使用微信扫一扫'))
+            ratio = self.devicePixelRatioF()
+            size = round(208 * ratio)
+            image = pixmap.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+            image.setDevicePixelRatio(ratio)
+            code.setPixmap(image)
+            padding.addWidget(code, 0, Qt.AlignmentFlag.AlignCenter)
+            donation.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
+            caption = text(tr('微信赞赏'), 'supportNote')
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            donation.addWidget(caption)
+            donation.addStretch(1)
+            row.addLayout(donation)
+        self.content.addLayout(row)
+        divider = QFrame()
+        divider.setObjectName('aboutDivider')
+        divider.setFixedHeight(1)
+        self.content.addWidget(divider)
+        self.content.addWidget(text(tr('特别鸣谢'), 'aboutSection'))
+        self.content.addWidget(text(tr('感谢每一位支持纸序的朋友，每一份心意都让我倍感温暖。'), 'supportNote'))
+        self.content.addLayout(supporter_grid())
+        note = tr('昵称部分隐藏，头像随机搭配，名单不分先后。')
+        if not pixmap.isNull():
+            note += '\n' + tr('赞赏时如有留言选项，愿意署名的朋友可以留下希望公开的昵称。')
+        self.content.addWidget(text(note, 'supportNote'))
+        self.content.addStretch()
+        self._fit_content(752)

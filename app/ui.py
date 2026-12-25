@@ -2960,6 +2960,11 @@ class _ExportTools(QScrollArea):
             self.ensureWidgetVisible(self.headers[self._current], 0, 8)
 
 
+_SELECTION_BAR_KEY = 'reading/showSelectionBar'
+_AUTO_TRANSLATE_SELECTION_KEY = 'translation/autoTranslateSelection'
+_DEFAULT_SHOW_SELECTION_BAR = False
+
+
 class MainWindow(QMainWindow):
     first_painted = pyqtSignal()
 
@@ -3341,12 +3346,68 @@ class MainWindow(QMainWindow):
             return
         self._ensure_translation().translate_current_selection()
 
+    def selection_bar_hidden_for_session(self) -> bool:
+        controller = getattr(self, '_translation', None)
+        return bool(controller and controller.selection_bar_hidden_for_session)
+
+    def selection_bar_enabled(self) -> bool:
+        if self.selection_bar_hidden_for_session():
+            return False
+        self._window_settings.sync()
+        return self._window_settings.value(_SELECTION_BAR_KEY, _DEFAULT_SHOW_SELECTION_BAR, type=bool)
+
+    def _sync_selection_bar_action(self) -> None:
+        action = getattr(self, 'selection_bar_action', None)
+        if action is not None:
+            with QSignalBlocker(action):
+                action.setChecked(self.selection_bar_enabled())
+
+    def _apply_selection_bar_preference(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        controller = getattr(self, '_translation', None)
+        if controller is not None:
+            controller._selection_bar_session_hidden = False
+            controller._sync_selection_bar_preference()
+        else:
+            self._sync_selection_bar_action()
+
+    def set_selection_bar_enabled(self, enabled: bool, *, announce: bool = True) -> bool:
+        from app.savesettings import save_preferences
+
+        enabled = bool(enabled)
+        controller = getattr(self, '_translation', None)
+        if controller is not None:
+            return controller.set_selection_bar_enabled(enabled, announce=announce)
+        if not save_preferences(self._window_settings, {_SELECTION_BAR_KEY: enabled}):
+            self._sync_selection_bar_action()
+            self.statusBar().showMessage(tr('无法保存设置，请检查当前用户的写入权限。'), 6000)
+            return False
+        self._sync_selection_bar_action()
+        if enabled:
+            sel = getattr(self, 'text_selection', None)
+            if sel is not None and sel.text and not sel.selecting_translation:
+                self._ensure_translation().show_current_selection_bar()
+            if announce:
+                self.statusBar().showMessage(
+                    tr('已开启划词快捷浮条；可在所选文字右键或“视图”菜单中随时关闭。'), 5000)
+        elif announce:
+            self.statusBar().showMessage(
+                tr('已关闭划词快捷浮条；可在所选文字右键或“视图 → 划词时显示快捷浮条”中重新开启。'), 6000)
+        return True
+
     def _on_text_selected(self, text: str, page_index: int, area) -> None:
         if not self.ws.pages or self._in_arrange():
             return
         if getattr(self, '_closing', False) or getattr(self, '_task_dialog', None) is not None:
             return
-        self._ensure_translation().on_text_selected(text, page_index, area)
+        controller = getattr(self, '_translation', None)
+        if controller is None:
+            self._window_settings.sync()
+            if not (self._window_settings.value(_SELECTION_BAR_KEY, _DEFAULT_SHOW_SELECTION_BAR, type=bool)
+                    or self._window_settings.value(_AUTO_TRANSLATE_SELECTION_KEY, False, type=bool)):
+                return
+            controller = self._ensure_translation()
+        controller.on_text_selected(text, page_index, area)
 
     def _on_text_selection_cleared(self) -> None:
         controller = getattr(self, '_translation', None)
@@ -3473,6 +3534,7 @@ class MainWindow(QMainWindow):
         self._set_reading_layout('single')
         self._set_zoom_mode('page')
         self.reading_orb.restore()
+        self.set_selection_bar_enabled(_DEFAULT_SHOW_SELECTION_BAR, announce=False)
         self._save_ui_preferences()
         self.statusBar().showMessage(tr('界面已恢复默认，文档与存储设置保留。'), 5000)
 
@@ -3736,9 +3798,11 @@ class MainWindow(QMainWindow):
         self.feature_overview_action = self._act(tr('功能全览'), self.show_feature_overview)
         self.contribution_action = self._act(tr('贡献者致谢'), self.show_contributions)
         self.contribution_action.setStatusTip(tr('感谢为项目提供建议和问题反馈的朋友'))
+        self.support_action = self._act(tr('支持作者'), self.show_support)
         self.about_action = self._act(tr('关于{p0}', p0=tr(APP_NAME)), self.show_about)
         self.about_action.setStatusTip(tr('查看版本、检查更新、项目地址与赞赏信息'))
-        help_menu.addActions([self.quick_start_action, self.feature_overview_action, self.contribution_action])
+        help_menu.addActions([self.quick_start_action, self.feature_overview_action,
+                              self.contribution_action, self.support_action])
         help_menu.addSeparator()
         help_menu.addAction(self.about_action)
         root = QWidget()
@@ -3756,10 +3820,17 @@ class MainWindow(QMainWindow):
         self.stack.currentChanged.connect(self._sync_mode)
         from app.immersivereading import ImmersiveReading
         self.immersive = ImmersiveReading(self)
+        self.selection_bar_action = QAction(tr('划词时显示快捷浮条'), self)
+        self.selection_bar_action.setCheckable(True)
+        self.selection_bar_action.setStatusTip(tr('选中正文文字后在选区旁显示快捷浮条'))
+        self.selection_bar_action.triggered.connect(
+            lambda checked=False: self.set_selection_bar_enabled(bool(checked)))
+        self._sync_selection_bar_action()
+        view.aboutToShow.connect(self._sync_selection_bar_action)
         view.addAction(self.immersive.auto_action)
         view.addSection(tr('专注阅读与界面'))
         view.addActions([self.immersive.fullscreen_action, self.immersive.borderless_action,
-                         self.reading_orb.visibility_action])
+                         self.reading_orb.visibility_action, self.selection_bar_action])
         view.addAction(self._act(tr('恢复界面布局'), self.reset_ui_preferences))
         orb_menu = self.reading_orb.settings_menu
         orb_menu.addSeparator()
@@ -3837,6 +3908,10 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self._remember_contributions()
         dialog.deleteLater()
+
+    def show_support(self) -> None:
+        from app.aboutui import show_support
+        show_support(self)
 
     def show_about(self) -> None:
         from app.aboutui import AboutDialog

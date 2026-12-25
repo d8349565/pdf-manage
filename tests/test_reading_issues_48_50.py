@@ -226,6 +226,98 @@ def test_fullscreen_restores_window_and_preserves_document(reader, qapp, layout)
     assert reader.ws.preview_index() == 4
 
 
+def test_fullscreen_bar_reveals_only_after_dwell_and_hides_as_a_group(reader, qapp, monkeypatch):
+    control = reader.immersive
+    bar = control.fullscreen_bar
+    pointer = QPoint(200, 200)
+    monkeypatch.setattr('app.immersivereading.QCursor.pos', lambda: reader.mapToGlobal(pointer))
+    control.fullscreen_action.setChecked(True)
+    qapp.processEvents()
+    assert bar.isVisible() and bar.hint.isVisible()
+    assert abs(bar.geometry().center().x() - reader.rect().center().x()) <= 1
+    assert not control.exit_button.icon().isNull() and 'F11' in control.exit_button.toolTip()
+    assert bar.hide_timer.interval() == 2000
+    QTest.qWait(2300)
+    assert not bar.isVisible() and not bar.hint.isVisible()
+    reader.go_to_page(3)
+    control.sync()
+    assert not bar.isVisible()
+
+    def move(x, y):
+        pointer.setX(x)
+        pointer.setY(y)
+        QTest.mouseMove(reader.windowHandle(), pointer)
+        qapp.processEvents()
+
+    move(150, 1)
+    assert bar.reveal_timer.isActive() and bar.reveal_timer.interval() == 150
+    move(150, 120)
+    QTest.qWait(220)
+    assert not bar.isVisible()
+    move(150, 0)
+    QTest.qWait(380)
+    assert bar.isVisible() and not bar.hint.isVisible()
+    move(reader.width() // 2, 4)
+    move(reader.width() // 2, bar.geometry().center().y())
+    QTest.qWait(900)
+    assert control.exit_button.isVisible() and control.layout_strip.isVisible()
+    move(120, 160)
+    assert bar.hide_timer.isActive() and bar.hide_timer.interval() == 800
+    QTest.qWait(1100)
+    assert not bar.isVisible()
+    QTest.keyClick(reader.preview_view, Qt.Key.Key_Escape)
+    assert not control.fullscreen and not bar.isVisible()
+
+
+def test_fullscreen_bar_ignores_gestures_and_cancels_pending_reveal(reader, qapp, monkeypatch):
+    control = reader.immersive
+    bar = control.fullscreen_bar
+    monkeypatch.setattr(control, '_animation_duration', lambda: 0)
+    monkeypatch.setattr('app.immersivereading.QCursor.pos', lambda: reader.mapToGlobal(QPoint(200, 200)))
+    control.fullscreen_action.setChecked(True)
+    qapp.processEvents()
+    bar.hide_timer.setInterval(1)
+    QTest.qWait(50)
+    assert not bar.isVisible()
+    with monkeypatch.context() as busy:
+        busy.setattr(reader.reader_interaction, 'busy_gesture', lambda: True)
+        QTest.mouseMove(reader.windowHandle(), QPoint(260, 1))
+        assert not bar.reveal_timer.isActive()
+    monkeypatch.setattr('app.immersivereading.QCursor.pos', lambda: reader.mapToGlobal(QPoint(270, 1)))
+    QTest.mouseMove(reader.windowHandle(), QPoint(270, 1))
+    assert bar.reveal_timer.isActive()
+    control.borderless_action.setChecked(True)
+    assert not bar.reveal_timer.isActive()
+    QTest.qWait(220)
+    assert not bar.isVisible() and not bar.hint.isVisible()
+    control.borderless_action.setChecked(False)
+    qapp.processEvents()
+    assert bar.isVisible()
+    control.fullscreen_action.setChecked(False)
+    assert not bar.isVisible() and not bar.hint.isVisible()
+    assert not bar.hide_timer.isActive() and not bar.reveal_timer.isActive()
+
+
+def test_fullscreen_bar_keeps_keyboard_focus_and_respects_reduced_motion(reader, qapp, monkeypatch):
+    control = reader.immersive
+    bar = control.fullscreen_bar
+    monkeypatch.setattr(control, '_animation_duration', lambda: 0)
+    monkeypatch.setattr('app.immersivereading.QCursor.pos', lambda: reader.mapToGlobal(QPoint(120, 180)))
+    control.fullscreen_action.setChecked(True)
+    qapp.processEvents()
+    control.exit_button.setFocus(Qt.FocusReason.TabFocusReason)
+    bar.hide_timer.setInterval(1)
+    QTest.qWait(50)
+    assert control.exit_button.hasFocus() and bar.isVisible() and not bar.hint.isVisible()
+    reader.preview_view.setFocus(Qt.FocusReason.TabFocusReason)
+    assert bar.hide_timer.isActive()
+    bar.hide_timer.setInterval(1)
+    QTest.qWait(50)
+    assert bar.isHidden() and bar.slide.state() == bar.slide.State.Stopped
+    QTest.keyClick(reader.preview_view, Qt.Key.Key_F11)
+    assert not control.fullscreen
+
+
 def test_popup_and_keyboard_focus_keep_sidebar_open(reader):
     control = reader.immersive
     control.reveal(keyboard=True)

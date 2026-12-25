@@ -1,7 +1,7 @@
 """Lazily created outline and review controls for the existing reader."""
 from __future__ import annotations
 from app.i18n import tr, mark_text
-from app.themes import set_theme_style, ui_color
+from app.themes import CommandMenu, set_theme_style, ui_color
 
 from dataclasses import dataclass, replace
 from bisect import bisect_right
@@ -2086,10 +2086,91 @@ class AnnotationTools(QWidget):
         except (ValueError, PdfError, RuntimeError) as exc:
             QMessageBox.information(self, tr('本次操作未应用'), str(exc))
 
+    def _new_note_at(self, index, ref, matrix, point):
+        if not self.host._allow_operation('annotate'):
+            return
+        if not self.view.viewport().rect().contains(self.view.mapFromScene(point)):
+            # The selected line can be clipped, or wider than the zoomed viewport.
+            self.view.ensureVisible(QRectF(point.x(), point.y(), 1, 1), 24, 24)
+        location = tuple(self.canonical(point, index, matrix))
+        edit = PageEdit('note', (location,), color=QColor('#EAB308').getRgbF()[:3],
+                        annotation_id='zhixu-' + uuid.uuid4().hex)
+        self._start_inline_note(index, ref, (*location, *location), matrix, edit)
+
+    def mark_selection(self, kind, ref, position):
+        import pymupdf as p
+        selection = self.host.text_selection
+        selection.sync()
+        index = selection.page_index
+        if (index is None or self.host.ws.pages[index] is not ref or not selection.active()
+                or selection.selecting_translation or not selection.quads or not selection.text):
+            return
+        if kind == 'note':
+            # Anchor next to the selected line nearest the click, in the displayed orientation.
+            matrix = selection.snapshot['matrix']
+            page = self.view.page_rects[index]
+            cursor = self.view.mapToScene(position) - page.topLeft()
+            transform = p.Matrix(matrix)
+            bands = (p.Quad(q).rect * transform for q in selection.quads)
+            line = min(bands, key=lambda r: abs(r.y0 + r.y1 - 2 * cursor.y()) +
+                       max(0, r.x0 - cursor.x(), cursor.x() - r.x1))
+            x = line.x1 + 4 if line.x1 + 24 <= page.width() else max(0, line.x0 - 24)
+            y = max(0, min(line.y0, page.height() - 20))
+            self._new_note_at(index, ref, matrix, page.topLeft() + QPointF(x, y))
+        elif kind in ('highlight', 'underline'):
+            edit = PageEdit(kind, selection.quads, color=QColor('#EAB308').getRgbF()[:3],
+                            annotation_id='zhixu-' + uuid.uuid4().hex)
+            self.commit(edit, page_index=index, expected_ref=ref)
+
+    def _page_menu(self, event):
+        point = self.view.mapToScene(event.pos())
+        index = self.view.page_at_point(point)
+        pages = self.host.ws.pages
+        if not (0 <= index < len(pages) and index < len(self.view.page_rects)
+                and self.view.is_page_shown(index) and self.view.page_rects[index].contains(point)):
+            return False
+        self.hover_bar.hide()
+        group = self.view.pages_in_spread(index)
+        menu = CommandMenu(self.view)
+        previous = menu.addAction(tr('上一组页面') if self.view.spread else tr('上一页'))
+        following = menu.addAction(tr('下一组页面') if self.view.spread else tr('下一页'))
+        previous.setEnabled(group.start > 0)
+        following.setEnabled(group.stop < len(pages))
+        menu.addSeparator()
+        menu.addAction(self.host.reading_zoom_actions['width'])
+        menu.addAction(self.host.reading_zoom_actions['page'])
+        actual = menu.addAction(tr('实际大小（100%）'))
+        menu.addSeparator()
+        note = menu.addAction(tr('添加便签'))
+        note.setEnabled(not self.host.store.operation_reason(pages, 'annotate'))
+        try:
+            chosen = menu.exec(event.globalPos())
+        finally:
+            menu.deleteLater()
+        if self.host.ws.pages is not pages:
+            return True
+        if chosen is previous:
+            self.host.go_to_page(self.view.pages_in_spread(group.start - 1).start + 1)
+        elif chosen is following:
+            self.host.go_to_page(group.stop + 1)
+        elif chosen is actual:
+            self.host._set_zoom(1.0)
+        elif chosen is note and self.ensure_snapshot(index, geometry_only=True):
+            self._new_note_at(index, pages[index], self.snapshot['matrix'], point)
+        return True
+
     def annotation_menu(self, event):
+        browse = not self.isVisible() or self.tool.currentData() == 'browse'
+        text = self.host.text_selection
+        if browse and text.handles_menu(event):
+            return False
         if event.reason() != QContextMenuEvent.Reason.Keyboard:
             hit = self.annotation_at_position(event.pos())
+            if browse and text.text:
+                text.clear()
             self.select_annotation(hit, self.snapshot_index)
+            if hit is None and browse:
+                return self._page_menu(event)
         selected = self.selection
         if selected is None:
             return False
@@ -2097,7 +2178,7 @@ class AnnotationTools(QWidget):
         self.view.setFocus(Qt.FocusReason.MouseFocusReason)
         info = selected.annot
         editable = not self.host.store.operation_reason([selected.ref], 'annotate')
-        menu = QMenu(self.view)
+        menu = CommandMenu(self.view)
         actions = {}
         def add(name, title, enabled=True):
             action = menu.addAction(title)

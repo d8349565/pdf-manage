@@ -16,6 +16,7 @@ ROOT = Path(SPECPATH).resolve()
 sys.path.insert(0, str(ROOT))
 from app import APP_IS_PRERELEASE, APP_NAME, APP_SLUG, APP_VERSION_PARTS, __version__
 from app.i18n import LANGUAGES
+from app.projecthistory import SNAPSHOT_FILE, commit_snapshot
 sys.path.insert(0, str(ROOT / "packaging"))
 from license_bundle import collect_license_data
 from build_assets import compact_catalogue, packed_png
@@ -135,6 +136,16 @@ def keep_data(item) -> bool:
 DONATION_IMAGE = ROOT / "app" / "assets" / "donation.png"
 
 
+def bundled_history():
+    snapshot = commit_snapshot()
+    if not snapshot:
+        return []
+    target = Path(workpath) / SNAPSHOT_FILE
+    day, count = snapshot
+    target.write_text(f"{day} {count}\n", encoding="ascii")
+    return [(str(target), "app")]
+
+
 def bundled_catalogues():
     """Only strip formatting whitespace in build copies, never in the source files."""
     folder = Path(workpath) / "locales"
@@ -175,6 +186,7 @@ a = Analysis(
              for name in ("home.png", "zoom.png", "reading.png", "arrange.png", "sidebar.png", "ocr-install.png", "ocr-run.png",
                           "crop-select.png", "crop-place.png")]
           + list(bundled_catalogues())
+          + bundled_history()
           + [(str(Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name), 'PyQt6/Qt6/translations')
              for name in sorted(QT_TRANSLATIONS)
              if (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name).is_file()]

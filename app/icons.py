@@ -181,6 +181,7 @@ _PATHS: dict[str, str] = {
     ),
     "win-min": '<path d="M5 12h14"/>',
     "win-max": '<rect width="12" height="12" x="6" y="6" rx="1.2"/>',
+    "exit-fullscreen": '<path d="M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"/>',
     "win-restore": (
         '<rect width="9" height="9" x="8.5" y="6" rx="1"/>'
         '<path d="M6.5 9.5H6a1 1 0 0 0-1 1V18a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1v-.5"/>'

@@ -5,10 +5,35 @@ from time import perf_counter
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, Qt
-from PyQt6.QtGui import QColor, QPainterPath, QPen, QShortcut, QTransform
-from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QMenu
+from PyQt6.QtGui import QColor, QContextMenuEvent, QPainterPath, QPen, QShortcut, QTransform
+from PyQt6.QtWidgets import QApplication, QGraphicsPathItem
 
 from app.rendering import RenderSignals
+from app.themes import CommandMenu
+
+
+def _single_paragraph(text):
+    """Join visual line breaks without separating CJK glyphs or merging English words."""
+    from unicodedata import east_asian_width
+
+    parts = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if parts:
+            previous = parts[-1]
+            if '\t' in previous or '\t' in line:
+                parts.append(' ')  # Keep adjacent table rows distinct.
+            elif previous.endswith('\u00ad'):
+                parts[-1] = previous[:-1]
+            elif not (previous.endswith(('-', '‐', '‑', '（', '「', '『', '【', '“', '('))
+                      or line[0] in '，。；：？！、）》」』】”,.;:?!%)'
+                      or (east_asian_width(previous[-1]) in ('W', 'F')
+                          and east_asian_width(line[0]) in ('W', 'F'))):
+                parts.append(' ')
+        parts.append(line)
+    return ''.join(parts).replace('\t', ' ')
 
 
 class TextSelection(QObject):
@@ -26,6 +51,7 @@ class TextSelection(QObject):
         self.area = None
         self._layout = None
         self._selected_raw = None
+        self.quads = ()
         self.overlay = None
         self._pending = None
         self._selection_serial = 0
@@ -43,8 +69,6 @@ class TextSelection(QObject):
         host.shortcut_manager.bind_shortcut('reader.translate_selection', self.translate_shortcut)
         self.view.viewport().installEventFilter(self)
         self.view.installEventFilter(self)
-        self.view.viewport().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.view.viewport().customContextMenuRequested.connect(self.menu)
         self.sync_shortcut_hint()
 
     def sync_shortcut_hint(self):
@@ -62,6 +86,7 @@ class TextSelection(QObject):
                 scene.removeItem(overlay)
         self.text, self.start, self.area = '', None, None
         self._layout = self._selected_raw = None
+        self.quads = ()
         self._dragging = False
         self.selecting_translation = False
         self.snapshot, self.page_index, self.key = None, None, None
@@ -98,6 +123,12 @@ class TextSelection(QObject):
         if (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
                 and (self.text or self.start is not None or self._pending is not None)):
             self.clear()
+            return True
+        if event.type() == QEvent.Type.ContextMenu:
+            if not self.handles_menu(event):
+                return False
+            self.menu(self._keyboard_menu_position() if event.reason() == QContextMenuEvent.Reason.Keyboard
+                      else event.pos())
             return True
         if watched is not self.view.viewport() or not self.host.ws.pages:
             return False
@@ -211,7 +242,7 @@ class TextSelection(QObject):
             self.host.statusBar().showMessage(self.host.shortcut_manager.hint('reader.copy_text', tr('复制译文')), 5000)
             return
         self.host.statusBar().showMessage(self.host.shortcut_manager.hint('reader.copy_text',
-            tr('已选取 {p0} 字 · 可右键复制或翻译', p0=f'{len(self.text)}')), 5000)
+            tr('已选取 {p0} 字 · 可右键复制、查找或翻译', p0=f'{len(self.text)}')), 5000)
         on_selected = getattr(self.host, '_on_text_selected', None)
         if on_selected is not None:
             on_selected(self.text, self.page_index, self.area)
@@ -267,11 +298,11 @@ class TextSelection(QObject):
         try:
             quads = selection_quads(raw, self.area)
         except (ArithmeticError, RuntimeError, ValueError):
-            quads = (p.Rect(char['bbox']).quad
+            quads = (tuple(tuple(pt) for pt in p.Rect(char['bbox']).quad)
                      for _, chars in selected_lines(raw, self.area) for char, _ in chars)
-        for quad in quads:
-            if not all(isfinite(x) and isfinite(y) for x, y in quad):
-                continue
+        # Keep the exact bands painted on screen, including double-click and multi-column ranges.
+        self.quads = tuple(q for q in quads if all(isfinite(x) and isfinite(y) for x, y in q))
+        for quad in self.quads:
             path.moveTo(*quad[0])
             for i in (1, 3, 2):
                 path.lineTo(*quad[i])
@@ -292,7 +323,7 @@ class TextSelection(QObject):
         self.shortcut.setEnabled(bool(self.text))
         self.translate_shortcut.setEnabled(bool(self.text) and not self.selecting_translation)
 
-    def copy(self):
+    def copy(self, *, as_paragraph=False):
         self.sync()
         if not self.text or self.page_index is None:
             return
@@ -326,9 +357,10 @@ class TextSelection(QObject):
         self.sync()
         if not self.text or self.page_index is None:
             return
-        QApplication.clipboard().setText(self.text)
+        copied = _single_paragraph(self.text) if as_paragraph else self.text
+        QApplication.clipboard().setText(copied)
         self.host.statusBar().showMessage(
-            tr('表格排版无法读取，已按普通文字复制。') if plain_fallback else tr('已复制 {p0} 字', p0=f'{len(self.text)}'), 5000 if plain_fallback else 3500)
+            tr('表格排版无法读取，已按普通文字复制。') if plain_fallback else tr('已复制 {p0} 字', p0=f'{len(copied)}'), 5000 if plain_fallback else 3500)
 
     def translate(self):
         self.sync()
@@ -340,18 +372,68 @@ class TextSelection(QObject):
         if handler is not None:
             handler()
 
+    def search_in_document(self):
+        self.sync()
+        query = ' '.join((self.text or '').split())
+        bar = getattr(self.host, 'search_bar', None)
+        if not query or self.selecting_translation or bar is None or not self.host.ws.pages:
+            return
+        query = query[:bar.input.maxLength()]
+        self.host.open_search()
+        bar.input.setText(query)
+        bar.enter()
+
+    def handles_menu(self, event):
+        self.sync()
+        if not self.text or not self.active():
+            return False
+        if event.reason() == QContextMenuEvent.Reason.Keyboard:
+            return True
+        item = self.overlay
+        return (item is not None and not sip.isdeleted(item) and item.isVisible()
+                and item.contains(item.mapFromScene(self.view.mapToScene(event.pos()))))
+
+    def _keyboard_menu_position(self):
+        viewport = self.view.viewport().rect()
+        if self.overlay is not None and not sip.isdeleted(self.overlay):
+            center = self.view.mapFromScene(self.overlay.boundingRect().center())
+            if viewport.contains(center):
+                return center
+        return viewport.center()
+
     def menu(self, position):
         self.sync()
         if not self.text or not self.active():
             return
-        menu = QMenu(self.view)
+        controller = getattr(self.host, '_translation', None)
+        if controller is not None and controller.mini_bar.isVisible():
+            controller.mini_bar.hide()
+        menu = CommandMenu(self.view)
         binding = self.host.shortcut_manager.label('reader.copy_text')
-        copy = menu.addAction(tr('复制文字') + ('\t' + binding if binding else ''))
+        label = tr('复制译文') if self.selecting_translation else tr('复制文字')
+        copy = menu.addAction(label + ('\t' + binding if binding else ''))
         copy.triggered.connect(self.copy)
-        if hasattr(self.host, 'translate_selected_text') and not self.selecting_translation:
+        if not self.selecting_translation:
+            menu.addAction(tr('复制为单段文字')).triggered.connect(lambda: self.copy(as_paragraph=True))
+            menu.addSeparator()
+            if self.text.strip():
+                menu.addAction(tr('在文档中查找')).triggered.connect(self.search_in_document)
             t_binding = self.host.shortcut_manager.label('reader.translate_selection')
             translate = menu.addAction(tr('翻译所选文字') + ('\t' + t_binding if t_binding else ''))
             translate.triggered.connect(self.translate)
-        clear = menu.addAction(tr('取消选择'))
-        clear.triggered.connect(self.clear)
-        menu.exec(self.view.viewport().mapToGlobal(position))
+            menu.addSeparator()
+            tools = self.host._ensure_annotation_tools()
+            ref = self.host.ws.pages[self.page_index]
+            editable = bool(self.quads) and not self.host.store.operation_reason(self.host.ws.pages, 'annotate')
+            for kind, title in (('highlight', tr('高亮所选文字')), ('underline', tr('下划线')), ('note', tr('添加便签'))):
+                action = menu.addAction(title)
+                action.setEnabled(editable)
+                action.triggered.connect(lambda checked=False, k=kind: tools.mark_selection(k, ref, position))
+            menu.addSeparator()
+            self.host._sync_selection_bar_action()
+            menu.addAction(self.host.selection_bar_action)
+        menu.addAction(tr('取消选择') + '\tEsc').triggered.connect(self.clear)
+        try:
+            menu.exec(self.view.viewport().mapToGlobal(position))
+        finally:
+            menu.deleteLater()

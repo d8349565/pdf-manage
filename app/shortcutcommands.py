@@ -122,6 +122,7 @@ for _key, _path, _keys in (
     ('reader.colors', '视图/阅读配色', ()),
     ('reader.original_colors', '视图/恢复文档原色', ()),
     ('view.toggle_orb', '视图/显示阅读悬浮球', ()),
+    ('view.toggle_selection_bar', '视图/划词时显示快捷浮条', ()),
     ('view.reset', '视图/恢复界面布局', ()),
     ('theme.graphite', '视图/界面主题/石墨', ()),
     ('theme.forest', '视图/界面主题/原版绿（默认）', ()),
@@ -131,6 +132,7 @@ for _key, _path, _keys in (
     ('app.quick_start', '帮助/操作指南', ()),
     ('app.feature_overview', '帮助/功能全览', ()),
     ('app.contributions', '帮助/贡献者致谢', ()),
+    ('app.support', '帮助/支持作者', ()),
     ('app.about', f'帮助/关于{APP_NAME}', ()),
 ):
     _menu(_key, _path, _keys)

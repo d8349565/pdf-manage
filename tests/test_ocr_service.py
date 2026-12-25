@@ -519,6 +519,59 @@ def test_single_page_failure_continues(job, monkeypatch):
         assert '第二页新文字' in doc[1].get_text()
 
 
+def test_missing_glyphs_keep_entire_search_layer_after_save(job, monkeypatch):
+    source, output, options = job
+    texts = ('甲☑𠮷乙', '金额 ✔ 123.45')
+
+    def recognize(self, image, index):
+        return [OCRLine(text, (100, y, 550, y + 45),
+                        (100, y, 550, y, 550, y + 45, 100, y + 45), .99, index)
+                for text, y in [('正常文字', 100), (texts[index], 300)]]
+
+    monkeypatch.setattr(DeterministicEngine, 'recognize', recognize)
+    result = run_ocr(source, output, [0, 1], replace(options, skip_existing_text=False))
+    assert result.processed_pages == (0, 1) and not result.failed_pages
+    with p.open(source) as original, p.open(output) as saved:
+        for page, text in zip(saved, texts):
+            assert page.search_for('正常文字')
+            assert text in page.get_text() and page.search_for(text)
+            assert page.get_pixmap().samples == original[page.number].get_pixmap().samples
+
+
+def test_verification_reuses_page_and_reports_checked_pages(job, monkeypatch):
+    source, output, options = job
+    searches, progress = [], []
+    search = p.Page.search_for
+
+    def record_search(page, text, **kwargs):
+        searches.append((text, kwargs.get('textpage')))
+        return search(page, text, **kwargs)
+
+    def recognize(self, image, index):
+        return [OCRLine(text, (100, y, 550, y + 45),
+                        (100, y, 550, y, 550, y + 45, 100, y + 45), .99, index)
+                for text, y in [('项目', 100), ('编号', 200), ('项目', 300)]]
+
+    monkeypatch.setattr(DeterministicEngine, 'recognize', recognize)
+    monkeypatch.setattr(p.Page, 'search_for', record_search)
+    run_ocr(source, output, [0], options, lambda *args: progress.append(args))
+    assert [text for text, _ in searches] == ['项目', '编号']
+    assert searches[0][1] is not None and searches[1][1] is searches[0][1]
+    assert progress[-3:] == [(0, 2, '正在校验第 1 页'), (1, 2, '正在校验第 2 页'), (2, 2, '已完成校验')]
+
+
+def test_cancel_during_output_verification_does_not_publish(job):
+    source, output, options = job
+    cancelled = False
+    def progress(current, total, message):
+        nonlocal cancelled
+        if '正在校验第' in message:
+            cancelled = True
+    with pytest.raises(OperationCancelled):
+        run_ocr(source, output, [0], options, progress, lambda: cancelled)
+    assert set(source.parent.iterdir()) == {source}
+
+
 def test_all_failed_pages_produce_no_final_pdf(job, monkeypatch):
     source, output, options = job
     monkeypatch.setattr(DeterministicEngine, 'fail', True)

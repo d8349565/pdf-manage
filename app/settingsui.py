@@ -30,6 +30,7 @@ from app.themes import (
     FONT_SCALES, FONT_SCALE_SETTING, THEMES, THEME_SETTING,
     current_theme, saved_font_scale, scaled_font_pixels, set_theme_style, theme_manager, theme_swatch,
 )
+from app.translation.config import SELECTION_BAR_KEY
 from app.updates import (
     AUTOMATIC_UPDATES_KEY, UPDATE_APIS, UPDATE_REMINDERS_KEY, UPDATE_SOURCE_KEY, update_check_disclosure,
 )
@@ -37,7 +38,7 @@ from app.updates import (
 RESUME_LAST_KEY = 'reading/resumeLast'
 
 SETTINGS_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ('general', mark_text('常规'), mark_text('界面字号、窗口打开方式、启动恢复、语言与主题'), 'sliders'),
+    ('general', mark_text('常规'), mark_text('界面字号、窗口打开方式、阅读交互、语言与主题'), 'sliders'),
     ('saving', mark_text('保存与备份'), mark_text('默认保存策略与覆盖原文件前的安全提醒'), 'save'),
     ('storage', mark_text('存储管理'), mark_text('管理 OCR 组件、任务缓存、默认输出位置与磁盘空间'), 'hard-drive'),
     ('translation', mark_text('翻译设置'), mark_text('配置翻译服务商、接口模型、密钥与阅读翻译偏好'), 'translate'),
@@ -238,6 +239,7 @@ class SettingsCenterDialog(QDialog):
         self._storage_panel = None
         self._translation_panel = None
         self._context_panel = None
+        self.selection_bar_switch = None
         self._theme_buttons: dict[str, QPushButton] = {}
         self._shortcut_summary_label = None
         self._shortcut_notice_label = None
@@ -376,10 +378,10 @@ class SettingsCenterDialog(QDialog):
             self.nav.setFocus()
 
     def filter_sections(self, text):
-        aliases = (tr('默认打开 窗口 继续阅读 界面大小') + ' ' + tr('快速启动') + ' ' + tr('系统托盘'),
+        aliases = (tr('默认打开 窗口 继续阅读 界面大小') + ' ' + tr('快速启动') + ' ' + tr('系统托盘') + ' ' + tr('划词 浮条 快捷浮条 提示框 选择文字 选字 复制 阅读交互'),
                    ' '.join((tr('保存方式 保存位置 另存 备份'), tr('提取文件名 文件名 时间戳 抽取 extract filename timestamp'),
                              tr('固定文字'), tr('自定义组合'), tr('插入字段'))),
-                   tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型'), tr('快捷键 按键'),
+                   tr('保存位置 输出目录 缓存 OCR'), tr('API Key 翻译 模型') + ' ' + tr('划词 浮条 快捷浮条 阅读偏好'), tr('快捷键 按键'),
                    tr('默认打开 默认程序 右键菜单 更新 下载'))
         query = text.casefold().split()
         matches = []
@@ -447,6 +449,12 @@ class SettingsCenterDialog(QDialog):
             )
             if ok:
                 panel.reset_initial(controller.config, selection_bar_hidden=controller.selection_bar_hidden_for_session)
+                saved_bar = controller.config.show_selection_bar and not controller.selection_bar_hidden_for_session
+                if SELECTION_BAR_KEY in self._saved:
+                    self._saved[SELECTION_BAR_KEY] = saved_bar
+                self._pending.pop(SELECTION_BAR_KEY, None)
+                changes.pop(SELECTION_BAR_KEY, None)
+                self._sync_selection_bar_switch(saved_bar)
             panel._set_feedback(translation_message, 'ok' if ok else 'error')
             if not ok:
                 self.select_tab('translation')
@@ -483,6 +491,14 @@ class SettingsCenterDialog(QDialog):
                 if recent is not None:
                     with QSignalBlocker(recent.resume):
                         recent.resume.setChecked(changes[RESUME_LAST_KEY])
+            if SELECTION_BAR_KEY in changes:
+                self.host._apply_selection_bar_preference(bool(changes[SELECTION_BAR_KEY]))
+                if self._translation_panel is not None:
+                    controller = self.host._ensure_translation()
+                    self._translation_panel.reset_initial(
+                        controller.config, selection_bar_hidden=controller.selection_bar_hidden_for_session,
+                    )
+                self._sync_selection_bar_switch(bool(changes[SELECTION_BAR_KEY]))
             if MODE_KEY in changes and hasattr(self.host, '_sync_controls'):
                 self.host._sync_controls()
             if SKIP_CONFIRMATION_KEY in changes:
@@ -494,8 +510,10 @@ class SettingsCenterDialog(QDialog):
         self.apply_button.setEnabled(False)
         if LANGUAGE_KEY in changes:
             self._set_status(tr('设置已保存。界面语言将在下次启动时生效。'))
+        elif changes or self.current_tab != 'translation':
+            self._set_status(tr('设置已保存并应用。'))
         else:
-            self._set_status(tr('设置已保存并应用。') if changes else translation_message)
+            self._set_status(translation_message)
         return True
 
     def _on_nav_changed(self, row: int) -> None:
@@ -686,6 +704,22 @@ class SettingsCenterDialog(QDialog):
         win_layout.addWidget(self.resume_last_switch)
         layout.addWidget(win_card)
 
+        # Reading interaction
+        reading_card, reading_layout = _card(content, tr('阅读交互'))
+        saved_selection_bar = self.host.selection_bar_enabled()
+        self._saved[SELECTION_BAR_KEY] = saved_selection_bar
+        self.selection_bar_switch = SettingSwitch(
+            tr('划词时显示快捷浮条'),
+            self._selection_bar_detail_text(),
+            reading_card,
+        )
+        initial_bar = (self._translation_panel.show_selection_bar_check.isChecked()
+                       if self._translation_panel is not None else saved_selection_bar)
+        self.selection_bar_switch.setChecked(initial_bar)
+        self.selection_bar_switch.toggled.connect(self._on_general_selection_bar_toggled)
+        reading_layout.addWidget(self.selection_bar_switch)
+        layout.addWidget(reading_card)
+
         # Language
         lang_card, lang_layout = _card(content, tr('界面语言 / Language'))
         self.language_combo = QComboBox(lang_card)
@@ -868,6 +902,33 @@ class SettingsCenterDialog(QDialog):
         layout.addStretch(1)
         return _scrollable_page(content)
 
+    def _selection_bar_detail_text(self) -> str:
+        if self.host.selection_bar_hidden_for_session():
+            return tr('本次运行已临时隐藏，重新开启并保存可恢复。')
+        return tr('默认关闭，选中文字后可用 Ctrl+C 复制或右键操作；开启后会在选区旁显示快捷浮条。')
+
+    def _sync_selection_bar_switch(self, checked: bool) -> None:
+        if self.selection_bar_switch is None:
+            return
+        with QSignalBlocker(self.selection_bar_switch):
+            self.selection_bar_switch.setChecked(bool(checked))
+        self.selection_bar_switch.setDetail(self._selection_bar_detail_text())
+
+    def _on_general_selection_bar_toggled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self._stage_preference(SELECTION_BAR_KEY, enabled)
+        if self._translation_panel is not None:
+            with QSignalBlocker(self._translation_panel.show_selection_bar_check):
+                self._translation_panel.show_selection_bar_check.setChecked(enabled)
+            self._draft_changed()
+
+    def _on_translation_selection_bar_toggled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if self.selection_bar_switch is not None:
+            with QSignalBlocker(self.selection_bar_switch):
+                self.selection_bar_switch.setChecked(enabled)
+            self._stage_preference(SELECTION_BAR_KEY, enabled)
+
     # --- Section 4: Translation ---
 
     def _build_translation_page(self) -> QWidget:
@@ -883,6 +944,10 @@ class SettingsCenterDialog(QDialog):
             controller.config, controller.client, container, initial_tab=0, show_save=False,
             selection_bar_hidden=controller.selection_bar_hidden_for_session,
         )
+        if SELECTION_BAR_KEY in self._pending:
+            with QSignalBlocker(self._translation_panel.show_selection_bar_check):
+                self._translation_panel.show_selection_bar_check.setChecked(bool(self._pending[SELECTION_BAR_KEY]))
+        self._translation_panel.show_selection_bar_check.toggled.connect(self._on_translation_selection_bar_toggled)
         self._translation_panel.draft_changed.connect(self._draft_changed)
         layout.addWidget(self._translation_panel, 1)
         return container

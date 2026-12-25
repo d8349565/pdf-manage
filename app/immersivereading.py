@@ -3,7 +3,7 @@ from app.i18n import tr, mark_text
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QPropertyAnimation, QEasingCurve, QSize, QTimer, Qt
 from PyQt6.QtGui import QAction, QCursor, QIcon, QRegion
 from PyQt6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QSplitterHandle, QStyle, QStyleOptionTab, QStylePainter, QTabBar,
+    QApplication, QFrame, QHBoxLayout, QLabel, QSplitterHandle, QStyle, QStyleOptionTab, QStylePainter, QTabBar,
     QToolButton, QWidget,
 )
 
@@ -64,6 +64,154 @@ class SidebarModeBar(QTabBar):
             icon_rect = QRect(QPoint(), self.iconSize())
             icon_rect.moveCenter(option.rect.center())
             option.icon.paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter, mode)
+
+
+class _FullscreenBar(QFrame):
+    """Observe the fullscreen window's top edge without putting a hit target over the PDF."""
+
+    def __init__(self, control):
+        super().__init__(control.host)
+        self.control = control
+        self.host = control.host
+        self._window = None
+        self._shown = False
+        self._keyboard_focus = False
+        self.hide()
+        self.hint = QLabel(tr('按 Esc 退出全屏，鼠标移至顶部显示工具栏'), self.host)
+        self.hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hint.hide()
+        set_theme_style(self.hint, '''
+            QLabel { background: #FFFFFF; color: #334155; border: 1px solid #D7E3DF;
+                     border-radius: 6px; padding: 5px 10px; font-size: 12px; }
+        ''')
+        self.reveal_timer = QTimer(self, singleShot=True, interval=150)
+        self.reveal_timer.timeout.connect(self._reveal)
+        self.hide_timer = QTimer(self, singleShot=True)
+        self.hide_timer.timeout.connect(self._hide_if_away)
+        self.slide = QPropertyAnimation(self, b'pos', self)
+        self.slide.finished.connect(self._finish_slide)
+
+    def sync(self, enabled):
+        window = self.host.windowHandle() if enabled else None
+        if self._window is window:
+            return
+        if self._window is not None:
+            self._window.removeEventFilter(self)
+            self._dismiss()
+        self._window = window
+        if window is not None:
+            window.installEventFilter(self)
+            self._shown = True
+            self.reposition()
+            self.show()
+            self.hint.show()
+            self.hide_timer.start(2000)
+
+    def _dismiss(self):
+        self.reveal_timer.stop()
+        self.hide_timer.stop()
+        self.slide.stop()
+        self._shown = self._keyboard_focus = False
+        self.hint.hide()
+        self.hide()
+
+    def reposition(self):
+        if self._window is None:
+            return
+        self.adjustSize()
+        self.hint.adjustSize()
+        if self.slide.state() == QPropertyAnimation.State.Running:
+            self.slide.stop()
+            self._finish_slide()
+        self.move((self.host.width() - self.width()) // 2, 8)
+        self.hint.move((self.host.width() - self.hint.width()) // 2, self.height() + 14)
+        self.raise_()
+        self.hint.raise_()
+
+    def _move_bar(self, shown):
+        self.slide.stop()
+        self._shown = shown
+        if shown and self.isHidden():
+            self.move(self.x(), -self.height())
+            self.show()
+            self.raise_()
+        target = QPoint(self.x(), 8 if shown else -self.height())
+        duration = min(150, self.control._animation_duration())
+        if duration <= 0 or self.pos() == target:
+            self.move(target)
+            self._finish_slide()
+            return
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.slide.setDuration(max(1, round(duration * abs(self.y() - target.y()) / (self.height() + 8))))
+        self.slide.setStartValue(self.pos())
+        self.slide.setEndValue(target)
+        self.slide.start()
+
+    def _finish_slide(self):
+        if not self._shown:
+            self.hide()
+
+    def _at_edge(self, pos):
+        return 0 <= pos.y() < 6 and 0 <= pos.x() < self.host.width()
+
+    def _near(self, pos):
+        # Keep the path from the screen edge to the buttons open, including the top gap.
+        return self._at_edge(pos) or QRect(self.x() - 6, 0, self.width() + 12, self.height() + 14).contains(pos)
+
+    def _busy(self):
+        return (self.control._page_dragging or QApplication.activePopupWidget()
+                or QApplication.activeModalWidget() or getattr(self.host, '_task_dialog', None)
+                or self.host.reader_interaction.busy_gesture())
+
+    def _reveal(self):
+        if (self._window is not None and self.host.isActiveWindow() and not self._busy()
+                and self._at_edge(self.host.mapFromGlobal(QCursor.pos()))):
+            self._move_bar(True)
+
+    def _hide_if_away(self):
+        self.hint.hide()
+        if self._keyboard_focus or self._near(self.host.mapFromGlobal(QCursor.pos())):
+            return
+        self._move_bar(False)
+
+    def _pointer(self, pos):
+        if self._shown:
+            if not self.hint.isHidden() or self._keyboard_focus:
+                return
+            if self._near(pos):
+                self.hide_timer.stop()
+            elif not self.hide_timer.isActive():
+                self.hide_timer.start(800)
+        elif not self.isHidden() and self._near(pos) and not self._busy():
+            # Reverse an in-flight dismissal if the pointer comes straight back.
+            self._move_bar(True)
+        elif not self._at_edge(pos) or self._busy():
+            self.reveal_timer.stop()
+        elif not self.reveal_timer.isActive():
+            self.reveal_timer.start()
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if watched is self._window:
+            if kind == QEvent.Type.MouseMove and event.buttons() and not self._shown:
+                self.reveal_timer.stop()
+            elif kind in (QEvent.Type.MouseMove, QEvent.Type.Enter):
+                self._pointer(event.position().toPoint())
+            elif kind == QEvent.Type.MouseButtonPress:
+                self.reveal_timer.stop()
+                self._keyboard_focus = False
+            elif kind == QEvent.Type.Leave:
+                self._pointer(QPoint(-1, -1))
+            elif kind == QEvent.Type.WindowDeactivate:
+                self._dismiss()
+            elif kind == QEvent.Type.Resize:
+                self.reposition()
+        elif self._window is not None and kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            self._keyboard_focus = (kind == QEvent.Type.FocusIn and event.reason() in
+                                    (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason))
+            if self._shown:
+                self._pointer(self.host.mapFromGlobal(QCursor.pos()))
+        return False
 
 
 class ImmersiveReading(QObject):
@@ -157,29 +305,35 @@ class ImmersiveReading(QObject):
         self.borderless_action.setToolTip(tr('只显示页面，页面外背景跟随纸面颜色；按 Esc 退出'))
         self.borderless_action.toggled.connect(self.set_borderless)
         host.addAction(self.borderless_action)
-        self.fullscreen_bar = QFrame(self.surface)
+        self.fullscreen_bar = _FullscreenBar(self)
         self.fullscreen_bar.setObjectName('fullscreenReaderBar')
         set_theme_style(self.fullscreen_bar, '''
             QFrame#fullscreenReaderBar {
                 background: #FFFFFF; border: 1px solid #D7E3DF; border-radius: 8px;
             }
-            QToolButton#exitFullscreen {
-                min-height: 26px; padding: 0 6px; border-radius: 6px;
-            }
+            QFrame#fullscreenDivider { background: #D7E3DF; border: none; }
+            QToolButton#exitFullscreen { min-width: 26px; min-height: 26px; padding: 0; border-radius: 6px; }
         ''')
         row = QHBoxLayout(self.fullscreen_bar)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(4)
         self.layout_strip = host._make_reading_layout_strip(self.fullscreen_bar)
         row.addWidget(self.layout_strip)
+        self.fullscreen_divider = QFrame(self.fullscreen_bar)
+        self.fullscreen_divider.setObjectName('fullscreenDivider')
+        self.fullscreen_divider.setFixedSize(1, 16)
+        row.addWidget(self.fullscreen_divider)
         self.exit_button = QToolButton(self.fullscreen_bar)
         self.exit_button.setObjectName('exitFullscreen')
-        self.exit_button.setFixedHeight(28)
-        self.exit_button.setText(host.shortcut_manager.hint('view.fullscreen', tr('退出全屏')))
+        self.exit_button.setFixedSize(28, 28)
+        self.exit_button.setIcon(toolbar_icon('exit-fullscreen', '#526B63', 18))
+        self.exit_button.setIconSize(QSize(18, 18))
+        self.exit_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.exit_button.setAccessibleName(tr('退出全屏阅读'))
         self.exit_button.clicked.connect(lambda: self.fullscreen_action.setChecked(False))
         row.addWidget(self.exit_button)
-        self.fullscreen_bar.hide()
+        for button in self.fullscreen_bar.findChildren(QToolButton):
+            button.installEventFilter(self.fullscreen_bar)
         self.animation = QPropertyAnimation(self.panel, b'pos', self)
         self.animation.valueChanged.connect(self._sync_edge)
         self.animation.finished.connect(self._finished)
@@ -287,7 +441,7 @@ class ImmersiveReading(QObject):
             self.overlay.hide()
             self.panel.hide()
             self.edge.hide()
-            self.fullscreen_bar.hide()
+            self.fullscreen_bar.sync(False)
             for widget, _ in self._borderless_chrome:
                 widget.hide()
             translation = getattr(self.host, '_translation', None)
@@ -304,7 +458,8 @@ class ImmersiveReading(QObject):
         if not auto:
             self.panel.setVisible(available and self.host.act_pages.isChecked())
         self.layout_strip.setVisible(available)
-        self.fullscreen_bar.setVisible(self.fullscreen)
+        self.fullscreen_divider.setVisible(available)
+        self.fullscreen_bar.sync(self.fullscreen and self.host.isFullScreen())
         if self.fullscreen:
             for widget, _ in self._saved_chrome:
                 widget.hide()
@@ -335,9 +490,7 @@ class ImmersiveReading(QObject):
 
     def _position(self):
         if self.fullscreen:
-            self.fullscreen_bar.adjustSize()
-            self.fullscreen_bar.move(max(0, self.surface.width() - self.fullscreen_bar.width() - 12), 8)
-            self.fullscreen_bar.raise_()
+            self.fullscreen_bar.reposition()
         if self.auto_action.isChecked():
             minimum = max(180, self.panel.minimumSizeHint().width())
             width = max(minimum, min(self._preferred_width or 300, self.surface.width() - 48))
@@ -371,7 +524,7 @@ class ImmersiveReading(QObject):
     def sync_shortcut_hints(self):
         manager = self.host.shortcut_manager
         self.edge.setToolTip(manager.hint('view.pages', tr('收起侧栏') if self.expanded else tr('页面与大纲侧栏')))
-        self.exit_button.setText(manager.hint('view.fullscreen', tr('退出全屏')))
+        self.exit_button.setToolTip(manager.hint('view.fullscreen', tr('退出全屏')))
 
     def _toggle(self, *, keyboard=False):
         self.collapse() if self.expanded else self.reveal(keyboard=keyboard)
@@ -629,6 +782,7 @@ class ImmersiveReading(QObject):
 
     def shutdown(self):
         self._active = False
+        self.fullscreen_bar.sync(False)
         QApplication.instance().removeEventFilter(self)
         for widget in (self.edge, self.surface, self.panel, self.host):
             widget.removeEventFilter(self)

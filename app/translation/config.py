@@ -19,10 +19,11 @@ SETTINGS_PREFIX = 'translation/'
 _LEGACY_KEY = SETTINGS_PREFIX + 'apiKeyProtected'
 _SESSION_ONLY = SETTINGS_PREFIX + 'sessionOnlyKey'
 _SERVICE_REVISION = SETTINGS_PREFIX + 'serviceRevision'
-SELECTION_BAR_KEY = SETTINGS_PREFIX + 'showSelectionBar'
+SELECTION_BAR_KEY = 'reading/showSelectionBar'
+DEFAULT_SHOW_SELECTION_BAR = False
 _READING_SWITCHES = {
     'auto_translate_selection': (SETTINGS_PREFIX + 'autoTranslateSelection', False),
-    'show_selection_bar': (SELECTION_BAR_KEY, True),
+    'show_selection_bar': (SELECTION_BAR_KEY, DEFAULT_SHOW_SELECTION_BAR),
     'show_bilingual': (SETTINGS_PREFIX + 'showBilingual', False),
     'skip_header_footer': (SETTINGS_PREFIX + 'skipHeaderFooter', True),
     'auto_translate_on_page_turn': (SETTINGS_PREFIX + 'autoTranslateOnPageTurn', False),
@@ -190,7 +191,7 @@ class TranslationSettings:
     target_language: str = 'zh-CN'
     view_mode: str = 'side'  # 'side' | 'overlay'
     auto_translate_selection: bool = False
-    show_selection_bar: bool = True
+    show_selection_bar: bool = DEFAULT_SHOW_SELECTION_BAR
     show_bilingual: bool = False
     skip_header_footer: bool = True
     auto_translate_on_page_turn: bool = False
@@ -257,6 +258,10 @@ class TranslationSettings:
             return ''
         scheme, host, port = origin
         return f'{self.provider} {scheme}://{host}:{port}'
+
+
+def show_selection_bar_enabled(qsettings) -> bool:
+    return qsettings.value(SELECTION_BAR_KEY, DEFAULT_SHOW_SELECTION_BAR, type=bool)
 
 
 def service_revision(qsettings) -> str:

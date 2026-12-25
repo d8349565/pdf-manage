@@ -49,7 +49,7 @@ def has_effective_text(page, *, image_dominant=None):
     area = page.rect.width * page.rect.height
     # A short page produced by this feature is already a complete, validated OCR layer.
     # Do not run it again merely because it falls below the mixed-page text threshold.
-    if any(font[4] == 'ZhiXuOCR' for font in page.get_fonts()):
+    if any(font[4] == 'ZhiXuOCR' or font[4].startswith('ZhiXuOCRExtra') for font in page.get_fonts()):
         if any(span['type'] == 3 and any(chr(char[0]).isalnum() for char in span['chars'])
                for span in page.get_texttrace()):
             return True

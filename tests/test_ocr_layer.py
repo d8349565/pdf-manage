@@ -110,3 +110,22 @@ def test_short_ocr_layer_is_skipped_but_page_number_is_not():
         doc.subset_fonts()
         with p.open(stream=doc.tobytes(), filetype='pdf') as reopened:
             assert has_effective_text(reopened[0])
+
+
+@pytest.mark.parametrize('text', ['甲☑𠮷乙', '额✖\ufe0f100', '编号𠀀𠀁𠀂', '√✔ ₹123.45'])
+def test_fallback_only_page_round_trips_with_invisible_marks(text):
+    with p.open() as doc:
+        page = doc.new_page()
+        before = page.get_pixmap()
+        lines = [OCRLine(value, (100, y, 500, y + 40),
+                         (100, y, 500, y, 500, y + 40, 100, y + 40), .99, 0)
+                 for value, y in [(text, 100), ('\u200b', 250)]]
+        written = add_text_layer(page, lines, before, dpi=72)
+        assert [word for word, _ in written] == [text]
+        doc.subset_fonts()
+        with p.open(stream=doc.tobytes(garbage=4, deflate=True), filetype='pdf') as saved:
+            output = saved[0]
+            assert output.get_text().strip() == text
+            assert output.search_for(text)[0].intersects(written[0][1])
+            assert has_effective_text(output, image_dominant=True)
+            assert output.get_pixmap().samples == before.samples

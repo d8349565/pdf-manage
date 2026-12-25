@@ -41,12 +41,12 @@ EXPECTED={
     ('工具','安全与副本'):['加密另存','解密另存','制作可编辑副本'],
     ('转换',):['Word 转 PDF','图片转 PDF','Markdown 转 PDF','PDF 转 Word','PDF 转 Excel','PDF 转 TXT','PDF 转图片','PDF 转图片版','压缩图片'],
     ('视图',):['阅读模式','整理页面','阅读配色','恢复文档原色','页面栏','大纲书签','附件','工具面板','翻译面板','侧栏自动隐藏',
-             '全屏阅读','无边框模式','显示阅读悬浮球','恢复界面布局'],
+             '全屏阅读','无边框模式','显示阅读悬浮球','划词时显示快捷浮条','恢复界面布局'],
     ('视图','阅读布局与适配'):['手形拖动','选择文字','单页连续','双页对开','四页预览（2×2）','适合页面','适合宽度','手动缩放','放大','缩小','将当前视图设为默认'],
     ('视图','界面主题'):['石墨','原版绿（默认）','远山','赤陶','夜航（深色）'],
     ('阅读悬浮球',):['手形拖动','选择文字','单页连续','双页对开','四页预览（2×2）','适合页面','适合宽度','手动缩放','将当前视图设为默认',
                   '阅读配色','恢复文档原色','全屏阅读','无边框模式','侧栏自动隐藏','本次运行隐藏悬浮球'],
-    ('帮助',):['操作指南','功能全览','贡献者致谢','关于纸序 PDF'],
+    ('帮助',):['操作指南','功能全览','贡献者致谢','支持作者','关于纸序 PDF'],
 }
 
 
@@ -348,6 +348,35 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         assert '盖章' not in [button.text() for button in window.findChildren(type(window.arrange_size_button))]
     finally:
         window.ws.reset();window.store.close_all();window.close();qapp.processEvents()
+
+
+def test_support_uses_one_action_from_home_help_and_search(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QPushButton
+    from app import aboutui
+    from app.i18n import tr
+
+    opened = []
+    monkeypatch.setattr(aboutui, 'show_support', opened.append)
+    window = MainWindow(resume_last=False)
+    try:
+        window.show()
+        qapp.processEvents()
+        action = window._shortcut_actions['app.support']
+        assert action in window.help_menu.actions()
+        link = next(b for b in window.preview_empty.findChildren(QPushButton)
+                    if b.property('homeLink') and b.accessibleName() == action.text())
+        link.click()
+        action.trigger()
+        window.show_command_search()
+        search = window.command_search
+        for phrase in (tr('支持作者'), '赞赏', '鸣谢'):
+            search.query.setText(phrase)
+            assert search.list.currentItem().data(Qt.ItemDataRole.UserRole) == 'app.support'
+        search.run(search.list.currentItem())
+        assert opened == [window] * 3
+    finally:
+        window.close()
+        qapp.processEvents()
 
 
 def test_feature_overview_opens_the_standalone_html(qapp, monkeypatch):

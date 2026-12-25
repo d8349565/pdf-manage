@@ -192,6 +192,21 @@ def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_h
     return lines, p.Point(), dpi
 
 
+def _verify_search_layer(page, written, cancel):
+    # Match Page.search_for's defaults, including ligatures and hyphenation.
+    flags = (p.TEXT_DEHYPHENATE | p.TEXT_PRESERVE_WHITESPACE |
+             p.TEXT_PRESERVE_LIGATURES | p.TEXT_MEDIABOX_CLIP)
+    textpage = page.get_textpage(flags=flags)
+    searches = {}
+    for text, box in written:
+        check_cancel(cancel)
+        if text not in searches:
+            searches[text] = page.search_for(text, textpage=textpage)
+        if not any(hit.intersects(box) and (hit & box).get_area() >= box.get_area() * .4
+                   for hit in searches[text]):
+            raise OCRError(f'第 {page.number + 1} 页文字搜索或位置校验失败，未提交结果。')
+
+
 def run_ocr(source_path, destination_path, page_indices, options=None,
             progress_callback=None, cancel_check=None):
     options = options or OCROptions()
@@ -418,7 +433,9 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                 drain_all()
                 if failures and not processed:
                     raise OCRError('未生成识别结果：' + '；'.join(f'第 {i + 1} 页：{why}' for i, why in failures))
-                report(0, 0, '正在保存并校验搜索文字层')
+                # Count verified pages only, including skipped and unselected pages.
+                pages_to_verify = doc.page_count
+                report(0, pages_to_verify, tr('正在整理搜索文字层'))
                 if safety.signature == 'present':
                     from app.pdfsecurity import freeze_signatures
                     freeze_signatures(doc, cancel=cancel_check)
@@ -427,7 +444,9 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     destination.parent, prefix='.zhixu-ocr-', suffix='.pdf', cancel=cancel_check)
                 os.close(fd)
                 doc.subset_fonts()
+                report(0, pages_to_verify, tr('正在保存 PDF 副本'))
                 doc.save(temp, garbage=4, deflate=True, encryption=p.PDF_ENCRYPT_KEEP, raise_on_repair=True)
+                check_cancel(cancel_check)
                 with p.open(temp) as check:
                     if check.needs_pass and not check.authenticate(options.password or ''):
                         raise OCRError('输出 PDF 密码验证失败，未提交结果。')
@@ -435,27 +454,21 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         raise OCRError('输出 PDF 页面或导航结构校验失败，未提交结果。')
                     if safety.signature == 'present' and signature_state(check) != 'none':
                         raise OCRError('输出 PDF 未能移除原数字签名，未提交结果。')
-                    for index, written in checks.items():
-                        check_cancel(cancel_check)
-                        page = check[index]
-                        searches = {}
-                        for text, box in written:
-                            check_cancel(cancel_check)
-                            if text not in searches:
-                                searches[text] = page.search_for(text)
-                            hits = searches[text]
-                            if not any(hit.intersects(box) and (hit & box).get_area() >= box.get_area() * .4 for hit in hits):
-                                raise OCRError(f'第 {index + 1} 页文字搜索或位置校验失败，未提交结果。')
-                        if _appearance_digest(page) != appearances[index]:
-                            raise OCRError('输出页面显示校验失败，未提交结果。')
                     # Font subsetting can touch shared resources: also verify skipped/unselected pages.
                     with p.open(source) as original:
                         if original.needs_pass and not original.authenticate(options.password or ''):
                             raise OCRError('原文档在校验期间无法授权，未提交结果。')
                         for index in range(doc.page_count):
+                            report(index, pages_to_verify, tr('正在校验第 {p0} 页', p0=index + 1))
                             check_cancel(cancel_check)
-                            if index not in checks and _appearance_digest(original[index]) != _appearance_digest(check[index]):
+                            page = check[index]
+                            if index in checks:
+                                _verify_search_layer(page, checks[index], cancel_check)
+                                if _appearance_digest(page) != appearances[index]:
+                                    raise OCRError('输出页面显示校验失败，未提交结果。')
+                            elif _appearance_digest(original[index]) != _appearance_digest(page):
                                 raise OCRError('未识别页面的可见内容校验失败，未提交结果。')
+                report(pages_to_verify, pages_to_verify, tr('已完成校验'))
             if stamp(source) != source_stamp:
                 raise OCRError('识别期间原文件发生变化，未提交过期结果。')
             commit_file(temp, destination, None, cancel=cancel_check)

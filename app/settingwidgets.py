@@ -24,10 +24,11 @@ class SettingSwitch(QCheckBox):
         labels = QVBoxLayout(self)
         labels.setContentsMargins(0, 5, self._TRACK_WIDTH + self._TRACK_INSET + 12, 5)
         labels.setSpacing(2)
-        for text, style, wrap in (
+        self._detail_label = None
+        for index, (text, style, wrap) in enumerate((
             (title, "color: #134E4A;", False),
             (detail, "color: #4D6B67; font-size: 12px;", True),
-        ):
+        )):
             if text:
                 label = QLabel(text)
                 label.setTextFormat(Qt.TextFormat.PlainText)
@@ -35,6 +36,13 @@ class SettingSwitch(QCheckBox):
                 label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 set_theme_style(label, f"QLabel {{ {style} }} QLabel:disabled {{ color: #94A3B8; }}")
                 labels.addWidget(label)
+                if index == 1:
+                    self._detail_label = label
+
+    def setDetail(self, detail: str) -> None:
+        self.setAccessibleDescription(detail)
+        if self._detail_label is not None:
+            self._detail_label.setText(detail)
 
     def sizeHint(self):
         return self.layout().sizeHint()

@@ -1027,6 +1027,7 @@ def test_mainwindow_translation_workflow_themes_and_permissions(qapp, tmp_path):
         assert len(mgr.requests) == requests_after_page1
 
         # Selection mini-bar must not steal focus from preview_view
+        assert win.set_selection_bar_enabled(True, announce=False)
         win.preview_view.setFocus()
         _wait_until(win._reading_preload_ready)
         controller.on_text_selected('Thermal Management Overview', 0, None)
@@ -1089,7 +1090,9 @@ def translation_window(qapp, tmp_path):
     controller = window._translation
     manager = _FakeNetworkManager(_translation_reply)
     controller.client._manager = controller.client._direct_manager = manager
-    controller.config = TranslationSettings(api_key='sk-test', privacy_accepted=True, session_only_key=True)
+    controller.config = TranslationSettings(api_key='sk-test', privacy_accepted=True, session_only_key=True,
+                                            show_selection_bar=True)
+    assert window.set_selection_bar_enabled(True, announce=False)
     controller.sync_page(force=True)
     QTest.qWait(30)
     try:
@@ -2323,6 +2326,19 @@ def test_word_request_context_and_request_count(translation_window, service):
         assert 'MOSFET' not in data['reference']
 
 
+def test_enabling_toolbar_does_not_retranslate_existing_selection(translation_window):
+    window, controller, manager = translation_window
+    assert window.set_selection_bar_enabled(False, announce=False)
+    assert not controller._on_options_changed({'auto_translate_selection': True})
+    window.store.text_snapshot(window.ws.pages[0], include_tables=False)
+    _drag_preview(window, (49, 115), (345, 115))
+    _wait_until(lambda: len(manager.requests) == 1 and controller.bubble.copy_btn.isEnabled())
+    controller.bubble.close_btn.click()
+    window.selection_bar_action.trigger()
+    _wait_until(controller.mini_bar.isVisible)
+    assert len(manager.requests) == 1 and not controller.bubble.isVisible()
+
+
 def test_selection_right_click_and_configured_shortcut(translation_window, monkeypatch):
     window, controller, manager = translation_window
     window.store.text_snapshot(window.ws.pages[0], include_tables=False)
@@ -2553,7 +2569,7 @@ def test_client_errors_follow_ui_language(tmp_path):
         initialize_language(settings)
 
 
-def test_translated_short_line_is_selectable_from_its_trailing_whitespace(translation_window):
+def test_translated_short_line_is_selectable_from_its_trailing_whitespace(translation_window, monkeypatch):
     window, controller, manager = translation_window
     from app.pdfedits import selection_range
     from app.translation.visibletext import excerpt
@@ -2587,6 +2603,11 @@ def test_translated_short_line_is_selectable_from_its_trailing_whitespace(transl
         QTest.keyClick(view, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
         assert ''.join(QApplication.clipboard().text().split()) == wanted
         assert not controller.mini_bar.isVisible() and not manager.requests
+        labels = []
+        monkeypatch.setattr(QMenu, 'exec', lambda menu, pos: labels.extend(
+            action.text().split('\t')[0] for action in menu.actions()))
+        window.text_selection.menu(QPoint(80, 80))
+        assert labels == ['复制译文', '取消选择']
 
 
 def test_selection_and_toolbar_translation_buttons_follow_service_readiness(translation_window, monkeypatch):
@@ -2670,6 +2691,127 @@ def test_selection_mini_bar_uses_icon_only_buttons_and_help_menu(translation_win
     window.text_selection.clear()
     _drag_preview(window, (49, 115), (345, 115))
     _wait_until(bar.isVisible)
+
+
+def test_selection_bar_defaults_off_and_restores_from_context_view_and_settings(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtGui import QContextMenuEvent
+    from app.commandui import CommandSearch
+    from app.settingsui import SettingsCenterDialog
+    from app.ui import MainWindow
+
+    settings = QSettings(str(tmp_path / 'quiet-selection.ini'), QSettings.Format.IniFormat)
+    # Legacy auto-saved translation/showSelectionBar=true must not keep old auto-popup enabled.
+    settings.setValue('translation/showSelectionBar', True)
+    settings.sync()
+    monkeypatch.setattr('app.ui.QSettings', lambda *_args: settings)
+    window = MainWindow()
+    window.resize(1200, 900)
+    window.show()
+    try:
+        assert window.open_files_in_tabs([str(_make_text_pdf(tmp_path / 'quiet.pdf'))])
+        assert not window.selection_bar_enabled()
+        assert not window.selection_bar_action.isChecked()
+        assert window.selection_bar_action in window.view_menu.actions()
+
+        # Quiet default: selecting text does not pop up the mini-bar or eagerly instantiate translation.
+        window.store.text_snapshot(window.ws.pages[0], include_tables=False)
+        _drag_preview(window, (49, 115), (345, 115))
+        QApplication.processEvents()
+        assert window.text_selection.text == 'Thermal Management Overview'
+        assert getattr(window, '_translation', None) is None
+
+        # Real mouse right-click QContextMenuEvent on preview viewport opens context menu.
+        captured_labels = []
+
+        def trigger_find(menu, _pos):
+            captured_labels[:] = [a.text() for a in menu.actions() if not a.isSeparator()]
+            toggle = next(a for a in menu.actions() if a.text() == '划词时显示快捷浮条')
+            assert toggle.isCheckable() and not toggle.isChecked()
+            next(a for a in menu.actions() if a.text() == '在文档中查找').trigger()
+
+        monkeypatch.setattr(QMenu, 'exec', trigger_find)
+        vp = window.preview_view.viewport()
+        click_pos = _viewport_point(window, 150, 115)
+        event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, click_pos, vp.mapToGlobal(click_pos))
+        QApplication.sendEvent(vp, event)
+        assert '在文档中查找' in captured_labels and '划词时显示快捷浮条' in captured_labels
+        assert window.search_bar.isVisible()
+        assert window.search_bar.input.text() == 'Thermal Management Overview'
+        window.search_bar.close_search()
+
+        # Keyboard context-menu event on preview_view also triggers the selection menu.
+        keyboard_seen = []
+        monkeypatch.setattr(QMenu, 'exec', lambda menu, _pos: keyboard_seen.append(
+            [a.text() for a in menu.actions() if not a.isSeparator()]))
+        kb_event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint(0, 0), vp.mapToGlobal(QPoint(0, 0)))
+        QApplication.sendEvent(window.preview_view, kb_event)
+        assert keyboard_seen and '复制文字' in keyboard_seen[0][0]
+
+        # Enabling from context menu persists, syncs View menu, and shows the mini-bar immediately.
+        def enable_bar_from_menu(menu, _pos):
+            next(a for a in menu.actions() if a.text() == '划词时显示快捷浮条').trigger()
+
+        monkeypatch.setattr(QMenu, 'exec', enable_bar_from_menu)
+        QApplication.sendEvent(vp, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, click_pos, vp.mapToGlobal(click_pos)))
+        controller = window._translation
+        _wait_until(controller.mini_bar.isVisible)
+        assert window.selection_bar_action.isChecked()
+        assert load_settings(settings).show_selection_bar is True
+
+        # Hiding for this session unchecks View menu; View menu restores it immediately.
+        controller.mini_bar.hide_session_action.trigger()
+        assert not controller.mini_bar.isVisible()
+        assert not window.selection_bar_action.isChecked()
+        window.selection_bar_action.trigger()
+        _wait_until(controller.mini_bar.isVisible)
+        assert window.selection_bar_action.isChecked()
+
+        # Permanently hiding from mini-bar updates View menu; Settings Center General <-> Translation stay in sync.
+        controller.mini_bar.hide_forever_action.trigger()
+        assert not controller.mini_bar.isVisible()
+        assert not window.selection_bar_action.isChecked()
+        assert load_settings(settings).show_selection_bar is False
+
+        dialog = SettingsCenterDialog(window, initial_tab='general')
+        try:
+            dialog.search.setText('划词')
+            visible_sections = [dialog.nav.item(i).data(Qt.ItemDataRole.UserRole)
+                                for i in range(dialog.nav.count()) if not dialog.nav.item(i).isHidden()]
+            assert 'general' in visible_sections and 'translation' in visible_sections
+            dialog.search.clear()
+
+            dialog.select_tab('general')
+            assert not dialog.selection_bar_switch.isChecked()
+            dialog.selection_bar_switch.click()
+            dialog.select_tab('translation')
+            assert dialog._translation_panel.show_selection_bar_check.isChecked()
+            dialog.select_tab('general')
+            assert dialog.apply_button.isEnabled()
+            dialog.apply_button.click()
+            assert not dialog.apply_button.isEnabled()
+            assert load_settings(settings).show_selection_bar is True
+            assert window.selection_bar_action.isChecked()
+        finally:
+            dialog.reject()
+            dialog.deleteLater()
+
+        # Command search finds the View menu entry by alias; reset_ui_preferences restores quiet default.
+        search = CommandSearch(window)
+        try:
+            search.query.setText('浮条')
+            keys = [search.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(search.list.count())]
+            assert 'view.toggle_selection_bar' in keys
+        finally:
+            search.reject()
+            search.deleteLater()
+
+        window.reset_ui_preferences()
+        assert not window.selection_bar_enabled()
+        assert not window.selection_bar_action.isChecked()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
 
 
 LAN_KEY_ENDPOINT = 'http://192.168.1.108:1234/v1/chat/completions'

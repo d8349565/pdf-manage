@@ -1,7 +1,11 @@
-"""Fit invisible CJK text to OCR quadrilaterals, in unrotated page coordinates."""
+"""Fit invisible search text to OCR quadrilaterals, in unrotated page coordinates."""
+from io import BytesIO
 from itertools import chain, pairwise
+import hashlib
 import math
 import re
+import unicodedata
+
 import pymupdf as p
 
 from app.ocr.contracts import OCRError
@@ -24,9 +28,61 @@ def _small_fragment_gap(line, following):
     return gap if 0 < gap <= advance / 2 else 0.0
 
 
+def _search_font(page, texts, font):
+    """Embed only character codes and advances for lines outside the CJK font."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.ttLib.tables._g_l_y_f import Glyph
+
+    chars = sorted(set(chain.from_iterable(texts)))
+    tag = hashlib.sha256(''.join(chars).encode('utf-8')).hexdigest()[:16]
+    name = 'ZhiXuOCRExtra' + tag
+    # Invisible OCR needs one distinct, searchable glyph per character, no outlines.
+    codes = {char: f'{i:04x}' for i, char in enumerate(chars, 1)}
+    cmap = {ord(char): 'g' + code for char, code in codes.items()}
+    glyphs = ['.notdef', *cmap.values()]
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(glyphs)
+    builder.setupCharacterMap(cmap)
+    builder.setupGlyf({key: Glyph() for key in glyphs})
+    # Match the usual advances. A variation selector must not open a gap in a word.
+    widths = {c: 0 if unicodedata.category(c) in ('Mn', 'Me', 'Cf')
+              else round(1000 * font.glyph_advance(ord(c))) or 1000 for c in chars}
+    metrics = {cmap[ord(c)]: (widths[c], 0) for c in chars}
+    builder.setupHorizontalMetrics({'.notdef': (1000, 0), **metrics})
+    builder.setupHorizontalHeader(ascent=850, descent=-150)
+    builder.setupNameTable({'familyName': name, 'styleName': 'Regular', 'psName': name})
+    builder.setupOS2(sTypoAscender=850, sTypoDescender=-150, usWinAscent=850, usWinDescent=150)
+    builder.setupPost()
+    data = BytesIO()
+    builder.save(data)
+    xref = page.insert_font(fontname=name, fontbuffer=data.getvalue())
+    if ord(chars[-1]) > 0xffff:
+        # MuPDF emits raw supplementary code points here. PDF ToUnicode needs
+        # UTF-16BE surrogate pairs, including when several such characters adjoin.
+        doc = page.parent
+        ref = int(doc.xref_get_key(xref, 'ToUnicode')[1].split()[0])
+        header, separator, _ = doc.xref_stream(ref).partition(b'endcodespacerange')
+        if not separator:
+            raise OCRError('无法生成搜索文字的字符映射，该页未写入。')
+        entries = [f'<{codes[c]}> <{c.encode("utf-16-be").hex()}>' for c in chars]
+        blocks = []
+        for i in range(0, len(entries), 100):
+            batch = entries[i:i + 100]
+            blocks.extend([f'{len(batch)} beginbfchar', *batch, 'endbfchar'])
+        doc.update_stream(ref, header + b'endcodespacerange\n' + '\n'.join(blocks).encode('ascii')
+                          + b'\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n')
+    return name, codes, widths
+
+
 def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True, horizontal_lines=()):
     font = p.Font('cjk')
-    page.insert_font(fontname='ZhiXuOCR', fontbuffer=font.buffer)
+    lines = tuple(lines)
+    texts = {line.text for line in lines if line.text.strip()}
+    fallback = {text for text in texts if any(c == '\ufffd' or not font.has_glyph(ord(c)) for c in text)}
+    if len(texts) > len(fallback):
+        page.insert_font(fontname='ZhiXuOCR', fontbuffer=font.buffer)
+    if fallback:
+        extra_name, codes, widths = _search_font(page, fallback, font)
     shape = page.new_shape()
     inverse = p.Matrix(72 / dpi, 72 / dpi) * page.derotation_matrix
     existing = [p.Rect(w[:4]) for w in page.get_text('words')] if protect_existing else []
@@ -73,17 +129,26 @@ def add_text_layer(page, lines, pixmap, dpi=200, *, protect_existing=True, horiz
                 tr += extension
                 br += extension
                 area = p.Quad(tl, tr, bl, br).rect
-        width = font.text_length(line.text, fontsize=1)
-        if width <= 0 or any(not font.has_glyph(ord(c)) for c in line.text if not c.isspace()):
-            raise OCRError('识别文字包含当前字体不支持的字符，该页未写入。')
+        if line.text in fallback:
+            # Pass the font's glyph IDs directly, without a Unicode-sized lookup table.
+            text = '[<' + ''.join(codes[c] for c in line.text) + '>]'
+            width = sum(widths[c] for c in line.text) / 1000
+            fontname, ascent, descent = extra_name, .85, -.15
+        else:
+            text, fontname = line.text, 'ZhiXuOCR'
+            width = font.text_length(text, fontsize=1)
+            ascent, descent = font.ascender, font.descender
+        if width <= 0:
+            # A standalone zero-width mark has no searchable area of its own.
+            continue
         horizontal = (tr - tl) / width
-        vertical = (bl - tl) / (font.ascender - font.descender)
+        vertical = (bl - tl) / (ascent - descent)
         # morph uses PDF's upward Y axis; page/OCR points use downward Y.
         matrix = p.Matrix(horizontal.x, -horizontal.y, -vertical.x, vertical.y, 0, 0)
         if abs(matrix.a * matrix.d - matrix.b * matrix.c) < 1e-6:
             raise OCRError('识别框无法映射到文字层，该页未写入。')
-        origin = tl + vertical * font.ascender
-        shape.insert_text(origin, line.text, fontname='ZhiXuOCR', fontsize=1,
+        origin = tl + vertical * ascent
+        shape.insert_text(origin, text, fontname=fontname, fontsize=1,
                           morph=(origin, matrix), render_mode=3)
         written.append((line.text, area))
     if written:

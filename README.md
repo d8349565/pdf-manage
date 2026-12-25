@@ -22,7 +22,7 @@ In the installed edition, open the update notice and choose **Update now** to do
 
 For the portable edition, keep `_internal` and `portable.ini` beside the executable and extract everything into a separate, writable folder. Settings, caches, and the default OCR components are stored in its own `Data` folder. Explorer context-menu tools are optional; see the [portable edition notes (中文)](docs/USAGE.md#安装版与绿色版) before moving or deleting the folder.
 
-**Version 1.6.3 uses the [v1.6.1 OCR package](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip). If you already have that package, no download is needed.** For a first installation or an older OCR package, install it separately to enable faster native recognition, checks for monetary amounts and character-level positioning. Open a PDF and choose **Tools → Text Recognition (OCR)**. If an older package is installed, click **Manage OCR** first. Choose **Download from GitHub** or install the local ZIP. Updating the app leaves the previous OCR package in place. [OCR setup and usage (中文)](docs/OCR.md)
+**Version 1.6.4 uses the [v1.6.1 OCR package](https://github.com/d8349565/pdf-manage/releases/download/v1.6.1/ZhiXuPDF-OCR-win-x64.zip). If you already have that package, no download is needed.** For a first installation or an older OCR package, install it separately to enable faster native recognition, checks for monetary amounts and character-level positioning. Open a PDF and choose **Tools → Text Recognition (OCR)**. If an older package is installed, click **Manage OCR** first. Choose **Download from GitHub** or install the local ZIP. Updating the app leaves the previous OCR package in place. [OCR setup and usage (中文)](docs/OCR.md)
 
 This page describes the current source code. For a downloaded build, check its corresponding [release notes](https://github.com/d8349565/pdf-manage/releases).
 
@@ -63,10 +63,12 @@ The current source shows a tab close button even for a single PDF and returns to
 - **Merge open PDFs:** Use the merge-open-files command in the **Page** menu, select documents, arrange their order, and save the merged result. Unsaved page and annotation edits in the selected tabs are included; the original files and tabs are retained. The current source also offers a toolbar shortcut.
 - **Interleave two PDFs** from the **Page** menu to combine pages in A1, B1, A2, B2 order. Move B to the top to start with B. Any remaining pages follow at the end.
 - **Compare document revisions:** Choose **Tools → Compare Two PDFs (Experimental)…**, select or drop the old and new files, and inspect each difference against the original page. Save tab edits first for them to participate in the comparison. [Comparison guide (中文)](docs/PDFCOMPARE.md)
-- **Zoom and layout** — Click the fit button to switch between **Fit width** and **Fit page**. Double-click the zoom percentage to reset to 100%. Choose one, two, or four pages from **Page layout**. All three buttons appear when the maximized window has enough room, or beside **Exit full screen** in F11 mode. [Reading layouts (中文)](docs/USAGE.md#阅读布局)
+- **Zoom and layout** — Click the fit button to switch between **Fit width** and **Fit page**. Double-click the zoom percentage to reset to 100%. Choose one, two, or four pages from **Page layout**. All three buttons appear when the maximized window has enough room. [Reading layouts (中文)](docs/USAGE.md#阅读布局)
+- **Full-screen reading** — Press F11. The toolbar at the top center hides automatically. Pause the pointer at the top edge to bring it back, then choose a layout or click the rightmost icon to exit. You can also press Esc or F11 to exit. [Full-screen controls (中文)](docs/USAGE.md#全屏与大纲侧栏)
 - **Add text** — Select **Page text box** in the review toolbar and click the page. New boxes remember the last confirmed font, size, and color. The transparent editor follows your reading colors. Saved and printed text keeps its original color. [Page text boxes (中文)](docs/USAGE.md#页面文本框)
 - **PDF to Excel** — Open **Convert → PDF to Excel** or use the tools panel on the right.
-- **Translate a PDF** — Configure a service in **File → App settings → Translation settings**, then open **View → Translation panel**. The translation buttons in the toolbar and text selection pop-up appear once the service is configured. Online translation sends the requested text to the service you select. [Translation instructions (中文)](CHANGELOG.md)
+- **Right-click selected text** — Highlight it, underline it, add a sticky note, or find it in the document. Choose **Copy as one paragraph** to remove line breaks when pasting into Word. The selection toolbar is off by default. Turn it on from the selection menu or **View**. [Selection menu (中文)](docs/USAGE.md#选区右键菜单)
+- **Translate a PDF** — Configure a service in **File → App settings → Translation settings**, then open **View → Translation panel**. Translation buttons appear on the main toolbar and, if enabled, on the selection toolbar. Online translation sends the requested text to the service you select. [Translation controls (中文)](docs/USAGE.md#翻译按钮)
   - For a model on this computer, select **OpenAI-compatible**. For example, if LM Studio uses port 1234, enter `http://127.0.0.1:1234/v1` and the model name. Leave the API key blank unless authentication is enabled.
   - To reuse a key after restarting, select **Save in Windows Credential Manager for next time** and save your settings. Otherwise the key lasts only for this session. HTTP connections to private network IPs support keyless access only. Use HTTPS to send a key to another computer.
 - To **export a tall image**, open **PDF to images**, choose **Combine into one tall image**, and select pages to stack at the same width. Save edits to the selected pages before exporting.
@@ -111,6 +113,12 @@ Documents are processed on your computer. Update checks require an internet conn
 Report problems or suggest features through [GitHub Issues](https://github.com/d8349565/pdf-manage/issues). Include the app version, steps to reproduce, and error text.
 
 The detailed guides are currently in Chinese: [User guide](docs/USAGE.md) · [OCR](docs/OCR.md) · [Compression](docs/COMPRESSION.md) · [PDF comparison](docs/PDFCOMPARE.md).
+
+## A note from the developer
+
+I build and maintain ZhiXu PDF on my own. It helps when you tell me where you got stuck or recommend the app to a friend.
+
+Choose **Support the developer** at the bottom of the home page or in the question mark menu to read my note, see the project's history and find the acknowledgments. You can also press **Ctrl+K** and search for “Support the developer”. Donations are optional. Every feature is free.
 
 ## Run from Source and Contribute
 

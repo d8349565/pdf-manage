@@ -372,11 +372,13 @@ class ReadingHome(QWidget):
         layout.addWidget(self.named_split)
         self.recent = RecentFiles(host)
         layout.addWidget(self.recent, 1)
-        links = QHBoxLayout()
+        links = self.footer_links = QHBoxLayout()
         links.setSpacing(16)
         links.addStretch()
-        for action in (host.quick_start_action, host.feature_overview_action, host.contribution_action):
-            button = QPushButton(action.text())
+        from app.pagetoolsui import ElidedButton
+        for action in (host.quick_start_action, host.feature_overview_action,
+                       host.contribution_action, host.support_action):
+            button = ElidedButton(action.text())
             button.setProperty('homeLink', True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(action.trigger)
@@ -425,7 +427,18 @@ class ReadingHome(QWidget):
         gap = self.task_rows.spacing()
         margins = self.content.layout().contentsMargins()
         grid_width = 3 * cell + 2 * gap + margins.left() + margins.right() + 2 * self.content.frameWidth()
-        self.content.setMaximumWidth(min(920, max(640, grid_width)) if empty else 920)
+        # Size links from their full labels, even after a narrow window elided them.
+        links = self.footer_links
+        link_width = 0
+        for index in range(1, links.count() - 1):
+            button = links.itemAt(index).widget()
+            # Text, 6 px padding and a border per side, with room for font rounding.
+            natural = button.fontMetrics().horizontalAdvance(button.accessibleName()) + 16
+            button.setMaximumWidth(natural)
+            links.setStretch(index, natural)
+            link_width += natural
+        link_width += (links.count() - 3) * links.spacing() + margins.left() + margins.right() + 2
+        self.content.setMaximumWidth(min(920, max(640, grid_width, link_width)) if empty else 920)
         outer = self.layout().contentsMargins()
         usable = min(self.content.maximumWidth(), self.width() - outer.left() - outer.right())
         two_rows = empty or 6 * cell + 5 * gap > usable

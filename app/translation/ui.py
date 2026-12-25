@@ -85,6 +85,7 @@ from app.translation.config import (
     load_settings,
     save_settings,
     service_revision,
+    show_selection_bar_enabled,
     validate_api_key,
     validate_endpoint,
 )
@@ -1109,7 +1110,8 @@ class SelectionMiniBar(QFrame):
         divider.setObjectName('miniBarDivider')
         divider.setFixedSize(1, 14)
 
-        self.help_btn = icon_action('help', '#4D6B67', tr('划词浮条选项'), width=24)
+        self.help_btn = icon_action('more-horizontal', '#4D6B67', tr('划词浮条选项'), width=24)
+        self.options_btn = self.help_btn
         self.help_btn.clicked.connect(self._open_options_menu)
 
         self.options_menu = CommandMenu(self)
@@ -2821,11 +2823,13 @@ class TranslationController(QObject):
         return self._selection_bar_session_hidden
 
     def _sync_selection_bar_preference(self) -> None:
-        enabled = self.host._window_settings.value(SELECTION_BAR_KEY, True, type=bool)
+        enabled = show_selection_bar_enabled(self.host._window_settings)
         if enabled != self.config.show_selection_bar:
             self.config = replace(self.config, show_selection_bar=enabled)
         if not enabled:
             self.mini_bar.hide()
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
 
     def refresh_service_settings(self) -> None:
         settings = self.host._window_settings
@@ -2865,6 +2869,8 @@ class TranslationController(QObject):
             self._selection_bar_session_hidden = False
         if not self.config.show_selection_bar:
             self.mini_bar.hide()
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
         self.panel.sync_config(self.config)
         self.sync_page(force=True)
         if self.config.key_read_failed:
@@ -2941,6 +2947,8 @@ class TranslationController(QObject):
             self._selection_bar_session_hidden = False
         elif not self.config.show_selection_bar:
             self.mini_bar.hide()
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
         self.panel.sync_config(self.config)
         if skip_changed:
             self.sync_page(force=True)
@@ -3169,6 +3177,17 @@ class TranslationController(QObject):
             self.mini_bar.hide()
             self._translate_selection_text(snippet)
             return
+        self._show_selection_bar(page_index, area)
+
+    def show_current_selection_bar(self) -> None:
+        """A display preference change must never replay a translation request."""
+        sel = self.host.text_selection
+        sel.sync()
+        if (sel.text and sel.page_index is not None and not sel.selecting_translation
+                and sel.active() and not self.host._in_arrange()):
+            self._show_selection_bar(sel.page_index, sel.area)
+
+    def _show_selection_bar(self, page_index, area) -> None:
         if self._selection_bar_session_hidden:
             self.mini_bar.hide()
             return
@@ -3205,19 +3224,47 @@ class TranslationController(QObject):
         self.mini_bar.hide()
         self.host.text_selection.copy()
 
+    def set_selection_bar_enabled(self, enabled: bool, *, announce: bool = True) -> bool:
+        enabled = bool(enabled)
+        if not enabled:
+            self.mini_bar.hide()
+        if self._on_options_changed({'show_selection_bar': enabled}):
+            if hasattr(self.host, '_sync_selection_bar_action'):
+                self.host._sync_selection_bar_action()
+            return False
+        self._selection_bar_session_hidden = False
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
+        if enabled:
+            self.show_current_selection_bar()
+            if announce:
+                self.host.statusBar().showMessage(
+                    tr('已开启划词快捷浮条；可在所选文字右键或“视图”菜单中随时关闭。'), 5000)
+        elif announce:
+            self.host.statusBar().showMessage(
+                tr('已关闭划词快捷浮条；可在所选文字右键或“视图 → 划词时显示快捷浮条”中重新开启。'), 6000)
+        return True
+
     def _hide_mini_bar_for_session(self) -> None:
         self._selection_bar_session_hidden = True
         self.mini_bar.hide()
-        self.host.statusBar().showMessage(tr('本次运行不再显示划词浮条；右键所选文字仍可复制或翻译。'), 4000)
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
+        self.host.statusBar().showMessage(
+            tr('本次运行已隐藏划词浮条；可在所选文字右键或“视图 → 划词时显示快捷浮条”中重新开启。'), 6000)
 
     def _disable_mini_bar(self) -> None:
         self._selection_bar_session_hidden = True
         self.mini_bar.hide()
         if self._on_options_changed({'show_selection_bar': False}):
+            if hasattr(self.host, '_sync_selection_bar_action'):
+                self.host._sync_selection_bar_action()
             return
         self._selection_bar_session_hidden = False
+        if hasattr(self.host, '_sync_selection_bar_action'):
+            self.host._sync_selection_bar_action()
         self.host.statusBar().showMessage(
-            tr('已关闭划词浮条；可在“文件 → 应用设置 → 翻译设置 → 阅读偏好”中重新开启。'), 5000)
+            tr('已关闭划词快捷浮条；可在所选文字右键或“视图 → 划词时显示快捷浮条”中重新开启。'), 6000)
 
     def _cancel_selection_mode(self):
         if self.panel.selection_btn.isChecked():
