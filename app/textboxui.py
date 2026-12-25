@@ -5,19 +5,77 @@ import math
 import pymupdf as p
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QWheelEvent
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QPixmap, QWheelEvent
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QColorDialog, QComboBox, QFontComboBox,
                             QFrame, QGraphicsView, QHBoxLayout, QLabel, QTextEdit, QToolButton,
                             QVBoxLayout, QWidget)
 from app.arrowstyleui import add_ink_swatches, ink_icon, update_ink_swatches
 from app.icons import toolbar_icon
 
+TEXTBOX_FONT_KEY = 'textbox/font'
+TEXTBOX_SIZE_KEY = 'textbox/fontsize'
+TEXTBOX_COLOR_KEY = 'textbox/color'
+DEFAULT_TEXTBOX_FONT = 'Microsoft YaHei'
+DEFAULT_TEXTBOX_SIZE = 12.0
+DEFAULT_TEXTBOX_COLOR = (0.0, 0.0, 0.0)
+
+
+def load_textbox_style(settings) -> dict:
+    """Load last remembered textbox font, size, and color with safe fallbacks."""
+    result = dict(font=DEFAULT_TEXTBOX_FONT, fontsize=DEFAULT_TEXTBOX_SIZE, color=DEFAULT_TEXTBOX_COLOR)
+    if settings is None:
+        return result
+    raw_font = settings.value(TEXTBOX_FONT_KEY, '')
+    if isinstance(raw_font, str) and raw_font.strip():
+        family = raw_font.strip()
+        if family in QFontDatabase.families():
+            result['font'] = family
+    raw_size = settings.value(TEXTBOX_SIZE_KEY, None)
+    if raw_size is not None:
+        try:
+            size = float(raw_size)
+        except (TypeError, ValueError):
+            size = None
+        if size is not None and math.isfinite(size) and 6.0 <= size <= 144.0:
+            result['fontsize'] = size
+    raw_color = settings.value(TEXTBOX_COLOR_KEY, '')
+    if isinstance(raw_color, str) and raw_color.strip():
+        color = QColor(raw_color.strip())
+        if color.isValid():
+            result['color'] = (color.redF(), color.greenF(), color.blueF())
+    return result
+
+
+def save_textbox_style(settings, style: dict) -> None:
+    """Persist textbox font, size, and color for subsequent boxes."""
+    if settings is None or not isinstance(style, dict):
+        return
+    font = style.get('font')
+    if isinstance(font, str) and font.strip():
+        settings.setValue(TEXTBOX_FONT_KEY, font.strip())
+    fontsize = style.get('fontsize')
+    try:
+        size = float(fontsize)
+    except (TypeError, ValueError):
+        size = None
+    if size is not None and math.isfinite(size) and 6.0 <= size <= 144.0:
+        settings.setValue(TEXTBOX_SIZE_KEY, size)
+    rgb = style.get('color')
+    if isinstance(rgb, (tuple, list)) and len(rgb) == 3:
+        try:
+            color = QColor.fromRgbF(float(rgb[0]), float(rgb[1]), float(rgb[2]))
+        except (TypeError, ValueError):
+            color = QColor()
+        if color.isValid():
+            settings.setValue(TEXTBOX_COLOR_KEY, color.name())
+    settings.sync()
+
 
 class InlineTextBox(QObject):
     initial_width = 144
     initial_height = 36
 
-    def __init__(self, tools, area, index, ref, text="", settings=None, identifier=None):
+    def __init__(self, tools, area, index, ref, text="", settings=None, identifier=None, *, backdrop=None):
         super().__init__(tools)
         settings = settings or {}
         self.tools, self.view = tools, tools.view
@@ -32,13 +90,18 @@ class InlineTextBox(QObject):
         self._resize_state = None
         self._move_state = None
         self._saved_update_mode = None
+        self._backdrop_item = None
         self.frame = QFrame(self.view.viewport())
         self.frame.setObjectName("pageTextBox")
-        self.frame.setStyleSheet("QFrame#pageTextBox { background: white; border: 1px dashed #0F766E; border-radius: 0; }")
+        self.frame.setAutoFillBackground(False)
+        self.frame.setStyleSheet("QFrame#pageTextBox { background: transparent; border: 1px dashed #0F766E; border-radius: 0; }")
         layout = QVBoxLayout(self.frame)
         layout.setContentsMargins(1, 1, 1, 1)
         self.editor = QTextEdit(self.frame)
         self.editor.setFrameShape(QFrame.Shape.NoFrame)
+        self.editor.setAutoFillBackground(False)
+        self.editor.viewport().setAutoFillBackground(False)
+        self.editor.viewport().setStyleSheet("background: transparent;")
         self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.editor.setAcceptRichText(False)
         self.editor.setPlainText(text)
@@ -50,6 +113,8 @@ class InlineTextBox(QObject):
         for side in ('top', 'bottom', 'left', 'right'):
             border = QWidget(self.view.viewport())
             border.setObjectName('textBoxMoveBorder')
+            border.setAutoFillBackground(False)
+            border.setStyleSheet('QWidget#textBoxMoveBorder { background: transparent; }')
             border.setCursor(Qt.CursorShape.SizeAllCursor)
             border.setToolTip(tr('按住拖动移动文本框位置'))
             border.setAccessibleName(tr('移动文本框'))
@@ -176,9 +241,24 @@ class InlineTextBox(QObject):
         self.editor.textChanged.connect(self.changed)
         self.editor.document().documentLayout().documentSizeChanged.connect(self.schedule_position)
         self.view.view_changed.connect(self.position)
+        self.view.reading_colors_changed.connect(self.position)
         QApplication.instance().installEventFilter(self)
+        if backdrop is not None:
+            self._install_backdrop(backdrop)
         self.style_changed()
         self.editor.setFocus()
+
+    def _install_backdrop(self, backdrop):
+        from app.readingcolors import ReadingPixmapItem
+        page = self.view.page_rects[self.index]
+        image, origin, factor = backdrop
+        item = ReadingPixmapItem(self.view)
+        item.setPixmap(QPixmap.fromImage(image))
+        self.view._scene.addItem(item)
+        item.setPos(page.topLeft() + QPointF(*origin))
+        item.setScale(1 / factor)
+        item.setZValue(4)
+        self._backdrop_item = item
 
     def button(self, text, icon, layout):
         button = QToolButton(layout.parentWidget())
@@ -366,7 +446,12 @@ class InlineTextBox(QObject):
             if self.editor.document().defaultFont() != font:
                 self.editor.document().setDefaultFont(font)
             family = font.family().replace("\\", "\\\\").replace('"', '\\"')
-            style = f'QTextEdit {{ background: white; color: {self.color.name()}; border: none; padding: 0; font-family: "{family}"; font-size: {pixels}px; }}'
+            ink = self.view.reading_colors.display_ink(self.color.rgb())
+            style = (
+                f'QTextEdit {{ background: transparent; color: {ink}; '
+                f'border: none; padding: 0; font-family: "{family}"; font-size: {pixels}px; }}'
+                'QTextEdit QWidget { background: transparent; }'
+            )
             if self.editor.styleSheet() != style:
                 self.editor.setStyleSheet(style)
             self.frame.setGeometry(rect)
@@ -528,6 +613,7 @@ class InlineTextBox(QObject):
         QApplication.instance().removeEventFilter(self)
         for signal, slot in (
             (self.view.view_changed, self.position),
+            (self.view.reading_colors_changed, self.position),
             (self.editor.textChanged, self.changed),
             (self.editor.document().documentLayout().documentSizeChanged, self.schedule_position),
             (self.font.currentFontChanged, self.style_changed),
@@ -551,6 +637,11 @@ class InlineTextBox(QObject):
                 target.releaseMouse()
             self._move_state = None
         self._end_drag_update_mode()
+        if self._backdrop_item is not None:
+            scene = self._backdrop_item.scene()
+            if scene is not None:
+                scene.removeItem(self._backdrop_item)
+            self._backdrop_item = None
         self.frame.hide()
         for border in self.borders.values():
             border.hide()

@@ -169,7 +169,7 @@ def test_two_page_reader_fits_both_pages_and_keeps_them_paired(reader, qapp, tmp
         settle(qapp, reader)
         first, second = view.page_rects
         assert first.top() == second.top() and first.right() < second.left()
-        assert reader.page_number.value() == 1 and reader.page_total.text() == '–2 / 2 页'
+        assert reader.page_number.value() == 1 and reader.page_total.text() == '–2 / 2'
         assert not reader.previous_page.isEnabled() and not reader.next_page.isEnabled()
         assert view.page_at_point(second.center()) == 1
         if mode == 'page':
@@ -184,7 +184,7 @@ def test_navigation_and_layout_switch_keep_the_reading_position(reader, qapp):
     settle(qapp, reader)
     assert reader.ws.preview_index() == 2
     assert reader.page_number.value() == 3
-    assert reader.page_total.text() == '–4 / 6 页'
+    assert reader.page_total.text() == '–4 / 6'
     reader.preview_view.setFocus()
     QTest.keyClick(reader.preview_view, Qt.Key.Key_PageDown)
     assert reader.ws.preview_index() == 4

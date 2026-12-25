@@ -1399,7 +1399,7 @@
   "按下一个组合，查找使用它的所有操作；点清除恢复列表。": "Appuyez sur une combinaison pour trouver les commandes qui l’utilisent. Cliquez sur Effacer pour rétablir la liste.",
   "按下快捷键查找占用": "Appuyer sur un raccourci pour trouver ses attributions",
   "按住 Alt，再按住鼠标左键拖动": "Maintenir Alt et glisser avec le bouton gauche",
-  "按住 Ctrl 滚动鼠标滚轮：向上放大，向下缩小。也可点击顶部的放大、缩小按钮，或点击它们旁边的“适合宽度”。": "Maintenez Ctrl et tournez la molette : vers le haut pour agrandir, vers le bas pour réduire. Vous pouvez utiliser les boutons de zoom du haut ou « Ajuster à la largeur » à côté.",
+  "按住 Ctrl 滚动滚轮或点击加减按钮缩放，双击百分比恢复 100%。点击放大按钮右侧的适配按钮，切换“适合宽度”和“适合页面”。": "Utilisez Ctrl et la molette ou les boutons de zoom. Double-cliquez sur le pourcentage pour revenir à 100 %. Le bouton à droite du zoom avant alterne entre la largeur et la page entière.",
   "按住拖动以移动批注，或点击后点选新位置": "Maintenir et glisser pour déplacer l’annotation, ou cliquer puis choisir une nouvelle position",
   "按住拖动移动文本框位置": "Faire glisser pour déplacer cette zone de texte",
   "按住空格或 Alt，再按住鼠标左键拖动": "Maintenir Espace ou Alt et glisser avec le bouton gauche",
@@ -3179,5 +3179,9 @@
   "输入文字或插入字段": "Saisir du texte ou insérer un champ",
   "页数": "Nombre de pages",
   "页码范围": "Plage de pages",
-  "插入": "Insérer"
+  "插入": "Insérer",
+  "切换为适合宽度（当前：适合页面）": "Passer à Ajuster à la largeur (actuel : Ajuster à la page)",
+  "切换为适合页面（当前：适合宽度）": "Passer à Ajuster à la page (actuel : Ajuster à la largeur)",
+  "适合宽度（再次点击切为适合页面）": "Ajuster à la largeur (cliquer à nouveau pour Ajuster à la page)",
+  "页面布局：{p0}": "Disposition des pages : {p0}"
 }

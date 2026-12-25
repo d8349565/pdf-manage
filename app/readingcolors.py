@@ -2,7 +2,7 @@
 from app.i18n import tr
 import json
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 from PyQt6.QtCore import QRunnable, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QTransform
@@ -56,6 +56,15 @@ class ReadingColors:
         ink, paper = QColor(self.ink).getRgb()[:3], QColor(self.paper).getRgb()[:3]
         return [QColor(*(round(a + (b - a) * shade / 255) for a, b in zip(ink, paper))).rgb()
                 for shade in range(256)]
+
+    @lru_cache(maxsize=64)
+    def display_ink(self, rgb: int) -> str:
+        if not self.enabled:
+            return QColor(rgb).name()
+        # Qt's grayscale image conversion and qGray use different weights for coloured ink.
+        sample = QImage(1, 1, QImage.Format.Format_RGB32)
+        sample.fill(rgb)
+        return self.map_image(sample).pixelColor(0, 0).name()
 
     def map_image(self, image):
         if not self.enabled or image.isNull():

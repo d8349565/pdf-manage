@@ -1571,6 +1571,7 @@ class PreviewView(QGraphicsView):
     zoom_steps = pyqtSignal(int, QPointF)
     page_step = pyqtSignal(int)
     view_changed = pyqtSignal()
+    reading_colors_changed = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -1660,6 +1661,7 @@ class PreviewView(QGraphicsView):
         if colors != self.reading_colors:
             self.reading_colors = colors
             self._reading_color_cache.clear()
+            self.reading_colors_changed.emit()
         background = ((colors.paper if colors.enabled else '#FFFFFF') if self.borderless else
                       colors.canvas if colors.enabled else ui_color('#F4F7F6'))
         self.setBackgroundBrush(QColor(background))
@@ -3931,6 +3933,7 @@ class MainWindow(QMainWindow):
         if self._export_notice is not None:
             self._export_check.setPixmap(toolbar_icon('check', 'success', 15).pixmap(15))
         self.preview_view.set_reading_colors(self._reading_colors)
+        self._sync_reading_view_toolbar()
         self._size_render_label()
 
     def _size_render_label(self) -> None:
@@ -4074,11 +4077,8 @@ class MainWindow(QMainWindow):
                 self._delete_buttons.append(button)
             layout.addWidget(button)
         self.split_tool_button = self._icon_btn("split-file", tr('拆分文件'), self.open_split_popup, source_size=ICON_PX)
-        self.convert_tool_button = self._icon_btn("export-excel", tr('PDF 转 Excel'),
-                                                  lambda: self.open_export_tool(2), source_size=ICON_PX)
-        for button in (self.split_tool_button, self.convert_tool_button):
-            button.setFixedSize(28, 28)
-            layout.addWidget(button)
+        self.split_tool_button.setFixedSize(28, 28)
+        layout.addWidget(self.split_tool_button)
         self.merge_open_button = self._action_btn(self.merge_open_action)
         self.merge_open_button.setFixedSize(28, 28)
         self.merge_open_button.hide()
@@ -4125,6 +4125,11 @@ class MainWindow(QMainWindow):
         for button in (self.review_button, self.search_button):
             button.setVisible(not arrange)
         self.translation_button.setVisible(not arrange and bool(self._translation_ready))
+        expanded = self.isMaximized() and not arrange and self.width() >= 1100
+        self.reading_layout_strip.setVisible(expanded)
+        self.reading_layout_button.setVisible(not expanded)
+        self._reader_zoom_controls.updateGeometry()
+        self.navigation_bar.updateGeometry()
         show_text = arrange or self.width() >= 1100
         if show_text:
             mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
@@ -4138,6 +4143,11 @@ class MainWindow(QMainWindow):
                                       else Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setFixedSize(width if show_text else 28, 28)
         self.mode_switch.updateGeometry()
+        if expanded and self.workbench_bar.layout().minimumSize().width() > self.width():
+            self.reading_layout_strip.hide()
+            self.reading_layout_button.show()
+            self._reader_zoom_controls.updateGeometry()
+            self.navigation_bar.updateGeometry()
         reserve_page_space = self.width() < 1100 and (
             self.page_total.sizeHint().width() > 45 or not self.merge_open_button.isHidden())
         if editing_pages and (reserve_page_space or self.workbench_bar.layout().minimumSize().width() > self.width()):
@@ -4360,7 +4370,6 @@ class MainWindow(QMainWindow):
 
         self.convert_action.setEnabled(bool(count) and not copy_reason)
         self.split_tool_button.setEnabled(bool(count) and not read_only and not copy_reason)
-        self.convert_tool_button.setEnabled(bool(count) and not copy_reason)
         self._set_pages_visible(self.act_pages.isChecked())
         self._set_tools_visible(self.act_tools.isChecked())
         if getattr(self, '_translation', None) is not None:
@@ -4369,6 +4378,7 @@ class MainWindow(QMainWindow):
         if not self.immersive.fullscreen and not self.immersive.borderless:
             self.workbench_bar.setVisible(bool(count) or bool(self._opening_paths))
         self._fit_workbench()
+        self._sync_reading_view_toolbar()
         self.reading_orb.sync()
         self.mode_buttons[1].setEnabled(bool(count) or self._in_arrange())
         for action in self.reader_tool_actions.values():
@@ -4440,7 +4450,7 @@ class MainWindow(QMainWindow):
         self.page_number.blockSignals(False)
         self.page_number.setEnabled(bool(count))
         paired = first is not None and last != first
-        self.page_total.setText(tr('–{p0} / {p1} 页', p0=f'{last + 1}', p1=f'{count}') if paired else tr('/ {p0} 页', p0=f'{count}'))
+        self.page_total.setText(f'–{last + 1} / {count}' if paired else f'/ {count}')
         self.previous_page.setEnabled(first is not None and first > 0)
         self.next_page.setEnabled(last is not None and last < count - 1)
         self.first_page.setEnabled(first is not None and first > 0)
@@ -4502,6 +4512,7 @@ class MainWindow(QMainWindow):
         self._update_preview(lightweight=True)
         if mode in ('spread', 'four'):
             self._apply_view_zoom()
+        self._sync_reading_view_toolbar()
         self.reading_orb.sync()
 
     def open_search(self) -> None:
@@ -4627,7 +4638,7 @@ class MainWindow(QMainWindow):
         set_theme_style(self.page_number, "padding: 1px 2px; min-height: 22px;")
         self.page_number.valueChanged.connect(self.go_to_page)
         page_bar.addWidget(self.page_number)
-        self.page_total = QLabel(tr('/ 0 页'))
+        self.page_total = QLabel('/ 0')
         page_bar.addWidget(self.page_total)
         self.next_page = self._icon_btn("chevron-right", tr('下一页'), lambda: self.step_page(1))
         page_bar.addWidget(self.next_page)
@@ -4646,8 +4657,17 @@ class MainWindow(QMainWindow):
         zoom_bar.addWidget(self.zoom_label)
         zoom_in_button = self._icon_btn("reader-zoom-in", tr('放大'), self.zoom_in, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_in_button)
-        zoom_fit_button = self._icon_btn("reader-fit-width", tr('适合宽度'), self.zoom_fit, source_size=ICON_PX)
-        zoom_bar.addWidget(zoom_fit_button)
+        self.zoom_fit_button = self._icon_btn("reader-fit-width", tr('适合宽度'), self.toggle_zoom_fit, source_size=ICON_PX)
+        zoom_bar.addWidget(self.zoom_fit_button)
+        self.reading_layout_button = QToolButton()
+        self.reading_layout_button.setObjectName("readingLayoutSwitch")
+        self.reading_layout_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.reading_layout_button.setIconSize(QSize(ICON_PX, ICON_PX))
+        self.reading_layout_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reading_layout_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.reading_layout_button.setAutoRaise(False)
+        set_theme_style(self.reading_layout_button, "QToolButton#readingLayoutSwitch::menu-indicator { image: none; }")
+        zoom_bar.addWidget(self.reading_layout_button)
         self.preview_empty = None
         self.preview_view = PreviewView()
         self.preview_view.zoom_steps.connect(self._on_zoom_steps)
@@ -4717,7 +4737,7 @@ class MainWindow(QMainWindow):
         self.zoom_section = layout_menu.addSection(tr('页面适配与缩放'))
         self.reading_zoom_group = QActionGroup(self)
         self.reading_zoom_actions = {}
-        for mode, label, icon in (('page', tr('适合页面'), 'page-single'),
+        for mode, label, icon in (('page', tr('适合页面'), 'reader-fit-page'),
                                    ('width', tr('适合宽度'), 'reader-fit-width'),
                                    ('custom', tr('手动缩放'), 'zoom-in')):
             action = self._act(label, lambda checked=False, m=mode: self._set_zoom_mode(m, animate=True))
@@ -4746,6 +4766,16 @@ class MainWindow(QMainWindow):
         orb_menu.addActions([self.reading_colors_action, self.restore_reading_colors_action])
         self.preview_view.set_reading_colors(self._reading_colors)
         from app.readingsettings import ReadingSettingsOrb
+        self.reading_layout_toolbar_menu = CommandMenu(tr('页面布局'), self)
+        self.reading_layout_toolbar_menu.setAccessibleName(tr('页面布局'))
+        self.reading_layout_toolbar_menu.setToolTipsVisible(True)
+        self.reading_layout_toolbar_menu.addAction(self.reading_fallback_notice)
+        self.reading_layout_toolbar_menu.addActions(list(self.reading_layout_actions.values()))
+        self.reading_layout_button.setMenu(self.reading_layout_toolbar_menu)
+        self.reading_layout_strip = self._make_reading_layout_strip(self._reader_zoom_controls)
+        self.reading_layout_strip.hide()
+        zoom_bar.addWidget(self.reading_layout_strip)
+        self._sync_reading_view_toolbar()
         self.reading_orb = ReadingSettingsOrb(self, orb_menu)
         self.page_number.setFixedHeight(28)
         for button in self.navigation_bar.findChildren(QToolButton):
@@ -4755,7 +4785,7 @@ class MainWindow(QMainWindow):
             else:
                 button.setFixedSize(28, 28)
         focus_order = (self.previous_page, self.page_number, self.next_page, zoom_out_button,
-                       zoom_in_button, zoom_fit_button)
+                       zoom_in_button, self.zoom_fit_button, self.reading_layout_button)
         for before, after in zip(focus_order, focus_order[1:]):
             QWidget.setTabOrder(before, after)
         from app.searchui import SearchBar
@@ -5177,6 +5207,7 @@ class MainWindow(QMainWindow):
                                   if fit_keys else tr('页面适配与缩放'))
         self.reader_interaction.reset()
         self._sync_page_navigation()
+        self._sync_reading_view_toolbar()
         self.reading_orb.sync()
         self.text_selection.sync_shortcut_hint()
         self.search_bar.sync_shortcut_hints()
@@ -5693,6 +5724,7 @@ class MainWindow(QMainWindow):
                 self._zoom_animation.stop()
                 self._view_zoom_timer.start()
             self._sync_chrome()
+            self._fit_workbench()
         if event.type() == QEvent.Type.DevicePixelRatioChange and hasattr(self, "arrange_view"):
             self._apply_thumb_size()
             self._preview_timer.start()
@@ -5758,6 +5790,72 @@ class MainWindow(QMainWindow):
             return
         self._set_zoom_mode('width', animate=True)
 
+    def toggle_zoom_fit(self) -> None:
+        if self._in_arrange():
+            self.arrange_zoom_fit()
+            return
+        self._set_zoom_mode('page' if self._zoom_mode == 'width' else 'width', animate=True)
+
+    def _make_reading_layout_strip(self, parent):
+        strip = QFrame(parent)
+        strip.setObjectName('readingLayoutStrip')
+        strip.setAccessibleName(tr('页面布局'))
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        for action in self.reading_layout_actions.values():
+            button = self._action_btn(action)
+            button.setFixedSize(28, 28)
+            row.addWidget(button)
+        set_theme_style(strip, '''
+            QFrame#readingLayoutStrip { background: transparent; border: none; }
+            QFrame#readingLayoutStrip QToolButton {
+                min-width: 26px; min-height: 26px; padding: 0; border-radius: 6px;
+            }
+            QFrame#readingLayoutStrip QToolButton:hover { background: #E6F7F4; }
+            QFrame#readingLayoutStrip QToolButton:checked { background: #CCFBF1; border: 1px solid #99B2AC; }
+            QFrame#readingLayoutStrip QToolButton:focus { border: 1px solid #0F766E; }
+        ''')
+        return strip
+
+    def _sync_reading_view_toolbar(self) -> None:
+        if not hasattr(self, 'zoom_fit_button') or not hasattr(self, 'reading_layout_button'):
+            return
+        available = bool(self.ws.pages)
+        color = self._icon_color(False, False)
+        if self._zoom_mode == 'width':
+            fit_icon, fit_name = 'reader-fit-page', tr('适合页面')
+            fit_tip = tr('切换为适合页面（当前：适合宽度）')
+        elif self._zoom_mode == 'page':
+            fit_icon, fit_name = 'reader-fit-width', tr('适合宽度')
+            fit_tip = tr('切换为适合宽度（当前：适合页面）')
+        else:
+            fit_icon, fit_name = 'reader-fit-width', tr('适合宽度')
+            fit_tip = tr('适合宽度（再次点击切为适合页面）')
+        self.zoom_fit_button.setIcon(toolbar_icon(fit_icon, color, ICON_PX))
+        self.zoom_fit_button.setAccessibleName(fit_name)
+        self.zoom_fit_button.setToolTip(fit_tip)
+        self.zoom_fit_button.setStatusTip(fit_tip)
+        self.zoom_fit_button.setEnabled(available)
+
+        layout_icons = {'single': 'page-single', 'spread': 'page-spread', 'four': 'layout-grid'}
+        layout_label = self.reading_layout_actions[self._reading_layout].text()
+        layout_tip = tr('页面布局：{p0}', p0=layout_label)
+        if self.reading_fallback_notice.isVisible():
+            layout_tip += '\n' + self.reading_fallback_notice.text()
+        self.reading_layout_button.setIcon(toolbar_icon(layout_icons[self._reading_layout], color, 20))
+        self.reading_layout_button.setAccessibleName(tr('页面布局'))
+        self.reading_layout_button.setToolTip(layout_tip)
+        self.reading_layout_button.setStatusTip(tr('页面布局：{p0}', p0=layout_label))
+        self.reading_layout_button.setEnabled(available)
+        self.reading_layout_strip.setEnabled(available)
+        for mode, action in self.reading_layout_actions.items():
+            tip = self.shortcut_manager.hint('reader.' + mode, action.text())
+            if mode == self._reading_layout and self.reading_fallback_notice.isVisible():
+                tip += '\n' + self.reading_fallback_notice.text()
+            if action.toolTip() != tip:
+                action.setToolTip(tip)
+
     def _set_zoom_mode(self, mode, *, animate=False, anchor: QPointF | None = None) -> None:
         self._zoom_animation.stop()
         self._zoom_anchor = None
@@ -5765,6 +5863,7 @@ class MainWindow(QMainWindow):
             self._custom_zoom_padding = (0.0, 0.0)
         self._zoom_mode = mode
         self.reading_zoom_actions[mode].setChecked(True)
+        self._sync_reading_view_toolbar()
         self.reading_orb.sync()
         self._apply_view_zoom(animate=animate, anchor=anchor)
         self._preview_timer.start()
@@ -5899,6 +5998,7 @@ class MainWindow(QMainWindow):
             anchor = QPointF(max(0, min(old_rect.width(), point.x())),
                              max(0, min(old_rect.height(), point.y())))
         self.reading_fallback_notice.setVisible(bool(self.ws.pages) and requested_columns > 1 and not spread)
+        self._sync_reading_view_toolbar()
         self.reading_orb.sync()
         geometry_changed = False
         if layout_changed:
@@ -6834,6 +6934,7 @@ class MainWindow(QMainWindow):
             view.update_page_visibility()
             self.zoom_label.setText(f"{self._zoom * 100:.0f}%")
             self.reading_zoom_actions[mode].setChecked(True)
+            self._sync_reading_view_toolbar()
             self.reading_orb.sync()
             center = view.mapToScene(view.viewport().rect().center())
             bounds = view._scene.sceneRect()

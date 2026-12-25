@@ -1399,7 +1399,7 @@
   "按下一个组合，查找使用它的所有操作；点清除恢复列表。": "Tastenkombination drücken, um alle damit verknüpften Befehle zu finden. Mit Leeren die Liste wiederherstellen.",
   "按下快捷键查找占用": "Tastenkürzel drücken, um seine Zuweisungen zu finden",
   "按住 Alt，再按住鼠标左键拖动": "Alt gedrückt halten und mit der linken Maustaste ziehen",
-  "按住 Ctrl 滚动鼠标滚轮：向上放大，向下缩小。也可点击顶部的放大、缩小按钮，或点击它们旁边的“适合宽度”。": "Strg gedrückt halten und das Mausrad drehen: nach oben zum Vergrößern, nach unten zum Verkleinern. Alternativ die oberen Zoomschaltflächen oder „Breite einpassen“ daneben verwenden.",
+  "按住 Ctrl 滚动滚轮或点击加减按钮缩放，双击百分比恢复 100%。点击放大按钮右侧的适配按钮，切换“适合宽度”和“适合页面”。": "Mit Strg und Mausrad oder den Zoomtasten zoomen. Ein Doppelklick auf die Prozentzahl stellt 100 % ein. Die Taste rechts neben „Vergrößern“ wechselt zwischen Seitenbreite und ganzer Seite.",
   "按住拖动以移动批注，或点击后点选新位置": "Gedrückt halten und ziehen zum Verschieben der Anmerkung oder anklicken und eine neue Position wählen",
   "按住拖动移动文本框位置": "Ziehen, um dieses Textfeld zu verschieben",
   "按住空格或 Alt，再按住鼠标左键拖动": "Leertaste oder Alt gedrückt halten und mit der linken Maustaste ziehen",
@@ -3179,5 +3179,9 @@
   "输入文字或插入字段": "Text eingeben oder Feld einfügen",
   "页数": "Seitenzahl",
   "页码范围": "Seitenbereich",
-  "插入": "Einfügen"
+  "插入": "Einfügen",
+  "切换为适合宽度（当前：适合页面）": "Zu „An Breite anpassen“ wechseln (aktuell: An Seite anpassen)",
+  "切换为适合页面（当前：适合宽度）": "Zu „An Seite anpassen“ wechseln (aktuell: An Breite anpassen)",
+  "适合宽度（再次点击切为适合页面）": "An Breite anpassen (erneut klicken für „An Seite anpassen“)",
+  "页面布局：{p0}": "Seitenlayout: {p0}"
 }

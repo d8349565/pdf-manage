@@ -4259,3 +4259,174 @@ def test_text_box_inline_drag_move_by_border_and_toolbar_button(reader, qapp, mo
     new_rect = p.Rect(updated_annot["rect"])
     assert abs(new_rect.x0 - old_rect.x0) > 10 and abs(new_rect.y0 - old_rect.y0) > 5
     reader.ws.reset()
+
+
+def test_dark_text_box_uses_reading_ink_but_writes_original_color(reader, qapp, tmp_path, monkeypatch):
+    from threading import get_ident
+    from PyQt6.QtGui import QColor, QImage
+    from app.pdfmarks import text_settings
+    from app.readingcolors import ReadingColors, ReadingPixmapItem
+    from app.textboxui import load_textbox_style
+
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    view = reader.preview_view
+    dark = ReadingColors(True, '#24282E', '#E2E4E7', '#171A1F')
+    view.set_reading_colors(dark)
+    assert tools.ensure_snapshot(0)
+    tools.start_text_box((60, 220, 260, 275), 0, reader.ws.pages[0])
+    box = tools._inline_text_box
+    box.editor.setPlainText('Review')
+    assert 'color: #e2e4e7' in box.editor.styleSheet()
+    red = QColor('#B91C1C')
+    box.set_color(red)
+    sample = QImage(8, 8, QImage.Format.Format_RGB32)
+    sample.fill(red)
+    expected = dark.map_image(sample).pixelColor(0, 0).name()
+    assert f'color: {expected}' in box.editor.styleSheet()
+    assert box.color == red
+    box.set_color(QColor('black'))
+    assert box.apply()
+    settle(qapp)
+    assert tools.ensure_snapshot(0)
+    annot = next(a for a in tools.snapshot['annotations'] if a['kind'] == 2)
+    threads = []
+    original = reader.store.annotation_backdrop
+
+    def prepare(*args):
+        threads.append(get_ident())
+        return original(*args)
+
+    monkeypatch.setattr(reader.store, 'annotation_backdrop', prepare)
+    tools.edit_text_box(annot, 0, reader.ws.pages[0])
+    assert len(threads) == 1 and threads[0] != get_ident()
+    box = tools._inline_text_box
+    assert isinstance(box._backdrop_item, ReadingPixmapItem)
+    view.set_reading_colors(ReadingColors())
+    assert 'color: #000000' in box.editor.styleSheet()
+    view.set_reading_colors(dark)
+    assert 'color: #e2e4e7' in box.editor.styleSheet()
+    box.editor.setPlainText('Revised')
+    assert box.apply()
+    assert load_textbox_style(reader._window_settings)['color'] == (0, 0, 0)
+    dest = tmp_path / 'review-color.pdf'
+    reader.store.write(reader.ws.pages, str(dest))
+    with p.open(dest) as doc:
+        page = doc[0]
+        saved = next(a for a in page.annots() if a.type[0] == p.PDF_ANNOT_FREE_TEXT)
+        assert saved.info['content'] == 'Revised'
+        assert text_settings(page, saved)['color'] == [0, 0, 0]
+
+
+def test_text_box_discards_backdrop_when_page_changes_during_render(reader, qapp, monkeypatch):
+    from threading import Event
+    from PyQt6.QtCore import QTimer
+
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    assert tools.ensure_snapshot(0)
+    tools.start_text_box((60, 220, 260, 275), 0, reader.ws.pages[0])
+    box = tools._inline_text_box
+    box.editor.setPlainText('Original')
+    assert box.apply()
+    settle(qapp)
+    assert tools.ensure_snapshot(0)
+    annot = next(a for a in tools.snapshot['annotations'] if a['kind'] == 2)
+    release = Event()
+    original = reader.store.annotation_backdrop
+
+    def prepare(*args):
+        assert release.wait(5)
+        return original(*args)
+
+    def change_page():
+        reader.ws.select_index(1)
+        release.set()
+
+    monkeypatch.setattr(reader.store, 'annotation_backdrop', prepare)
+    QTimer.singleShot(10, change_page)
+    tools.edit_text_box(annot, 0, reader.ws.pages[0])
+    assert release.is_set() and tools._inline_text_box is None
+    assert reader.ws.preview_index() == 1
+
+
+def test_text_box_remembers_style_and_uses_transparent_editing_with_backdrop(reader, qapp, tmp_path):
+    from PyQt6.QtGui import QColor, QFont, QFontDatabase
+    from app.textboxui import TEXTBOX_COLOR_KEY, TEXTBOX_FONT_KEY, TEXTBOX_SIZE_KEY, load_textbox_style
+
+    source = tmp_path / "textbox-style.pdf"
+    with p.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        shape = page.new_shape()
+        shape.draw_rect(p.Rect(50, 120, 420, 180))
+        shape.finish(color=(0.2, 0.3, 0.3), fill=(0.88, 0.96, 0.92))
+        shape.commit()
+        doc.save(source)
+    reader.open_files_in_tabs([str(source)])
+    settle(qapp)
+    if not reader.review_button.isChecked():
+        reader.toggle_annotation_tools()
+        settle(qapp)
+    tools = reader.annotation_tools
+    assert tools.ensure_snapshot(0)
+
+    # 1. New textbox is transparent (frame, editor, and move borders) and saves style on commit.
+    tools.start_text_box((60, 130, 260, 170), 0, reader.ws.pages[0])
+    box = tools._inline_text_box
+    assert "background: transparent" in box.frame.styleSheet()
+    assert "background: transparent" in box.editor.styleSheet()
+    assert all("background: transparent" in border.styleSheet() for border in box.borders.values())
+    assert box._backdrop_item is None
+
+    available_fonts = [f for f in ("SimSun", "Arial", "Segoe UI", "Microsoft YaHei") if f in QFontDatabase.families()]
+    chosen_font = available_fonts[0] if available_fonts else box.font.currentFont().family()
+    box.font.setCurrentFont(QFont(chosen_font))
+    size_idx = box.size.findData(18.0)
+    assert size_idx >= 0
+    box.size.setCurrentIndex(size_idx)
+    box.set_color(QColor("#B91C1C"))
+    box.editor.setPlainText("样式记忆测试")
+    assert box.apply()
+    settle(qapp)
+
+    # 2. Cancelling a new textbox must NOT overwrite the remembered style.
+    tools.start_text_box((60, 200, 260, 240), 0, reader.ws.pages[0])
+    box_cancel = tools._inline_text_box
+    assert box_cancel.size.currentData() == 18.0
+    assert box_cancel.color.name().lower() == "#b91c1c"
+    assert box_cancel.font.currentFont().family() == chosen_font
+    box_cancel.size.setCurrentIndex(box_cancel.size.findData(24.0))
+    box_cancel.set_color(QColor("#1D4ED8"))
+    box_cancel.close()
+    settle(qapp)
+
+    # 3. Editing an existing textbox installs a scene backdrop to hide old text, and removes it on close.
+    assert tools.ensure_snapshot(0)
+    annot = next(a for a in tools.snapshot["annotations"] if a["kind"] == 2)
+    tools.edit_text_box(annot, 0, reader.ws.pages[0])
+    ebox = tools._inline_text_box
+    assert ebox._backdrop_item is not None and ebox._backdrop_item.scene() is reader.preview_view._scene
+    backdrop = ebox._backdrop_item
+    ebox.close()
+    settle(qapp)
+    assert backdrop.scene() is None
+
+    # 4. Subsequent new textbox still uses the last committed style (not the cancelled one).
+    tools.start_text_box((60, 200, 260, 240), 0, reader.ws.pages[0])
+    box2 = tools._inline_text_box
+    assert box2.size.currentData() == 18.0
+    assert box2.color.name().lower() == "#b91c1c"
+    assert box2.font.currentFont().family() == chosen_font
+    box2.close()
+    settle(qapp)
+
+    # 5. Missing font / invalid size/color in QSettings fall back safely.
+    settings = reader._window_settings
+    settings.setValue(TEXTBOX_FONT_KEY, "NonExistentFontFamily_XYZ_123")
+    settings.setValue(TEXTBOX_SIZE_KEY, "999")
+    settings.setValue(TEXTBOX_COLOR_KEY, "not-a-color")
+    loaded = load_textbox_style(settings)
+    assert loaded["font"] == "Microsoft YaHei"
+    assert loaded["fontsize"] == 12.0
+    assert loaded["color"] == (0.0, 0.0, 0.0)
+    reader.ws.reset()

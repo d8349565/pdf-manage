@@ -1351,10 +1351,58 @@ class PdfStore:
                     matrix=self._page_matrix(page, ref.rotation, width), alpha=False))
         return image, background
 
+    def _annotation_backdrop_in_page(self, page, annot, area, scale, extra):
+        """Render the page behind an annotation without touching other overlapping items."""
+        import pymupdf as p
+        from app.pdfedits import iter_annotations
+        clipped = area & (page.rect * extra)
+        if clipped.is_empty:
+            return None, clipped
+        # Annotation and widget rectangles use the unrotated source page.
+        check_rect = annot.rect | (clipped * ~extra * page.derotation_matrix)
+        overlapping = any(a.xref != annot.xref and not (a.rect & check_rect).is_empty
+                          for a in iter_annotations(page))
+        if not overlapping:
+            overlapping = any(check_rect.intersects(widget.rect) for widget in page.widgets())
+        if not overlapping and page.first_link:
+            overlapping = any(check_rect.intersects(link['from'] * page.derotation_matrix)
+                              for link in page.get_links())
+        if overlapping:
+            return None, clipped
+        bg_scale = min(scale, math.sqrt(16_000_000 / (clipped.width * clipped.height)),
+                       8190 / max(clipped.width, clipped.height))
+        bg_pix = page.get_pixmap(matrix=extra * p.Matrix(bg_scale, bg_scale),
+                                 clip=clipped * ~extra, alpha=False, annots=False)
+        return (_to_qimage(bg_pix), (bg_pix.x / bg_scale, bg_pix.y / bg_scale), bg_scale), clipped
+
+    def annotation_backdrop(self, ref, identifier, region, scale):
+        """Render the clean page backdrop behind an annotation while it is edited in place."""
+        import pymupdf as p
+        from app.pdfedits import identified_annotations
+        from app.workspace import PageEdit
+        area = p.Rect(region)
+        if area.is_empty or not math.isfinite(scale) or scale <= 0:
+            return None
+        with self._render_page(ref) as page:
+            annot = next((a for token, a in identified_annotations(page)
+                          if token == identifier and a.type[0] in (p.PDF_ANNOT_FREE_TEXT, p.PDF_ANNOT_LINE)), None)
+            if annot is None:
+                return None
+            extra = p.Matrix(1, 1).prerotate(ref.rotation)
+            rotated = page.rect * extra
+            extra *= p.Matrix(1, 0, 0, 1, -rotated.x0, -rotated.y0)
+            backdrop, clipped = self._annotation_backdrop_in_page(page, annot, area, scale, extra)
+            if clipped.is_empty:
+                return None
+        if backdrop is None:
+            hidden = ref.edited(PageEdit('delete', annotation_id=identifier))
+            backdrop = self.render_region(hidden, tuple(clipped), scale, reader=True)
+        return backdrop
+
     def annotation_move_preview(self, ref, identifier, region, scale):
         """Render the backdrop and transparent artwork once for the entire drag."""
         import pymupdf as p
-        from app.pdfedits import identified_annotations, iter_annotations
+        from app.pdfedits import identified_annotations
         from app.workspace import PageEdit
         area = p.Rect(region)
         scale = min(scale, 4096 / max(area.width, area.height),
@@ -1371,23 +1419,7 @@ class PdfStore:
             artwork = QImage(pix.samples_mv, pix.width, pix.height, pix.stride,
                           QImage.Format.Format_RGBA8888_Premultiplied).copy()
             origin = (pix.x / scale, pix.y / scale)
-            annot_rect = annot.rect
-            overlapping = any(a.xref != annot.xref and not (a.rect & annot_rect).is_empty
-                              for a in iter_annotations(page))
-            if not overlapping:
-                overlapping = any(annot_rect.intersects(widget.rect) for widget in page.widgets())
-            if not overlapping and page.first_link:
-                overlapping = any(annot_rect.intersects(link['from'] * page.derotation_matrix)
-                                  for link in page.get_links())
-            backdrop = None
-            if not overlapping:
-                clipped = area & (page.rect * extra)
-                if not clipped.is_empty:
-                    bg_scale = min(scale, math.sqrt(16_000_000 / (clipped.width * clipped.height)),
-                                   8190 / max(clipped.width, clipped.height))
-                    bg_pix = page.get_pixmap(matrix=extra * p.Matrix(bg_scale, bg_scale),
-                                             clip=clipped * ~extra, alpha=False, annots=False)
-                    backdrop = (_to_qimage(bg_pix), (bg_pix.x / bg_scale, bg_pix.y / bg_scale), bg_scale)
+            backdrop, _ = self._annotation_backdrop_in_page(page, annot, area, scale, extra)
         if backdrop is None:
             hidden = ref.edited(PageEdit('delete', annotation_id=identifier))
             backdrop = self.render_region(hidden, region, scale)

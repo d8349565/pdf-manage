@@ -2172,7 +2172,7 @@ class AnnotationTools(QWidget):
                              annot.get("text_settings"), annot["id"])
 
     def start_text_box(self, area, index, ref, text="", settings=None, identifier=None):
-        from app.textboxui import InlineTextBox
+        from app.textboxui import InlineTextBox, load_textbox_style
         if not self.host._allow_operation("annotate"):
             return
         if not self.finish_text_box():
@@ -2181,11 +2181,43 @@ class AnnotationTools(QWidget):
         self.hover_bar.hide()
         self.clear_selection()
         self.view.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self._inline_text_box = InlineTextBox(self, area, index, ref, text, settings, identifier)
+        if settings is None and identifier is None:
+            settings = load_textbox_style(getattr(self.host, '_window_settings', None))
+        backdrop = None
+        if identifier:
+            import pymupdf as p
+            if getattr(self.host, '_task_dialog', None) is not None:
+                return
+            pages, active = self.host.ws.pages, self.host.ws.preview_index()
+            generation, kind = self.view.layout_generation, self.tool.currentData()
+            visible = p.Rect(area) * p.Matrix(self.snapshot['matrix'])
+            region = tuple(visible + (-2, -2, 2, 2))
+            scale = max(2.0, self.view.transform().m11() * self.view.devicePixelRatioF())
+            # Start the nested event loop before creating widgets or installing event filters.
+            try:
+                backdrop = run_operation(self.host, tr('正在准备预览…'),
+                    lambda progress: self.host.store.annotation_backdrop(ref, identifier, region, scale))
+            except (PdfError, ValueError, RuntimeError) as exc:
+                self._set_feedback(str(exc))
+                return
+            if (self.host.ws.pages is not pages or self.host.ws.preview_index() != active
+                    or self.view.layout_generation != generation or self.tool.currentData() != kind
+                    or index >= len(pages) or pages[index] is not ref or self.snapshot_key != ref.render_key
+                    or getattr(self, '_inline_text_box', None) or self.host._closing):
+                return
+        self._inline_text_box = InlineTextBox(self, area, index, ref, text, settings, identifier, backdrop=backdrop)
         self._set_feedback(tr('输入文字，拖动边框移动，拖动控制点调整大小。{apply}，Esc 取消。',
                               apply='Ctrl+Enter 完成'))
 
+    def _remember_text_box_style(self, box, style):
+        if box.identifier is None or any(
+            style.get(key) != box.original_settings.get(key) for key in ('font', 'fontsize', 'color')
+        ):
+            from app.textboxui import save_textbox_style
+            save_textbox_style(getattr(self.host, '_window_settings', None), style)
+
     def apply_text_box(self, box, text, settings):
+        style_to_remember = dict(settings)
         scope = box.scope_mode() if hasattr(box, 'scope_mode') else 'current'
         before = self.host.ws.pages
         indices = range(len(before)) if scope == 'all' else range(box.index, len(before))
@@ -2196,7 +2228,10 @@ class AnnotationTools(QWidget):
                            text=text, color=settings.pop("color"),
                            annotation_id=box.identifier or "zhixu-text-" + uuid.uuid4().hex,
                            details=tuple(settings.items()))
-            return self.commit(edit, page_index=box.index, expected_ref=box.ref, on_error=box.show_error)
+            committed = self.commit(edit, page_index=box.index, expected_ref=box.ref, on_error=box.show_error)
+            if committed:
+                self._remember_text_box_style(box, style_to_remember)
+            return committed
         if getattr(self.host, "_task_dialog", None) is not None:
             message = tr('正在处理本次操作，请稍候。')
             self._set_feedback(message)
@@ -2292,6 +2327,7 @@ class AnnotationTools(QWidget):
             if skipped:
                 summary += ' ' + tr('{count} 页因页面过小未插入。', count=skipped)
             self._text_box_feedback(summary)
+            self._remember_text_box_style(box, style_to_remember)
             return True
         except OperationCancelled:
             box.show_error(tr('已取消任务。'))

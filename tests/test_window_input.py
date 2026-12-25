@@ -567,8 +567,11 @@ def test_zoom_labels_double_click_reset_only_the_current_view(loaded_window):
     window._set_zoom(1.5)
     QTest.mouseClick(window.zoom_label, Qt.MouseButton.LeftButton)
     QTest.mouseDClick(window.zoom_label, Qt.MouseButton.RightButton)
+    # QTest sends the double-click press only. A held button defers later layout changes.
+    QTest.mouseRelease(window.zoom_label, Qt.MouseButton.RightButton)
     assert window._zoom == 1.5
     QTest.mouseDClick(window.zoom_label, Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(window.zoom_label, Qt.MouseButton.LeftButton)
     assert window._zoom_mode == 'custom' and window.zoom_label.text() == '100%'
     assert window.preview_view.transform().m11() == pytest.approx(PDF_LOGICAL_SCALE)
     assert window.ws.preview_index() == 2
@@ -576,6 +579,7 @@ def test_zoom_labels_double_click_reset_only_the_current_view(loaded_window):
     window.stack.setCurrentIndex(1)
     window._set_arrange_zoom(1.5)
     QTest.mouseDClick(window.arrange_zoom_label, Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(window.arrange_zoom_label, Qt.MouseButton.LeftButton)
     assert window._arrange_zoom == 1 and window.arrange_zoom_label.text() == '100%'
     assert window._zoom == 1.25 and not window.ws.dirty
 
@@ -728,8 +732,10 @@ def test_top_toolbar_page_tools_work_without_opening_side_panel(loaded_window, t
     window = loaded_window
     toolbar = window.findChild(QFrame, 'workbench')
     buttons = {b.accessibleName(): b for b in toolbar.findChildren(QToolButton)}
-    for name in ('左转所选页', '右转所选页', '删除所选页', '提取所选页', '拆分文件', 'PDF 转 Excel'):
+    for name in ('左转所选页', '右转所选页', '删除所选页', '提取所选页', '拆分文件', '页面布局'):
         assert name in buttons
+    assert 'PDF 转 Excel' not in buttons
+    assert window.convert_action.isEnabled()
     assert window.tools_panel.isHidden()
     QTest.mouseClick(buttons['右转所选页'], Qt.MouseButton.LeftButton)
     QApplication.processEvents()
@@ -755,15 +761,12 @@ def test_top_toolbar_page_tools_work_without_opening_side_panel(loaded_window, t
     assert window.tools_panel.isHidden() and not window.act_tools.isChecked()
     assert window._split_menu.isVisible()
     QTest.keyClick(window._split_menu, Qt.Key.Key_Escape)
-    QTest.mouseClick(buttons['PDF 转 Excel'], Qt.MouseButton.LeftButton)
-    QApplication.processEvents()
-    assert window.export_tools.currentIndex() == 2
     window.act_tools.setChecked(False)
     window.showNormal()
     window.resize(980, 680)
     QApplication.processEvents()
     assert window.width() == 980
-    for name in ('左转所选页', '右转所选页', '删除所选页', '提取所选页', '拆分文件', 'PDF 转 Excel'):
+    for name in ('左转所选页', '右转所选页', '删除所选页', '提取所选页', '拆分文件', '页面布局'):
         button = buttons[name]
         assert button.isVisible()
         assert button.geometry().right() < toolbar.width()
@@ -1437,3 +1440,88 @@ def test_reflow_ctrl_wheel_forwards_viewport_anchored_position(loaded_window, mo
         assert abs(mapped.y() - expected_vp_pos.y()) <= 1.5
     finally:
         reflow.deleteLater()
+
+
+def test_maximized_and_fullscreen_layout_buttons_share_actions_and_restore_dropdown(loaded_window, monkeypatch):
+    window = loaded_window
+    window.act_pages.setChecked(False)
+    # The default offscreen screen is 800 px wide. Keep a desktop-sized viewport.
+    monkeypatch.setattr(window, 'isMaximized', lambda: True)
+    window.resize(1440, 900)
+    QApplication.processEvents()
+    strip = window.reading_layout_strip
+    assert strip.isVisible() and window.reading_layout_button.isHidden()
+    immersive = window.immersive
+    for current in [strip, immersive.layout_strip]:
+        if current is immersive.layout_strip:
+            immersive.fullscreen_action.setChecked(True)
+            QApplication.processEvents()
+            assert not window.workbench_bar.isVisible()
+            assert immersive.fullscreen_bar.geometry().right() < immersive.surface.width()
+            assert immersive.exit_button.isVisible() and not current.geometry().intersects(immersive.exit_button.geometry())
+        buttons = current.findChildren(QToolButton)
+        assert len(buttons) == 3 and all(b.isVisible() and b.height() == 28 for b in buttons)
+        for button, (mode, action) in zip(buttons, window.reading_layout_actions.items()):
+            assert button.defaultAction() is action and button.accessibleName() == action.text()
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            QApplication.processEvents()
+            assert window._reading_layout == mode
+            assert [b for b in buttons if b.isChecked()] == [button]
+    immersive.exit_button.click()
+    QApplication.processEvents()
+    assert not immersive.fullscreen_bar.isVisible() and strip.isVisible()
+    window.resize(980, 680)
+    QApplication.processEvents()
+    assert not strip.isVisible() and window.reading_layout_button.isVisible()
+    monkeypatch.setattr(window, 'isMaximized', lambda: False)
+    window.resize(1440, 900)
+    QApplication.processEvents()
+    assert not strip.isVisible() and window.reading_layout_button.isVisible()
+    assert '四页预览' in window.reading_layout_button.toolTip() and not window.ws.dirty
+
+
+def test_toolbar_fit_toggle_layout_dropdown_and_compact_page_total(loaded_window):
+    window = loaded_window
+    window.act_pages.setChecked(False)
+    window.resize(1400, 900)
+    QApplication.processEvents()
+    assert window.page_total.text() == '/ 5'
+    assert window._zoom_mode == 'page'
+    assert window.zoom_fit_button.accessibleName() == '适合宽度'
+
+    QTest.mouseClick(window.zoom_fit_button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert window._zoom_mode == 'width'
+    assert window.zoom_fit_button.accessibleName() == '适合页面'
+
+    QTest.mouseClick(window.zoom_fit_button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert window._zoom_mode == 'page'
+    assert window.zoom_fit_button.accessibleName() == '适合宽度'
+
+    # From manual zoom, clicking returns to fit-width first, then toggles to fit-page.
+    window._set_zoom(1.35)
+    QApplication.processEvents()
+    assert window._zoom_mode == 'custom'
+    assert window.zoom_fit_button.accessibleName() == '适合宽度'
+    QTest.mouseClick(window.zoom_fit_button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert window._zoom_mode == 'width'
+
+    menu = window.reading_layout_button.menu()
+    assert menu is window.reading_layout_toolbar_menu
+    for action in window.reading_layout_actions.values():
+        assert action in menu.actions()
+    window.reading_layout_actions['spread'].trigger()
+    QApplication.processEvents()
+    assert window._reading_layout == 'spread'
+    assert '双页对开' in window.reading_layout_button.toolTip()
+    assert window.page_total.text() == '–2 / 5'
+    window.reading_layout_actions['four'].trigger()
+    QApplication.processEvents()
+    assert window._reading_layout == 'four'
+    assert '四页预览' in window.reading_layout_button.toolTip()
+    window.reading_layout_actions['single'].trigger()
+    QApplication.processEvents()
+    assert window._reading_layout == 'single'
+    assert window.page_total.text() == '/ 5'

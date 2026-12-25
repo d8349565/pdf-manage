@@ -157,11 +157,29 @@ class ImmersiveReading(QObject):
         self.borderless_action.setToolTip(tr('只显示页面，页面外背景跟随纸面颜色；按 Esc 退出'))
         self.borderless_action.toggled.connect(self.set_borderless)
         host.addAction(self.borderless_action)
-        self.exit_button = QToolButton(self.surface)
+        self.fullscreen_bar = QFrame(self.surface)
+        self.fullscreen_bar.setObjectName('fullscreenReaderBar')
+        set_theme_style(self.fullscreen_bar, '''
+            QFrame#fullscreenReaderBar {
+                background: #FFFFFF; border: 1px solid #D7E3DF; border-radius: 8px;
+            }
+            QToolButton#exitFullscreen {
+                min-height: 26px; padding: 0 6px; border-radius: 6px;
+            }
+        ''')
+        row = QHBoxLayout(self.fullscreen_bar)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(4)
+        self.layout_strip = host._make_reading_layout_strip(self.fullscreen_bar)
+        row.addWidget(self.layout_strip)
+        self.exit_button = QToolButton(self.fullscreen_bar)
+        self.exit_button.setObjectName('exitFullscreen')
+        self.exit_button.setFixedHeight(28)
         self.exit_button.setText(host.shortcut_manager.hint('view.fullscreen', tr('退出全屏')))
         self.exit_button.setAccessibleName(tr('退出全屏阅读'))
         self.exit_button.clicked.connect(lambda: self.fullscreen_action.setChecked(False))
-        self.exit_button.hide()
+        row.addWidget(self.exit_button)
+        self.fullscreen_bar.hide()
         self.animation = QPropertyAnimation(self.panel, b'pos', self)
         self.animation.valueChanged.connect(self._sync_edge)
         self.animation.finished.connect(self._finished)
@@ -269,7 +287,7 @@ class ImmersiveReading(QObject):
             self.overlay.hide()
             self.panel.hide()
             self.edge.hide()
-            self.exit_button.hide()
+            self.fullscreen_bar.hide()
             for widget, _ in self._borderless_chrome:
                 widget.hide()
             translation = getattr(self.host, '_translation', None)
@@ -285,7 +303,8 @@ class ImmersiveReading(QObject):
         self.edge.setVisible(available and auto)
         if not auto:
             self.panel.setVisible(available and self.host.act_pages.isChecked())
-        self.exit_button.setVisible(self.fullscreen)
+        self.layout_strip.setVisible(available)
+        self.fullscreen_bar.setVisible(self.fullscreen)
         if self.fullscreen:
             for widget, _ in self._saved_chrome:
                 widget.hide()
@@ -315,9 +334,10 @@ class ImmersiveReading(QObject):
             self._syncing_visibility = False
 
     def _position(self):
-        self.exit_button.adjustSize()
-        self.exit_button.move(max(0, self.surface.width() - self.exit_button.width() - 12), 8)
-        self.exit_button.raise_()
+        if self.fullscreen:
+            self.fullscreen_bar.adjustSize()
+            self.fullscreen_bar.move(max(0, self.surface.width() - self.fullscreen_bar.width() - 12), 8)
+            self.fullscreen_bar.raise_()
         if self.auto_action.isChecked():
             minimum = max(180, self.panel.minimumSizeHint().width())
             width = max(minimum, min(self._preferred_width or 300, self.surface.width() - 48))

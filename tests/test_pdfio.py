@@ -230,6 +230,37 @@ def _loaded_workspace(store: PdfStore, path) -> Workspace:
     return ws
 
 
+@pytest.mark.parametrize('source_rotation,app_rotation', [(0, 90), (90, 0), (180, 90), (270, 180)])
+def test_rotated_text_box_backdrop_keeps_neighbour_inside_padding(qapp, tmp_path, source_rotation, app_rotation):
+    from app.workspace import PageEdit
+
+    source = tmp_path / 'rotated-backdrop.pdf'
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=600, height=800)
+        neighbour = page.add_rect_annot((30, 104, 59, 130))
+        neighbour.set_colors(fill=(1, 0, 0))
+        neighbour.set_border(width=0)
+        neighbour.update()
+        box = page.add_freetext_annot((60, 100, 240, 140), 'Original')
+        identifier = box.info['id']
+        page.set_rotation(source_rotation)
+        doc.save(source)
+    store = PdfStore()
+    try:
+        ref = store.load(str(source))[0].rotated(app_rotation)
+        with store._render_page(ref) as page:
+            rect = next(a.rect for a in page.annots() if a.info['id'] == identifier)
+            visible = rect * page.rotation_matrix * store._extra_rotation(page, ref)
+        region = tuple(visible + (-2, -2, 2, 2))
+        actual = store.annotation_backdrop(ref, identifier, region, 3)
+        hidden = ref.edited(PageEdit('delete', annotation_id=identifier))
+        expected = store.render_region(hidden, region, 3, reader=True)
+        assert actual == expected
+        assert actual[0] != store.render_region(ref, region, 3, reader=True)[0]
+    finally:
+        store.close_all()
+
+
 @pytest.mark.parametrize("source_rotation", [0, 90, 180, 270])
 @pytest.mark.parametrize("app_rotation", [0, 90, 180, 270])
 def test_export_orientation_matches_preview(qapp, tmp_path, source_rotation, app_rotation):

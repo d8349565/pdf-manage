@@ -1399,7 +1399,7 @@
   "按下一个组合，查找使用它的所有操作；点清除恢复列表。": "Press a key combination to find every command using it. Click Clear to restore the list.",
   "按下快捷键查找占用": "Press a shortcut to find its assignments",
   "按住 Alt，再按住鼠标左键拖动": "Hold Alt and drag with the left mouse button",
-  "按住 Ctrl 滚动鼠标滚轮：向上放大，向下缩小。也可点击顶部的放大、缩小按钮，或点击它们旁边的“适合宽度”。": "Hold Ctrl and scroll the mouse wheel: up to zoom in, down to zoom out. You can also use the top zoom buttons or “Fit width” beside them.",
+  "按住 Ctrl 滚动滚轮或点击加减按钮缩放，双击百分比恢复 100%。点击放大按钮右侧的适配按钮，切换“适合宽度”和“适合页面”。": "Hold Ctrl and scroll or use the zoom buttons. Double-click the percentage to reset to 100%. The button to the right of Zoom in switches between Fit width and Fit page.",
   "按住拖动以移动批注，或点击后点选新位置": "Hold and drag to move the annotation, or click it and then select a new position",
   "按住拖动移动文本框位置": "Drag to move this text box",
   "按住空格或 Alt，再按住鼠标左键拖动": "Hold Space or Alt and drag with the left mouse button",
@@ -3179,5 +3179,9 @@
   "输入文字或插入字段": "Type text or insert a field",
   "页数": "Page count",
   "页码范围": "Page range",
-  "插入": "Insert"
+  "插入": "Insert",
+  "切换为适合宽度（当前：适合页面）": "Switch to Fit width (current: Fit page)",
+  "切换为适合页面（当前：适合宽度）": "Switch to Fit page (current: Fit width)",
+  "适合宽度（再次点击切为适合页面）": "Fit width (click again for Fit page)",
+  "页面布局：{p0}": "Page layout: {p0}"
 }

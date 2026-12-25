@@ -851,7 +851,8 @@ def replacement_source(page, rectangle, raw):
     import pymupdf as p
     single_line_hint = tr('仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。')
     lines = selected_lines(raw, rectangle)
-    if not lines:
+    # Reject an invalid selection before inspecting background images or hidden text.
+    if len(lines) != 1 or tuple(lines[0][0]['dir']) != (1.0, 0.0):
         raise InvalidReplacementSelection(single_line_hint)
     chars = [item for _, line_chars in lines for item in line_chars]
     area = p.Rect()
@@ -865,8 +866,6 @@ def replacement_source(page, rectangle, raw):
     if hidden or any(_hidden_source_span(span) and any(area.intersects(p.Rect(char[3])) for char in span['chars'])
                      for span in page.get_texttrace()):
         raise ValueError(tr('选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。'))
-    if len(lines) != 1 or tuple(lines[0][0]['dir']) != (1.0, 0.0):
-        raise InvalidReplacementSelection(single_line_hint)
     selected = {(tuple(char["origin"]), char["c"]) for char, _ in chars}
     for block in raw.get("blocks", ()):
         for line in block.get("lines", ()):

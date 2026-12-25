@@ -111,6 +111,29 @@ def test_multiline_selection_allows_retry_without_a_dialog(reader, qapp, modals)
     assert not modals.calls
 
 
+def test_multiline_over_background_image_does_not_mask_single_line_safety_check(reader, qapp, tmp_path, modals):
+    import pymupdf as p
+
+    source = tmp_path / 'background.pdf'
+    with p.open() as doc:
+        page = doc.new_page()
+        bg = p.Pixmap(p.csRGB, p.IRect(0, 0, 8, 8), False)
+        bg.clear_with(245)
+        page.insert_image(page.rect, pixmap=bg, keep_proportion=False)
+        page.insert_text((50, 90), 'First line', fontsize=18)
+        page.insert_text((50, 160), 'Second line', fontsize=18)
+        doc.save(source)
+    reader.open_files_in_tabs([str(source)])
+    tools = setup_tool(reader, qapp, 'replace')
+    for _ in range(2):
+        drag(reader, qapp, 40, 55, 200, 180)
+        assert '仅支持一行横排可见文字' in reader.statusBar().currentMessage()
+        assert not modals.calls
+    click(reader, qapp, 60, 84)
+    assert len(modals.calls) == 1 and '与图片重叠' in modals.calls[0][1]
+    assert not reader.ws.dirty and not getattr(tools, '_inline_replace', None)
+
+
 def test_replacement_source_failure_still_shows_modal(reader, qapp, modals, monkeypatch):
     setup_tool(reader, qapp, "replace")
 

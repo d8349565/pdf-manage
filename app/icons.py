@@ -284,6 +284,11 @@ _REFRESHED_PATHS: dict[str, str] = {
         '<path d="M6.75 9.75h6m-3-3v6"/>'
     ),
     "reader-fit-width": '<path d="M2.75 2.75v18.5m18.5-18.5v18.5M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3"/>',
+    "reader-fit-page": (
+        '<path d="M2.75 7.5V4.75a2 2 0 0 1 2-2H7.5m9 0h2.75a2 2 0 0 1 2 2V7.5'
+        'm0 9v2.75a2 2 0 0 1-2 2H16.5m-9 0H4.75a2 2 0 0 1-2-2V16.5"/>'
+        '<rect x="7" y="6.25" width="10" height="11.5" rx="1.25"/>'
+    ),
     "page-sidebar": (
         '<rect x="2.75" y="2.75" width="18.5" height="18.5" rx="2"/>'
         '<path d="M9 2.75v18.5M5.5 7h1m-1 5h1m-1 5h1"/>'
