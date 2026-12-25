@@ -121,20 +121,61 @@ def detect_tables(
     measured=[((line['bbox'][0],line['bbox'][1]),(line['bbox'][2],line['bbox'][3]))
               for line in lines if min(abs(line['bbox'][2]-line['bbox'][0]),abs(line['bbox'][3]-line['bbox'][1]))<=EPSILON]
 
+    perspective_meta = None
     # Use measured rules even when an optional layout model misses a scan.
     for name, strategy in strategies:
         if name == 'text' and is_scan:
             from app.pdf2excel.raster_grid import raster_grid_lines
+            from app.pdf2excel.perspective import cells_from_raster_lines, detect_perspective_table, transform_spans
             raster_lines = raster_grid_lines(page, incomplete=incomplete_grids, horizontal_support=horizontal_rules)
             if raster_lines:
                 detected = page.find_tables(use_layout=False, vertical_strategy='lines_strict', horizontal_strategy='lines_strict',
                                             add_lines=raster_lines)
                 best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
+                if not best_tables and not spans:
+                    direct = cells_from_raster_lines(raster_lines)
+                    if direct is not None:
+                        best_tables = [direct]
                 if best_tables:
                     best_strategy_name = 'raster_grid'
                     lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
                                      for start, end in raster_lines]]
                     break
+            persp_diag = {}
+            persp = detect_perspective_table(page, diagnostics=persp_diag)
+            if persp is not None:
+                best_tables = [persp]
+                best_strategy_name = 'rectified_raster_grid'
+                perspective_meta = persp
+                spans = transform_spans(spans, persp.forward_coeffs)
+                lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
+                                 for start, end in persp.lines]]
+                incomplete_grids.clear()
+                break
+            if persp_diag.get('extreme_skew') and warnings is not None:
+                msg = f"第 {page.number + 1} 页表格倾斜角度过大（超过 ±18°），建议先使用「扫描纠偏」或手动旋转后再转 Excel。"
+                if msg not in warnings:
+                    warnings.append(msg)
+            skewed_rules = persp_diag.get('skewed_rules')
+            if skewed_rules is not None and spans:
+                from app.pdf2excel.alignment_grid import alignment_grid_lines
+                deskewed_spans = transform_spans(spans, skewed_rules.forward_coeffs)
+                aligned_lines, header_fills = alignment_grid_lines(
+                    page, deskewed_spans, scan_columns=True, horizontal_rules=skewed_rules.horizontal_rules
+                )
+                if aligned_lines:
+                    detected = page.find_tables(use_layout=False, paths=[], vertical_strategy='lines_strict',
+                                                horizontal_strategy='lines_strict', add_lines=aligned_lines)
+                    best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
+                    if best_tables:
+                        best_strategy_name = 'alignment_grid'
+                        spans = deskewed_spans
+                        perspective_meta = type('_M', (), {'source_quad': None, 'forward_coeffs': skewed_rules.forward_coeffs})()
+                        fills = [*fills, *header_fills]
+                        lines = [*lines, *[{'bbox': (*start, *end), 'width': .5, 'color': '#808080'} for start, end in aligned_lines]]
+                        if warnings is not None:
+                            warnings.append(f'第 {page.number + 1} 页倾斜三线表/弱边框表格已自动纠偏并按文字对齐推断，请核对行列。')
+                        break
         if name == 'text':
             columns = False
             if not hidden:
@@ -211,6 +252,10 @@ def detect_tables(
 
     page_no = page.number + 1  # 1-based 人类可读页码
     result_models = table_models(page_no, best_tables, best_strategy_name, spans, lines, fills, warnings)
+    if perspective_meta is not None:
+        for model in result_models:
+            model.source_quad = perspective_meta.source_quad
+            model.forward_homography = perspective_meta.forward_coeffs
     if warnings is not None and (incomplete_grids or raster_lines and not result_models):
         tolerance = (-EPSILON, -EPSILON, EPSILON, EPSILON)
         confirmed = [pymupdf.Rect(table.bbox) + tolerance for table in result_models]
@@ -274,6 +319,54 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     if cx0 <= cx < cx1 and cy0 <= cy < cy1:
                         fragments.setdefault(idx, []).append(char)
                         break
+            if len(fragments) > 1:
+                # Re-attach tiny border-overhang slivers of a single continuous non-spaced phrase
+                # (common when OCR boxes slightly overhang a vertical grid line into an adjacent column).
+                ordered = sorted(
+                    fragments.items(),
+                    key=lambda item: min(c['bbox'][0] for c in item[1]),
+                )
+                merged_frags: list[tuple[int, list[dict]]] = [ordered[0]]
+                for cur_idx, cur_chars in ordered[1:]:
+                    prev_idx, prev_chars = merged_frags[-1]
+                    pr = raw_cell_rects[prev_idx]
+                    cr = raw_cell_rects[cur_idx]
+                    v_overlap = min(pr[3], cr[3]) - max(pr[1], cr[1])
+                    min_h = max(1.0, min(pr[3] - pr[1], cr[3] - cr[1]))
+                    same_row = v_overlap >= min_h * 0.5
+                    last_c = prev_chars[-1]
+                    first_c = cur_chars[0]
+                    no_space = bool(last_c['c'].strip()) and bool(first_c['c'].strip())
+                    char_ws = [max(1.0, c['bbox'][2] - c['bbox'][0]) for c in prev_chars + cur_chars if c['c'].strip()]
+                    med_cw = sorted(char_ws)[len(char_ws) // 2] if char_ws else 8.0
+                    gap = first_c['bbox'][0] - last_c['bbox'][2]
+                    tight_glyphs = gap <= med_cw * 0.35
+                    n_prev = sum(1 for c in prev_chars if c['c'].strip())
+                    n_cur = sum(1 for c in cur_chars if c['c'].strip())
+                    n_tot = max(1, n_prev + n_cur)
+                    sliver_left = (n_prev <= 3 and n_cur / n_tot >= 0.70) or (n_prev <= 2 and n_cur >= n_prev * 2)
+                    sliver_right = (n_cur <= 3 and n_prev / n_tot >= 0.70) or (n_cur <= 2 and n_prev >= n_cur * 2)
+                    # Geometric check: a genuine overhang means the vertical cell boundary
+                    # actually cuts through a glyph at the split. If both neighbouring glyphs
+                    # sit wholly on their own side of the boundary (the border lies in the gap
+                    # between them), they are independent values of two separate cells.
+                    left_rect, right_rect = (pr, cr) if pr[0] <= cr[0] else (cr, pr)
+                    boundary = left_rect[2] if abs(left_rect[2] - right_rect[0]) <= 2.0 else (left_rect[2] + right_rect[0]) / 2.0
+                    border_cuts_glyph = (
+                        last_c['bbox'][0] < boundary < last_c['bbox'][2]
+                        or first_c['bbox'][0] < boundary < first_c['bbox'][2]
+                    )
+                    adjacent_cols = right_rect[0] >= left_rect[2] - 2.0 and right_rect[0] > left_rect[0]
+                    if (same_row and no_space and tight_glyphs and adjacent_cols and border_cuts_glyph
+                            and (sliver_left or sliver_right)):
+                        target_idx = cur_idx if n_cur >= n_prev else prev_idx
+                        merged_frags[-1] = (target_idx, prev_chars + cur_chars)
+                    else:
+                        merged_frags.append((cur_idx, cur_chars))
+                fragments = {}
+                for f_idx, f_chars in merged_frags:
+                    fragments.setdefault(f_idx, []).extend(f_chars)
+
             for idx, chars in fragments.items():
                 text = ''.join(char['c'] for char in chars)
                 if not text.strip():

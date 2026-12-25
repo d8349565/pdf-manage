@@ -127,18 +127,48 @@ def convert_pdf_to_excel(
                 if editable_content and raster_without_text and page_idx not in annotated_scans and is_blank_raster(page):
                     layout, page_warnings = [], []
                 elif page_idx in annotated_scans or raster_without_text:
-                    if editable_content:
-                        raise ValueError(f"第 {page_idx + 1} 页没有可编辑的扫描正文。请先完成该页 OCR，再导出文字和表格。")
-                    # Unrecognized scans still retain their appearance, with no invented OCR text.
-                    from app.documentimages import export_image_scale
-                    scale = export_image_scale(page.rect.width, page.rect.height, 1.25)
-                    matrix = pymupdf.Matrix(scale, scale).prerotate(-page.rotation)
-                    image = page.get_pixmap(matrix=matrix, alpha=False, annots=False)
-                    layout = [dict(kind='image', bbox=(0, 0, page.cropbox.width, page.cropbox.height),
-                                   data=image.tobytes('png'))]
-                    page_warnings = [f"第 {page_idx + 1} 页扫描正文没有可用文本层，已保留整页图片与可见批注；需要可编辑正文时请先 OCR。"]
-                    if scale < 1.25:
-                        page_warnings.append(f"第 {page_idx + 1} 页尺寸较大，图片已按像素预算降低分辨率，页面范围完整保留。")
+                    scan_tables = []
+                    page_warnings = []
+                    if page_idx not in annotated_scans and not is_blank_raster(page):
+                        scan_tables = detect_tables(page, [], [], [], warnings=page_warnings)
+                        check_cancelled()
+                    if scan_tables:
+                        is_rectified = any(table.detection_strategy == 'rectified_raster_grid' for table in scan_tables)
+                        notice = (
+                            f"第 {page_idx + 1} 页为无文字层扫描件，已自动校正倾斜/透视并提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                            if is_rectified else
+                            f"第 {page_idx + 1} 页为无文字层扫描件，已提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                        )
+                        page_warnings.append(notice)
+                        layout = [dict(kind='table',
+                                       table=editable_table_grid(table) if editable_content else table,
+                                       bbox=table.bbox)
+                                  for table in scan_tables]
+                        if not editable_content:
+                            top_y = max(0.0, min(t.bbox[1] for t in scan_tables) - 18.0)
+                            layout.insert(0, dict(
+                                kind='text',
+                                text=f"提示：{notice}",
+                                bbox=(min(t.bbox[0] for t in scan_tables), top_y,
+                                      max(t.bbox[2] for t in scan_tables), top_y + 14.0),
+                                size=10,
+                                bold=False,
+                                italic=False,
+                                color="595959",
+                            ))
+                    elif editable_content:
+                        raise ValueError(f"第 {page_idx + 1} 页没有可编辑的扫描正文，且未检测到表格结构。请先完成该页 OCR，再导出文字和表格。")
+                    else:
+                        # Unrecognized scans still retain their appearance, with no invented OCR text.
+                        from app.documentimages import export_image_scale
+                        scale = export_image_scale(page.rect.width, page.rect.height, 1.25)
+                        matrix = pymupdf.Matrix(scale, scale).prerotate(-page.rotation)
+                        image = page.get_pixmap(matrix=matrix, alpha=False, annots=False)
+                        layout = [dict(kind='image', bbox=(0, 0, page.cropbox.width, page.cropbox.height),
+                                       data=image.tobytes('png'))]
+                        page_warnings = [f"第 {page_idx + 1} 页扫描正文没有可用文本层，已保留整页图片与可见批注；需要可编辑正文时请先 OCR。"]
+                        if scale < 1.25:
+                            page_warnings.append(f"第 {page_idx + 1} 页尺寸较大，图片已按像素预算降低分辨率，页面范围完整保留。")
                 elif editable_content:
                     layout, page_warnings = page_layout(page, editable_text=True)
                 else:
@@ -155,8 +185,23 @@ def convert_pdf_to_excel(
                 continue
 
             if not page_analysis.is_electronic and not (page_analysis.text_length and page_has_ocr_text(page)):
+                if not page_analysis.text_length and page_analysis.image_count and not is_blank_raster(page):
+                    scan_tables = detect_tables(page, [], [], [], warnings=warnings)
+                    check_cancelled()
+                    if scan_tables:
+                        pages_with_tables += 1
+                        all_tables.extend(editable_table_grid(table) for table in scan_tables)
+                        if any(table.detection_strategy == 'rectified_raster_grid' for table in scan_tables):
+                            warnings.append(
+                                f"第 {page_idx + 1} 页为无文字层扫描件，已自动校正倾斜/透视并提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                            )
+                        else:
+                            warnings.append(
+                                f"第 {page_idx + 1} 页为无文字层扫描件，已提取表格结构与合并单元格；如需填充可编辑文字，请先对该页执行 OCR。"
+                            )
+                        continue
                 pages_skipped += 1
-                warnings.append(f"第 {page_idx + 1} 页可能是扫描件，已跳过。")
+                warnings.append(f"第 {page_idx + 1} 页可能是扫描件且未检测到清晰表格线，已跳过；如需识别文字或无框表格，请先对该页执行 OCR。")
                 continue
                 
             # 2. 提取信息
