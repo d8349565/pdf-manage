@@ -2216,7 +2216,9 @@ def test_drag_selection_unconfigured_retry_pin_and_auto(translation_window):
     _wait_until(controller.mini_bar.isVisible)
     selected_text = window.text_selection.text
     assert selected_text == 'Thermal Management Overview'
-    controller.mini_bar.translate_btn.click()
+    assert not controller.mini_bar.translate_btn.isVisible()
+    assert controller.panel.selection_btn.isVisible()
+    controller.panel.selection_btn.click()
     _wait_until(controller.bubble.settings_btn.isVisible)
     assert not manager.requests
     controller.bubble.close_btn.click()
@@ -2225,6 +2227,7 @@ def test_drag_selection_unconfigured_retry_pin_and_auto(translation_window):
     manager.responder = lambda *_: _FakeReply(401, b'{}')
     _drag_preview(window, (49, 115), (345, 115))
     _wait_until(controller.mini_bar.isVisible)
+    assert controller.mini_bar.translate_btn.isVisible()
     controller.mini_bar.translate_btn.click()
     _wait_until(controller.bubble.retry_btn.isVisible)
     assert 'API Key' in controller.bubble.result_edit.toPlainText()
@@ -2584,6 +2587,31 @@ def test_translated_short_line_is_selectable_from_its_trailing_whitespace(transl
         QTest.keyClick(view, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
         assert ''.join(QApplication.clipboard().text().split()) == wanted
         assert not controller.mini_bar.isVisible() and not manager.requests
+
+
+def test_selection_and_toolbar_translation_buttons_follow_service_readiness(translation_window, monkeypatch):
+    window, controller, manager = translation_window
+    bar = controller.mini_bar
+    configured = controller.config
+    copied = []
+    monkeypatch.setattr(window.text_selection, 'copy', lambda: copied.append(True))
+    window.store.text_snapshot(window.ws.pages[0], include_tables=False)
+    widths = []
+    for ready in (False, True, False):
+        draft = replace(configured, service_revision=controller.config.service_revision,
+                        api_key=configured.api_key if ready else '')
+        assert controller.apply_settings(draft)[0]
+        window.text_selection.clear()
+        _drag_preview(window, (49, 115), (345, 115))
+        _wait_until(bar.isVisible)
+        assert bar.translate_btn.isVisible() == window.translation_button.isVisible() == ready
+        assert bar.copy_btn.isVisible() and bar.help_btn.isVisible()
+        assert window.act_translation.isEnabled() and bar.settings_action.isEnabled()
+        widths.append(bar.width())
+        bar.copy_btn.click()
+        assert not bar.isVisible()
+    assert widths[0] == widths[2] < widths[1]
+    assert len(copied) == 3 and not manager.requests
 
 
 def test_selection_mini_bar_uses_icon_only_buttons_and_help_menu(translation_window):

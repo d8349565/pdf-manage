@@ -63,6 +63,8 @@ def annot_count(win):
 
 
 INVALID = {
+    "replace": ("这里没有可直接修改的文字。扫描件可用「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。",
+                [(300, 500, None, None), (250, 450, 420, 560)]),
     "highlight": (NO_TEXT, [(300, 500, None, None), (250, 450, 420, 560)]),
     "underline": (NO_TEXT, [(300, 500, None, None), (250, 450, 420, 560)]),
     "rect": (NO_RANGE, [(300, 500, None, None), (300, 500, 420, 500)]),
@@ -95,6 +97,29 @@ def test_invalid_markup_input_uses_feedback_not_modal(reader, qapp, modals, kind
             assert tools.tool.currentData() == kind
     assert calls == [reason]
     assert annot_count(reader) == before
+
+
+def test_multiline_selection_allows_retry_without_a_dialog(reader, qapp, modals):
+    tools = setup_tool(reader, qapp, "replace")
+    for _ in range(2):
+        drag(reader, qapp, 45, 55, 300, 178)
+        assert "仅支持一行横排可见文字" in reader.statusBar().currentMessage()
+        assert not getattr(tools, "_inline_replace", None)
+        assert not reader.ws.dirty and not modals.calls
+    click(reader, qapp, 60, 84)
+    assert tools._inline_replace["original"] == "附件一：系统技术规格"
+    assert not modals.calls
+
+
+def test_replacement_source_failure_still_shows_modal(reader, qapp, modals, monkeypatch):
+    setup_tool(reader, qapp, "replace")
+
+    def broken(*args):
+        raise ValueError("选区与表单重叠，不能安全修改。")
+
+    monkeypatch.setattr(reader.store, "check_replacement_source", broken)
+    click(reader, qapp, 60, 84)
+    assert modals.calls == [("无法直接修改此处文字", "选区与表单重叠，不能安全修改。")]
 
 
 def test_page_without_text_offers_alternative_markup(reader, qapp, modals):

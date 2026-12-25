@@ -2459,6 +2459,25 @@ class _HoverIconButton(QToolButton):
         super().leaveEvent(event)
 
 
+class _ZoomLabel(QLabel):
+    reset_requested = pyqtSignal()
+
+    def __init__(self):
+        super().__init__('100%')
+        self.setObjectName('hint')
+        self.setMinimumWidth(48)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tr('实际大小（100%）'))
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.reset_requested.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class ElidedTitleLabel(QLabel):
     def __init__(self, text: str = "", parent=None) -> None:
         super().__init__("", parent)
@@ -3256,6 +3275,8 @@ class MainWindow(QMainWindow):
         self.act_tools.setToolTip(tr('工具面板'))
         self.act_tools.setStatusTip(tr('显示或隐藏右侧工具面板'))
         self.act_tools.toggled.connect(self._set_tools_visible)
+        self._translation_ready = None
+        self._translation_revision = None
         self.act_translation = QAction(tr('翻译面板'), self)
         self.act_translation.setCheckable(True)
         self.act_translation.setChecked(False)
@@ -3264,12 +3285,35 @@ class MainWindow(QMainWindow):
         self.act_translation.setStatusTip(tr('显示或隐藏右侧文档翻译面板'))
         self.act_translation.toggled.connect(self._set_translation_visible)
 
+    def _sync_translation_button(self) -> None:
+        controller = getattr(self, '_translation', None)
+        if controller is not None:
+            config = controller.config
+        elif not self.ws.pages:
+            self._translation_ready = None
+            self._translation_revision = None
+            return
+        else:
+            # Keep the optional controller lazy. A toolbar check must not migrate old credentials.
+            from app.translation.config import load_settings, service_revision
+            if self._translation_revision == service_revision(self._window_settings):
+                return
+            config = load_settings(self._window_settings, migrate_legacy=False)
+        # Retry transient credential errors on activation, not on every document refresh.
+        self._translation_revision = None if config.key_read_failed else config.service_revision
+        ready = config.show_translation_buttons
+        if self._translation_ready != ready:
+            self._translation_ready = ready
+            self._fit_workbench()
+
     def _ensure_translation(self):
         controller = getattr(self, '_translation', None)
         if controller is None:
             from app.translation.ui import TranslationController
             controller = TranslationController(self)
             self._translation = controller
+            controller.service_changed.connect(self._sync_translation_button)
+            self._sync_translation_button()
         return controller
 
     def _set_translation_visible(self, on: bool) -> None:
@@ -3437,7 +3481,8 @@ class MainWindow(QMainWindow):
         # The model/view are cheap and shared by selection/drag logic. Build the
         # sorting toolbar and preview popup only when its page is first opened.
         self.arrange_view = self._list_view(True)
-        self.arrange_zoom_label = QLabel('100%')
+        self.arrange_zoom_label = _ZoomLabel()
+        self.arrange_zoom_label.reset_requested.connect(self.arrange_zoom_fit)
         self.arrange_preview = None
         self._arrange_container = QWidget()
         self.arrange_view.setParent(self._arrange_container)
@@ -4069,18 +4114,17 @@ class MainWindow(QMainWindow):
         arrange = self._in_arrange()
         self.first_page.setVisible(self.width() >= 1050)
         self.last_page.setVisible(self.width() >= 1050)
+        # Invalidate the nested width hints before measuring this resize, not the previous one.
+        self._reader_page_controls.updateGeometry()
+        self.navigation_bar.updateGeometry()
         if self._arrange_ready and hasattr(self, '_arrange_commands'):
             self._fit_arrange_commands()
         editing_pages = not arrange and not self.act_tools.isChecked()
         for button in self.top_page_buttons:
             button.setVisible(editing_pages)
-        if editing_pages and self.width() < 1100 and (
-                self.page_total.sizeHint().width() > 45 or not self.merge_open_button.isHidden()):
-            # Leave the page field and large page counts intact. Commands stay in the Page menu.
-            for button in self.top_page_buttons:
-                button.hide()
-        for button in (self.review_button, self.search_button, self.translation_button):
+        for button in (self.review_button, self.search_button):
             button.setVisible(not arrange)
+        self.translation_button.setVisible(not arrange and bool(self._translation_ready))
         show_text = arrange or self.width() >= 1100
         if show_text:
             mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
@@ -4093,6 +4137,13 @@ class MainWindow(QMainWindow):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_text
                                       else Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setFixedSize(width if show_text else 28, 28)
+        self.mode_switch.updateGeometry()
+        reserve_page_space = self.width() < 1100 and (
+            self.page_total.sizeHint().width() > 45 or not self.merge_open_button.isHidden())
+        if editing_pages and (reserve_page_space or self.workbench_bar.layout().minimumSize().width() > self.width()):
+            # Keep the page controls intact. Commands stay in the Page menu.
+            for button in self.top_page_buttons:
+                button.hide()
 
     def open_export_tool(self, index: int) -> None:
         self._ensure_tools()
@@ -4205,6 +4256,8 @@ class MainWindow(QMainWindow):
         count = len(self.ws.pages)
         if count:
             self._ensure_document_status()
+            if self._translation_ready is None:
+                self._sync_translation_button()
         self.attachments_action.setEnabled(bool(count))
         self.outline_action.setEnabled(bool(count))
         self.select_all_action.setEnabled(bool(count))
@@ -4554,8 +4607,8 @@ class MainWindow(QMainWindow):
         self.banner = QLabel("", center)
         self.banner.setObjectName("hint")
         self.banner.setWordWrap(True)
-        page_controls = QWidget()
-        page_bar = QHBoxLayout(page_controls)
+        self._reader_page_controls = QWidget()
+        page_bar = QHBoxLayout(self._reader_page_controls)
         page_bar.setContentsMargins(0, 0, 0, 0)
         page_bar.setSpacing(4)
         self.first_page = self._icon_btn("skip-back", tr('第一页'), lambda: self.go_to_page(1))
@@ -4588,10 +4641,8 @@ class MainWindow(QMainWindow):
         zoom_bar.addStretch()
         zoom_out_button = self._icon_btn("reader-zoom-out", tr('缩小'), self.zoom_out, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_out_button)
-        self.zoom_label = QLabel("100%")
-        self.zoom_label.setObjectName("hint")
-        self.zoom_label.setMinimumWidth(48)
-        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_label = _ZoomLabel()
+        self.zoom_label.reset_requested.connect(lambda: self._set_zoom(1.0))
         zoom_bar.addWidget(self.zoom_label)
         zoom_in_button = self._icon_btn("reader-zoom-in", tr('放大'), self.zoom_in, source_size=ICON_PX)
         zoom_bar.addWidget(zoom_in_button)
@@ -4622,12 +4673,13 @@ class MainWindow(QMainWindow):
             QFrame#readerToolbar { background: transparent; border: none; }
             QFrame#readerToolbar QWidget { background: transparent; }
             QFrame#readerToolbar QToolButton { min-width: 26px; min-height: 26px; padding: 0; border-radius: 6px; }
+            QFrame#readerToolbar QToolButton[pageStep="true"] { min-width: 38px; }
             QFrame#readerToolbar QLabel { font-size: 13px; }
         ''')
         navigation = QHBoxLayout(self.navigation_bar)
         navigation.setContentsMargins(0, 0, 0, 0)
         navigation.setSpacing(8)
-        navigation.addWidget(page_controls)
+        navigation.addWidget(self._reader_page_controls)
         self.reader_tool_group = QActionGroup(self)
         self.reader_tool_actions = {}
         for mode, label, icon in (('select', tr('选择文字'), 'mouse-pointer'), ('hand', tr('手形拖动'), 'hand')):
@@ -4697,7 +4749,11 @@ class MainWindow(QMainWindow):
         self.reading_orb = ReadingSettingsOrb(self, orb_menu)
         self.page_number.setFixedHeight(28)
         for button in self.navigation_bar.findChildren(QToolButton):
-            button.setFixedSize(28, 28)
+            if button in (self.previous_page, self.next_page):
+                button.setProperty('pageStep', True)
+                button.setFixedSize(40, 28)
+            else:
+                button.setFixedSize(28, 28)
         focus_order = (self.previous_page, self.page_number, self.next_page, zoom_out_button,
                        zoom_in_button, zoom_fit_button)
         for before, after in zip(focus_order, focus_order[1:]):
@@ -4780,9 +4836,6 @@ class MainWindow(QMainWindow):
         self.arrange_sel.setObjectName("hint")
         bar.addStretch()
         bar.addWidget(self._icon_btn("zoom-out", tr('缩小'), self.arrange_zoom_out))
-        self.arrange_zoom_label.setObjectName("hint")
-        self.arrange_zoom_label.setMinimumWidth(48)
-        self.arrange_zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bar.addWidget(self.arrange_zoom_label)
         self.arrange_zoom_label.show()
         bar.addWidget(self._icon_btn("zoom-in", tr('放大'), self.arrange_zoom_in))
@@ -5623,6 +5676,10 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, 'reading_history'):
             self.reading_history.refresh()
+            if getattr(self, '_translation', None) is not None:
+                self._translation.refresh_service_settings()
+            else:
+                self._sync_translation_button()
             if getattr(self, '_tools_ready', False):
                 from app.savesettings import extract_name_preset, extract_text
                 editor = self.extract_name_editor

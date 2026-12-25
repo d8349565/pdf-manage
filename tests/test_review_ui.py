@@ -2116,10 +2116,15 @@ def test_no_text_drawing_explains_limits_and_keeps_annotation_tools(reader, qapp
     top = view.page_rects[0].topLeft()
     first = view.mapFromScene(top + QPointF(80, 260))
     last = view.mapFromScene(top + QPointF(180, 300))
-    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
-    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=last)
-    assert len(messages) == 1 and '没有可直接修改的文字' in messages[0]
-    assert 'PDF 转 Word' in messages[0] and '文本框' in messages[0]
+    reader.statusBar().clearMessage()  # Same state as when the initial six-second hint expires.
+    for _ in range(2):
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=last)
+    assert not messages
+    hint = reader.statusBar().currentMessage()
+    assert '没有可直接修改的文字' in hint and 'PDF 转 Word' in hint and '文本框' in hint
+    assert tools.tool.currentData() == 'replace' and not reader.ws.pages[0].edits
     assert not reader.ws.dirty
     tools.tool.setCurrentIndex(tools.tool.findData('rect'))
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
@@ -3527,6 +3532,13 @@ def test_scanned_ocr_text_explains_unavailable_edit_before_opening_editor(reader
         QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=scan_hit)
     assert getattr(tools, '_inline_replace', None) is None
     assert len(messages) == 1 and 'OCR' in messages[0] and 'PDF 转 Word' in messages[0]
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=scan_hit)
+    assert len(messages) == 1 and reader.statusBar().currentMessage() == messages[0]
+    assert getattr(tools, '_inline_replace', None) is None
+    tools.tool.setCurrentIndex(tools.tool.findData('browse'))
+    tools.tool.setCurrentIndex(tools.tool.findData('replace'))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=scan_hit)
+    assert messages == [messages[0], messages[0]]
     ref = reader.ws.pages[0]
     assert not ref.edits and reader.store.search_page(ref, 'Scanned heading')[0]
     if mixed:

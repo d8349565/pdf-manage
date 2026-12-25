@@ -1571,6 +1571,7 @@ class AnnotationTools(QWidget):
     def choose_tool(self):
         try:
             self._replace_hover = None
+            self._ocr_warned_pages = set()
             if hasattr(self.host, 'image_tools'):
                 self.host.image_tools.clear()
             if not self.finish_text_box():
@@ -3227,7 +3228,11 @@ class AnnotationTools(QWidget):
 
     def _markup_hint(self, message):
         # 连续误点不重置状态栏计时。切换工具或成功标注后可再次提示。
-        if message != self._feedback_source:
+        if self.tool.currentData() == "replace":
+            # 单行修正的文字提示只显示在状态栏，超时消失后允许再次提示。
+            if self.host.statusBar().currentMessage() != message:
+                self._set_feedback(message)
+        elif message != self._feedback_source:
             self._set_feedback(message)
 
     def finish(self, kind, points, state=None):
@@ -3281,7 +3286,7 @@ class AnnotationTools(QWidget):
                                     PageEdit('note', (location,), color=color, annotation_id=identifier))
             return
         if kind == "replace":
-            from app.pdfedits import has_visible_replacement_text, line_at_point, selected_lines
+            from app.pdfedits import InvalidReplacementSelection, ScannedOcrText, line_at_point, selected_lines
             raw_data = snapshot.get("raw") if isinstance(snapshot, dict) else {}
             click = max(area.width, area.height) < 3
             if click:
@@ -3295,20 +3300,27 @@ class AnnotationTools(QWidget):
                 active = getattr(self, '_inline_replace', None)
                 if click and active:
                     active['apply'](quiet=True)
-                    return
-                if not has_visible_replacement_text(raw_data):
-                    raise ValueError(tr(_NO_EDITABLE_TEXT))
-                if active:
+                elif active:
                     active['input'].setFocus()
                 else:
-                    self._set_feedback(tr(_NO_EDITABLE_TEXT))
+                    self._markup_hint(tr(_NO_EDITABLE_TEXT))
                 return
             chars = [item for _, line_chars in selected for item in line_chars]
             line_area = p.Rect()
             for char_item, _ in chars:
                 line_area |= p.Rect(char_item["bbox"])
-            run_operation(self.host, tr('单行文字修正'),
-                          lambda progress: self.host.store.check_replacement_source(ref, line_area, raw_data))
+            try:
+                run_operation(self.host, tr('单行文字修正'),
+                              lambda progress: self.host.store.check_replacement_source(ref, line_area, raw_data))
+            except ScannedOcrText as exc:
+                if ref.page_id not in self._ocr_warned_pages:
+                    self._ocr_warned_pages.add(ref.page_id)
+                    raise
+                self._markup_hint(str(exc))
+                return
+            except InvalidReplacementSelection as exc:
+                self._markup_hint(str(exc))
+                return
             if (self.tool.currentData() != kind or index >= len(self.host.ws.pages)
                     or self.host.ws.pages[index] is not ref or state is not None and not self._stroke_is_current(state)):
                 return

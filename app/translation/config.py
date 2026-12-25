@@ -234,6 +234,10 @@ class TranslationSettings:
         return True
 
     @property
+    def show_translation_buttons(self) -> bool:
+        return self.is_ready and not self.key_read_failed
+
+    @property
     def needs_api_key(self) -> bool:
         return self.privacy_accepted and self.missing_required_key
 
@@ -278,7 +282,7 @@ def _reading_values(qsettings) -> dict:
     )
 
 
-def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
+def load_settings(qsettings, *, runtime_key: str = '', migrate_legacy: bool = True) -> TranslationSettings:
     revision = service_revision(qsettings)
     stored_provider = str(qsettings.value(SETTINGS_PREFIX + 'provider', DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
     provider = stored_provider if stored_provider in PRESETS_BY_KEY else COMPATIBLE_PROVIDER
@@ -318,6 +322,8 @@ def load_settings(qsettings, *, runtime_key: str = '') -> TranslationSettings:
         return replace(config, key_read_failed=True)
     if key:
         return replace(config, api_key=key, privacy_accepted=privacy)
+    if not migrate_legacy:
+        return config
     legacy = keystore.read_legacy_key(str(qsettings.value(_LEGACY_KEY, '') or ''))
     if not legacy:
         return config

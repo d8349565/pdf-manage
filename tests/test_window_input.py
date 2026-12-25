@@ -497,6 +497,89 @@ def test_export_settings_scroll_only_for_current_form(loaded_window):
     assert scrollbar.maximum() == 0, '折叠全部设置后应完整显示工具列表'
 
 
+def test_translation_button_tracks_service_readiness_without_changing_preferences(loaded_window):
+    from dataclasses import replace
+
+    window = loaded_window
+    assert window.translation_button.isHidden()
+    assert window.act_translation.isEnabled() and window.settings_action.isEnabled()
+    assert getattr(window, '_translation', None) is None
+    controller = window._ensure_translation()
+    configured = replace(controller.config, api_key='synthetic-session-key', privacy_accepted=True,
+                         show_selection_bar=False)
+    assert controller.apply_settings(configured, reading_preferences={'show_selection_bar': False})[0]
+    assert window.translation_button.isVisible()
+    window.stack.setCurrentIndex(1)
+    assert window.translation_button.isHidden()
+    window.stack.setCurrentIndex(0)
+    assert window.translation_button.isVisible()
+    assert controller.apply_settings(replace(controller.config, privacy_accepted=False))[0]
+    assert window.translation_button.isHidden()
+    assert controller.apply_settings(replace(controller.config, privacy_accepted=True, api_key=''))[0]
+    assert window.translation_button.isHidden()
+    assert not controller.config.show_selection_bar
+
+
+def test_translation_button_retries_failed_key_read_on_activation(window, tmp_path, monkeypatch):
+    from app.translation import keystore
+
+    window._window_settings.setValue('translation/privacyAccepted', True)
+    window._window_settings.setValue('translation/sessionOnlyKey', False)
+    reads = []
+
+    def read_key(*args):
+        reads.append(True)
+        return None if len(reads) == 1 else 'synthetic-recovered-key'
+
+    monkeypatch.setattr(keystore, 'read_key', read_key)
+    path = tmp_path / 'retry-toolbar.pdf'
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(path)
+    window.ws.open_replace(window.store.load(str(path)), str(path))
+    window.refresh()
+    window._sync_controls()
+    assert window.translation_button.isHidden() and len(reads) == 1
+    for _ in range(2):
+        QApplication.setActiveWindow(None)
+        QApplication.processEvents()
+        QApplication.setActiveWindow(window)
+        QApplication.processEvents()
+        assert window.translation_button.isVisible() and len(reads) == 2
+
+
+def test_navigation_button_outer_edges_turn_one_page(loaded_window):
+    window = loaded_window
+    for button, expected in ((window.next_page, 1), (window.previous_page, 0)):
+        assert button.width() == 40 and button.height() == window.page_number.height()
+        assert button.iconSize() == window.first_page.iconSize()
+        x = button.width() - 2 if button is window.next_page else 1
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=QPoint(x, button.height() // 2))
+        assert window.ws.preview_index() == expected
+    assert not window.ws.dirty
+
+
+def test_zoom_labels_double_click_reset_only_the_current_view(loaded_window):
+    from app.ui import PDF_LOGICAL_SCALE
+
+    window = loaded_window
+    window.go_to_page(3)
+    window._set_zoom(1.5)
+    QTest.mouseClick(window.zoom_label, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(window.zoom_label, Qt.MouseButton.RightButton)
+    assert window._zoom == 1.5
+    QTest.mouseDClick(window.zoom_label, Qt.MouseButton.LeftButton)
+    assert window._zoom_mode == 'custom' and window.zoom_label.text() == '100%'
+    assert window.preview_view.transform().m11() == pytest.approx(PDF_LOGICAL_SCALE)
+    assert window.ws.preview_index() == 2
+    window._set_zoom(1.25)
+    window.stack.setCurrentIndex(1)
+    window._set_arrange_zoom(1.5)
+    QTest.mouseDClick(window.arrange_zoom_label, Qt.MouseButton.LeftButton)
+    assert window._arrange_zoom == 1 and window.arrange_zoom_label.text() == '100%'
+    assert window._zoom == 1.25 and not window.ws.dirty
+
+
 def test_page_navigation_and_modes_keep_document_state(loaded_window):
     window = loaded_window
     window._set_zoom(1.25)

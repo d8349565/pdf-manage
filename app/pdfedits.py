@@ -838,13 +838,21 @@ def has_visible_replacement_text(raw):
                for span in line.get('spans', ()))
 
 
+class InvalidReplacementSelection(ValueError):
+    """The selection needs to be narrowed to a single horizontal text line."""
+
+
+class ScannedOcrText(ValueError):
+    """A scanned image covers hidden OCR text that cannot be replaced."""
+
+
 def replacement_source(page, rectangle, raw):
     """Check the source before opening the editor and again before replacing text."""
     import pymupdf as p
     single_line_hint = tr('仅支持一行横排可见文字，请缩小选择范围。复杂内容可转 Word 编辑。')
     lines = selected_lines(raw, rectangle)
     if not lines:
-        raise ValueError(single_line_hint)
+        raise InvalidReplacementSelection(single_line_hint)
     chars = [item for _, line_chars in lines for item in line_chars]
     area = p.Rect()
     for char, _ in chars:
@@ -852,13 +860,13 @@ def replacement_source(page, rectangle, raw):
     hidden = any(_hidden_source_span(span) for _, span in chars)
     if any(area.intersects(p.Rect(info['bbox'])) for info in page.get_image_info()):
         if hidden:
-            raise ValueError(tr('扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。'))
+            raise ScannedOcrText(tr('扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。'))
         raise ValueError(tr('所选文字与图片重叠，无法安全原地修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。'))
     if hidden or any(_hidden_source_span(span) and any(area.intersects(p.Rect(char[3])) for char in span['chars'])
                      for span in page.get_texttrace()):
         raise ValueError(tr('选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。'))
     if len(lines) != 1 or tuple(lines[0][0]['dir']) != (1.0, 0.0):
-        raise ValueError(single_line_hint)
+        raise InvalidReplacementSelection(single_line_hint)
     selected = {(tuple(char["origin"]), char["c"]) for char, _ in chars}
     for block in raw.get("blocks", ()):
         for line in block.get("lines", ()):

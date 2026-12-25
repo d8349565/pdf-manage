@@ -1136,7 +1136,8 @@ class SelectionMiniBar(QFrame):
             self.options_menu.hide()
         super().hideEvent(event)
 
-    def show_at(self, selection: QRect) -> bool:
+    def show_at(self, selection: QRect, *, can_translate: bool) -> bool:
+        self.translate_btn.setVisible(can_translate)
         self.adjustSize()
         pos = _near_selection(self.parentWidget().rect(), selection, self.size())
         if pos is None:
@@ -2708,6 +2709,8 @@ class TranslationPanel(QFrame):
 class TranslationController(QObject):
     """Coordinates translation settings, floating selection UI, region OCR, side panel, and inline overlay."""
 
+    service_changed = pyqtSignal()
+
     def __init__(self, host, *, network_manager=None):
         super().__init__(host)
         self.host = host
@@ -2830,6 +2833,7 @@ class TranslationController(QObject):
             self.stop_page_translation()
             self._dismiss_bubble()
             self.config = load_settings(settings)
+            self.service_changed.emit()
             self.panel.sync_config(self.config)
             self.sync_page(force=True)
         self._sync_selection_bar_preference()
@@ -2856,6 +2860,7 @@ class TranslationController(QObject):
             message = str(exc)
             self.host.statusBar().showMessage(message, 6000)
             return False, message
+        self.service_changed.emit()
         if reading_preferences.get('show_selection_bar'):
             self._selection_bar_session_hidden = False
         if not self.config.show_selection_bar:
@@ -3172,7 +3177,7 @@ class TranslationController(QObject):
         if not self.config.show_selection_bar:
             return
         selection = self._selection_viewport_rect(page_index, area)
-        if not self.mini_bar.show_at(selection):
+        if not self.mini_bar.show_at(selection, can_translate=self.config.show_translation_buttons):
             self.host.statusBar().showMessage(tr('可右键选择“翻译所选文字”。'), 3500)
 
     def on_text_cleared(self) -> None:

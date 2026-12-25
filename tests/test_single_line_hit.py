@@ -56,7 +56,7 @@ def click(raw, point, *, zoom=1.0, scroll=(0, 0), drag_to=None):
     fake.canonical = lambda pos, index=None, matrix_=None: p.Point(
         (pos.x - top.x()) , (pos.y - top.y())) * ~matrix
     fake._start_inline_replace = lambda ref, area, original, span=None, **kw: started.append((original, tuple(area)))
-    fake._set_feedback = lambda *a, **k: errors.append(('feedback', a))
+    fake._markup_hint = lambda *a, **k: errors.append(('feedback', a))
     start = to_scene(p.Point(point))
     end = to_scene(p.Point(drag_to)) if drag_to else start
     from app import editingui

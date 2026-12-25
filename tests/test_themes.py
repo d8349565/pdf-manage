@@ -155,6 +155,53 @@ def test_original_green_preserves_each_source_shade_and_canvas_context(qapp):
         capture.deleteLater()
 
 
+@pytest.mark.parametrize('configured', [False, True])
+def test_reader_toolbar_fits_without_reloading_translation(qapp, tmp_path, monkeypatch, configured):
+    import pymupdf
+    from PyQt6.QtCore import QRect
+    from PyQt6.QtWidgets import QToolButton
+    from app.translation import config
+
+    window = MainWindow(standby=True)
+    try:
+        if configured:
+            service = config.TranslationSettings(provider=config.COMPATIBLE_PROVIDER,
+                                                 endpoint='http://127.0.0.1:8080/v1', model='local')
+            config.save_settings(window._window_settings, service)
+        path = tmp_path / 'local-toolbar.pdf'
+        with pymupdf.open() as doc:
+            doc.new_page()
+            doc.save(path)
+        window.ws.open_replace(window.store.load(str(path)), str(path))
+        window.refresh()
+        window.show()
+        qapp.processEvents()
+        assert getattr(window, '_translation', None) is None
+        monkeypatch.setattr(config, 'load_settings', lambda *a, **kw: pytest.fail('resize reloaded credentials'))
+        bar = window.workbench_bar
+        for width in (1400, 1050, 980, 1400):
+            window.resize(width, 900)
+            qapp.processEvents()
+            qapp.processEvents()
+            assert window.width() == width and window.translation_button.isVisible() == configured
+            for button in (window.previous_page, window.next_page):
+                assert button.size() == QSize(40, 28)
+            if width == 1400:
+                assert all(button.isVisible() for button in window.top_page_buttons)
+            elif window.top_page_buttons[0].isHidden() and window.page_total.sizeHint().width() <= 45:
+                extra = sum(b.width() + bar.layout().spacing() for b in window.top_page_buttons)
+                assert bar.layout().minimumSize().width() + extra > bar.width()
+            controls = [*bar.findChildren(QToolButton), window.page_number, window.page_total, window.zoom_label]
+            bounds = [QRect(child.mapTo(bar, QPoint()), child.size()) for child in controls if child.isVisible()]
+            bounds.sort(key=lambda box: box.left())
+            assert all(bar.rect().contains(box) for box in bounds)
+            assert all(a.right() < b.left() for a, b in zip(bounds, bounds[1:]))
+    finally:
+        window.ws.reset()
+        window.close()
+        qapp.processEvents()
+
+
 def test_window_title_contains_only_document_name_and_dirty_marker(qapp, tmp_path):
     import pymupdf
 
