@@ -4,9 +4,13 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**A free, open-source PDF toolbox for Windows.** Read and organize pages, annotate documents, clean scans, compare PDFs, print, and convert formats. Documents are processed locally, with no account required.
+**A free, open-source PDF toolbox for Windows.** Read and organize pages, annotate documents, clean scans, compare PDFs, print, and convert formats. Documents are processed locally.
 
-**[Download the latest release](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee mirror](https://gitee.com/ldzfy/pdf-manage/releases) · [User guide (中文)](docs/USAGE.md) · [Changelog (中文)](CHANGELOG.md) · [Report an issue](https://github.com/d8349565/pdf-manage/issues)
+**[Official download · GitHub](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee mirror](https://gitee.com/ldzfy/pdf-manage/releases)
+
+All features are free for individuals and businesses. No registration, subscription or activation is required. If a seller told you payment was required to use the app and you paid, contact the seller for clarification and a refund.
+
+[User guide (中文)](docs/USAGE.md) · [Changelog (中文)](CHANGELOG.md) · [Feedback](https://github.com/d8349565/pdf-manage/issues/new/choose) · [Contributing](CONTRIBUTING.md#english) · [Brand guidelines](BRANDING.md#english) · [License](#license)
 
 ## Quick Start
 
@@ -110,7 +114,7 @@ Documents are processed on your computer. Update checks require an internet conn
 
 ## Feedback and Documentation
 
-Report problems or suggest features through [GitHub Issues](https://github.com/d8349565/pdf-manage/issues). Include the app version, steps to reproduce, and error text.
+Search [existing issues](https://github.com/d8349565/pdf-manage/issues) or [report a bug, request a feature or suggest a usability improvement](https://github.com/d8349565/pdf-manage/issues/new/choose). Keep business documents and screenshots containing personal details out of public issues. The [contribution guide](CONTRIBUTING.md#english) explains how I prioritize requests.
 
 The detailed guides are currently in Chinese: [User guide](docs/USAGE.md) · [OCR](docs/OCR.md) · [Compression](docs/COMPRESSION.md) · [PDF comparison](docs/PDFCOMPARE.md).
 
@@ -118,7 +122,7 @@ The detailed guides are currently in Chinese: [User guide](docs/USAGE.md) · [OC
 
 I build and maintain ZhiXu PDF on my own. It helps when you tell me where you got stuck or recommend the app to a friend.
 
-Choose **Support the developer** at the bottom of the home page or in the question mark menu to read my note, see the project's history and find the acknowledgments. You can also press **Ctrl+K** and search for “Support the developer”. Donations are optional. Every feature is free.
+Choose **Support the developer** at the bottom of the home page or in the question mark menu to read my note, see the project's history and find the acknowledgments. You can also press **Ctrl+K** and search for “Support the developer”. Donations are optional. They have no effect on access to features and do not buy a license or priority support.
 
 ## Run from Source and Contribute
 
@@ -136,9 +140,11 @@ See the [development guide (中文)](docs/DEVELOPMENT.md) for building and check
 
 ## License
 
-The project's own source code is licensed under [MIT](LICENSE). Third-party components retain their own licenses and copyrights. The Windows distribution combines components including PyMuPDF / MuPDF (AGPL-3.0) and PyQt6 (GPL-3.0), so the whole distribution is not covered solely by MIT.
+The project's own code in this tree and in releases after v1.6.4 is licensed under the [GNU AGPL, version 3 only](LICENSE) (`AGPL-3.0-only`). See the [project notice](packaging/licenses/PROJECT.txt). Code already released under MIT through v1.6.4 retains its [original MIT grant](packaging/licenses/MIT.txt). Third-party components retain their own licenses and copyrights, including PyMuPDF / MuPDF (AGPL-3.0) and PyQt6 (GPL-3.0).
 
-Redistribution, whether paid or free and modified or unmodified, must comply with the applicable AGPL/GPL and other licenses. This includes retaining license and copyright notices and providing corresponding source code and build materials as required. These open-source licenses do not themselves prohibit commercial use. If you cannot comply with their terms, obtain the required alternative permissions from the relevant rights holders.
+Using the app does not require you to share your PDFs or business data. If you distribute copies, for a fee or for free, keep the required notices and provide recipients with matching corresponding source and build materials under the applicable licenses. Mark and date your changes when distributing a modified version and license the covered work as a whole under the AGPL. If your modified version supports remote interaction over a network, prominently offer those users free access to its corresponding source as required by section 13.
+
+Sharing, reviews and forks are welcome. Follow the [brand guidelines](BRANDING.md#english) to distinguish modified builds from official releases. If you cannot meet the applicable license terms, obtain alternative permissions from the relevant rights holders.
 
 New builds include full license texts, upstream notices, and `SOURCES.txt`, which records actual dependency versions and source locations, under `_internal/licenses/`. Older packages missing these materials must be rebuilt; updating source documentation does not repair existing release assets. Download the matching application's **Source code** from the same-version [release page](https://github.com/d8349565/pdf-manage/releases); build instructions are in the [development guide (中文)](docs/DEVELOPMENT.md). See the [third-party licensing and distribution notes](packaging/licenses/THIRD-PARTY.txt) for more information.
 

@@ -4,9 +4,13 @@
 
 [English](README.md) · 简体中文
 
-**免费、开源的 Windows PDF 工具箱。** 用于日常阅读、页面整理、批注、扫描件清理、文档对比、打印和格式转换，文档在本机处理，无需登录。
+**免费、开源的 Windows PDF 工具箱。** 用于日常阅读、页面整理、批注、扫描件清理、文档对比、打印和格式转换，文档在本机处理。
 
-**[下载最新版](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee 国内备用下载](https://gitee.com/ldzfy/pdf-manage/releases) · [使用指南](docs/USAGE.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/d8349565/pdf-manage/issues)
+**[官方下载 · GitHub](https://github.com/d8349565/pdf-manage/releases/latest)** · [Gitee 国内备用下载](https://gitee.com/ldzfy/pdf-manage/releases)
+
+个人和企业均可免费使用全部功能，无需注册、订阅或激活。若有人以“必须付费才能使用”为由收取费用，请联系卖家核实并申请退款。
+
+[使用指南](docs/USAGE.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/d8349565/pdf-manage/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [品牌声明](BRANDING.md) · [开源协议](#开源协议)
 
 ## 快速开始
 
@@ -110,7 +114,7 @@ https://github.com/user-attachments/assets/d4ac3a3d-a558-4e45-b97b-4613ed64aed1
 
 ## 反馈与交流
 
-使用问题或功能建议请提交 [GitHub Issues](https://github.com/d8349565/pdf-manage/issues)，附上软件版本、操作步骤和报错文字。
+先搜索[已有反馈](https://github.com/d8349565/pdf-manage/issues)，也可以[报告问题、建议新功能或提出体验优化](https://github.com/d8349565/pdf-manage/issues/new/choose)。请勿上传真实业务文档或含个人信息的截图。项目由个人维护，处理顺序和范围见[贡献指南](CONTRIBUTING.md)。
 
 [使用指南](docs/USAGE.md) · [OCR 说明](docs/OCR.md) · [压缩说明](docs/COMPRESSION.md) · [PDF 对比说明](docs/PDFCOMPARE.md)
 
@@ -118,7 +122,7 @@ https://github.com/user-attachments/assets/d4ac3a3d-a558-4e45-b97b-4613ed64aed1
 
 纸序 PDF 由我一个人开发和维护。你告诉我哪一步用着不顺手，或是把纸序推荐给身边的朋友，都是对我的支持。
 
-从首页底部或右上角的问号菜单打开 **支持作者**，可以阅读开发者寄语，了解项目历程和特别鸣谢。也可以按 **Ctrl+K** 搜索“支持作者”。赞赏完全自愿，所有功能都可以免费使用。
+从首页底部或右上角的问号菜单打开 **支持作者**，可以阅读开发者寄语，了解项目历程和特别鸣谢。也可以按 **Ctrl+K** 搜索“支持作者”。赞赏完全自愿，不影响功能使用，也不代表购买软件或获得优先技术支持。
 
 ## 从源码运行与参与开发
 
@@ -136,9 +140,11 @@ python -m venv .venv
 
 ## 开源协议
 
-本项目自有源码基于 [MIT 许可证](LICENSE) 开源。第三方组件保留各自的许可与版权；Windows 程序组合了 PyMuPDF / MuPDF（AGPL-3.0）、PyQt6（GPL-3.0）等组件，不能把整个发行包视为仅受 MIT 约束。
+本仓库当前自有源码采用 [GNU AGPL 第 3 版](LICENSE)（`AGPL-3.0-only`），详见[项目授权声明](packaging/licenses/PROJECT.txt)。这项变更从 v1.6.4 之后的下一版开始。v1.6.4 及此前版本已按 MIT 授权的代码继续保留[原 MIT 授权](packaging/licenses/MIT.txt)。第三方组件保留各自的许可和版权，包括 PyMuPDF / MuPDF（AGPL-3.0）和 PyQt6（GPL-3.0）。
 
-无论是否收费、是否修改，重新分发程序都须遵守适用的 AGPL/GPL 等许可，包括保留许可及版权声明，并按条款提供与程序匹配的对应源码和构建材料。商业使用本身不被这些开源许可禁止；如果无法遵守开源条款，应向相关权利人取得所需的其他授权。
+日常使用无需公开自己的 PDF 或其他业务资料。免费或收费分发均须遵守适用许可，保留版权和许可声明，按条款向接收者提供与程序相匹配的对应源码及构建材料。发布修改版时应注明修改及日期，并对受 AGPL 约束的整体按该协议授权。修改后的程序若支持用户通过网络远程交互，须按第 13 条向这些用户显著提供免费获取对应源码的途径。
+
+欢迎分享、介绍和二次开发。请遵守[品牌使用说明](BRANDING.md)，标明修改版的来源，不得冒充官方。若无法遵守适用的开源条款，需要向相关权利人另行取得授权。
 
 新构建会将完整许可、上游声明和记录实际依赖版本及源码入口的 `SOURCES.txt` 放入 `_internal/licenses/`；缺少这些材料的旧包需要重新构建，源码说明更新不会自动补齐旧附件。正式版应用源码可从同一版本的 [Release 页面](https://github.com/d8349565/pdf-manage/releases) 下载 Source code，构建方法见 [开发说明](docs/DEVELOPMENT.md)。更多说明见 [开源许可与分发说明](packaging/licenses/THIRD-PARTY.txt)。
 

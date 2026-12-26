@@ -1,0 +1,28 @@
+name: 体验优化 · Usability improvement
+description: 改进现有操作、界面或提示。Suggest a smoother workflow.
+title: "[体验] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有反馈](https://github.com/d8349565/pdf-manage/issues)。内容公开，请勿上传真实业务文件、证件、合同、财务资料、密码或含个人信息的截图。
+        Issues are public. Please omit private files, credentials and personal data.
+  - type: textarea
+    id: workflow
+    attributes:
+      label: 目前怎么操作？ · Current workflow
+      description: 请写下功能名称和操作顺序。
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: 哪一步不方便？ · Which step is difficult?
+      description: 哪一步费时、容易出错或让你困惑？
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 希望怎样改进？ · Suggested improvement
+      description: 有具体想法可以写在这里，暂时没有也可以提交。

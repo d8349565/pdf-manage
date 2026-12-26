@@ -18,7 +18,7 @@ COMPONENTS = {
     "pywin32": "https://github.com/mhammond/pywin32/tree/b{version}",
     "PyInstaller": "https://github.com/pyinstaller/pyinstaller/tree/v{version}",
 }
-REQUIRED_NOTICES = ("LICENSE", "AGPL-3.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt",
+REQUIRED_NOTICES = ("LICENSE", "PROJECT.txt", "MIT.txt", "AGPL-3.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt",
                     "THIRD-PARTY.txt", "MuPDF-NOTICE.txt", "SOURCES.txt", "python/LICENSE.txt")
 
 
@@ -36,7 +36,8 @@ def collect_license_data(root):
              f"程序版本：{__version__}", f"对应版本源码与附件：{APP_PROJECT_URL}/releases/tag/v{__version__}",
              "正式版源码下载：在同一发布页选择 Source code (zip) 或 Source code (tar.gz)。",
              "构建脚本与依赖版本见源码中的 docs/DEVELOPMENT.md、pdf-manage.spec 和 packaging/requirements-build.txt。",
-             "自有代码的 MIT 许可位于 LICENSE；组合发行说明位于 THIRD-PARTY.txt。", ""]
+             "本版自有代码采用 AGPL-3.0-only，见 PROJECT.txt 和 LICENSE。",
+             "原 MIT 声明见 MIT.txt，组合发行说明见 THIRD-PARTY.txt。", ""]
     if (root / ".git").exists():
         revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
                                   capture_output=True, text=True).stdout.strip()
@@ -85,6 +86,13 @@ def verify_license_bundle(internal):
         path = internal / "licenses" / name
         if not path.is_file() or path.stat().st_size < 100:
             raise ValueError(f"发布包缺少完整许可或源码说明：licenses/{name}")
+    notices = internal / "licenses"
+    agpl = (notices / "AGPL-3.0.txt").read_text(encoding="utf-8")
+    if (notices / "LICENSE").read_text(encoding="utf-8") != agpl or "GNU AFFERO GENERAL PUBLIC LICENSE" not in agpl:
+        raise ValueError("发行包 LICENSE 必须与 AGPL-3.0.txt 一致。")
+    for name in ("PROJECT.txt", "SOURCES.txt", "THIRD-PARTY.txt"):
+        if "AGPL-3.0-only" not in (notices / name).read_text(encoding="utf-8"):
+            raise ValueError(f"发行包 {name} 未标明 AGPL-3.0-only。")
     for name in COMPONENTS:
         folder = internal / "licenses/dependencies" / name
         if not folder.is_dir() or not any(path.is_file() for path in folder.rglob("*")):

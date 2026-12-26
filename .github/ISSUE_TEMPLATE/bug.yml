@@ -1,0 +1,37 @@
+name: 问题反馈 · Bug report
+description: 报错、崩溃、功能失效或结果不正确。Report a bug or incorrect output.
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有反馈](https://github.com/d8349565/pdf-manage/issues)。内容公开，请勿上传真实业务文件、证件、合同、财务资料、密码或含个人信息的截图。
+        Issues are public. Please omit private files, credentials and personal data.
+  - type: input
+    id: app-version
+    attributes:
+      label: 纸序 PDF 版本 · App version
+      description: 从问号菜单打开“关于”即可查看。See Help → About.
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows 版本 · Windows version
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何触发问题？ · Steps to reproduce
+      description: 请按顺序写下操作步骤。如果只发生过一次，请描述当时做了什么。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际结果与预期结果 · Actual and expected results
+      description: 如有报错，请粘贴去掉姓名、路径和文档内容后的报错文字。
+    validations:
+      required: true

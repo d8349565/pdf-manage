@@ -1,0 +1,21 @@
+纸序 PDF · ZhiXu PDF
+Copyright (c) 2026 d8349565
+SPDX-License-Identifier: AGPL-3.0-only
+
+除另有声明的部分外，本版纸序 PDF 自有代码按 GNU Affero 通用公共许可证
+第 3 版（仅此版本）授权。你可以遵照该许可证使用、修改和再分发软件。
+软件按现状提供，不附带任何担保。完整条款见 LICENSE。
+
+v1.6.4 及此前版本已按 MIT 授权的代码保留原有授权。沿用的 MIT 代码
+保留原版权与许可声明，见 MIT.txt。第三方组件各自的许可和版权不变。
+
+Except where otherwise indicated, you may redistribute and modify the
+project's own code in this version under the GNU Affero General Public
+License as published by the Free Software Foundation, version 3 only.
+This software is provided without warranty, including the implied
+warranties of merchantability or fitness for a particular purpose.
+See LICENSE for the full terms.
+
+Prior MIT grants through v1.6.4 remain in effect. See MIT.txt for the
+original notice and terms for retained MIT code. Third-party components
+retain their own licenses and copyrights.

@@ -258,6 +258,23 @@ def collect_rust_licenses(manifest_path: Path, licenses_dir: Path):
     return collected
 
 
+def collect_project_licenses(licenses_dir: Path):
+    """Include the worker's own license and source alongside the dependency notices."""
+    from app import APP_PROJECT_URL, __version__
+
+    licenses_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / 'LICENSE', licenses_dir)
+    for notice in ('PROJECT.txt', 'MIT.txt'):
+        shutil.copy2(ROOT / 'packaging/licenses' / notice, licenses_dir)
+    (licenses_dir / 'SOURCES.txt').write_text(
+        f'ZhiXuOCR · AGPL-3.0-only · ZhiXu PDF v{__version__}\n'
+        f'Official release source: {APP_PROJECT_URL}/releases/tag/v{__version__}\n'
+        'See packaging/ocr_worker/ and packaging/build_ocr.py in the matching source archive.\n'
+        'For modified or untagged builds, provide the corresponding source for that build.\n',
+        encoding='utf-8',
+    )
+
+
 def main():
     from release_paths import destination, output_path
     parser = argparse.ArgumentParser()
@@ -303,10 +320,7 @@ def main():
 
     # Copy project license, ONNX Runtime notices, and all Rust crate notices from Cargo.lock
     licenses_dir = package / 'licenses'
-    licenses_dir.mkdir(parents=True, exist_ok=True)
-    project_license = ROOT / 'LICENSE'
-    if project_license.is_file():
-        shutil.copy2(project_license, licenses_dir / 'LICENSE')
+    collect_project_licenses(licenses_dir)
     dependency_root = args.deps.resolve() if args.deps else Path(onnxruntime.__file__).resolve().parent.parent
     for metadata in dependency_root.glob('onnxruntime*.dist-info'):
         for path in metadata.rglob('*'):

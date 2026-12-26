@@ -1,12 +1,13 @@
 纸序 PDF：开源许可与分发说明
 
-本项目自行编写且有权授权的源码使用 MIT 许可，全文见同目录 LICENSE
-或源码仓库根目录 LICENSE。第三方代码、运行库、字体和其他资源保留各自
-的许可与版权，不因项目采用 MIT 而变更许可。
+本版自有源码采用 GNU AGPL 第 3 版（AGPL-3.0-only），授权声明见 PROJECT.txt，
+全文见发行包同目录或源码仓库根目录的 LICENSE。v1.6.4 及此前版本已按 MIT
+授权的代码保留原有授权，原声明见 MIT.txt。第三方代码、运行库、字体和
+其他资源保留各自的许可与版权。
 
 Windows 程序组合了 PyMuPDF / MuPDF（GNU AGPL 第 3 版）、PyQt6
 （GNU GPL 第 3 版）和 Qt（本构建所用 wheel 附带 LGPL 第 3 版）。
-该组合发行不能仅按 MIT 对外授权；应同时满足适用的 AGPL/GPL/LGPL 条款。
+组合发行应同时满足适用的 AGPL/GPL/LGPL 条款。
 全文分别见 AGPL-3.0.txt、GPL-3.0.txt、LGPL-3.0.txt，以及 dependencies/
 中的上游原始许可与声明。MuPDF 的版权说明另见 MuPDF-NOTICE.txt。
 PyQt6: Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>.
@@ -14,8 +15,9 @@ PyQt6 按现状提供，不提供设计、适销性或特定用途适用性等�
 
 无论是否收费、是否修改代码，重新分发程序时均须遵守适用许可，包括保留
 许可和版权声明、告知接收者权利，并按条款提供与程序匹配的对应源码及构建
-材料。自有源码的 MIT 许可不免除这些义务。开源许可不禁止商业使用；若无法
-遵守适用的开源条款，应向相关权利人取得所需的其他授权。
+材料。发布修改版时应标明修改及日期。若修改后的程序支持用户通过网络远程
+交互，应按 AGPL 第 13 条显著提供免费获取该版本对应源码的途径。
+开源许可允许商业使用；若无法遵守适用条款，应另向相关权利人取得所需授权。
 
 本软件按现状提供，不提供适销性、特定用途适用性等担保。具体权利、义务和
 责任限制以上游完整许可文本为准，本说明不增加限制或替代上游许可。
@@ -27,7 +29,7 @@ Python 的许可全文见 python/LICENSE.txt。PyInstaller 的许可与 bootload
 本机已有 Microsoft Word 仅通过系统接口调用，不包含在本程序发行物中。
 
 侧栏的部分操作图标来自 Tabler Icons，Copyright (c) 2020-2026 Paweł Kuna。
-图标采用 MIT 许可，条款全文见同目录 LICENSE。
+图标采用 MIT 许可，适用上述图标版权声明及同目录 MIT.txt 中的许可条款。
 https://github.com/tabler/tabler-icons
 
 官方源码及同版下载：

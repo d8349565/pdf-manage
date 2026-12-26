@@ -1,0 +1,26 @@
+name: 功能建议 · Feature request
+description: 希望完成目前还做不到的任务。Request a new capability.
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有建议](https://github.com/d8349565/pdf-manage/issues)。内容公开，请勿上传真实业务文件、证件、合同、财务资料、密码或含个人信息的截图。
+        Issues are public. Please omit private files, credentials and personal data.
+  - type: textarea
+    id: context
+    attributes:
+      label: 在什么场景下需要这个功能？ · When do you need this?
+      description: 请说明要处理的任务和使用频率。
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 现在怎么做，遇到什么困难？ · Current approach and limitations
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望达到什么结果？ · Desired outcome
+    validations:
+      required: true

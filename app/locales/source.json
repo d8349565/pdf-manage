@@ -436,7 +436,7 @@
     "app/wordui.py:325"
   ],
   "[建议]": [
-    "app/aboutui.py:32"
+    "app/aboutui.py:33"
   ],
   "_副本": [
     "app/naminglibrary.py:136",
@@ -490,7 +490,7 @@
     "app/progress.py:48"
   ],
   "{p0}  ·  第 {p1} 页": [
-    "app/recentui.py:470"
+    "app/recentui.py:482"
   ],
   "{p0} + 时间戳": [
     "app/savesettings.py:338"
@@ -499,7 +499,7 @@
     "app/imagequick.py:49"
   ],
   "{p0} / {p1} 条记录": [
-    "app/recentui.py:697"
+    "app/recentui.py:709"
   ],
   "{p0} PDF 路径": [
     "app/pdfcompareui.py:295",
@@ -935,6 +935,9 @@
   "严格像素比较": [
     "app/pdfcompareui.py:311"
   ],
+  "个人和企业均可免费使用全部功能，无需注册、订阅或激活。": [
+    "app/aboutui.py:242"
+  ],
   "中性灰白，简洁专注": [
     "app/themes.py:graphite"
   ],
@@ -1191,7 +1194,7 @@
     "app/editingui.py:1200"
   ],
   "从最初的想法、界面设计、功能开发，到每一次更新和反复测试，纸序一直由我一个人完成。": [
-    "app/aboutui.py:390"
+    "app/aboutui.py:420"
   ],
   "从本机字体中选择，应用于当前框选的文字": [
     "app/editingui.py:3131"
@@ -1252,10 +1255,10 @@
     "app/namingdiagnostics.py:25"
   ],
   "你好，我是纸序 PDF 的开发者。": [
-    "app/aboutui.py:389"
+    "app/aboutui.py:419"
   ],
   "你想完成什么操作？": [
-    "app/aboutui.py:27"
+    "app/aboutui.py:28"
   ],
   "使用 API Key 时，请填写本机或局域网 HTTP 地址，或 HTTPS 接口地址。": [
     "app/translation/config.py:176"
@@ -1580,6 +1583,12 @@
   "免密阅读 · 限制打印与复制": [
     "app/exportdialogs.py:81"
   ],
+  "免费开源 · 无需激活 · 官方下载": [
+    "app/recentui.py:391"
+  ],
+  "免费开源声明": [
+    "app/aboutui.py:239"
+  ],
   "全屏阅读": [
     "app/immersivereading.py:299",
     "app/shortcutcommands.py:view.fullscreen",
@@ -1630,13 +1639,13 @@
     "app/ocrui.py:172"
   ],
   "全部最近阅读记录": [
-    "app/recentui.py:620"
+    "app/recentui.py:632"
   ],
   "全部类型": [
     "app/colorcleanupui.py:1025"
   ],
   "全部记录": [
-    "app/recentui.py:498"
+    "app/recentui.py:510"
   ],
   "全部页": [
     "app/printing.py:1760"
@@ -1681,10 +1690,10 @@
     "app/ui.py:9059"
   ],
   "关于": [
-    "app/aboutui.py:170"
+    "app/aboutui.py:175"
   ],
   "关于 {p0}": [
-    "app/aboutui.py:171"
+    "app/aboutui.py:176"
   ],
   "关于{p0}": [
     "app/ui.py:3802"
@@ -1702,9 +1711,9 @@
     "app/shortcutcommands.py:app.about"
   ],
   "关闭": [
-    "app/aboutui.py:115",
-    "app/aboutui.py:142",
-    "app/aboutui.py:362",
+    "app/aboutui.py:120",
+    "app/aboutui.py:147",
+    "app/aboutui.py:392",
     "app/compression.py:379",
     "app/contextmenuui.py:62",
     "app/contributionui.py:85",
@@ -1713,7 +1722,7 @@
     "app/namingstudio.py:577",
     "app/outputui.py:440",
     "app/rasterui.py:189",
-    "app/recentui.py:659",
+    "app/recentui.py:671",
     "app/regioncapture.py:342",
     "app/settingsui.py:358",
     "app/signatureui.py:71",
@@ -1732,7 +1741,7 @@
     "app/watermarkui.py:316"
   ],
   "关闭关于窗口": [
-    "app/aboutui.py:170"
+    "app/aboutui.py:175"
   ],
   "关闭其他标签页": [
     "app/ui.py:2746"
@@ -2103,7 +2112,7 @@
     "app/shortcutcommands.py:watermark.preview"
   ],
   "前往 GitHub Issues": [
-    "app/aboutui.py:241"
+    "app/aboutui.py:271"
   ],
   "剪贴板图片无法读取，请重新复制。": [
     "app/imageui.py:42"
@@ -2307,7 +2316,7 @@
   "压缩 PDF": [
     "app/compression.py:110",
     "app/compression.py:667",
-    "app/recentui.py:359",
+    "app/recentui.py:360",
     "app/ui.py:5123",
     "app/shortcutcommands.py:document.compress",
     "app/shortcutcommands.py:document.compress"
@@ -2584,7 +2593,7 @@
     "app/settingsui.py:651"
   ],
   "双击文件，或选中后按 Enter，回到上次阅读的位置。": [
-    "app/recentui.py:608"
+    "app/recentui.py:620"
   ],
   "双击第二列可单独指定保存位置 · 选中按 Delete 移除": [
     "app/wordui.py:260"
@@ -2636,7 +2645,7 @@
     "app/pdfcontentcompareui.py:46"
   ],
   "发现新版本": [
-    "app/aboutui.py:328"
+    "app/aboutui.py:358"
   ],
   "发现新版本 {p0}，点击“查看更新”了解更新内容。": [
     "app/ui.py:4055"
@@ -2824,7 +2833,7 @@
     "app/shortcutcommands.py:cleanup.region"
   ],
   "只清空本机阅读记录，原文件保留。是否继续？": [
-    "app/recentui.py:723"
+    "app/recentui.py:735"
   ],
   "只看待核对项": [
     "app/namedsplitui.py:304"
@@ -2877,7 +2886,7 @@
     "app/signatureui.py:86"
   ],
   "可获取新版本 {p0}。\n{p1}": [
-    "app/aboutui.py:329"
+    "app/aboutui.py:359"
   ],
   "可见页码会新增到页面；旧页码不会自动擦除。阅读器标签只改变页码显示。原文件保留。": [
     "app/outputui.py:316"
@@ -2895,7 +2904,7 @@
     "app/updateui.py:642"
   ],
   "可重试，或前往蓝奏云手动更新。": [
-    "app/aboutui.py:338",
+    "app/aboutui.py:368",
     "app/ui.py:9135"
   ],
   "右侧": [
@@ -3004,7 +3013,7 @@
     "app/mergeopenui.py:428"
   ],
   "合并文件": [
-    "app/recentui.py:358",
+    "app/recentui.py:359",
     "app/shortcutcommands.py:pages.append",
     "app/shortcutcommands.py:pages.append"
   ],
@@ -3084,7 +3093,7 @@
     "app/shortcutcommands.py:pages.rotate_left"
   ],
   "启动时继续上次阅读": [
-    "app/recentui.py:524",
+    "app/recentui.py:536",
     "app/settingsui.py:695"
   ],
   "启用": [
@@ -3149,7 +3158,7 @@
     "app/translation/ui.py:1244"
   ],
   "固定文件": [
-    "app/recentui.py:494"
+    "app/recentui.py:506"
   ],
   "固定文字": [
     "app/extractnameui.py:69",
@@ -3269,7 +3278,7 @@
   ],
   "图片转 PDF": [
     "app/exportdialogs.py:206",
-    "app/recentui.py:360",
+    "app/recentui.py:361",
     "app/ui.py:5130",
     "app/ui.py:8140",
     "app/shortcutcommands.py:convert.images_pdf",
@@ -3370,7 +3379,7 @@
     "app/ui.py:2735"
   ],
   "在浏览器中打开建议模板，填写后由你提交。": [
-    "app/aboutui.py:246"
+    "app/aboutui.py:276"
   ],
   "在独立大窗口中可按名称或按键搜索、检测冲突，以及导入或导出快捷键方案。": [
     "app/settingsui.py:982"
@@ -3488,7 +3497,7 @@
     "app/shortcutcommands.py:capture.copy"
   ],
   "复制建议链接": [
-    "app/aboutui.py:266"
+    "app/aboutui.py:296"
   ],
   "复制所选页面，可粘贴到本文件或本窗口的其他标签页。": [
     "app/ui.py:3650"
@@ -3617,11 +3626,14 @@
   "如 1-3,5；默认全部": [
     "app/exportdialogs.py:846"
   ],
+  "如果你因卖家声称“必须付费才能使用”而付款，请联系卖家核实并申请退款。": [
+    "app/aboutui.py:243"
+  ],
   "如果纸序曾经帮你省下了一些时间，你的支持，也能让我更有底气把它一直做下去。": [
-    "app/aboutui.py:393"
+    "app/aboutui.py:423"
   ],
   "始于 {p0}，已走过 {p1} 天": [
-    "app/aboutui.py:377"
+    "app/aboutui.py:407"
   ],
   "字体": [
     "app/outputui.py:363"
@@ -3820,6 +3832,9 @@
   ],
   "完整校验后安装到以下位置；原 ZIP 保留，已有组件会保留一份备份。": [
     "app/storageui.py:100"
+  ],
+  "官方下载": [
+    "app/aboutui.py:202"
   ],
   "定位修改处": [
     "app/pdfcontentcompareui.py:406"
@@ -4673,7 +4688,7 @@
     "app/ui.py:7417"
   ],
   "希望新增或改进什么？": [
-    "app/aboutui.py:29"
+    "app/aboutui.py:30"
   ],
   "帮助": [
     "app/shortcuts.py:558",
@@ -4743,7 +4758,7 @@
     "app/editingui.py:3190"
   ],
   "应用更新由 Microsoft Store 提供。": [
-    "app/aboutui.py:220",
+    "app/aboutui.py:250",
     "app/settingsui.py:225"
   ],
   "应用水印": [
@@ -4788,7 +4803,7 @@
     "app/seamstampui.py:246"
   ],
   "开发者的话": [
-    "app/aboutui.py:387"
+    "app/aboutui.py:417"
   ],
   "开始使用": [
     "app/contributionui.py:83",
@@ -4822,6 +4837,9 @@
     "app/wordui.py:366",
     "app/shortcutcommands.py:word.convert",
     "app/shortcutcommands.py:markdown.convert"
+  ],
+  "开源协议": [
+    "app/aboutui.py:202"
   ],
   "强力去透印": [
     "app/scanwhiteui.py:274"
@@ -4903,7 +4921,7 @@
     "app/compression.py:700"
   ],
   "当前版本": [
-    "app/aboutui.py:197"
+    "app/aboutui.py:202"
   ],
   "当前版本的实际界面示例": [
     "app/quickstartui.py:27"
@@ -4985,7 +5003,7 @@
     "app/colorcleanupui.py:1367"
   ],
   "当然，一次推荐、一条建议，甚至一句「挺好用的」，对我来说都是很大的鼓励。": [
-    "app/aboutui.py:394"
+    "app/aboutui.py:424"
   ],
   "形状": [
     "app/editingui.py:1247"
@@ -5052,10 +5070,10 @@
     "app/wordui.py:194"
   ],
   "微信赞赏": [
-    "app/aboutui.py:419"
+    "app/aboutui.py:449"
   ],
   "微信赞赏码，使用微信扫一扫": [
-    "app/aboutui.py:410"
+    "app/aboutui.py:440"
   ],
   "微调上移": [
     "app/shortcutcommands.py:whitening.nudge_up",
@@ -5211,7 +5229,7 @@
     "app/textboxui.py:185"
   ],
   "想加什么功能，或改进哪一步？按模板告诉我们。": [
-    "app/aboutui.py:235"
+    "app/aboutui.py:265"
   ],
   "感谢为项目提供建议和问题反馈的朋友": [
     "app/ui.py:3800"
@@ -5220,7 +5238,7 @@
     "app/contributionui.py:46"
   ],
   "感谢每一位支持纸序的朋友，每一份心意都让我倍感温暖。": [
-    "app/aboutui.py:430"
+    "app/aboutui.py:461"
   ],
   "成品页码": [
     "app/annotcroppreview.py:341"
@@ -5237,10 +5255,10 @@
     "app/translation/ui.py:879"
   ],
   "我希望每个人都能用上一款简单、干净、好用的 PDF 工具。这也是我选择免费和开源的初衷。": [
-    "app/aboutui.py:391"
+    "app/aboutui.py:421"
   ],
   "截至 {p0}，共 {p1} 次代码提交": [
-    "app/aboutui.py:380"
+    "app/aboutui.py:410"
   ],
   "所有输出文件统一保存在这个文件夹。": [
     "app/wordui.py:446"
@@ -5390,7 +5408,7 @@
     "app/printing.py:1749"
   ],
   "打开": [
-    "app/recentui.py:662",
+    "app/recentui.py:674",
     "app/storageui.py:231",
     "app/shortcutcommands.py:history.open",
     "app/shortcutcommands.py:storage.previous"
@@ -5420,13 +5438,13 @@
     "app/ui.py:8437"
   ],
   "打开 PDF、OFD 或图片": [
-    "app/recentui.py:334"
+    "app/recentui.py:335"
   ],
   "打开OCR 组件目录": [
     "app/shortcutcommands.py:storage.ocr_open"
   ],
   "打开{p0} 项目地址": [
-    "app/aboutui.py:215"
+    "app/aboutui.py:220"
   ],
   "打开、拆分、合并或批量打印 PDF，压缩图片，将图片、Word 或 Markdown 转为 PDF。\n仅管理这份程序的菜单，其他版本独立；Windows 11 中可能在“显示更多选项”内。": [
     "app/contextmenuui.py:42"
@@ -5435,7 +5453,7 @@
     "app/ui.py:3619"
   ],
   "打开一份文档，下次可以从这里继续。": [
-    "app/recentui.py:637"
+    "app/recentui.py:649"
   ],
   "打开任务缓存目录": [
     "app/shortcutcommands.py:storage.cache_open"
@@ -5444,8 +5462,8 @@
     "app/quickstartui.py:88"
   ],
   "打开发布页": [
-    "app/aboutui.py:295",
-    "app/aboutui.py:342"
+    "app/aboutui.py:325",
+    "app/aboutui.py:372"
   ],
   "打开密码": [
     "app/exportdialogs.py:105"
@@ -5465,7 +5483,7 @@
     "app/shortcutcommands.py:app.shortcuts"
   ],
   "打开或拖入 PDF、OFD 和图片": [
-    "app/recentui.py:326"
+    "app/recentui.py:327"
   ],
   "打开所选旧组件目录": [
     "app/shortcutcommands.py:storage.previous"
@@ -5474,7 +5492,7 @@
     "app/quickstartui.py:86"
   ],
   "打开文件": [
-    "app/recentui.py:330",
+    "app/recentui.py:331",
     "app/settingsui.py:621",
     "app/ui.py:8466"
   ],
@@ -5509,14 +5527,14 @@
     "app/quickstart.py:74"
   ],
   "打开绿色版发布页": [
-    "app/aboutui.py:295",
-    "app/aboutui.py:340"
+    "app/aboutui.py:325",
+    "app/aboutui.py:370"
   ],
   "打开蓝奏云下载": [
     "app/shortcutcommands.py:about.lanzou"
   ],
   "打开蓝奏云下载，自动复制密码 {p0}": [
-    "app/aboutui.py:305"
+    "app/aboutui.py:335"
   ],
   "打开识别后的 PDF": [
     "app/ocrui.py:289"
@@ -5665,7 +5683,7 @@
   "批量打印": [
     "app/printing.py:1488",
     "app/printing.py:1189",
-    "app/recentui.py:361",
+    "app/recentui.py:362",
     "app/ui.py:8695",
     "app/ui.py:3635",
     "app/shortcutcommands.py:file.batch_print",
@@ -5784,7 +5802,7 @@
   ],
   "拆分文件": [
     "app/namingstudio.py:558",
-    "app/recentui.py:358",
+    "app/recentui.py:359",
     "app/ui.py:4154",
     "app/ui.py:5109",
     "app/ui.py:4249",
@@ -5884,7 +5902,7 @@
     "app/annotcropui.py:225"
   ],
   "持续维护纸序需要投入不少时间，也会产生 AI 辅助开发和测试等费用。": [
-    "app/aboutui.py:392"
+    "app/aboutui.py:422"
   ],
   "指定识别页码": [
     "app/ocrui.py:155"
@@ -6189,8 +6207,8 @@
     "app/exportdialogs.py:212"
   ],
   "支持作者": [
-    "app/aboutui.py:253",
-    "app/aboutui.py:362",
+    "app/aboutui.py:283",
+    "app/aboutui.py:392",
     "app/ui.py:3801",
     "app/shortcutcommands.py:app.support",
     "app/shortcutcommands.py:app.support"
@@ -6436,7 +6454,7 @@
     "app/ui.py:8123"
   ],
   "文字识别": [
-    "app/recentui.py:360"
+    "app/recentui.py:361"
   ],
   "文字识别窗口": [
     "app/shortcutcommands.py:ocr.install",
@@ -6666,8 +6684,8 @@
   ],
   "无法同步设置，请稍后重试。": [
     "app/namingconfig.py:110",
-    "app/recentui.py:719",
-    "app/recentui.py:727",
+    "app/recentui.py:731",
+    "app/recentui.py:739",
     "app/runtime.py:226"
   ],
   "无法增强扫描件": [
@@ -6716,7 +6734,7 @@
     "app/storageui.py:87"
   ],
   "无法打开浏览器。": [
-    "app/aboutui.py:266"
+    "app/aboutui.py:296"
   ],
   "无法新建窗口": [
     "app/ui.py:3954"
@@ -6920,7 +6938,7 @@
     "app/exportdialogs.py:84"
   ],
   "昵称部分隐藏，头像随机搭配，名单不分先后。": [
-    "app/aboutui.py:432"
+    "app/aboutui.py:463"
   ],
   "显示": [
     "app/translation/ui.py:669",
@@ -7056,7 +7074,7 @@
     "app/namingstudio.py:1173"
   ],
   "最多固定 9 份文件": [
-    "app/recentui.py:541"
+    "app/recentui.py:553"
   ],
   "最多提取": [
     "app/namingstudio.py:160"
@@ -7075,10 +7093,10 @@
     "app/ui.py:2585"
   ],
   "最近阅读": [
-    "app/recentui.py:490"
+    "app/recentui.py:502"
   ],
   "最近阅读记录": [
-    "app/recentui.py:590",
+    "app/recentui.py:602",
     "app/shortcutcommands.py:file.recent",
     "app/shortcutcommands.py:file.recent"
   ],
@@ -7094,7 +7112,7 @@
     "app/shortcutcommands.py:history.clear"
   ],
   "最近阅读，单击打开，最多显示 10 条": [
-    "app/recentui.py:511"
+    "app/recentui.py:523"
   ],
   "有冲突": [
     "app/shortcutui.py:145"
@@ -7319,7 +7337,7 @@
     "app/ui.py:4501"
   ],
   "本机处理文件，在线翻译会发送待译文字": [
-    "app/recentui.py:529"
+    "app/recentui.py:541"
   ],
   "本机接口": [
     "app/translation/ui.py:2424"
@@ -7412,7 +7430,7 @@
   "查找功能": [
     "app/commandui.py:24",
     "app/commandui.py:38",
-    "app/recentui.py:337",
+    "app/recentui.py:338",
     "app/ui.py:3812",
     "app/shortcutcommands.py:app.find_command"
   ],
@@ -7429,7 +7447,7 @@
     "app/deskewui.py:60"
   ],
   "查看和管理最近 50 条记录": [
-    "app/recentui.py:500"
+    "app/recentui.py:512"
   ],
   "查看常用快捷键与自定义状态，进入完整按键管理": [
     "app/settingsui.py:45"
@@ -7463,7 +7481,7 @@
     "app/ui.py:4052"
   ],
   "查看更新内容": [
-    "app/aboutui.py:287",
+    "app/aboutui.py:317",
     "app/shortcutcommands.py:about.updates",
     "app/shortcutcommands.py:about.updates"
   ],
@@ -7608,8 +7626,8 @@
     "app/ui.py:8924"
   ],
   "检查更新": [
-    "app/aboutui.py:291",
-    "app/aboutui.py:332",
+    "app/aboutui.py:321",
+    "app/aboutui.py:362",
     "app/settingsui.py:1118",
     "app/updateui.py:605",
     "app/shortcutcommands.py:about.check",
@@ -7665,7 +7683,7 @@
     "app/arrowstyleui.py:101"
   ],
   "欢迎提建议": [
-    "app/aboutui.py:232"
+    "app/aboutui.py:262"
   ],
   "正则未匹配": [
     "app/namingdiagnostics.py:24"
@@ -7806,7 +7824,7 @@
     "app/updates.py:675"
   ],
   "正在检查…": [
-    "app/aboutui.py:332"
+    "app/aboutui.py:362"
   ],
   "正在检查保护信息": [
     "app/signatureui.py:15"
@@ -8358,7 +8376,7 @@
     "app/shortcutcommands.py:cleanup.blue"
   ],
   "清理记录后仍可打开原文件。": [
-    "app/recentui.py:669"
+    "app/recentui.py:681"
   ],
   "清空": [
     "app/exportdialogs.py:298",
@@ -8387,12 +8405,12 @@
     "app/shortcutcommands.py:cleanup.clear_manual"
   ],
   "清空记录": [
-    "app/recentui.py:653",
+    "app/recentui.py:665",
     "app/shortcutcommands.py:history.clear",
     "app/shortcutcommands.py:history.clear"
   ],
   "清空阅读记录": [
-    "app/recentui.py:723"
+    "app/recentui.py:735"
   ],
   "清除已存密钥": [
     "app/translation/ui.py:745"
@@ -8485,7 +8503,7 @@
     "app/ui.py:3693"
   ],
   "特别鸣谢": [
-    "app/aboutui.py:429"
+    "app/aboutui.py:460"
   ],
   "状态": [
     "app/signatureui.py:49",
@@ -8615,7 +8633,7 @@
     "app/seamstampui.py:222"
   ],
   "目前哪一步不方便？": [
-    "app/aboutui.py:28"
+    "app/aboutui.py:29"
   ],
   "目录": [
     "app/editingui.py:332"
@@ -8684,7 +8702,7 @@
     "app/arrowstyleui.py:239"
   ],
   "确定更新": [
-    "app/aboutui.py:334",
+    "app/aboutui.py:364",
     "app/updateui.py:433",
     "app/updateui.py:434"
   ],
@@ -8787,7 +8805,7 @@
     "app/shortcutcommands.py:import_images.remove"
   ],
   "移除所选": [
-    "app/recentui.py:651",
+    "app/recentui.py:663",
     "app/wordui.py:246",
     "app/shortcutcommands.py:history.remove"
   ],
@@ -8873,7 +8891,7 @@
     "app/pagesplitui.py:424",
     "app/pdfcontentcompareui.py:292",
     "app/pdfcontentcompareui.py:384",
-    "app/recentui.py:131"
+    "app/recentui.py:132"
   ],
   "第 {p0} 页 / 表格 {p1}：{p2}": [
     "app/ui.py:9068"
@@ -9154,7 +9172,7 @@
     "app/shortcutcommands.py:storage.usage"
   ],
   "继续阅读": [
-    "app/recentui.py:601"
+    "app/recentui.py:613"
   ],
   "续页无表头时沿用上一页的列": [
     "app/namingstudio.py:208"
@@ -9499,17 +9517,17 @@
     "app/translation/ui.py:605"
   ],
   "蓝奏云 ↗": [
-    "app/aboutui.py:301",
+    "app/aboutui.py:331",
     "app/shortcutcommands.py:about.lanzou"
   ],
   "蓝奏云下载": [
     "app/shortcutcommands.py:updates.lanzou"
   ],
   "蓝奏云下载，复制密码并打开网盘": [
-    "app/aboutui.py:306"
+    "app/aboutui.py:336"
   ],
   "蓝奏云密码：{p0}（点击“蓝奏云”自动复制）": [
-    "app/aboutui.py:314"
+    "app/aboutui.py:344"
   ],
   "蓝色": [
     "app/arrowstyleui.py:102",
@@ -9705,7 +9723,7 @@
     "app/compression.py:726"
   ],
   "让散落的页面有处可归。": [
-    "app/aboutui.py:184"
+    "app/aboutui.py:189"
   ],
   "设为主键": [
     "app/shortcutui.py:382"
@@ -9767,7 +9785,7 @@
     "app/namedsplitui.py:561",
     "app/namingstudio.py:360",
     "app/namingstudio.py:1373",
-    "app/recentui.py:371",
+    "app/recentui.py:372",
     "app/shortcutcommands.py:scan.named_split",
     "app/shortcutcommands.py:scan.named_split"
   ],
@@ -9945,7 +9963,7 @@
     "app/pdfcontentcompareui.py:257"
   ],
   "请在标题中概括建议。内容公开，请勿附上含隐私的文件或截图。": [
-    "app/aboutui.py:26"
+    "app/aboutui.py:27"
   ],
   "请填写 API Key。": [
     "app/translation/ui.py:961"
@@ -10167,8 +10185,11 @@
   "赞赏 打赏 赞助 鸣谢": [
     "app/commandui.py:87"
   ],
+  "赞赏完全自愿，不影响任何功能的使用，也不代表购买软件或获得优先技术支持。": [
+    "app/aboutui.py:455"
+  ],
   "赞赏时如有留言选项，愿意署名的朋友可以留下希望公开的昵称。": [
-    "app/aboutui.py:434"
+    "app/aboutui.py:465"
   ],
   "赤陶": [
     "app/shortcutcommands.py:theme.terracotta",
@@ -10400,7 +10421,7 @@
     "app/stampimagesui.py:85"
   ],
   "还没有阅读记录": [
-    "app/recentui.py:635"
+    "app/recentui.py:647"
   ],
   "这个位置没有写入权限，请换一个位置保存": [
     "app/output.py:24"
@@ -10888,7 +10909,7 @@
     "app/translation/ui.py:2626"
   ],
   "链接已复制，请粘贴到浏览器中打开。": [
-    "app/aboutui.py:271"
+    "app/aboutui.py:301"
   ],
   "链接指向的页面已不在当前文档中。": [
     "app/readerinteraction.py:213",
@@ -11289,7 +11310,7 @@
     "app/seamstampui.py:246"
   ],
   "项目地址": [
-    "app/aboutui.py:197"
+    "app/aboutui.py:202"
   ],
   "预览内容": [
     "app/pdfcompareui.py:343"
@@ -11511,7 +11532,7 @@
     "app/runtime.py:64"
   ],
   "（预览版）": [
-    "app/aboutui.py:201",
+    "app/aboutui.py:206",
     "app/runtime.py:64"
   ],
   "＋ 新增水印": [

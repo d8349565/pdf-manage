@@ -5,6 +5,8 @@
 !/AGENTS.md
 !/README.md
 !/README.zh-CN.md
+!/BRANDING.md
+!/CONTRIBUTING.md
 !/CHANGELOG.md
 !/LICENSE
 !/requirements.txt
@@ -19,6 +21,10 @@
 !/docs/
 !/.github/
 /.github/**
+!/.github/ISSUE_TEMPLATE/
+!/.github/ISSUE_TEMPLATE/bug.yml
+!/.github/ISSUE_TEMPLATE/feature.yml
+!/.github/ISSUE_TEMPLATE/usability.yml
 !/.github/workflows/
 !/.github/workflows/ocr.yml
 !/.github/workflows/gitee-release.yml

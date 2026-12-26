@@ -14,6 +14,36 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+def test_home_opens_free_use_notice_with_official_links(qapp, monkeypatch):
+    from app.release_mirror import gitee_releases_url
+    from app.ui import MainWindow
+    from app.updates import LATEST_RELEASE_URL
+
+    opened = []
+    monkeypatch.setattr(aboutui.AboutDialog, 'exec', lambda dialog: opened.append(dialog))
+    window = MainWindow(resume_last=False)
+    try:
+        window.resize(980, 680)
+        window.show()
+        qapp.processEvents()
+        link = window.preview_empty.official_link
+        assert link.isVisible() and link.accessibleName() == link.toolTip()
+        assert not opened
+        link.click()
+        dialog, = opened
+        notice = dialog.findChild(QLabel, 'aboutFreeNotice')
+        assert tr('个人和企业均可免费使用全部功能，无需注册、订阅或激活。') in notice.text()
+        downloads = dialog.findChild(QLabel, 'aboutDownloads')
+        assert downloads.openExternalLinks()
+        assert f'href="{LATEST_RELEASE_URL}"' in downloads.text()
+        assert f'href="{gitee_releases_url()}"' in downloads.text()
+        license_link = dialog.findChild(QLabel, 'aboutLicense')
+        assert license_link.openExternalLinks() and 'AGPL-3.0-only' in license_link.text()
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
 def test_packaged_commit_count_is_offline_and_optional(tmp_path, monkeypatch):
     monkeypatch.setattr(projecthistory, '__file__', str(tmp_path / 'projecthistory.py'))
     monkeypatch.setattr(projecthistory.sys, 'frozen', True, raising=False)
@@ -41,6 +71,8 @@ def test_credit_names_and_optional_code_at_large_font(qapp, monkeypatch, has_ima
         names = [label.text() for label in labels if label.text() in supporters.SUPPORTERS]
         assert sorted(names) == sorted(supporters.SUPPORTERS)
         assert any(label.text() == tr('开发者的话') for label in labels)
+        assert any(label.text() == tr('赞赏完全自愿，不影响任何功能的使用，也不代表购买软件或获得优先技术支持。')
+                   for label in labels)
         code = dialog.findChild(QLabel, 'aboutDonationCode')
         card = dialog.findChild(QFrame, 'supportCodeCard')
         caption = next((label for label in labels if label.text() == tr('微信赞赏')), None)

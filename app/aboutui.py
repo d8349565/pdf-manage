@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import (
 
 from app import APP_EDGE_URL, APP_IS_PRERELEASE, APP_NAME, APP_PROJECT_URL, APP_SLUG, __version__
 from app.icons import brand_icon, toolbar_icon
-from app.updates import UpdateChecker
+from app.release_mirror import gitee_releases_url
+from app.updates import LATEST_RELEASE_URL, UpdateChecker
 from app.updateui import LANZOU_PASSWORD, open_lanzou_download, show_update_dialog, update_action_row
 from app.runtime import portable_root, preferences
 
@@ -52,13 +53,17 @@ class _InfoDialog(QDialog):
             QDialog#aboutDialog QLabel#aboutTitle { font-size: 24px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutName { font-size: 22px; font-weight: 600; }
             QDialog#aboutDialog QLabel#aboutMuted { color: #65796E; }
-            QDialog#aboutDialog QLabel#supportNote { color: #4D6B67; font-size: 13px; }
+            QDialog#aboutDialog QLabel#supportNote, QDialog#aboutDialog QLabel#aboutFreeNotice {
+                color: #4D6B67; font-size: 13px;
+            }
             QDialog#aboutDialog QFrame#supportCodeCard {
                 background: rgb(255, 255, 255); border: 1px solid #D7E8E4; border-radius: 12px;
             }
             QDialog#aboutDialog QLabel#aboutUpdateHint { color: #4D6B67; font-size: 12px; }
             QDialog#aboutDialog QLabel#aboutSection { font-size: 18px; font-weight: 600; }
-            QDialog#aboutDialog QLabel#aboutVersion { font-size: 16px; font-weight: 600; }
+            QDialog#aboutDialog QLabel#aboutVersion, QDialog#aboutDialog QLabel#aboutNoticeTitle {
+                font-size: 16px; font-weight: 600;
+            }
             QDialog#aboutDialog QFrame#aboutCard {
                 background: #F0F4EF; border: 1px solid #DCE4D8; border-radius: 10px;
             }
@@ -194,7 +199,7 @@ class AboutDialog(_InfoDialog):
         details.setHorizontalSpacing(20)
         details.setVerticalSpacing(10)
         details.setColumnStretch(1, 1)
-        for row, caption in enumerate((tr('当前版本'), tr('项目地址'))):
+        for row, caption in enumerate((tr('当前版本'), tr('项目地址'), tr('官方下载'), tr('开源协议'))):
             label = QLabel(caption)
             label.setObjectName("aboutMuted")
             details.addWidget(label, row, 0)
@@ -214,13 +219,38 @@ class AboutDialog(_InfoDialog):
         project.setToolTip(APP_PROJECT_URL)
         project.setAccessibleName(tr('打开{p0} 项目地址', p0=tr(APP_NAME)))
         details.addWidget(project, 1, 1)
+        downloads = QLabel(
+            f'<a href="{LATEST_RELEASE_URL}">GitHub ↗</a>&nbsp;&nbsp;&nbsp;'
+            f'<a href="{gitee_releases_url()}">Gitee ↗</a>'
+        )
+        downloads.setObjectName('aboutDownloads')
+        license_link = QLabel('<a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-only ↗</a>')
+        license_link.setObjectName('aboutLicense')
+        for row, link in enumerate((downloads, license_link), start=2):
+            link.setOpenExternalLinks(True)
+            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            link.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            details.addWidget(link, row, 1, Qt.AlignmentFlag.AlignRight)
+
+        divider = QFrame()
+        divider.setObjectName('aboutDivider')
+        divider.setFixedHeight(1)
+        details.addWidget(divider, 4, 0, 1, 2)
+        notice_title = QLabel(tr('免费开源声明'))
+        notice_title.setObjectName('aboutNoticeTitle')
+        details.addWidget(notice_title, 5, 0, 1, 2)
+        notice = QLabel(tr('个人和企业均可免费使用全部功能，无需注册、订阅或激活。') + '\n'
+                        + tr('如果你因卖家声称“必须付费才能使用”而付款，请联系卖家核实并申请退款。'))
+        notice.setObjectName('aboutFreeNotice')
+        notice.setWordWrap(True)
+        details.addWidget(notice, 6, 0, 1, 2)
         content.addWidget(info)
 
         if self.updates.managed_by_store:
             update_source = QLabel(tr('应用更新由 Microsoft Store 提供。'))
             update_source.setObjectName("aboutMuted")
             update_source.setWordWrap(True)
-            details.addWidget(update_source, 2, 0, 1, 2)
+            details.addWidget(update_source, 7, 0, 1, 2)
         else:
             content.addWidget(self._build_update_card())
 
@@ -422,6 +452,7 @@ class SupportDialog(_InfoDialog):
             donation.addStretch(1)
             row.addLayout(donation)
         self.content.addLayout(row)
+        self.content.addWidget(text(tr('赞赏完全自愿，不影响任何功能的使用，也不代表购买软件或获得优先技术支持。'), 'supportNote'))
         divider = QFrame()
         divider.setObjectName('aboutDivider')
         divider.setFixedHeight(1)

@@ -36,6 +36,7 @@ QPushButton#homeFind:hover, QPushButton#homeFind:focus {
 QPushButton[homeTask="true"]:pressed, QPushButton#homeFind:pressed { background: #CCFBF1; }
 QPushButton[homeLink="true"] { border: 1px solid transparent; background: transparent; padding: 2px 6px; color: #4D6B67; }
 QPushButton[homeLink="true"]:hover, QPushButton[homeLink="true"]:focus { border-color: #0F766E; }
+QPushButton#homeOfficial { font-size: 12px; color: #0F766E; }
 QLabel#homeTitle { font-size: 26px; font-weight: 600; color: #134E4A; }
 QLabel#homeSubtitle { font-size: 13px; color: #4D6B67; }
 QPushButton#homeOpen {
@@ -384,7 +385,16 @@ class ReadingHome(QWidget):
             button.clicked.connect(action.trigger)
             links.addWidget(button)
         links.addStretch()
-        layout.addLayout(links)
+        footer = QVBoxLayout()
+        footer.setSpacing(4)
+        footer.addLayout(links)
+        self.official_link = ElidedButton(tr('免费开源 · 无需激活 · 官方下载'))
+        self.official_link.setObjectName('homeOfficial')
+        self.official_link.setProperty('homeLink', True)
+        self.official_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.official_link.clicked.connect(host.about_action.trigger)
+        footer.addWidget(self.official_link, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addLayout(footer)
         outer.addStretch()
         outer.addWidget(content, 1)
         outer.addStretch()
@@ -428,6 +438,8 @@ class ReadingHome(QWidget):
         margins = self.content.layout().contentsMargins()
         grid_width = 3 * cell + 2 * gap + margins.left() + margins.right() + 2 * self.content.frameWidth()
         # Size links from their full labels, even after a narrow window elided them.
+        official = self.official_link
+        official.setMaximumWidth(official.fontMetrics().horizontalAdvance(official.accessibleName()) + 16)
         links = self.footer_links
         link_width = 0
         for index in range(1, links.count() - 1):

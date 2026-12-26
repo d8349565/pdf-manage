@@ -53,10 +53,10 @@ WelcomeFontSize=17
 [Messages]
 #if Pos("-", MyAppVersion) > 0
 WelcomeLabel1=欢迎试用纸序 PDF 预览版
-WelcomeLabel2=这是用于体验新功能的预览版本，实体打印机、Windows 鼠标和触控板操作仍待进一步验收。%n%n安装版会更新现有的纸序 PDF。需要与正式版分开体验时，请使用绿色 ZIP，并解压到独立目录。%n%n继续前请关闭正在运行的纸序 PDF。
+WelcomeLabel2=这是用于体验新功能的预览版本，实体打印机、Windows 鼠标和触控板操作仍待进一步验收。%n%n纸序 PDF 免费开源，全部功能无需付费或激活。请从官方渠道下载。%n%n安装版会更新现有的纸序 PDF。需要与正式版分开体验时，请使用绿色 ZIP，并解压到独立目录。%n%n继续前请关闭正在运行的纸序 PDF。
 #else
 WelcomeLabel1=欢迎使用纸序 PDF
-WelcomeLabel2=阅读、整理、转换与压缩，在本机轻松处理文档。%n%n安装向导将为您准备好程序和常用快捷工具。
+WelcomeLabel2=阅读、整理、转换与压缩，在本机轻松处理文档。%n%n纸序 PDF 免费开源，全部功能无需付费或激活。请从官方渠道下载。%n%n安装向导将为您准备好程序和常用快捷工具。
 #endif
 WizardSelectTasks=设置快捷工具
 SelectTasksDesc=选择您常用的打开方式

@@ -2,6 +2,7 @@
 name = "zhixu-ocr"
 version = "2.0.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "Native offline Windows x64 CPU OCR worker for ZhiXuPDF"
 
 [[bin]]
