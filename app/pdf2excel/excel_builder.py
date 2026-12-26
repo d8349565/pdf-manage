@@ -226,8 +226,8 @@ def _write_table(wb: openpyxl.Workbook, table: TableModel, sheet_name: str, *, c
 def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=False,
                  columns: list[int] | None = None, rows: list[int] | None = None, cancel=None) -> None:
     """Write native table cells to their own sheet or a page's shared column grid."""
-    # 记录已被合并覆盖的单元格，防止重复处理
-    merged_cells = set()
+    # Check before openpyxl replaces covered cells with empty placeholders.
+    occupied = set()
     
     # 支持扁平 CellModel 列表或二维列表
     cell_list: list[CellModel] = []
@@ -255,13 +255,25 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
         row_idx = rows[cell_model.row] if rows else cell_model.row + 1 + row_offset
         col_idx = columns[cell_model.col] if columns else cell_model.col + 1
         
-        if (row_idx, col_idx) in merged_cells:
-            continue
-            
-        cell = ws.cell(row=row_idx, column=col_idx)
-        
-        # 4. 写入值和数字格式
+        end_col = (columns[cell_model.col + cell_model.col_span] - 1 if columns
+                   else col_idx + cell_model.col_span - 1)
+        end_row = (rows[cell_model.row + cell_model.row_span] - 1 if rows
+                   else row_idx + cell_model.row_span - 1)
         val = cell_model.value if cell_model.value is not None else cell_model.text
+        if (row_idx, col_idx) in occupied and not cell_model.text and val == "" and (
+                cell_model.row_span == cell_model.col_span == 1):
+            continue  # Empty placeholder under a merged heading.
+        if end_row < row_idx or end_col < col_idx:
+            raise ValueError(f'{ws.title}的表格行列无法完整映射，未保存 Excel。')
+        if end_col > col_idx or end_row > row_idx or val != "" or cell_model.text:
+            for r in range(row_idx, end_row + 1):
+                for c in range(col_idx, end_col + 1):
+                    if (r, c) in occupied:
+                        raise ValueError(f'{ws.title}的表格合并区域冲突，未保存 Excel。')
+                    occupied.add((r, c))
+
+        cell = ws.cell(row=row_idx, column=col_idx)
+        # 4. 写入值和数字格式
         if val != "":
             cell.value = val
             if isinstance(val, str):
@@ -298,10 +310,6 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
                     body_height = max(body_height, required)
             
         # 5. 处理合并单元格
-        end_col = (columns[cell_model.col + cell_model.col_span] - 1 if columns
-                   else col_idx + cell_model.col_span - 1)
-        end_row = (rows[cell_model.row + cell_model.row_span] - 1 if rows
-                   else row_idx + cell_model.row_span - 1)
         if end_row > row_idx or end_col > col_idx:
             ws.merge_cells(
                 start_row=row_idx,
@@ -310,12 +318,6 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
                 end_column=end_col
             )
             
-            # 将合并区域内的其余单元格标记为已处理
-            for r in range(row_idx, end_row + 1):
-                for c in range(col_idx, end_col + 1):
-                    if (r, c) != (row_idx, col_idx):
-                        merged_cells.add((r, c))
-
     for index in range(table.row_count):
         height = header_height if index < header_rows else body_height
         first = rows[index] if rows else row_offset + index + 1

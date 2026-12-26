@@ -464,6 +464,43 @@ def _clear_column_dividers(small, original, background, layout, pixels, paper_co
                 background.paste(paper_colour, pixels(area))
 
 
+def _join_graphic_fragments(figures, crop, layout):
+    """Keep adjacent fragments of a single graphic on one baseline in Word."""
+    import pymupdf as p
+    boxes = [(p.Rect(f['bbox']),i) for i,f in enumerate(figures)
+             if f['image_role']=='figure' and not f.get('ocr_text')]
+    boxes.sort(key=lambda pair:pair[0].x0)
+    bands = []
+    for box, i in boxes:
+        if not (.3 <= box.width / max(1,box.height) <= 1.7):
+            continue
+        for band in bands:
+            prev = band[-1][0]
+            smaller = min(prev.height,box.height)
+            overlap = min(prev.y1,box.y1)-max(prev.y0,box.y0)
+            if (0 <= box.x0-prev.x1 <= smaller*.55 and overlap >= .65*smaller
+                    and max(prev.height,box.height) <= smaller*1.7):
+                band.append((box,i))
+                break
+        else:
+            bands.append([(box,i)])
+    absorbed = set()
+    for band in bands:
+        if len(band)<3:
+            continue
+        area = p.Rect()
+        for box,_ in band:
+            area |= box
+        if area.width < 2.5*area.height:
+            continue
+        if any((area & box).get_area() >= min(area.get_area(), box.get_area())*.6
+               for box in (p.Rect(item['bbox']) for item in layout) if not box.is_empty):
+            continue
+        figures[band[0][1]] = crop(area, 'figure')
+        absorbed.update(i for _,i in band[1:])
+    return [item for i,item in enumerate(figures) if i not in absorbed]
+
+
 def _flow_scan_artwork(page, layout, original, background, marks, pixels, scale, paper_colour, warnings):
     """Keep indivisible ink in its reading position and recover separate figures."""
     import pymupdf as p
@@ -567,4 +604,4 @@ def _flow_scan_artwork(page, layout, original, background, marks, pixels, scale,
             box = envelope
         if not any(figure['image_role']=='figure' and p.Rect(figure['bbox']).contains(box) for figure in figures):
             figures.append(crop(box, 'figure'))
-    return figures
+    return _join_graphic_fragments(figures, crop, layout)

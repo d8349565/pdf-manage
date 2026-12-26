@@ -1,0 +1,326 @@
+"""Independent geometry checks for scanned records and their Word round trip."""
+from dataclasses import replace
+from types import SimpleNamespace
+from xml.etree import ElementTree as ET
+
+import pymupdf as p
+import pytest
+from PIL import Image, ImageDraw
+
+from app.documentlayout import _decorated_folios, _note_markers, _paragraphs
+from app.ocr.contracts import OCRLine
+from app.ocr.line_review import _consensus, _line_tiles, review_wide_lines
+from app.ocr.rule_fields import respect_column_rules
+from app.ocr.scan_layout import _join_graphic_fragments
+from app.ocr.spacing import tighten_numeric_fields
+from app.ocr.word_columns import plan_scan_columns
+from app.ocr.word_export import W as WORD_NS, write_table
+from app.pdf2excel.detector import _record_bands, _verified_lattice
+from app.pdf2excel.models import CellModel, CellStyle, TableModel
+from app.pdf2excel.raster_grid import _complete_rule_ends
+from app.pdf2excel.record_grid import record_grids, supplement_tables
+
+W = '{' + WORD_NS + '}'
+
+
+def line(text, x=10, y=20, slope=0, confidence=.65):
+    polygon=(x,y,x+80,y+slope,x+80,y+30+slope,x,y+30)
+    return OCRLine(text,(x,y,x+80,y+30+slope),polygon,confidence,0)
+
+
+@pytest.mark.parametrize('slope',[0,2])
+def test_shortening_a_field_uses_the_original_baseline_and_preserves_text(slope):
+    image=Image.new('RGB',(365,172),'white')
+    draw=ImageDraw.Draw(image)
+    original=[]
+    for y in [15,80]:
+        for x in [17,137,257]:
+            original.append(line('1,234',x,y,slope))
+            draw.line((x+6,y-2,x+6,y+32),fill='grey',width=2)
+            for u in range(12,66,10):
+                draw.rectangle((x+u,y+6,x+u+5,y+22),fill='black')
+    pix=p.Pixmap(p.csRGB,image.width,image.height,image.tobytes(),False)
+    result=tighten_numeric_fields(pix,original)
+    assert len(result)==len(original)
+    for old,new in zip(original,result):
+        assert old.text==new.text and old.confidence==new.confidence
+        assert old.bbox[0]<new.bbox[0] and new.bbox[2]<old.bbox[2]
+        q=new.polygon
+        assert (q[3]-q[1])/(q[2]-q[0]) == pytest.approx(slope/80)
+    assert tighten_numeric_fields(pix,original[:3])==original[:3]
+
+
+def test_field_padding_never_reinterprets_a_blank_scan_or_glyph_boxes():
+    pix=p.Pixmap(p.csRGB,p.IRect(0,0,420,150),False)
+    pix.clear_with(255)
+    lines=[line('29.1', x, y) for y in [12,76] for x in [12,123,240]]
+    assert tighten_numeric_fields(pix,lines)==lines
+    pieces=[replace(v,word_box=True) for v in lines]
+    assert tighten_numeric_fields(pix,pieces)==pieces
+
+
+def test_scanned_field_direction_is_not_rotated_when_neighbouring_columns_overlap():
+    original=[line('12.3',x,y,6) for x in (0,76,152) for y in (15,66)]
+    assert tighten_numeric_fields(None,original)==original
+
+
+def test_recheck_agreement_preserves_all_geometry():
+    original=line('w de  sp  c  d   ne')
+    expected='Wide spacing in the second line'
+    better=_consensus(original,[(expected,.99),(expected,.96),('Different reading',.999)])
+    assert better==replace(original,text=expected,confidence=.99)
+
+
+@pytest.mark.parametrize('candidates',[
+    [('An improved heading 475',.99)],
+    [('An improved heading 475',.99),('An improved heading 485',.99)],
+    [('An improved heading 475',.99),('An improved heading 475',.88)],
+    [('An improved heading 471',.99)]*3,
+    [('An improved heading',.99)]*2,
+])
+def test_uncertain_or_different_digits_are_not_substituted(candidates):
+    original=line('T t e 475')
+    assert _consensus(original,candidates)==original
+
+
+@pytest.mark.parametrize('prior,new', [('-4.6','4.6'),('6.1%','6.1'),('(307)','307'),('8.02','802')])
+def test_long_line_consensus_cannot_override_an_existing_sign_or_scale(prior,new):
+    original=line('Pr c of '+prior)
+    assert _consensus(original,[('Price of goods after adjustment '+new,.99)]*3)==original
+
+
+def test_no_review_for_a_clean_sentence_or_a_numeric_code(tmp_path):
+    lines=[line('The volunteers revised the schedule',confidence=.991),line('0043670001932')]
+    assert review_wide_lines(None,tmp_path/'absent.png',lines)==lines
+
+
+def test_long_line_splits_only_at_real_whitespace():
+    image=Image.new('RGB',(500,26),'white')
+    draw=ImageDraw.Draw(image)
+    draw.rectangle((2,4,497,21),fill='black')
+    assert not _line_tiles(image,12)
+    draw.rectangle((246,0,253,25),fill='white')
+    parts=_line_tiles(image,16)
+    assert len(parts)==2 and all(245<part.width<255 for part in parts)
+
+
+def field(x,y,label,w=25):
+    return {'bbox':(x,y,x+w,y+12),'text':label,'alpha':0}
+
+
+def sparse_data(base):
+    result=[]
+    for row in range(5):
+        y=base+row*22
+        if row<=2:result.append(field(16,y,str(200+row)))
+        if row>=2:result.append(field(71,y,str(row-1),12))
+        for i,x in enumerate([155,240,325]):
+            s=str(40+i+row)+' '+str(420+i*2+row)
+            w=26+row
+            result.append(field(x-w,y,s,w))
+    return result
+
+
+@pytest.mark.parametrize('top',[20,112,230])
+def test_regular_record_gutters_preserve_empty_fields_and_spaced_numbers(top):
+    spans=sparse_data(top)
+    grids=list(record_grids(spans[::-1],400,500))
+    assert len(grids)==1
+    grid=grids[0]
+    assert (grid.row_count,grid.col_count)==(5,5)
+    for item in spans:
+        x,y,r,b=item['bbox']
+        assert sum(a<=(x+r)/2<c and d<=(y+b)/2<e for a,d,c,e in grid.cells)==1
+
+
+def test_bilingual_label_and_rate_follow_their_original_record():
+    spans=[]
+    for row in range(4):
+        y=28+row*33
+        if row%2==0:
+            spans.extend([field(13,y,'Abc'),field(67,y,'Example')])
+        for i,x in enumerate([160,226,298]):
+            spans.append(field(x,y,f'({row+i}.6)' if row%2 else f'{row+i}.4'))
+    grid,=list(record_grids(spans,360,330))
+    assert grid.row_count==4 and grid.col_count==5
+
+
+@pytest.mark.parametrize('problem',['few','numbered prose','visible','unrelated','misaligned'])
+def test_do_not_invent_numeric_records(problem):
+    spans=sparse_data(30)
+    if problem=='few':spans=spans[:8]
+    if problem=='numbered prose':
+        for i,s in enumerate(spans):s['text']=f'{i}. Check the next page'
+    if problem=='visible':
+        for s in spans:s['alpha']=255
+    if problem=='unrelated':
+        spans.append(field(10,62,'Important change in terms and conditions',356))
+    if problem=='misaligned':
+        for s in spans:
+            x,y,r,b=s['bbox']
+            offset=17*((y-30)//22) if x>180 else 0
+            s['bbox']=(x+offset,y,r+offset,b)
+    assert not list(record_grids(spans,450,500))
+
+
+def test_existing_table_with_more_columns_or_separate_blocks_is_protected():
+    spans=sparse_data(30)
+    current=SimpleNamespace(bbox=(8,25,352,128),col_count=7)
+    assert supplement_tables([current],spans,400,500)==[current]
+    a=SimpleNamespace(bbox=(8,23,360,79),col_count=5)
+    b=SimpleNamespace(bbox=(8,80,360,135),col_count=5)
+    assert supplement_tables([a,b],spans,400,500)==[a,b]
+
+
+def test_repeated_records_restore_body_only_and_preserve_the_merged_header():
+    xs=[0,90,190,288];ys=[0,30,120]
+    top=[(0,0,90,30),(90,0,288,30)]
+    combined=top+[(0,30,90,120),(90,30,288,120)]
+    rows=[field(x,40+i*30,t) for i in range(3)
+          for x,t in [(10,chr(65+i)),(122,str(100+i)),(232,str(928+i))]]
+    cells=_record_bands(combined,xs,ys,rows)
+    assert cells[:2]==top and len(cells)==11
+    assert not _record_bands(combined,xs,ys,rows[:-1])
+    crossing=[(0,0,90,120),top[1],combined[-1]]
+    assert not _record_bands(crossing,xs,ys,rows)
+
+
+@pytest.mark.parametrize('present',[True,False])
+def test_partial_rule_needs_continuous_pixel_evidence(present):
+    image=Image.new('L',(330,130),0)
+    if present:ImageDraw.Draw(image).line((221,72,300,72),fill=120)
+    out=list(_complete_rule_ends([(70,5,244),(100,5,200)],[(x,0,120)for x in (5,120,200,300)],image,2))
+    assert out==[(70,5,300 if present else 244),(100,5,200)]
+
+
+def model(values, widths):
+    cells=[CellModel(r,c,text=text,style=CellStyle())
+           for r,row in enumerate(values) for c,text in enumerate(row)]
+    h=[18]*len(values)
+    return TableModel(1,(0,0,sum(widths),sum(h)),len(h),len(widths),cells,h,widths)
+
+
+def test_table_width_rebalances_slack_instead_of_splitting_amounts():
+    t=model([['Name','Units','Rate'],['Supply','13,705','+1.2%'],['Bus','67,245','-0.8%']],[100,24,77])
+    widths,_=plan_scan_columns(t,t.col_widths,1,1,10,10.5)
+    assert sum(widths)==pytest.approx(sum(t.col_widths))
+    assert widths[1]>t.col_widths[1] and min(widths)>0
+    body=ET.Element(W+'body')
+    tbl=write_table(body,t,available=201,reflow=True,structured=True,standard_scan=True)
+    assert not list(tbl.iter(W+'fitText'))
+    assert all(z.get(W+'hRule')=='atLeast' for z in tbl.iter(W+'trHeight'))
+    assert all(z.get(W+'lineRule')=='auto' for z in tbl.iter(W+'spacing'))
+    assert sum(int(z.get(W+'w'))for z in tbl.iter(W+'gridCol'))==pytest.approx(201*20,abs=1)
+
+
+def test_no_room_never_borrows_from_other_long_numbers():
+    t=model([['17,638','516,980','875,009']]*4,[24,25,25])
+    assert plan_scan_columns(t,t.col_widths,1,0,10,10.5)[0]==t.col_widths
+
+
+@pytest.mark.parametrize('alignment',['left','center','right'])
+def test_positioned_single_line_keeps_only_necessary_indentation(alignment):
+    t=model([['Alpha']],[171])
+    t.cells[0]=replace(t.cells[0],bbox=t.bbox,style=CellStyle(horizontal=alignment))
+    runs={(0,0):[dict(text='Alpha',size=10,bbox=(30,1,70,16),scanned=True)]}
+    node=write_table(ET.Element(W+'body'),t,positioned=True,cell_runs=runs)
+    ind=next(node.iter(W+'ind'))
+    a=int(ind.get(W+'left'));b=int(ind.get(W+'right'))
+    assert min(a,b)==0
+    if alignment=='left':assert a==600
+    elif alignment=='right':assert b==1980
+    else:assert b-a==1380
+
+
+def test_artwork_word_is_not_broken_into_letter_sized_images():
+    pictures=[dict(image_role='figure',bbox=(8+i*18,22,23+i*18,43))for i in range(6)]
+    def crop(rect,role):return dict(bbox=tuple(rect),image_role=role)
+    groups=_join_graphic_fragments(pictures[:],crop,[])
+    assert len(groups)==1 and groups[0]['bbox']==(8,22,113,43)
+    assert len(_join_graphic_fragments(pictures[:],crop,[dict(bbox=(33,25,49,39))]))==6
+
+
+def test_notes_are_not_an_independent_prose_lane():
+    left=[dict(field(12,42+row*20,str(row),9),ocr_glyphs=[{}]) for row in range(5)]
+    right=[field(42,42+row*20,'Note text',180) for row in range(5)]
+    assert _note_markers(left,right,35,150,12)
+    assert not _note_markers([dict(c,text='Other column') for c in left],right,35,150,12)
+
+
+def test_decorated_folios_require_full_ordinal_and_margin_agreement():
+    items=[dict(kind='text',text=t,bbox=(x,707,x+42,724))for x,t in [(500,'-1-'),(58,'—2—'),(500,'–3—')]]
+    pages=[dict(width=600,height=800,items=[q])for q in items]
+    _decorated_folios(pages)
+    assert all(q.get('role')=='footer' for q in items)
+    for q in items:q.pop('role')
+    items[1]['text']='—42—'
+    _decorated_folios(pages)
+    assert not any(q.get('role') for q in items)
+
+
+def test_local_hanging_indent_and_overlapping_ocr_boxes_preserve_a_clause():
+    def sentence(x,y,text,w):
+        return dict(field(x,y,text,w),kind='text',scanned=True,size=10,bold=False)
+    lines=[sentence(18,22,'2.4 Review the changes and attach',350),
+           sentence(52,31,'existing reports for this year.',198),sentence(18,63,'A separate paragraph.',139)]
+    blocks=_paragraphs(lines,reflow=True)
+    assert len(blocks)==2
+    assert blocks[0]['list_indent']==34 and 'attach existing' in blocks[0]['text']
+
+
+def _word_box(text, x0, x1, y, *, fine=False):
+    return OCRLine(text,(x0,y,x1,y+21),(x0,y,x1,y,x1,y+21,x0,y+21),.98,0,fine)
+
+
+def _test_pix(lines):
+    im=Image.new('RGB',(280,180),'white')
+    draw=ImageDraw.Draw(im)
+    for x,top,bottom in lines:
+        draw.line((x,top,x,bottom),fill='#777777',width=2)
+    return p.Pixmap(p.csRGB,im.width,im.height,im.tobytes(),False)
+
+
+@pytest.mark.parametrize('x',[90,117,150])
+def test_two_value_columns_do_not_send_the_last_digit_outside_the_table(x):
+    lines=[_word_box(str(2000+i),x-66,x+6,22+i*34) for i in range(3)]
+    # Last rule stops at the bottom edge rather than continuing into the margin.
+    out=respect_column_rules(_test_pix([(x,1,111)]),lines,lambda:pytest.fail('unexpected fine pass'))
+    assert [r.text for r in out]==[r.text for r in lines]
+    assert all(r.bbox[2]<=x for r in out)
+
+
+def test_a_measured_rule_splits_amount_and_code_only_on_exact_character_agreement():
+    image=_test_pix([(128,10,136)])
+    raw=[_word_box('845.00034 Details',45,231,y) for y in (26,65,103)]
+    calls=[]
+    def read():
+        calls.append(True)
+        return [_word_box(label,x,x+52,y,fine=True) for y in (26,65,103)
+                for label,x in [('845.00',55),('034 Details',144)]]
+    out=respect_column_rules(image,raw,read)
+    assert len(calls)==1
+    assert [r.text for r in out]==['845.00','034 Details']*3
+    assert all(a.bbox[2]<128<b.bbox[0] for a,b in zip(out[::2],out[1::2]))
+    disagree=[replace(v,text=v.text.replace('034','036'))for v in read()]
+    assert respect_column_rules(image,raw,lambda:disagree)==raw
+
+
+def test_a_short_glyph_is_not_a_column_divider():
+    image=_test_pix([(68,42,53),(134,40,54)])
+    raw=[_word_box('741035',28,193,36)]
+    assert respect_column_rules(image,raw,lambda:pytest.fail('unexpected retry'))==raw
+
+
+def test_a_genuine_rectangular_lattice_excludes_short_strokes_inside_a_number():
+    frame=SimpleNamespace(bbox=(5,20,305,140),row_count=5,col_count=6)
+    # The recorded short strokes cannot replace measured full-width rules.
+    lines=[((x,20),(x,140))for x in (5,105,205,305)]
+    lines.extend(((5,y),(305,y))for y in (20,50,80,110,140))
+    lines.extend([((149,60),(149,82)),((154,62),(154,80))])
+    fields=[field(24+i*100,28+j*30,(str(250+i+j) if i else 'Label'))
+            for i in range(3)for j in range(4)]
+    result=_verified_lattice(frame,lines,fields)
+    assert (result.row_count,result.col_count)==(4,3)
+    # With a real header merge, the interior line starts one row later.
+    lines[1]=((105,50),(105,140))
+    assert _verified_lattice(frame,lines,fields) is frame

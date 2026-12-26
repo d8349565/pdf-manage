@@ -106,7 +106,7 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
               after=4, before=0, first_line_indent=0, left_indent=0, right_indent=0,
               colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False,
               reflow=False, list_indent=0, tab_stops=(), picture_writer=None, keep_with_next=False,
-              shading_padding=(), style=None):
+              shading_padding=(), style=None, single_spacing=False):
     if not reflow and runs and all(run.get('hidden') for run in runs if run['text'].strip()):
         # OCR fonts describe the invisible search layer, not the scanned glyphs.
         runs=None
@@ -137,6 +137,8 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
     spacing = {side: round(points*20) for side,points in (('after',after),('before',before)) if points is not None}
     if line_height:
         spacing.update(line=round(max(size*1.25,line_height)*20), lineRule='atLeast' if reflow else 'exact')
+    elif reflow and single_spacing:
+        spacing.update(line=240, lineRule='auto')
     if spacing:
         element(properties, 'spacing', **spacing)
     if first_line_indent or left_indent or right_indent or list_indent:
@@ -321,6 +323,13 @@ def write_table(body, table, available=None, available_height=None, *, positione
     keep_rows = reflow and available_height and sum(table.row_heights)*ratio < available_height*.45
     font=p.Font('cjk')
     padding=0 if positioned and cell_runs and not structured else min(2,min(table.col_widths,default=50)*ratio*.04)
+    col_widths = [width*ratio for width in table.col_widths]
+    allowances = {}
+    if reflow and standard_scan:
+        from app.ocr.word_columns import plan_scan_columns
+        col_widths, allowances = plan_scan_columns(
+            table, col_widths, padding, structure.header_rows if structure else 0,
+            SCAN_STYLES['ScanTableBody'].size, SCAN_STYLES['ScanTableHeader'].size)
     # Word adds the half-point grid rule to the specified content height.
     row_scale = ratio
     if reflow and available_height is not None:
@@ -352,8 +361,8 @@ def write_table(body, table, available=None, available_height=None, *, positione
     element(properties, 'tblLayout', type='fixed')
     properties.append(cell_margins)
     grid = element(node, 'tblGrid')
-    for width in table.col_widths:
-        element(grid, 'gridCol', w=max(20, round(width * ratio * 20)))
+    for width in col_widths:
+        element(grid, 'gridCol', w=max(20, round(width * 20)))
     cells = {(cell.row, cell.col): cell for cell in table.cells}
     coverage = {}
     for cell in table.cells:
@@ -377,7 +386,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
             span = min(cell.col_span, table.col_count - col) if cell else 1
             tc = element(tr, 'tc')
             props = element(tc, 'tcPr')
-            cell_width=sum(table.col_widths[col:col+span])*ratio
+            cell_width=sum(col_widths[col:col+span])
             element(props,'tcW',w=max(20,round(cell_width*20)),type='dxa')
             if span > 1:
                 element(props, 'gridSpan', val=span)
@@ -426,6 +435,17 @@ def write_table(body, table, available=None, available_height=None, *, positione
                 size=min(size,max(1,cell_width-2*padding-left_indent-right_indent)/units)
             cell_height=sum(table.row_heights[row:row+(cell.row_span if cell else 1)])*ratio
             line_count=max(1,len(visible.splitlines()))
+            if scanned and anchored and line_count == 1 and not any(run.get('picture') for run in runs):
+                # Preserve the alignment anchor, not a text-sized cage. Word
+                # can then use the empty part of this cell for a short edit.
+                if alignment == 'left':
+                    right_indent = 0
+                elif alignment == 'right':
+                    left_indent = 0
+                elif alignment == 'center':
+                    spare = min(left_indent,right_indent)
+                    left_indent -= spare
+                    right_indent -= spare
             if inline_left is not None:
                 row_span=cell.row_span if cell and not continuation else 1
                 cell_height=sum(row_heights[row:row+row_span])/20
@@ -458,6 +478,10 @@ def write_table(body, table, available=None, available_height=None, *, positione
                         left_indent = max(0,(min(box[0] for box in boxes)-left)*ratio-padding)
                     elif alignment == 'right':
                         right_indent = max(0,(right-max(box[2] for box in boxes))*ratio-padding)
+                    if (row, col) in allowances:
+                        spare = max(0,cell_width-allowances[row, col])
+                        left_indent = min(left_indent,spare)
+                        right_indent = min(right_indent,spare)
             element(props, 'vAlign', val=valign)
             paragraph(tc, text,
                       runs=runs,
@@ -475,6 +499,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
                                    positioned and runs and not scanned and not structured) else None,
                       reflow=reflow, keep_with_next=bool(keep_rows and row < table.row_count-1),
                       style=('ScanTableHeader' if header_row else 'ScanTableBody') if standard_scan else None,
+                      single_spacing=standard_scan and cell_height <= size*2.1*line_count,
                       picture_writer=(lambda node, item: picture_writer(node, item, cell_width-2*padding-left_indent-right_indent))
                       if picture_writer else None)
             col += span

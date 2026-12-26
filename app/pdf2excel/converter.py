@@ -36,6 +36,19 @@ class _CancellableOutput:
     def __getattr__(self, name):
         return getattr(self.stream, name)
 
+def _validate_merges(workbook, cancel_check):
+    """Reject intersecting ranges in any output mode before saving a workbook."""
+    for sheet in workbook:
+        right_edges = {}
+        for span in sorted(sheet.merged_cells.ranges, key=lambda area: area.min_col):
+            if cancel_check and cancel_check():
+                raise InterruptedError("转换过程已被用户取消。")
+            for row in range(span.min_row, span.max_row + 1):
+                if right_edges.get(row, 0) >= span.min_col:
+                    raise ValueError(f'{sheet.title}的合并区域在 {span.coord} 处重叠，未保存 Excel。')
+                right_edges[row] = span.max_col
+
+
 def convert_pdf_to_excel(
     pdf_path: str,
     output_xlsx_path: str,
@@ -206,6 +219,7 @@ def convert_pdf_to_excel(
             temp_path = None
             try:
                 check_cancelled()
+                _validate_merges(wb, cancel_check)
                 fd, temp_path = output_mkstemp(
                     os.path.dirname(output_path) or '.', prefix=".pdf2excel-", suffix=".xlsx",
                     cancel=cancel_check,

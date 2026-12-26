@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 from app.documentlayout import join_paragraph_text
 from app.output import check_cancel
-from app.ocr.word_export import (W, attach_section, character_counts, column_settings, element, page_margins,
+from app.ocr.word_export import (W, SCAN_STYLES, attach_section, character_counts, column_settings, element, page_margins,
                                  paragraph, picture, scaled_layout, section, write_table)
 from app.pdf2excel.analyzer import text_rows
 
@@ -283,6 +283,12 @@ def _write_section(body, layout, width, height, margins, references, break_type,
     columns, column, previous = (), 0, None
     layout, attached = _side_figures(layout)
     keep_paired = _keep_paired_columns(layout, content_height)
+    compact_lines = defaultdict(int)
+    for item in layout:
+        if item['kind'] == 'text' and item.get('scanned'):
+            pitch = (item['bbox'][3]-item['bbox'][1])/max(1,item['line_count'])
+            if pitch <= SCAN_STYLES['ScanBody'].size*1.6:
+                compact_lines[item['page']] += item['line_count']
     for index, item in enumerate(layout):
         check_cancel(cancel)
         settings = _columns(item, available, margins[0])
@@ -349,11 +355,26 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                 elif right_gap < item['size'] and left_gap > 3*item['size']:
                     align, left_indent, indent = 'right', 0, 0
             style = None
+            single_spacing = False
             caption_before_table = following and following['kind']=='table' and _is_caption(following, item)
             if _uses_scan_style(item):
                 style = ('ScanCaption' if _is_caption(previous, item) or caption_before_table
                          else item.get('scan_style', 'ScanBody'))
                 before = after = None
+                # OCR boxes can overlap, but a paragraph's line pitch is
+                # still measurable. Keep the named type style and allow Word
+                # to expand edited lines instead of setting an exact height.
+                pitch = (bottom-top)/max(1,item['line_count'])
+                next_table = following and following['kind']=='table' and following['page']==item['page']
+                if (item.get('scanned') and not item.get('fill_bbox')
+                        and ((style == 'ScanBody' and compact_lines[item['page']] >= 4) or next_table)
+                        and pitch <= SCAN_STYLES[style].size*1.6):
+                    single_spacing = True
+                    if next_table or (following and following['page']==item['page']
+                                      and following.get('column',-1)==item.get('column',-1)):
+                        after = min(SCAN_STYLES[style].after,max(0,following['bbox'][1]-bottom))
+                if style == 'ScanTitle' and following and following['page']==item['page']:
+                    after = min(SCAN_STYLES[style].after,max(0,following['bbox'][1]-bottom))
                 if style in ('ScanTitle','ScanCaption'):
                     align, indent = 'center', 0
                     if not item.get('fill_bbox'):
@@ -364,7 +385,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              left_indent=left_indent, right_indent=right_indent, first_line_indent=indent,
                              list_indent=item.get('list_indent', 0), reflow=True,
                              keep_with_next=id(item) in keep_paired or bool(caption_before_table),
-                             style=style,
+                             style=style, single_spacing=single_spacing,
                              shading_padding=shading_padding,
                              tab_stops=[position-column_left for position in item.get('tab_stops', ())])
             if not _same_text(_ordered_text(node), item['text']):

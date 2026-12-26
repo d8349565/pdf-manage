@@ -102,6 +102,100 @@ def _bridge_rule_gaps(rules, crossings, scale):
     return result
 
 
+def _complete_rule_ends(horizontal, vertical, contrast, scale):
+    """Recover a thin rule that drifted off one scanline near its last crossing."""
+    radius = max(2, round(scale * 1.5))
+    for y, left, right in horizontal:
+        xs = sorted(x for x, a, b in vertical if a - 3 <= y <= b + 3)
+        crossed = [x for x in xs if left - 3 <= x <= right + 3]
+        if len(crossed) >= 2:
+            for side in (-1, 1):
+                end = left if side < 0 else right
+                anchor = crossed[0] if side < 0 else crossed[-1]
+                # A line ending at a divider, including the end of an
+                # intentional merge, is not a partially detected stroke.
+                if (end - anchor)*side <= 3:
+                    continue
+                beyond = [x for x in xs if (x-end)*side > 3]
+                if not beyond:
+                    continue
+                target = min(beyond) if side > 0 else max(beyond)
+                if abs(target-end) > min(abs(target-anchor)*.75, (right-left)*.35):
+                    continue
+                start, stop = sorted((round(end), round(target)))
+                strip = contrast.crop((start, round(y)-radius, stop, round(y)+radius+1))
+                ink = strip.tobytes()
+                if not any(sum(x>15 for x in ink[i:i+strip.width]) >= strip.width*.95
+                           for i in range(0,len(ink),strip.width)):
+                    continue
+                if side < 0:
+                    left = target
+                else:
+                    right = target
+        yield y, left, right
+
+
+def _supported_frame(hs, vs, scale, contrast):
+    """Trim overshooting rules to measured crossings, retaining partial dividers."""
+    tolerance = max(3, 2 * scale)
+    span = max(h[0] for h in hs) - min(h[0] for h in hs)
+    sides = sorted(v for v in vs if v[2] - v[1] >= span * .7)
+    if len(sides) < 3:
+        return []
+    left, right = sides[0][0], sides[-1][0]
+    if right - left < 40 * scale:
+        return []
+
+    def crosses(h, v):
+        y, start, end = h
+        x, top, bottom = v
+        return start - tolerance <= x <= end + tolerance and top - tolerance <= y <= bottom + tolerance
+
+    # Ignore caption strokes touching a single divider. An interrupted rule
+    # over a merged cell must stay interrupted even at the foot of the table.
+    horizontal = []
+    for h in hs:
+        xs = [v[0] for v in sides if crosses(h, v)]
+        if len(xs) >= 2:
+            horizontal.append((h[0], xs[0], xs[-1]))
+    full = [y for y, x0, x1 in horizontal if x0 == left and x1 == right]
+    if len(full) < 2 or len({y for y, _, _ in horizontal}) < 4:
+        return []
+    top = min(y for y, _, _ in horizontal)
+    bottom = max(y for y, _, _ in horizontal)
+    if bottom - top < 32 * scale:
+        return []
+    for x in (left, right):
+        if not all(any(y == edge and x in (x0, x1) for y, x0, x1 in horizontal)
+                   for edge in (top, bottom)):
+            return []
+    if any(start > top + tolerance or end < bottom - tolerance
+           for _, start, end in (sides[0], sides[-1])):
+        return []
+    def continuous(v, ys):
+        # The centre of a short text stroke can appear to join two baselines
+        # after gap bridging. Verify it against the unbridged pixel columns.
+        a, b = sorted(ys)
+        if abs(a-v[1]) > tolerance or abs(b-v[2]) > tolerance:
+            return False
+        x = round(v[0])
+        strip = contrast.crop((x-1, round(a)+1, x+2, round(b)))
+        return strip.height > 0 and any(
+            sum(value > 10 for value in strip.crop((i, 0, i+1, strip.height)).tobytes())
+            >= strip.height * .9 for i in range(3))
+
+    vertical = []
+    for v in vs:
+        if left <= v[0] <= right:
+            ys = [y for y, x0, x1 in horizontal if crosses((y, x0, x1), v)]
+            # A short stroke cutting across two lines may be a glyph. Only
+            # admit a single-row divider if both ends actually meet its rules.
+            if len(ys) >= 3 or (len(ys) == 2 and continuous(v, ys)):
+                vertical.append((v[0], min(ys), max(ys)))
+    return ([((x0, y), (x1, y)) for y, x0, x1 in horizontal]
+            + [((x, y0), (x, y1)) for x, y0, y1 in vertical])
+
+
 def _regular_grid(hs, vs, ink, width, height, scale):
     """Recover a slightly skewed rectangular form from long sides and ink on every row."""
     top, bottom = min(h[0] for h in hs), max(h[0] for h in hs)
@@ -213,6 +307,7 @@ def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None):
         top, bottom = min(h[0] for h in hs), max(h[0] for h in hs)
         if right - left < 40 * scale or bottom - top < 32 * scale:
             continue
+        hs = list(_complete_rule_ends(hs, vs, contrast, scale))
         # Outer horizontal/vertical rules separate the table from nearby prose.
         closed_rows = all(any(abs(h[0] - y) <= 3 and h[1] <= left + 3 and h[2] >= right - 3 for h in hs)
                           for y in (top, bottom))
@@ -220,7 +315,8 @@ def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None):
                          if not any(abs(v[0] - x) <= 3 and v[1] <= top + 3 and v[2] >= bottom - 3 for v in vs)]
         # A faded side needs three aligned row endpoints as evidence.
         if not closed_rows or any(sum(abs(h[endpoint] - x) <= 3 for h in hs) < 3 for x, endpoint in missing_sides):
-            regular = _regular_grid(hs, vs, dark, width, height, scale)
+            regular = (_regular_grid(hs, vs, dark, width, height, scale)
+                       or _supported_frame(hs, vs, scale, contrast))
             if regular:
                 output.extend([(((x0 + pix.x) / scale, (y0 + pix.y) / scale),
                                 ((x1 + pix.x) / scale, (y1 + pix.y) / scale))

@@ -15,6 +15,115 @@ _NUMBER = re.compile(r'[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?%?')
 _WIDE_SLASH = re.compile(r'([0-9]+)／([0-9]+)')
 
 
+def _field_ink_bounds(image, *, require_rule=False):
+    """Measure a dark field without treating its table rules as digits."""
+    low, high = image.getextrema()
+    if high - low < 85:
+        return None
+    w, h = image.size
+    # A detector can include part of the neighbouring amount. The rule
+    # runs through the entire crop, unlike a decimal point or a digit.
+    stripe = image.point(lambda x: 255 if x < high - (high-low)*.22 else 0)
+    density = stripe.resize((w, 1), Image.Resampling.BOX).tobytes()
+    margin = min(w//4, round(h*.38))
+    left = max((x+1 for x in range(margin) if density[x] >= 228), default=0)
+    right = min((x for x in range(w-margin, w) if density[x] >= 228), default=w)
+    if require_rule and not left and right == w:
+        return None
+    mask = image.point(lambda x: 255 if x < (low + high) / 2 else 0)
+    # Restrict the projection to the middle of the detection. Neighbouring
+    # rows can intrude on both the top and bottom of an OCR box.
+    band = mask.crop((0, h // 6, w, h - h // 6))
+    for y in range(band.height):
+        if band.crop((0, y, w, y + 1)).tobytes().count(255) > .8 * w:
+            band.paste(0, (0, y, w, y + 1))
+    ink = band.crop((left, 0, right, band.height)).getbbox()
+    if not ink:
+        return None
+    a, b = left + ink[0], left + ink[2]
+    if b - a < w * .36 or max(a, w - b) > h * .54:
+        return None
+    # A tightly cropped short word must not be mistaken for a vertical
+    # line by the PDF layer. Keep some whitespace inside the detected rule.
+    minimum = round(h*.75)
+    if b-a < minimum and right-left >= minimum:
+        a = max(left, min(right-minimum, (a+b-minimum)//2))
+        b = a + minimum
+    return a, b
+
+
+def _trim_field(line, left, right):
+    # Interpolate on both original edges. Changing x alone rotates short
+    # words and can eject a slightly tilted row label.
+    x0, _, x1, _ = line.bbox
+    begin, end = (left-x0)/(x1-x0), (right-x0)/(x1-x0)
+    q = line.polygon
+    top_left, top_right, bottom_right, bottom_left = q[:2], q[2:4], q[4:6], q[6:]
+
+    def point(start, finish, fraction):
+        return tuple(a + (b-a)*fraction for a,b in zip(start, finish))
+
+    poly = (point(top_left, top_right, begin) + point(top_left, top_right, end)
+            + point(bottom_left, bottom_right, end) + point(bottom_left, bottom_right, begin))
+    bounds = (min(poly[::2]), min(poly[1::2]), max(poly[::2]), max(poly[1::2]))
+    return replace(line, bbox=bounds, polygon=poly)
+
+
+def tighten_numeric_fields(pix, lines, cancel=None):
+    """Remove only measured horizontal OCR padding on repeated numeric rows."""
+    candidates = []
+    for i, line in enumerate(lines):
+        if line.word_box or len(line.polygon) != 8 or not 2 <= len(line.text) <= 36:
+            continue
+        text = ''.join(line.text.split()).strip('()（）')
+        number = bool(_NUMBER.fullmatch(text))
+        if not number and not re.fullmatch(r'[a-zA-Z]{2,6}', text):
+            continue
+        x, y, r, b = line.bbox
+        h = b - y
+        if not (12 <= h <= 256 and h <= r - x <= 2048):
+            continue
+        # The original orientation and height remain authoritative.
+        a = line.polygon
+        if (min(a[2]-a[0],a[4]-a[6]) < (r-x)*.8 or a[1] >= a[7] or a[3] >= a[5]
+                or max(abs(a[1]-a[3]),abs(a[7]-a[5]),abs(a[0]-a[6]),abs(a[2]-a[4])) > h*.1):
+            continue
+        candidates.append(((y + b) / 2, i, number))
+    if len(candidates) < 6:
+        return lines
+    groups = []
+    for mid, idx, number in sorted(candidates):
+        x, y, r, b = lines[idx].bbox
+        if not groups or mid - groups[-1][0][0] > (b-y) * .4:
+            groups.append([])
+        groups[-1].append((mid, idx, number))
+    rows = [row for row in groups if sum(number for _, _, number in row) >= 3]
+    if len(rows) < 2:
+        return lines
+    result = list(lines)
+    tile = p.IRect(pix.irect)
+    for row in rows:
+        check_cancel(cancel)
+        for _, idx, number in row:
+            line = lines[idx]
+            x, y, r, b = line.bbox
+            clip = p.IRect(round(x), round(y), round(r), round(b)) + (tile.x0, tile.y0, tile.x0, tile.y0)
+            if not tile.contains(clip):
+                continue
+            patch = p.Pixmap(p.csGRAY, clip, 0)
+            patch.copy(pix, clip)
+            patch_image = Image.frombytes('L', (patch.width, patch.height), patch.samples)
+            extent = _field_ink_bounds(patch_image, require_rule=not number)
+            if not extent:
+                continue
+            left = max(x, round(x) + extent[0])
+            right = min(r, round(x) + extent[1])
+            if right - left < (b - y) * .72:
+                continue
+            result[idx] = _trim_field(line, left, right)
+    return result
+
+
 def _ink_spacing(text, image, confidence=1):
     """Only change punctuation width or spaces with visible separation in the scan."""
     low, high = image.getextrema()

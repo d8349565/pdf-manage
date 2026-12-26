@@ -111,6 +111,34 @@ def add_sheet_image(ws, data, row, column, width, height, *, offset_x=0, offset_
     ws.add_image(image)
 
 
+def _merge_text_regions(ws, regions, tables, cancel):
+    """Allocate only unoccupied grid space after all text anchors are known."""
+    # Rightmost anchors first. For each shared row, the nearest anchor to
+    # the right is a hard stop, even for a one-row overlap between lines.
+    # Within one column, visit lower anchors first to stop vertical growth.
+    next_column = {}
+    for (column, row), (end_column, end_row) in sorted(regions.items(), reverse=True):
+        check_cancel(cancel)
+        for left, top, right, bottom in tables:
+            if column > right or row > bottom or end_column < left or end_row < top:
+                continue
+            if column < left:
+                end_column = left - 1
+            else:
+                end_row = top - 1
+        for y in range(row, end_row + 1):
+            limit = next_column.get(y)
+            if limit == column:
+                end_row = y - 1
+                break
+            if limit is not None:
+                end_column = min(end_column, limit - 1)
+            next_column[y] = column
+        if end_column > column or end_row > row:
+            ws.merge_cells(start_row=row, start_column=column,
+                           end_row=end_row, end_column=end_column)
+
+
 def write_page(wb,page, *, cancel=None):
     """Use geometry for placement; item iteration never determines the next row."""
     page=_backgrounds(page,cancel)
@@ -140,6 +168,8 @@ def write_page(wb,page, *, cancel=None):
             ws.row_dimensions[row].height=height/count
         rows.append(rows[-1]+count)
 
+    table_regions = []
+    text_regions = {}
     priority={'table':0,'fill':1,'text':2,'image':3}
     for item in sorted(page['items'],key=lambda item:(priority[item['kind']],item['bbox'][1],item['bbox'][0])):
         check_cancel(cancel)
@@ -152,6 +182,11 @@ def write_page(wb,page, *, cancel=None):
             table=item['table']
             columns=[_nearest(xs,edge)+1 for edge in _table_edges(table)]
             table_rows=[rows[_nearest(ys,edge)] for edge in _table_edges(table,True)]
+            if any(columns[0] <= x1 and columns[-1] > x0 and
+                   table_rows[0] <= y1 and table_rows[-1] > y0
+                   for x0, y0, x1, y1 in table_regions):
+                raise ValueError(f'{ws.title}的表格位置重叠，未保存 Excel。')
+            table_regions.append((columns[0], table_rows[0], columns[-1]-1, table_rows[-1]-1))
             _write_cells(ws,table,columns=columns,rows=table_rows,cancel=cancel)
         elif item['kind']=='fill':
             fill=PatternFill(fill_type='solid',fgColor=item['colour'].lstrip('#'))
@@ -159,6 +194,9 @@ def write_page(wb,page, *, cancel=None):
                 check_cancel(cancel)
                 for cell in cell_row:cell.fill=fill
         elif item['kind']=='text':
+            if any(x0 <= column <= x1 and y0 <= row <= y1
+                   for x0, y0, x1, y1 in table_regions):
+                raise ValueError(f'{ws.title}的文字与表格位置冲突，未保存 Excel。')
             # Glyph bounds are not a text container: allow the whitespace up
             # to the next field, while retaining the field's X/Y anchor.
             neighbours=[other['bbox'][0] for other in page['items'] if other is not item and other['kind'] in ('text','table')
@@ -188,12 +226,14 @@ def write_page(wb,page, *, cancel=None):
                 cell.fill=PatternFill(fill_type='solid',fgColor=item['fill_colour'].lstrip('#'))
             multiline='\n' in str(cell.value)
             cell.alignment=Alignment(wrap_text=multiline,shrink_to_fit=not multiline,vertical='center')
-            if end_column>column or end_row>row:
-                ws.merge_cells(start_row=row,start_column=column,end_row=end_row,end_column=end_column)
+            # Combining text at the same anchor must produce only one merge.
+            rightmost, lowest = text_regions.get((column, row), (column, row))
+            text_regions[column, row] = max(end_column, rightmost), max(end_row, lowest)
         elif item['kind']=='image':
             add_sheet_image(ws, item['data'], row, column, right-left, bottom-top,
                             offset_x=max(0,left-xs[column-1]), offset_y=max(0,top-ys[start_y]))
 
+    _merge_text_regions(ws, text_regions, table_regions, cancel)
     ws.print_title_rows='1:1'
     ws.print_area=f'A1:{get_column_letter(last_column)}{max(1,rows[-1]-1)}'
     ws.page_setup.orientation='landscape' if page['width']>page['height'] else 'portrait'

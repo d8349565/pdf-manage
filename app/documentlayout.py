@@ -35,6 +35,23 @@ def _column_extent(items, size, *, short_sections=False):
     return None
 
 
+def _note_markers(left, right, top, bottom, size):
+    """Short numbered margin markers belong beside their text, not in a column."""
+    lane = [x for x in left if top <= sum(x['bbox'][1::2])/2 <= bottom]
+    if len(lane) < 3 or not all(x.get('ocr_glyphs') for x in lane):
+        return False
+    if not all(x['bbox'][2]-x['bbox'][0] <= size*2.2 and
+               re.fullmatch(r'[([]?[\dA-Za-z*†‡]{1,3}[.)\]]?',x['text'].strip()) for x in lane):
+        return False
+    starts = [x['bbox'][0] for x in lane]
+    if max(starts)-min(starts) > size:
+        return False
+    peers = [x for x in right if x['bbox'][2]-x['bbox'][0] >= size*5]
+    return sum(any(abs(sum(x['bbox'][1::2])-sum(y['bbox'][1::2])) <= size
+                   and y['bbox'][0]-x['bbox'][2] < size*5 for y in peers)
+               for x in lane) >= max(3, len(lane)*.7)
+
+
 def _column_cuts(fragments, *, pair_headings=False, short_sections=False):
     body=[item for item in fragments if not item.get('heading')]
     if len(body)<6:
@@ -69,6 +86,8 @@ def _column_cuts(fragments, *, pair_headings=False, short_sections=False):
         crossing=sum(min(item['bbox'][3],bottom)-max(item['bbox'][1],top) for item in body
                      if item['bbox'][0]<(end+start)/2<item['bbox'][2] and item['bbox'][1]<bottom and item['bbox'][3]>top)
         if overlap>0 and overlap>=extent*.5 and crossing<=overlap*.25:
+            if _note_markers(left, right, top, bottom, size):
+                continue
             candidates.append((start-end,(start+end)/2,top,bottom))
     chosen=[]
     # A ragged short section can offer a wider gap halfway down the page.
@@ -286,7 +305,23 @@ def _paragraphs(items, *, reflow=False, positioned_scan=False):
                 # for a continuing phrase with local evidence of the spacing.
                 normal_gap |= (step is not None and aligned and unfinished
                                and 0 <= gap and item['bbox'][1]-box[1] <= step*1.35)
+                # A wide OCR box often includes leading above and below the
+                # ink. Its neighbour may overlap a little despite a distinct
+                # baseline. Infer the local margin, not the leftmost fragment
+                # on the entire page (which may be a footer or a label).
+                scan_clause = (previous.get('scanned') and current.get('scanned') and unfinished
+                               and box[2]-box[0] >= width*.65 and not current.get('fill_colour')
+                               and len(previous['source_text'].rsplit('\n',1)[-1]) >= 20)
+                if scan_clause:
+                    line_height = min(box[3]-box[1],item['bbox'][3]-item['bbox'][1])
+                    normal_gap |= -line_height*.4 <= gap <= 0
+                    continuation |= aligned
                 if previous.get('list_indent'):
+                    offset = item['bbox'][0] - previous['bbox'][0]
+                    if (scan_clause and normal_style and normal_gap and same_column and near_right
+                            and previous['line_count']==1 and item['size']*.6 <= offset <= min(width*.25,item['size']*6)
+                            and '\t' not in previous['text']+current['text']):
+                        previous['list_indent'] = offset
                     continuation = abs(item['bbox'][0] - previous['bbox'][0] - previous['list_indent']) < item['size']
                 if previous.get('wrap_right') is not None:
                     near_right |= abs(previous['wrap_right'] - box[2]) <= 2 * item['size']
@@ -471,6 +506,12 @@ def layout_from_raw(raw, tables, *, positioned_areas=(), rejoin_ocr=False, merge
         for group in text_rows([item for item in fragments if item['column']==column and not item['positioned']]):
             previous = dict(group[0])
             for fragment in group[1:]:
+                if abs(previous.get('angle',0)-fragment.get('angle',0)) > 10:
+                    # A rotated chart axis may share a baseline with an
+                    # editable horizontal label. Preserve their orientations.
+                    rows.append(previous)
+                    previous = dict(fragment)
+                    continue
                 box = p.Rect(fragment['bbox'])
                 gap = box.x0 - previous['bbox'][2]
                 separator = '\t' if gap > max(previous['size'], fragment['size']) * 2 else (' ' if gap > fragment['size'] * .2 else '')
@@ -748,11 +789,12 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
     for table in tables:
         # Excel's spatial export can keep the same validated weak-rule grid
         # as table-only export. The character-coverage check below still applies.
-        spatial_requires_grid = spatial and not editable_text and has_images and table.detection_strategy != 'alignment_grid'
+        inferred_rows = table.detection_strategy == 'record_bands'
+        spatial_requires_grid = spatial and not editable_text and has_images and table.detection_strategy != 'alignment_grid' and not inferred_rows
         check_grid = spatial_requires_grid or (preserve_positions and (has_images or table.confidence < .9))
         pixel_grid = check_grid and table_has_visible_grid(page, table)
         if not pixel_grid and (spatial_requires_grid or
-                               (preserve_positions and not table_has_column_gutters(raw,table))):
+                               (preserve_positions and not table_has_column_gutters(raw,table,require_gutters=inferred_rows))):
             if has_images:
                 unverified.append(table.bbox)
             continue
@@ -938,11 +980,39 @@ def _recover_numbered_footers(pages):
                                      tab_stops=template.get('tab_stops') or [template['bbox'][2]-30])
 
 
+def _decorated_folios(pages):
+    """Recognize an entire numbered sequence despite OCR dash variations."""
+    if len(pages)<2:
+        return
+    series = []
+    for number, page in enumerate(pages,1):
+        width, height = page['width'], page['height']
+        found = []
+        for item in page['items']:
+            if item['kind'] != 'text' or item.get('role') not in (None,'footer'):
+                continue
+            x,y,r,b = item['bbox']
+            if y < height*.86 or r-x > width*.16:
+                continue
+            marker = re.fullmatch(r'[-–—]\s*(\d{1,4})\s*[-–—]',item['text'].strip())
+            if marker and int(marker[1]) == number:
+                center = (x+r)/(2*width)
+                found.append((item,min(center,1-center),(y+b)/(2*height)))
+        if len(found)!=1:
+            return
+        series.append(found[0])
+    if (max(x for _,x,_ in series)-min(x for _,x,_ in series) <= .04
+            and max(y for _,_,y in series)-min(y for _,_,y in series) <= .025):
+        for item,_,_ in series:
+            item['role']='footer'
+
+
 def _identify_page_margins(pages, *, reflow):
     from app.pdf2excel.analyzer import text_rows
 
     if reflow:
         _repair_repeated_headers(pages)
+        _decorated_folios(pages)
     repeats = {}
     for page_index, page in enumerate(pages):
         items, height = page['items'], page['height']

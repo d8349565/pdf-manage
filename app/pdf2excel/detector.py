@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pymupdf
 from collections import Counter
+from bisect import bisect_right
 from dataclasses import replace
 from itertools import accumulate
 from statistics import median
@@ -182,6 +183,14 @@ def detect_tables(
             best_strategy_name = name
             break
 
+    if has_images and hidden and not page.rotation and (not best_tables or best_strategy_name == 'alignment_grid'):
+        from app.pdf2excel.record_grid import RecordGrid, supplement_tables
+        best_tables = supplement_tables(best_tables, spans, page.rect.width, page.rect.height)
+        if any(isinstance(t, RecordGrid) for t in best_tables):
+            best_strategy_name = 'alignment_grid'
+            if warnings is not None:
+                warnings.append(f'第 {page.number+1} 页按重复数字列和列间空白恢复了表格，请核对行列。')
+
     # An incomplete scan can have a closed outer frame but only a few inner rules.
     # Refine that frame only when the text grid respects the measured dividers.
     if best_tables and best_strategy_name!='alignment_grid' and has_images and hidden:
@@ -202,6 +211,12 @@ def detect_tables(
                 # Never join two separately measured tables merely because
                 # their fields line up across a page gutter.
                 if len(contained)==1:
+                    if scan_grid:
+                        frame = contained[0]
+                        cells = [c for c in frame.cells if c is not None]
+                        xs, ys = _build_grid(cells, frame.bbox)
+                        if 4 <= len(xs) <= 65 and _record_bands(cells, xs, ys, spans):
+                            continue  # Prefer the measured header over a wider text-only grid.
                     best_tables=[table for table in best_tables if table not in contained]+[candidate]
                     fills=[*fills,*header_fills]
                     lines=[*lines,*[{'bbox':(*start,*end),'width':.5,'color':'#808080'} for start,end in aligned_lines]]
@@ -209,6 +224,8 @@ def detect_tables(
                         warning=f'第 {page.number+1} 页局部线框已结合文字对齐位置补全，请核对行列。'
                         if warning not in warnings:warnings.append(warning)
 
+    if best_strategy_name == 'raster_grid' and hidden and not page.rotation:
+        best_tables = [_verified_lattice(t, raster_lines, spans) for t in best_tables]
     page_no = page.number + 1  # 1-based 人类可读页码
     result_models = table_models(page_no, best_tables, best_strategy_name, spans, lines, fills, warnings)
     if warnings is not None and (incomplete_grids or raster_lines and not result_models):
@@ -226,6 +243,47 @@ def detect_tables(
     return result_models
 
 
+def _verified_lattice(table, lines, spans):
+    """Reject spurious subdivisions only when a complete measured grid accounts for every field."""
+    from app.pdf2excel.alignment_grid import _rows
+    from app.pdf2excel.record_grid import RecordGrid
+    x0,y0,x1,y1 = table.bbox
+    if len(spans)>4000 or table.col_count<4 or table.row_count<4:
+        return table
+    xs=sorted({x for (x,y),(r,b) in lines if x==r and x0-2<=x<=x1+2 and y<=y0+2 and b>=y1-2})
+    ys=sorted({y for (x,y),(r,b) in lines if y==b and y0-2<=y<=y1+2 and x<=x0+2 and r>=x1-2})
+    if (not 4<=len(xs)<=table.col_count or not 5<=len(ys)<=table.row_count+1
+            or any(abs(a-b)>2 for a,b in zip((xs[0],ys[0],xs[-1],ys[-1]),table.bbox))):
+        return table
+    if min(b-a for a,b in zip(xs,xs[1:]))<8 or min(b-a for a,b in zip(ys,ys[1:]))<5:
+        return table
+    selected=[s for s in spans if x0<=sum(s['bbox'][::2])/2<x1 and y0<=sum(s['bbox'][1::2])/2<y1]
+    if not selected or any(s.get('alpha',255) or s.get('dir',(1,0))[0]<.98 for s in selected):
+        return table
+    rows=_rows(selected,scan_gap=.4)
+    if len(rows)!=len(ys)-1:
+        return table
+    numeric=0
+    for row,top,bottom in zip(rows,ys,ys[1:]):
+        if len(row)!=len(xs)-1:
+            return table
+        for cell,left,right in zip(row,xs,xs[1:]):
+            x,y,r,b=cell['bbox']
+            if not left<=(x+r)/2<right or not top<=(y+b)/2<bottom:
+                return table
+            if x<left-EPSILON or r>right+EPSILON:
+                return table
+        if sum(isinstance(parse_value(c['text'])[0],(int,float)) for c in row) >= 2:
+            numeric+=1
+    if numeric<max(3,len(rows)*.6):
+        return table
+    # Keep the original outside edges. No inferred divider can cross a
+    # merged heading because every accepted rule spans the entire grid.
+    xs[0],ys[0],xs[-1],ys[-1]=table.bbox
+    cells=[(x,y,r,b)for y,b in zip(ys,ys[1:]) for x,r in zip(xs,xs[1:])]
+    return RecordGrid(table.bbox,cells,len(ys)-1,len(xs)-1,[])
+
+
 def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnings=None):
     """Build the shared table models from measured cell rectangles and PDF glyphs."""
     result_models = []
@@ -237,10 +295,6 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
         col_bounds, row_bounds = _build_grid(table.cells, table.bbox)
         if len(col_bounds) < 2 or len(row_bounds) < 2:
             continue
-
-        # 计算每行行高与每列列宽 (PDF points)
-        col_widths = [col_bounds[i + 1] - col_bounds[i] for i in range(len(col_bounds) - 1)]
-        row_heights = [row_bounds[i + 1] - row_bounds[i] for i in range(len(row_bounds) - 1)]
 
         # 收集有效 cell_rect，并去重（避免重复单元格）
         raw_cell_rects = []
@@ -260,6 +314,20 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     raw_cell_rects.append(
                         (col_bounds[c_idx], row_bounds[r_idx], col_bounds[c_idx + 1], row_bounds[r_idx + 1])
                     )
+
+        detected_by = strategy
+        if strategy == 'raster_grid' and 4 <= len(col_bounds) <= 65 and len(spans) <= 4000:
+            refined = _record_bands(raw_cell_rects, col_bounds, row_bounds, spans)
+            if refined:
+                raw_cell_rects = refined
+                detected_by = 'record_bands'
+                col_bounds, row_bounds = _build_grid(raw_cell_rects, table.bbox)
+                if warnings is not None:
+                    warning = f'第 {page_no} 页部分行分隔线缺失，已按重复字段对齐恢复记录，请核对。'
+                    if warning not in warnings:
+                        warnings.append(warning)
+        col_widths = [b - a for a, b in zip(col_bounds, col_bounds[1:])]
+        row_heights = [b - a for a, b in zip(row_bounds, row_bounds[1:])]
 
         # 先将 spans 归属到各个单元格 bbox
         cell_spans_map: dict[int, list[dict]] = {idx: [] for idx in range(len(raw_cell_rects))}
@@ -339,11 +407,59 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                 row_heights=row_heights,
                 col_widths=col_widths,
                 confidence=tbl_confidence,
-                detection_strategy=strategy,
+                detection_strategy=detected_by,
             )
         )
 
     return result_models
+
+
+def _record_bands(rectangles, xs, ys, spans):
+    """Recover stacked records inside a measured grid, leaving the original header intact."""
+    from app.pdf2excel.analyzer import text_rows
+
+    # A rule-free body often appears as one tall row. Require a stable
+    # sequence of populated fields at the *measured* column boundaries.
+    for top, bottom in zip(ys[1:], ys[2:]):
+        if bottom - top < 32:
+            continue
+        band = [r for r in rectangles if r[1] < bottom - EPSILON and r[3] > top + EPSILON]
+        if not band or any(abs(r[1]-top) > EPSILON or abs(r[3]-bottom) > EPSILON for r in band):
+            continue  # Never cut a vertical merge across two measured bands.
+        selected = [s for s in spans if xs[0] <= sum(s['bbox'][::2])/2 < xs[-1]
+                    and top <= sum(s['bbox'][1::2])/2 < bottom]
+        if any(s.get('alpha', 255) or s.get('dir', (1, 0))[0] < .98 for s in selected):
+            continue
+        rows = text_rows(selected)
+        if not 3 <= len(rows) <= 250 or len(rows)*(len(xs)-1) > 3000:
+            continue
+        centers = [median(sum(s['bbox'][1::2])/2 for s in row) for row in rows]
+        steps = [b-a for a, b in zip(centers, centers[1:])]
+        pitch = median(steps)
+        if (pitch <= EPSILON*2 or max(abs(d-pitch) for d in steps) > pitch*.25
+                or centers[0]-top > pitch or bottom-centers[-1] > pitch):
+            continue
+        support = Counter()
+        for row in rows:
+            columns = [[] for _ in xs[1:]]
+            for field in row:
+                col = bisect_right(xs, sum(field['bbox'][::2])/2)-1
+                columns[col].append(field)
+            if not all(columns):
+                break
+            # Every inferred boundary needs whitespace on every record.
+            if any(a[-1]['bbox'][2] + EPSILON >= b[0]['bbox'][0] for a,b in zip(columns, columns[1:])):
+                break
+            for i, fields in enumerate(columns[1:], 1):
+                if isinstance(parse_value(_row_text(fields))[0], (int,float)):
+                    support[i] += 1
+        else:
+            if sum(n >= len(rows)*.8 for n in support.values()) < 2:
+                continue
+            splits = [top, *((a+b)/2 for a,b in zip(centers, centers[1:])), bottom]
+            return ([r for r in rectangles if r not in band]
+                    + [(x, y, x1, y1) for y,y1 in zip(splits,splits[1:]) for x,x1 in zip(xs,xs[1:])])
+    return None
 
 
 def _build_grid(cells: list, table_bbox: tuple) -> tuple[list[float], list[float]]:

@@ -24,6 +24,13 @@ def _decimal_format(raw: str, grouped: bool = False) -> str:
     places = len(raw.rsplit('.', 1)[1]) if '.' in raw else 0
     return ('#,##0' if grouped else '0') + ('.' + '0' * places if places else '')
 
+
+# Only a complete grouping is evidence that a space is a separator artefact.
+# Do not join digits across line breaks, fields, or malformed groups.
+_GROUPED = re.compile(r'-?(?:[$¥￥][ \u00a0\u2009\u202f\u3000]*)?[1-9]\d{0,2}'
+                      r'(?:[ \u00a0\u2009\u202f\u3000]*[,，][ \u00a0\u2009\u202f\u3000]*\d{3})+(?:\.\d+)?')
+
+
 def parse_value(text: str) -> tuple[object, str | None]:
     """将文本解析为强类型值。返回 (解析后的值, Excel数字格式或None)。"""
     text = text.strip()
@@ -43,6 +50,11 @@ def parse_value(text: str) -> tuple[object, str | None]:
         # 仅当括号内包含数字时才将其作为负数处理
         if re.search(r'\d', inner):
             process_text = '-' + inner
+
+    if ',' in process_text or '，' in process_text:
+        if not _GROUPED.fullmatch(process_text):
+            return text, None
+        process_text = re.sub(r'\s*[,，]\s*', ',', process_text)
 
     # 8. 货币处理: ¥123.45, $123.45
     currency_match = re.match(r'^(-?)([$¥￥])\s*(\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$', process_text)
