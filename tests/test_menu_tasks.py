@@ -329,7 +329,8 @@ def test_top_level_task_menus_share_actions_with_existing_tools(qapp):
         menus={action.text():action.menu() for action in root if action.menu()}
         assert window.help_button.menu() is window.help_menu
         assert [a for a in window.help_menu.actions() if not a.isSeparator()] == [
-            window.quick_start_action, window.feature_overview_action, window.contribution_action, window.about_action]
+            window.quick_start_action, window.feature_overview_action, window.contribution_action,
+            window.support_action, window.about_action]
         assert window.copy_pages_action in menus['编辑'].actions()
         assert window.paste_pages_action in menus['编辑'].actions()
         assert window.insert_action in menus['页面'].actions()

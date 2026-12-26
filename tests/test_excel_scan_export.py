@@ -87,7 +87,11 @@ def choose_scan_action(monkeypatch, label, events):
     def choose(box):
         assert box.windowTitle() == '发现扫描页'
         events.append(box.text())
-        button = next(b for b in box.buttons() if b.text() == label)
+        if isinstance(label, QMessageBox.StandardButton):
+            button = box.button(label)
+            assert button is not None
+        else:
+            button = next(b for b in box.buttons() if b.text() == label)
         monkeypatch.setattr(QMessageBox, 'clickedButton', lambda self: button)
         return 0
 
@@ -160,7 +164,7 @@ def test_cancel_scan_notice_does_not_open_save_dialog(window, tmp_path, monkeypa
     make_scans(source, ('scan',))
     assert window._load_one(str(source))
     events = []
-    choose_scan_action(monkeypatch, 'Cancel', events)
+    choose_scan_action(monkeypatch, QMessageBox.StandardButton.Cancel, events)
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: pytest.fail('opened save dialog'))
     window.convert_to_excel()
     assert events == ['所选 1 页中有 1 页可能是扫描件。']

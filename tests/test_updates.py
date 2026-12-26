@@ -221,10 +221,19 @@ def test_about_dialog_routes_github_link_through_edge(checker, qapp):
         qapp.processEvents()
 
 
+def _suggestion_button(dialog):
+    from PyQt6.QtWidgets import QPushButton
+    from app.i18n import tr
+
+    # The feedback and support actions share a style selector.
+    button, = [b for b in dialog.findChildren(QPushButton, "aboutSuggest")
+               if b.text() == tr("前往 GitHub Issues")]
+    return button
+
+
 @pytest.mark.parametrize("store", [False, True])
 def test_about_suggestion_opens_an_editable_github_draft(checker, monkeypatch, store):
     from urllib.parse import parse_qs, urlsplit
-    from PyQt6.QtWidgets import QPushButton
     from app import APP_NAME, __version__
     from app.aboutui import AboutDialog
 
@@ -233,7 +242,7 @@ def test_about_suggestion_opens_an_editable_github_draft(checker, monkeypatch, s
     monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
     dialog = AboutDialog(updates=checker)
     try:
-        button = dialog.findChild(QPushButton, "aboutSuggest")
+        button = _suggestion_button(dialog)
         assert not opened and not button.isHidden()
         button.click()
         assert len(opened) == 1
@@ -252,7 +261,6 @@ def test_about_suggestion_opens_an_editable_github_draft(checker, monkeypatch, s
 
 
 def test_about_suggestion_offers_the_same_link_when_browser_fails(checker, monkeypatch):
-    from PyQt6.QtWidgets import QPushButton
     from app.aboutui import AboutDialog
 
     opened, copied = [], []
@@ -260,7 +268,7 @@ def test_about_suggestion_offers_the_same_link_when_browser_fails(checker, monke
     monkeypatch.setattr(QApplication, "clipboard", lambda: SimpleNamespace(setText=copied.append))
     dialog = AboutDialog(updates=checker)
     try:
-        dialog.findChild(QPushButton, "aboutSuggest").click()
+        _suggestion_button(dialog).click()
         assert "复制建议链接" in dialog.suggestion_hint.text() and not copied
         dialog.suggestion_hint.linkActivated.emit("copy")
         assert copied == [bytes(opened[0].toEncoded()).decode("ascii")]
