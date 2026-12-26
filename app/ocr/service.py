@@ -11,7 +11,7 @@ from pathlib import Path
 import pymupdf as p
 
 from app.i18n import tr
-from app.ocr.contracts import OCROptions, OCRJobResult, OCRError
+from app.ocr.contracts import OCROptions, OCRJobResult, OCRLine, OCRError
 from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
 from app.ocr.model_manager import validate_runtime
 from app.ocr.page_detector import has_effective_text
@@ -49,33 +49,278 @@ def _appearance_digest(page):
     return hashlib.sha256(pix.samples_mv).digest()
 
 
+def _split_wide_crop(crop):
+    """Split an abnormally wide sparse line at clean whitespace so cls won't squish and flip it.
+
+    Returns a list of (x_offset, sub_crop, gap_after_px) tuples.
+    """
+    width, height = crop.size
+    if height < 8 or width <= height * 10:
+        return [(0, crop, 0)]
+    count = min(4, max(2, math.ceil(width / (height * 10))))
+    gray = crop.convert('L')
+    low, high = gray.getextrema()
+    if high - low < 40:
+        return [(0, crop, 0)]
+    mask = gray.point(lambda v: 255 if v < high - (high - low) * .35 else 0)
+    # Use the middle vertical band to avoid ascenders/descenders from adjacent lines.
+    band = mask.crop((0, height // 6, width, max(height // 6 + 1, height - height // 6)))
+    col_ink = [sum(band.crop((x, 0, x + 1, band.height)).tobytes()) for x in range(width)]
+    cuts = [0]
+    gaps = []
+    for part in range(1, count):
+        ideal = round(part * width / count)
+        radius = max(height, round(width / (count * 3)))
+        lo = max(cuts[-1] + height * 2, ideal - radius)
+        hi = min(width - height * 2, ideal + radius)
+        if lo >= hi:
+            return [(0, crop, 0)]
+        # Collect contiguous ink-free runs inside [lo, hi] and prefer real word/char gaps.
+        runs = []
+        x = lo
+        while x < hi:
+            if col_ink[x] == 0:
+                start = x
+                while x < hi and col_ink[x] == 0:
+                    x += 1
+                runs.append((start, x))
+            else:
+                x += 1
+        if not runs:
+            # Never slice through a character: abort split if no clean gap exists.
+            return [(0, crop, 0)]
+        wide_runs = [r for r in runs if (r[1] - r[0]) >= max(3, height // 10)]
+        pool = wide_runs or runs
+        best_a, best_b = max(pool, key=lambda r: (min(r[1] - r[0], height) - abs((r[0] + r[1]) / 2 - ideal) * .12))
+        cuts.append((best_a + best_b) // 2)
+        gaps.append(best_b - best_a)
+    cuts.append(width)
+    gaps.append(0)
+    return [(a, crop.crop((a, 0, b, height)), gap) for a, b, gap in zip(cuts, cuts[1:], gaps)]
+
+
+def _sparse_line_chunks(crop):
+    return [sub for _, sub, _ in _split_wide_crop(crop)]
+
+
+def _missed_text_strips(image, lines):
+    """Find uncovered horizontal text-like ink bands silently dropped by primary OCR."""
+    if len(lines) < 3:
+        return []
+    heights = sorted(ln.bbox[3] - ln.bbox[1] for ln in lines if ln.bbox[3] - ln.bbox[1] >= 12)
+    if not heights:
+        return []
+    med_h = heights[len(heights) // 2]
+    scale = 2 if min(image.width, image.height) >= 400 else 1
+    sw, sh = max(1, image.width // scale), max(1, image.height // scale)
+    gray = image.convert('L')
+    if scale > 1:
+        gray = gray.resize((sw, sh))
+    low, high = gray.getextrema()
+    if high - low < 40:
+        return []
+    from PIL import ImageDraw
+    thresh = high - (high - low) * .35
+    mask = gray.point(lambda v: 255 if v < thresh else 0)
+    draw = ImageDraw.Draw(mask)
+    for ln in lines:
+        x0, y0, x1, y1 = ln.bbox
+        draw.rectangle((max(0, int((x0 - 4) / scale)), max(0, int((y0 - 4) / scale)),
+                        min(sw, int((x1 + 4) / scale)), min(sh, int((y1 + 4) / scale))), fill=0)
+    raw = mask.tobytes()
+    row_counts = [raw[y * sw:(y + 1) * sw].count(255) for y in range(sh)]
+    min_row_px = max(6, int(med_h * 1.2 / scale))
+    existing = [p.Rect(ln.bbox) for ln in lines]
+    strips = []
+    y = 0
+    while y < sh:
+        if row_counts[y] >= min_row_px:
+            y0 = y
+            while y < sh and (row_counts[y] >= 2 or (y + 1 < sh and row_counts[y + 1] >= min_row_px)):
+                y += 1
+            y1 = y
+            band_h = (y1 - y0) * scale
+            if med_h * .45 <= band_h <= med_h * 1.85:
+                band_box = mask.crop((0, y0, sw, y1)).getbbox()
+                if band_box:
+                    bx0, by0, bx1, by1 = band_box
+                    w_full = (bx1 - bx0) * scale
+                    h_full = (by1 - by0) * scale
+                    if w_full >= med_h * 4 and med_h * .45 <= h_full <= med_h * 1.85:
+                        area = max(1, (bx1 - bx0) * (by1 - by0))
+                        ink = mask.crop((bx0, y0 + by0, bx1, y0 + by1)).tobytes().count(255)
+                        density = ink / area
+                        if .04 <= density <= .60:
+                            box = (bx0 * scale, (y0 + by0) * scale, bx1 * scale, (y0 + by1) * scale)
+                            rect = p.Rect(box)
+                            if not any((rect & ex).get_area() >= rect.get_area() * .25 for ex in existing):
+                                strips.append(box)
+        else:
+            y += 1
+    return strips[:4]
+
+
 def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
-    """Re-read abnormally sparse OCR output from its pixels, never a known answer."""
+    """Re-read abnormally sparse, cls-flipped, or silently dropped OCR lines in one batched pass."""
     from PIL import Image
-    output=list(lines); attempts=0
+    import re
+
+    output = list(lines)
+    candidates_idx = []
+    for index, line in enumerate(lines):
+        compact = ''.join(line.text.split())
+        x0, y0, x1, y1 = line.bbox
+        w, h = x1 - x0, y1 - y0
+        if not compact or h < 8 or w < 24:
+            continue
+        sparse = (len(compact) * 2 < len(line.text)
+                  or (line.confidence < .90 and len(compact) * h * 2 < w))
+        if sparse:
+            candidates_idx.append((line.confidence, index))
+    selected = [idx for _, idx in sorted(candidates_idx)[:6]]
+    check_cancel(cancel)
+    sparse_entries = []
+    missed_entries = []
     with Image.open(image_path) as image:
-        for index,line in enumerate(lines):
-            compact=''.join(line.text.split())
-            x0,y0,x1,y1=line.bbox
-            sparse=(len(compact)*2<len(line.text) or
-                    (line.confidence<.9 and len(compact)*max(1,y1-y0)*2<x1-x0))
-            if not compact or not sparse or attempts>=3:
+        for index in selected:
+            line = lines[index]
+            x0, y0, x1, y1 = line.bbox
+            pad_x = max(6, round((y1 - y0) * .25))
+            pad_y = max(3, round((y1 - y0) * .12))
+            bounds = (max(0, int(x0 - pad_x)), max(0, int(y0 - pad_y)),
+                      min(image.width, int(x1 + pad_x)), min(image.height, int(y1 + pad_y)))
+            if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
                 continue
-            check_cancel(cancel); attempts+=1
-            padding=max(10,(y1-y0)*.3)
-            bounds=(max(0,int(x0-padding)),max(0,int(y0-padding)),min(image.width,int(x1+padding)),min(image.height,int(y1+padding)))
-            retry=Path(image_path).with_name('line-retry.png')
-            image.crop(bounds).save(retry)
-            candidates=engine.recognize(retry,page_index,word_boxes=False)
-            area=p.Rect(line.bbox)
-            for candidate in candidates:
-                box=p.Rect(candidate.bbox)+p.Rect(bounds[0],bounds[1],bounds[0],bounds[1])
-                if (candidate.confidence<line.confidence+.05 or len(''.join(candidate.text.split()))<=len(compact)
-                        or (box&area).get_area()<area.get_area()*.65):
-                    continue
-                polygon=tuple(v+bounds[i%2] for i,v in enumerate(candidate.polygon))
-                output[index]=replace(candidate,bbox=tuple(box),polygon=polygon)
-                break
+            sparse_entries.append((index, bounds, _split_wide_crop(image.crop(bounds))))
+        for strip_i, (x0, y0, x1, y1) in enumerate(_missed_text_strips(image, lines)):
+            pad_x = max(8, round((y1 - y0) * .25))
+            pad_y = max(4, round((y1 - y0) * .15))
+            bounds = (max(0, int(x0 - pad_x)), max(0, int(y0 - pad_y)),
+                      min(image.width, int(x1 + pad_x)), min(image.height, int(y1 + pad_y)))
+            if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+                continue
+            missed_entries.append((strip_i, (x0, y0, x1, y1), bounds, _split_wide_crop(image.crop(bounds))))
+    if not sparse_entries and not missed_entries:
+        return output
+    margin = 36
+    gap = 40
+    all_chunks = []
+    for index, bounds, parts in sparse_entries:
+        for part_i, (off_x, chunk, gap_after) in enumerate(parts):
+            all_chunks.append(('sparse', index, part_i, bounds, off_x, gap_after, chunk))
+    for strip_i, strip_box, bounds, parts in missed_entries:
+        for part_i, (off_x, chunk, gap_after) in enumerate(parts):
+            all_chunks.append(('missed', strip_i, part_i, bounds, off_x, gap_after, chunk))
+    canvas_w = max(item[6].width for item in all_chunks) + 2 * margin
+    canvas_h = sum(item[6].height + gap for item in all_chunks) + margin
+    if canvas_w * canvas_h > 10_000_000:
+        return output
+    sheet = Image.new('RGB', (canvas_w, canvas_h), 'white')
+    bands = []
+    y = margin
+    for kind, owner_id, part_i, bounds, off_x, gap_after, chunk in all_chunks:
+        sheet.paste(chunk, (margin, y))
+        bands.append((kind, owner_id, part_i, bounds, off_x, gap_after, y, chunk.height,
+                      y - gap // 2, y + chunk.height + gap // 2))
+        y += chunk.height + gap
+    check_cancel(cancel)
+    retry = Path(image_path).with_name(f'{Path(image_path).stem}-retry.png')
+    sheet.save(retry)
+    recognized = engine.recognize(retry, page_index, word_boxes=False)
+    check_cancel(cancel)
+
+    def _join_pieces(pieces_with_gaps, line_h):
+        joined = ''
+        for text, gap_after in pieces_with_gaps:
+            if not text:
+                continue
+            if not joined:
+                joined = text
+            elif (joined[-1].isascii() and joined[-1].isalnum()
+                  and text[0].isascii() and text[0].isalnum()):
+                joined += (' ' if gap_after >= max(4, line_h * .16) else '') + text
+            else:
+                joined += text
+        return joined
+
+    by_sparse = {}
+    by_missed = {}
+    for kind, owner_id, part_i, bounds, off_x, gap_after, paste_y, chunk_h, top, bottom in bands:
+        hits = sorted(
+            (r for r in recognized if top <= (r.bbox[1] + r.bbox[3]) / 2 <= bottom and r.text.strip()),
+            key=lambda r: r.bbox[0],
+        )
+        if kind == 'sparse':
+            by_sparse.setdefault(owner_id, []).append((hits, gap_after, chunk_h))
+        else:
+            by_missed.setdefault(owner_id, []).append((hits, bounds, off_x, paste_y, chunk_h, gap_after))
+
+    for idx, chunk_hits in by_sparse.items():
+        if not chunk_hits or any(not h for h, _, _ in chunk_hits):
+            continue
+        pieces = []
+        min_conf = 1.0
+        prev_gap = 0
+        line_h = max(1, lines[idx].bbox[3] - lines[idx].bbox[1])
+        for hits, gap_after, _ in chunk_hits:
+            pieces.append((' '.join(h.text.strip() for h in hits), prev_gap))
+            prev_gap = gap_after
+            min_conf = min(min_conf, min(h.confidence for h in hits))
+        joined = _join_pieces(pieces, line_h)
+        old_line = lines[idx]
+        old_compact = ''.join(old_line.text.split())
+        new_compact = ''.join(joined.split())
+        if (min_conf >= max(.85, old_line.confidence + .08)
+                and len(new_compact) > len(old_compact)):
+            output[idx] = replace(old_line, text=joined, confidence=min_conf)
+
+    added = []
+    alnum_re = re.compile(r'[\u3400-\u9fffA-Za-z0-9]')
+    for strip_i, strip_box, _, _ in missed_entries:
+        parts = by_missed.get(strip_i, ())
+        if not parts:
+            continue
+        strip_h = max(1, strip_box[3] - strip_box[1])
+        mapped = []
+        for hits, bounds, off_x, paste_y, _, gap_after in parts:
+            bx0, by0, _, _ = bounds
+            for h in hits:
+                lx0 = max(0.0, bx0 + off_x + h.bbox[0] - margin)
+                ly0 = max(0.0, by0 + h.bbox[1] - paste_y)
+                lx1 = bx0 + off_x + h.bbox[2] - margin
+                ly1 = by0 + h.bbox[3] - paste_y
+                if lx1 > lx0 and ly1 > ly0:
+                    mapped.append((lx0, ly0, lx1, ly1, h.text.strip(), h.confidence, gap_after))
+        if not mapped:
+            continue
+        mapped.sort(key=lambda item: item[0])
+        # Group adjacent sub-hits into one line, but keep wide column gaps separate (e.g., table headers).
+        groups = [[mapped[0]]]
+        for item in mapped[1:]:
+            prev = groups[-1][-1]
+            if item[0] - prev[2] <= strip_h * 1.8:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        # Require high confidence across recovered pieces.
+        if min(item[5] for item in mapped) < .90:
+            continue
+        min_chars = 2 if len(groups) >= 2 else 4
+        if any(len(alnum_re.findall(''.join(x[4] for x in g))) < min_chars for g in groups):
+            continue
+        for g in groups:
+            pieces = [(g[0][4], 0)]
+            for a, b in zip(g, g[1:]):
+                pieces.append((b[4], max(0.0, b[0] - a[2])))
+            text = _join_pieces(pieces, strip_h)
+            gx0, gy0 = min(x[0] for x in g), min(x[1] for x in g)
+            gx1, gy1 = max(x[2] for x in g), max(x[3] for x in g)
+            gconf = min(x[5] for x in g)
+            poly = (gx0, gy0, gx1, gy0, gx1, gy1, gx0, gy1)
+            added.append(OCRLine(text, (gx0, gy0, gx1, gy1), poly, gconf, page_index))
+    if added:
+        output.extend(added)
+        output.sort(key=lambda ln: (round(ln.bbox[1] / 8), ln.bbox[0]))
     return output
 
 

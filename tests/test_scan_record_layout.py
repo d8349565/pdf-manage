@@ -7,7 +7,7 @@ import pymupdf as p
 import pytest
 from PIL import Image, ImageDraw
 
-from app.documentlayout import _decorated_folios, _note_markers, _paragraphs
+from app.documentlayout import _decorated_folios, _note_markers, _paragraphs, page_layout
 from app.ocr.contracts import OCRLine
 from app.ocr.rule_fields import respect_column_rules
 from app.ocr.scan_layout import _join_graphic_fragments
@@ -283,3 +283,31 @@ def test_a_genuine_rectangular_lattice_excludes_short_strokes_inside_a_number():
     # With a real header merge, the interior line starts one row later.
     lines[1]=((105,50),(105,140))
     assert _verified_lattice(frame,lines,fields) is frame
+
+
+def test_margin_cropped_scan_with_hidden_ocr_does_not_emit_duplicate_full_figure():
+    with p.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        # Image covers ~60% of page area (< 65% threshold) like a margin-cropped scan.
+        scan_box = p.Rect(65, 80, 530, 725)
+        img = Image.new('RGB', (465, 645), 'white')
+        draw = ImageDraw.Draw(img)
+        for i in range(6):
+            y_pdf = 140 + i * 70
+            y_img = int(y_pdf - scan_box.y0)
+            # Draw thin character-like strokes directly under the hidden OCR text.
+            for x in range(25, 155, 10):
+                draw.rectangle((x, y_img - 11, x + 5, y_img + 1), fill='#222222')
+        import io
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        page.insert_image(scan_box, stream=buf.getvalue())
+        for i in range(6):
+            page.insert_text((90, 140 + i * 70), f'Sample scanned OCR line {i + 1}', fontsize=12, render_mode=3)
+        items, _warnings = page_layout(page, include_images=True, reflow=True)
+        images = [item for item in items if item['kind'] == 'image']
+        texts = [item for item in items if item['kind'] == 'text']
+        assert len(texts) >= 1
+        assert all((it['bbox'][2] - it['bbox'][0]) * (it['bbox'][3] - it['bbox'][1]) < scan_box.get_area() * 0.5
+                   for it in images)
+        assert images == []

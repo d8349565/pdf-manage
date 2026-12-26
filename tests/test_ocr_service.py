@@ -14,7 +14,7 @@ import pytest
 from app import __version__
 from app.ocr.contracts import OCROptions, OCRLine, OCRError
 from app.ocr.model_manager import MODEL_NAMES, install_runtime, relocate_runtime, safe_member, validate_runtime
-from app.ocr.service import _render_dpi, run_ocr
+from app.ocr.service import _render_dpi, _sparse_line_chunks, retry_sparse_lines, run_ocr
 from app.ocr.tiles import MAX_TILES, merge_tiles, tile_lines, tile_plan
 from app.output import OperationCancelled
 
@@ -705,3 +705,90 @@ def test_base_import_does_not_load_optional_libraries():
         "assert not {'rapidocr','onnxruntime','cv2','numpy'} & sys.modules.keys()"],
         capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+def test_sparse_line_chunks_splits_wide_line_at_whitespace_only():
+    from PIL import Image, ImageDraw
+
+    wide = Image.new('RGB', (480, 32), 'white')
+    draw = ImageDraw.Draw(wide)
+    for x in range(20, 200, 24):
+        draw.rectangle((x, 6, x + 12, 26), fill='black')
+    for x in range(280, 460, 24):
+        draw.rectangle((x, 6, x + 12, 26), fill='black')
+    chunks = _sparse_line_chunks(wide)
+    assert len(chunks) == 2
+    assert sum(c.width for c in chunks) == 480
+    # Solid continuous stroke with no clean vertical gap must not be sliced.
+    solid = Image.new('RGB', (480, 32), 'white')
+    ImageDraw.Draw(solid).rectangle((10, 8, 470, 24), fill='black')
+    assert len(_sparse_line_chunks(solid)) == 1
+
+
+def test_retry_sparse_lines_batches_split_crops_and_recovers_flipped_line(tmp_path):
+    from PIL import Image, ImageDraw
+
+    page_img = tmp_path / 'page.png'
+    canvas = Image.new('RGB', (700, 160), 'white')
+    draw = ImageDraw.Draw(canvas)
+    for x in range(30, 260, 22):
+        draw.rectangle((x, 48, x + 12, 70), fill='black')
+    for x in range(340, 620, 22):
+        draw.rectangle((x, 48, x + 12, 70), fill='black')
+    canvas.save(page_img)
+
+    bad = OCRLine('   cec', (20, 40, 630, 76), (20, 40, 630, 40, 630, 76, 20, 76), 0.66, 0)
+    good = OCRLine('正常的一行中文内容', (20, 100, 280, 130), (20, 100, 280, 100, 280, 130, 20, 130), 0.99, 0)
+    calls = []
+
+    class FakeEngine:
+        def recognize(self, image_path, page_index, word_boxes=False):
+            calls.append((Path(image_path).name, word_boxes))
+            with Image.open(image_path) as im:
+                assert im.height > 120
+            return [
+                OCRLine('旅游资源单体', (36, 38, 300, 78), (36, 38, 300, 38, 300, 78, 36, 78), 0.99, page_index),
+                OCRLine('object of tourism', (36, 122, 300, 162), (36, 122, 300, 122, 300, 162, 36, 162), 0.98, page_index),
+            ]
+
+    out = retry_sparse_lines(FakeEngine(), page_img, [bad, good], 0)
+    assert calls == [('page-retry.png', False)]
+    assert out[0].text == '旅游资源单体object of tourism'
+    assert out[0].confidence == pytest.approx(0.98)
+    assert out[0].bbox == bad.bbox
+    assert out[1] == good
+
+
+def test_retry_sparse_lines_recovers_silently_dropped_text_strip(tmp_path):
+    from PIL import Image, ImageDraw
+
+    page_img = tmp_path / 'page.png'
+    canvas = Image.new('RGB', (800, 320), 'white')
+    draw = ImageDraw.Draw(canvas)
+    # 4 lines of character-like strokes; primary OCR recognized lines 0, 2, 3 and dropped line 1.
+    for row_y in (40, 100, 160, 220):
+        for x in range(40, 740, 20):
+            draw.rectangle((x, row_y, x + 10, row_y + 24), fill='black')
+    canvas.save(page_img)
+
+    existing = [
+        OCRLine('第一行正文内容', (36, 36, 744, 68), (36, 36, 744, 36, 744, 68, 36, 68), 0.99, 0),
+        OCRLine('第三行正文内容', (36, 156, 744, 188), (36, 156, 744, 156, 744, 188, 36, 188), 0.99, 0),
+        OCRLine('第四行正文内容', (36, 216, 744, 248), (36, 216, 744, 216, 744, 248, 36, 248), 0.99, 0),
+    ]
+
+    class DroppedLineEngine:
+        def recognize(self, image_path, page_index, word_boxes=False):
+            return [
+                OCRLine('第二行被漏识的前半段', (36, 40, 350, 68), (36, 40, 350, 40, 350, 68, 36, 68), 0.99, page_index),
+                OCRLine('与后半段完整正文', (36, 114, 350, 142), (36, 114, 350, 114, 350, 142, 36, 142), 0.98, page_index),
+            ]
+
+    out = retry_sparse_lines(DroppedLineEngine(), page_img, existing, 0)
+    assert len(out) == 4
+    assert [ln.text for ln in out] == [
+        '第一行正文内容',
+        '第二行被漏识的前半段与后半段完整正文',
+        '第三行正文内容',
+        '第四行正文内容',
+    ]

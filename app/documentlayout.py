@@ -844,10 +844,22 @@ def page_layout(page, *, include_images=False, preserve_positions=False, spatial
         warnings.append('存在倾斜或竖排文字，已保留文字内容，段落方向及图像位置请核对。')
     if reflow:
         from app.documentimages import flow_figures
-        # A scan can carry visible text above a raster grid. Once the grid is
-        # verified and editable, do not also import the full sheet as a figure.
-        scanned = scan_area >= page_area*.65 and (
-            hidden or any(table.detection_strategy == 'raster_grid' for table in tables))
+        # A scan can be cropped to margins (< 65% of page area) yet still hold
+        # the hidden OCR text. Detect scan pages by OCR text coverage inside
+        # page images, not only a rigid area cutoff, so we never emit the full
+        # scan bitmap as a figure above its own editable OCR text.
+        image_rects = [p.Rect(image['bbox']) for image in page.get_image_info()]
+        text_items = [item for item in layout if item['kind'] == 'text']
+        covered_text = sum(
+            1 for item in text_items
+            if any(rect.contains(((item['bbox'][0] + item['bbox'][2]) / 2,
+                                  (item['bbox'][1] + item['bbox'][3]) / 2))
+                   for rect in image_rects)
+        )
+        ocr_on_image = (hidden and scan_area >= page_area * .35
+                        and bool(text_items) and covered_text >= len(text_items) * .6)
+        scanned = ocr_on_image or (scan_area >= page_area * .65 and (
+            hidden or any(table.detection_strategy == 'raster_grid' for table in tables)))
         figures = flow_figures(page, layout, warnings, scanned=scanned)
         table_sizes = [cell.style.font_size for item in layout if item['kind']=='table'
                        for cell in item['table'].cells if cell.text and cell.style.font_size and not cell.style.bold]
