@@ -115,6 +115,7 @@ dist/
 dist-installer/
 dist-ocr*/
 /release/
+/eval/
 build/
 /Data/
 credentials*
