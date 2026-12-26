@@ -993,30 +993,88 @@ def _recover_numbered_footers(pages):
 
 
 def _decorated_folios(pages):
-    """Recognize an entire numbered sequence despite OCR dash variations."""
-    if len(pages)<2:
+    """Recognize consecutive bottom-margin folios (including excerpted offsets) despite OCR dash variations."""
+    if len(pages) < 2:
         return
-    series = []
-    for number, page in enumerate(pages,1):
+    per_page = []
+    for index, page in enumerate(pages):
         width, height = page['width'], page['height']
+        bottom_edge = max((it['bbox'][3] for it in page['items'] if it['kind'] in ('text', 'table')), default=0)
         found = []
         for item in page['items']:
-            if item['kind'] != 'text' or item.get('role') not in (None,'footer'):
+            if item['kind'] != 'text' or item.get('role') not in (None, 'footer'):
                 continue
-            x,y,r,b = item['bbox']
-            if y < height*.86 or r-x > width*.16:
+            x, y, r, b = item['bbox']
+            text = item['text'].strip()
+            if y < height * .86 or r - x > width * .16:
                 continue
-            marker = re.fullmatch(r'[-–—]\s*(\d{1,4})\s*[-–—]',item['text'].strip())
-            if marker and int(marker[1]) == number:
-                center = (x+r)/(2*width)
-                found.append((item,min(center,1-center),(y+b)/(2*height)))
-        if len(found)!=1:
-            return
-        series.append(found[0])
-    if (max(x for _,x,_ in series)-min(x for _,x,_ in series) <= .04
-            and max(y for _,_,y in series)-min(y for _,_,y in series) <= .025):
-        for item,_,_ in series:
-            item['role']='footer'
+            decorated = re.fullmatch(r'[-–—·]\s*(\d{1,4})\s*[-–—·]', text)
+            bare = None if decorated else re.fullmatch(r'(\d{1,4})', text)
+            if decorated:
+                num = int(decorated[1])
+            elif bare and y >= height * .88 and r - x <= width * .10 and b >= bottom_edge - 4:
+                num = int(bare[1])
+            else:
+                continue
+            start = num - index
+            if start < 1:
+                continue
+            center = (x + r) / (2 * width)
+            found.append((item, start, min(center, 1 - center), (y + b) / (2 * height), bool(decorated)))
+        per_page.append(found)
+
+    # Group candidates by implied starting page number (start = folio_number - page_index).
+    by_start = defaultdict(list)
+    for index, found in enumerate(per_page):
+        for entry in found:
+            by_start[entry[1]].append((index, entry))
+    if not by_start:
+        return
+    min_required = len(pages) if len(pages) == 2 else max(2, math.ceil(len(pages) * .5))
+    best = None
+    for start, matches in sorted(by_start.items(), key=lambda kv: (-len({i for i, _ in kv[1]}), kv[0])):
+        # One unambiguous candidate per matched page.
+        page_map = {}
+        ambiguous = False
+        for index, entry in matches:
+            if index in page_map:
+                ambiguous = True
+                break
+            page_map[index] = entry
+        if ambiguous or len(page_map) < min_required:
+            continue
+        xs = [e[2] for e in page_map.values()]
+        ys = [e[3] for e in page_map.values()]
+        if max(xs) - min(xs) > .04 or max(ys) - min(ys) > .025:
+            continue
+        mid_x = (min(xs) + max(xs)) / 2
+        mid_y = (min(ys) + max(ys)) / 2
+        # Reject if another page has a conflicting folio in the same margin band.
+        conflict = False
+        for index, found in enumerate(per_page):
+            if index in page_map:
+                continue
+            for _, other_start, ox, oy, _ in found:
+                if other_start != start and abs(ox - mid_x) <= .05 and abs(oy - mid_y) <= .03:
+                    conflict = True
+                    break
+            if conflict:
+                break
+        if conflict:
+            continue
+        best = (start, page_map)
+        break
+    if best is None:
+        return
+    start, page_map = best
+    template = next(iter(page_map.values()))[0]
+    for index, page in enumerate(pages):
+        page['folio_start'] = start
+        if index in page_map:
+            page_map[index][0]['role'] = 'footer'
+        elif not any(it.get('role') == 'footer' for it in page['items']):
+            page['running_folio'] = dict(template, text=re.sub(r'\d+', str(start + index), template['text']),
+                                         role='footer')
 
 
 def _identify_page_margins(pages, *, reflow):
@@ -1029,17 +1087,27 @@ def _identify_page_margins(pages, *, reflow):
     for page_index, page in enumerate(pages):
         items, height = page['items'], page['height']
         margins = {'header': [], 'footer': []}
-        for index,item in enumerate(items):
-            if item['kind']!='text' or item.get('role') or len(item['text'])>100:
+        top_edge = min((entry['bbox'][1] for entry in items if entry['kind'] in ('text', 'table')), default=height)
+        for index, item in enumerate(items):
+            if item['kind'] != 'text' or item.get('role') or len(item['text']) > 100:
                 continue
-            box=item['bbox']; position='header' if box[3]<=height*.09 else ('footer' if box[1]>=height*.9 else None)
+            box = item['bbox']
+            top_limit = height * .11 if reflow else height * .09
+            position = 'header' if box[3] <= top_limit else ('footer' if box[1] >= height * .9 else None)
             if not position:
                 continue
-            other=[entry for entry in items if entry is not item and entry['kind'] in ('text','table')]
-            gap=min((entry['bbox'][1]-box[3] for entry in other if entry['bbox'][1]>=box[3]),default=0) if position=='header' else min((box[1]-entry['bbox'][3] for entry in other if entry['bbox'][3]<=box[1]),default=0)
-            if gap<item['size']*1.2:
+            if position == 'header' and box[3] > height * .09 and box[1] > top_edge + height * .008:
                 continue
-            margins[position].append(dict(item, index=index))
+            other = [entry for entry in items if entry is not item and entry['kind'] in ('text', 'table')]
+            gap = (min((entry['bbox'][1] - box[3] for entry in other if entry['bbox'][1] >= box[3]), default=0)
+                   if position == 'header'
+                   else min((box[1] - entry['bbox'][3] for entry in other if entry['bbox'][3] <= box[1]), default=0))
+            min_gap = item['size'] * .65 if (reflow and position == 'header') else item['size'] * 1.2
+            if gap < min_gap:
+                continue
+            relaxed = position == 'header' and (box[3] > height * .09 or gap < item['size'] * 1.2)
+            margins[position].append(dict(item, index=index, _relaxed=relaxed,
+                                          _ymid=(box[1] + box[3]) / (2 * max(1, height))))
         for position, candidates in margins.items():
             # OCR can return the running label and page number as one line
             # on one page and as separate fragments on the next.
@@ -1047,14 +1115,25 @@ def _identify_page_margins(pages, *, reflow):
             for row in rows:
                 value = ''.join(item['text'] for item in row)
                 if reflow:
-                    value = normalize('NFKC', value)
-                key=(position,re.sub(r'\d+','#',re.sub(r'\s+','',value).casefold()))
-                repeats.setdefault(key,[]).extend((page_index,item['index']) for item in row)
-    if len(pages)>=2:
-        for (role,key),entries in repeats.items():
-            if len({page for page,index in entries})>=max(2,math.ceil(len(pages)*.5)):
-                for page,index in entries:
-                    pages[page]['items'][index]['role']=role
+                    value = re.sub(r'[—–−－]', '-', normalize('NFKC', value))
+                key = (position, re.sub(r'\d+', '#', re.sub(r'\s+', '', value).casefold()))
+                relaxed = any(item.get('_relaxed') for item in row)
+                ymid = sum(item['_ymid'] for item in row) / len(row)
+                raw_text = ''.join(item['text'] for item in row).strip()
+                repeats.setdefault(key, []).extend(
+                    (page_index, item['index'], relaxed, ymid, raw_text) for item in row
+                )
+    if len(pages) >= 2:
+        for (role, key), entries in repeats.items():
+            if len({page for page, *_ in entries}) >= max(2, math.ceil(len(pages) * .5)):
+                if role == 'header' and any(r for _, _, r, _, _ in entries):
+                    ymids = [ym for _, _, _, ym, _ in entries]
+                    sample_text = entries[0][4]
+                    if (max(ymids) - min(ymids) > .025 or len(sample_text) > 60
+                            or sample_text.endswith(('。', '：', ':'))):
+                        continue
+                for page, index, *_ in entries:
+                    pages[page]['items'][index]['role'] = role
     if reflow:
         _recover_numbered_footers(pages)
 

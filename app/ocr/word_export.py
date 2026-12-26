@@ -204,7 +204,8 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
     return node
 
 
-def section(parent, width, height, *, break_type='continuous', references=(), margins=(36,36,36,36), columns=()):
+def section(parent, width, height, *, break_type='continuous', references=(), margins=(36,36,36,36), columns=(),
+            page_start=None):
     node = element(parent, 'sectPr')
     for role,identity in references:
         reference=element(node,role+'Reference',type='default')
@@ -213,6 +214,8 @@ def section(parent, width, height, *, break_type='continuous', references=(), ma
     element(node, 'pgSz', w=round(width * 20), h=round(height * 20),orient='landscape' if width>height else 'portrait')
     left,top,right,bottom=margins
     element(node, 'pgMar', top=round(top*20), bottom=round(bottom*20), left=round(left*20), right=round(right*20), header=180, footer=180, gutter=0)
+    if page_start is not None and page_start > 1:
+        element(node, 'pgNumType', start=page_start)
     if columns:
         grid=element(node,'cols',num=len(columns),equalWidth=0)
         for column_width,space in columns:
@@ -231,7 +234,8 @@ def _can_host_section(node):
     return not any(br.get(f'{{{W}}}type') in ('column', 'page') for br in node.iter(f'{{{W}}}br'))
 
 
-def attach_section(body, width, height, *, break_type='continuous', references=(), margins=(36,36,36,36), columns=()):
+def attach_section(body, width, height, *, break_type='continuous', references=(), margins=(36,36,36,36), columns=(),
+                   page_start=None):
     """把分节符直接挂在当前节最后一个普通段落上，避免在满页末尾额外追加空段导致多出空白页。"""
     host = body[-1] if len(body) and _can_host_section(body[-1]) else paragraph(body, size=1, after=0, line_height=1.0)
     props = host.find(f'{{{W}}}pPr')
@@ -239,7 +243,8 @@ def attach_section(body, width, height, *, break_type='continuous', references=(
         props = element(host, 'pPr')
         host.remove(props)
         host.insert(0, props)
-    section(props, width, height, break_type=break_type, references=references, margins=margins, columns=columns)
+    section(props, width, height, break_type=break_type, references=references, margins=margins, columns=columns,
+            page_start=page_start)
 
 
 def page_margins(layout, width, height):

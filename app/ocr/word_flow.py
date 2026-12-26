@@ -15,12 +15,12 @@ from app.ocr.word_export import (W, SCAN_STYLES, attach_section, character_count
 from app.pdf2excel.analyzer import text_rows
 
 
-def _footer_runs(text, index):
+def _footer_runs(text, index, page_start=1):
     """识别页脚区中与当前页码匹配的装饰型/中英文页码并转为 PAGE/NUMPAGES 域，避免逐页强制分节。
 
     注：该启发式仅作用于页脚候选区（role='footer'），若页脚恰有与页码同值的 (1) 类编号会合并分节，不影响正文文字。
     """
-    page_num = index + 1
+    page_num = index + page_start
     value = text.strip()
     if value.isdecimal() and int(value) == page_num:
         return (('PAGE', value),)
@@ -60,13 +60,14 @@ def _footer_runs(text, index):
 
 def _roles(record, index):
     roles = []
+    page_start = record.get('folio_start', 1)
     for role in ('header', 'footer'):
         entries = [item for item in record['items'] if item.get('role') == role and not item.get('source_folio')]
         if role == 'footer' and record.get('running_folio'):
             entries.append(record['running_folio'])
         for row in text_rows(entries):
             text = '\t'.join(item['text'] for item in row)
-            runs = _footer_runs(text, index) if role == 'footer' else ((None, text),)
+            runs = _footer_runs(text, index, page_start=page_start) if role == 'footer' else ((None, text),)
             stops = [*row[0].get('tab_stops', ())]
             for item in row[1:]:
                 stops.extend([item['bbox'][0], *item.get('tab_stops', ())])
@@ -77,8 +78,11 @@ def _roles(record, index):
 
 def _section_key(entry):
     index, record = entry
-    roles = tuple((role, tuple((field, '' if field else ''.join(normalize('NFKC', text).split())) for field, text in runs))
-                  for role, runs, *_ in _roles(record, index))
+    roles = tuple(
+        (role, tuple((field, '' if field else re.sub(r'[—–−－]', '-', ''.join(normalize('NFKC', text).split())))
+                     for field, text in runs))
+        for role, runs, *_ in _roles(record, index)
+    )
     return round(record['width'], 1), round(record['height'], 1), roles
 
 
@@ -369,7 +373,7 @@ def adaptive_scan_styles(pages):
 
 
 def _write_section(body, layout, width, height, margins, references, break_type, add_picture, cancel,
-                   scan_styles=None):
+                   scan_styles=None, page_start=None):
     styles_map = scan_styles or SCAN_STYLES
     available = max(1, width - margins[0] - margins[2])
     content_height = max(1, height-margins[1]-margins[3])
@@ -392,7 +396,9 @@ def _write_section(body, layout, width, height, margins, references, break_type,
         if settings != columns or new_columns:
             if index:
                 attach_section(body, width, height, break_type=break_type,
-                               references=references, margins=margins, columns=columns)
+                               references=references, margins=margins, columns=columns,
+                               page_start=page_start)
+                page_start = None
                 break_type = 'continuous'
             columns, column = settings, item.get('column', 0)
         elif columns and item['column'] != column:
@@ -498,13 +504,15 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                 node.remove(run)
                 node.insert(1, run)
         previous = item
-    return columns, break_type
+    return columns, break_type, page_start
 
 
 def write_reflow_document(doc, pages, body, parts, links, warnings, progress, cancel):
     _assign_scan_headings(pages)
     scan_styles = adaptive_scan_styles(pages)
     available_roles = {item['role'] for record in pages for item in record['items'] if item.get('role')}
+    if any(record.get('running_folio') for record in pages):
+        available_roles.add('footer')
     image_count = 0
 
     def add_picture(node, item, available, *, wrap=None, wrap_text=True, available_height=None):
@@ -549,10 +557,12 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
         start = 'nextPage' if last_section else 'continuous'
         if last_section:
             attach_section(body, **last_section)
-        columns, end = _write_section(body, layout, width, height, margins, references, start, add_picture, cancel,
-                                      scan_styles=scan_styles)
+        page_start = record.get('folio_start') if last_section is None else None
+        columns, end, page_start = _write_section(
+            body, layout, width, height, margins, references, start, add_picture, cancel,
+            scan_styles=scan_styles, page_start=page_start)
         last_section = dict(width=width, height=height, margins=margins, references=references,
-                            columns=columns, break_type=end)
+                            columns=columns, break_type=end, page_start=page_start)
     if not len(body) or body[-1].tag == f'{{{W}}}tbl':
         paragraph(body, size=1, after=0, line_height=1.0)
     section(body, **last_section)

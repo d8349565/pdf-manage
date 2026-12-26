@@ -7,14 +7,14 @@ import pymupdf as p
 import pytest
 from PIL import Image, ImageDraw
 
-from app.documentlayout import _decorated_folios, _note_markers, _paragraphs, page_layout
+from app.documentlayout import _decorated_folios, _identify_page_margins, _note_markers, _paragraphs, page_layout
 from app.ocr.contracts import OCRLine
 from app.ocr.rule_fields import respect_column_rules
 from app.ocr.scan_layout import _join_graphic_fragments
 from app.ocr.spacing import tighten_numeric_fields
 from app.ocr.word_columns import plan_scan_columns
 from app.ocr.word_export import W as WORD_NS, document_styles, write_table
-from app.ocr.word_flow import adaptive_scan_styles
+from app.ocr.word_flow import _section_key, adaptive_scan_styles
 from app.pdf2excel.detector import _record_bands, _verified_lattice
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
 from app.pdf2excel.raster_grid import _complete_rule_ends
@@ -354,3 +354,43 @@ def test_adaptive_scan_styles_scales_font_size_and_line_spacing_from_measured_bo
     styles_xml = document_styles(reflow=True, scan_styles=large)
     body_style = next(el for el in styles_xml.findall(f'{W}style') if el.get(f'{W}styleId') == 'ScanBody')
     assert body_style.find(f'{W}rPr/{W}sz').get(f'{W}val') == '28'
+
+
+def test_excerpted_folios_and_mirrored_running_headers_merge_into_single_section():
+    # Excerpted pages 7, 8, (9 missed by OCR) with mirrored odd/even running standard headers.
+    pages = [
+        dict(width=595, height=842, items=[
+            dict(kind='text', text='GB/T 18972—2017', size=10.5, bold=False, scanned=True, bbox=(440, 72, 535, 85)),
+            dict(kind='text', text='正文第一页内容', size=10.0, bold=False, scanned=True, bbox=(72, 120, 520, 700)),
+            dict(kind='text', text='-7-', size=12.0, bold=False, scanned=True, bbox=(450, 740, 495, 756)),
+        ]),
+        dict(width=595, height=842, items=[
+            dict(kind='text', text='GB/T 18972-2017', size=10.5, bold=False, scanned=True, bbox=(60, 70, 155, 83)),
+            dict(kind='text', text='正文第二页内容', size=10.0, bold=False, scanned=True, bbox=(72, 100, 520, 700)),
+            dict(kind='text', text='—8—', size=12.0, bold=False, scanned=True, bbox=(100, 742, 145, 758)),
+        ]),
+        dict(width=595, height=842, items=[
+            dict(kind='text', text='GB/T 18972—2017', size=10.5, bold=False, scanned=True, bbox=(440, 72, 535, 85)),
+            dict(kind='text', text='正文第三页内容', size=10.0, bold=False, scanned=True, bbox=(72, 100, 520, 700)),
+        ]),
+    ]
+    _identify_page_margins(pages, reflow=True)
+    assert all(pg['items'][0].get('role') == 'header' for pg in pages)
+    assert pages[0]['items'][2].get('role') == 'footer'
+    assert pages[1]['items'][2].get('role') == 'footer'
+    assert all(pg.get('folio_start') == 7 for pg in pages)
+    assert pages[2]['running_folio']['text'] == '-9-'
+    keys = {_section_key((i, pg)) for i, pg in enumerate(pages)}
+    assert len(keys) == 1
+
+    # Bare numeric excerpted folios (15, 16, 17) also collapse to one section starting at 15.
+    bare_pages = [
+        dict(width=595, height=842, items=[
+            dict(kind='text', text=f'正文第 {i + 1} 页', size=10.0, bold=False, scanned=True, bbox=(72, 100, 520, 750)),
+            dict(kind='text', text=str(15 + i), size=10.5, bold=False, scanned=True, bbox=(290, 780, 305, 795)),
+        ])
+        for i in range(3)
+    ]
+    _identify_page_margins(bare_pages, reflow=True)
+    assert all(pg['items'][1].get('role') == 'footer' and pg.get('folio_start') == 15 for pg in bare_pages)
+    assert len({_section_key((i, pg)) for i, pg in enumerate(bare_pages)}) == 1
