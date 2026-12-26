@@ -737,7 +737,7 @@ def test_retry_sparse_lines_batches_split_crops_and_recovers_flipped_line(tmp_pa
         draw.rectangle((x, 48, x + 12, 70), fill='black')
     canvas.save(page_img)
 
-    bad = OCRLine('   cec', (20, 40, 630, 76), (20, 40, 630, 40, 630, 76, 20, 76), 0.66, 0)
+    bad = OCRLine('   cec', (20, 40, 630, 76), (20, 40, 630, 40, 630, 76, 20, 76), 0.854, 0)
     good = OCRLine('正常的一行中文内容', (20, 100, 280, 130), (20, 100, 280, 100, 280, 130, 20, 130), 0.99, 0)
     calls = []
 
@@ -748,13 +748,13 @@ def test_retry_sparse_lines_batches_split_crops_and_recovers_flipped_line(tmp_pa
                 assert im.height > 120
             return [
                 OCRLine('旅游资源单体', (36, 38, 300, 78), (36, 38, 300, 38, 300, 78, 36, 78), 0.99, page_index),
-                OCRLine('object of tourism', (36, 122, 300, 162), (36, 122, 300, 122, 300, 162, 36, 162), 0.98, page_index),
+                OCRLine('object of tourism', (36, 122, 300, 162), (36, 122, 300, 122, 300, 162, 36, 162), 0.92, page_index),
             ]
 
     out = retry_sparse_lines(FakeEngine(), page_img, [bad, good], 0)
     assert calls == [('page-retry.png', False)]
     assert out[0].text == '旅游资源单体object of tourism'
-    assert out[0].confidence == pytest.approx(0.98)
+    assert out[0].confidence == pytest.approx(0.92)
     assert out[0].bbox == bad.bbox
     assert out[1] == good
 

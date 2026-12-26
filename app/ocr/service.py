@@ -275,7 +275,7 @@ def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
         old_line = lines[idx]
         old_compact = ''.join(old_line.text.split())
         new_compact = ''.join(joined.split())
-        if (min_conf >= max(.85, old_line.confidence + .08)
+        if (min_conf >= max(.85, old_line.confidence + .05)
                 and len(new_compact) > len(old_compact)):
             output[idx] = replace(old_line, text=joined, confidence=min_conf)
 
