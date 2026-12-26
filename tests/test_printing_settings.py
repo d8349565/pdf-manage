@@ -1,4 +1,5 @@
 """Printing settings regressions use independent samples and PDF output only."""
+import json
 from pathlib import Path
 
 import pymupdf
@@ -9,8 +10,12 @@ from PyQt6.QtPrintSupport import QPrinter, QPrinterInfo
 from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication, QComboBox, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox, QToolTip, QWidget
 
+from app.output import OperationCancelled
 from app.pdfio import PdfStore
-from app.printing import PrintDialog, PrintOptions, build_sheets, face_cells, face_pages, render_pages_to_printer
+from app.printing import (
+    PRINT_SETTINGS_KEY, PrintDialog, PrintOptions, build_sheets, face_cells, face_pages, render_pages_to_printer,
+)
+from app.runtime import preferences
 from app.workspace import Workspace
 
 
@@ -48,6 +53,130 @@ def printing_case(qapp, tmp_path, monkeypatch):
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     workspace.reset()
     store.close_all()
+
+
+@pytest.fixture
+def print_session(printing_case, monkeypatch):
+    workspace, store, *_ = printing_case
+    monkeypatch.setattr(QPrinterInfo, "availablePrinterNames", lambda: ["Office", "Studio"])
+    monkeypatch.setattr(QPrinterInfo, "defaultPrinterName", lambda: "Office")
+    monkeypatch.setattr(QPrinterInfo, "isNull", lambda self: True)  # 固定使用内置纸张列表
+    monkeypatch.setattr("app.printing.run_operation", lambda *args, **kwargs: None)
+    return workspace, store
+
+
+def test_next_document_reuses_output_settings_but_not_copies_pages_or_driver_data(print_session):
+    workspace, store = print_session
+    first = PrintDialog(None, workspace, store)
+    first.combo_printer.setCurrentText("Studio")
+    first.combo_paper.setCurrentIndex(first.combo_paper.findData(QPageSize.PageSizeId.A5))
+    first.combo_orient.setCurrentIndex(1)
+    first.combo_scale.setCurrentIndex(first.combo_scale.findData("shrink"))
+    first.combo_color.setCurrentIndex(first.combo_color.findData("grayscale"))
+    first.combo_nup.setCurrentIndex(first.combo_nup.findText("2 页（上下）"))
+    first.radio_double.setChecked(True)
+    first.combo_duplex_mode.setCurrentIndex(1)
+    first.combo_margin.setCurrentIndex(2)
+    first.check_borders.setChecked(True)
+    first.check_reverse.setChecked(True)
+    first.spin_copies.setValue(8)
+    first.radio_custom.setChecked(True)
+    first.edit_range.setText("1-2")
+    first.combo_page_subset.setCurrentIndex(first.combo_page_subset.findData("odd"))
+    first._devmode_printer, first._devmode = "Studio", b"private"
+    first.do_print()
+    assert first.result() == first.DialogCode.Accepted
+    saved = json.loads(preferences().value(PRINT_SETTINGS_KEY))
+    assert not ({"devmode_b64", "copies", "page_indices", "page_subset"} & saved.keys())
+
+    other = Workspace()
+    other.open_replace(list(reversed(workspace.pages)), "")
+    other.set_selection({1, 2}, 1)
+    second = PrintDialog(None, other, store)
+    assert second.canvas.options == second._collect_options() == PrintOptions(
+        printer_name="Studio", paper=QPageSize.PageSizeId.A5, orientation="portrait",
+        scale_mode="shrink", color_mode="grayscale", pages_per_face=2, two_page_layout="vertical",
+        duplex="short_edge", margin_mm=10, borders=True, reverse=True, copies=1, page_indices=[1, 2])
+    assert second.advanced_toggle.isChecked() and second.combo_duplex_mode.isEnabled()
+    assert second.radio_sel.isChecked() and not second.edit_range.text()
+    second.btn_reset_settings.click()
+    assert second._collect_options() == PrintOptions(
+        printer_name="Studio", paper=QPageSize.PageSizeId.A4, page_indices=[1, 2])
+    second.reject()
+    assert json.loads(preferences().value(PRINT_SETTINGS_KEY)) == saved
+
+
+def test_booklet_overrides_and_manual_pass_do_not_replace_normal_choices(print_session):
+    workspace, store = print_session
+    first = PrintDialog(None, workspace, store)
+    first.combo_scale.setCurrentIndex(first.combo_scale.findData("actual"))
+    first.combo_nup.setCurrentIndex(first.combo_nup.findData(4))
+    first.combo_cell_order.setCurrentIndex(1)
+    first.combo_layout.setCurrentIndex(first.combo_layout.findData("booklet"))
+    first.combo_booklet_binding.setCurrentIndex(1)
+    first.combo_booklet_sides.setCurrentIndex(1)
+    first.do_print()
+    second = PrintDialog(None, workspace, store)
+    booklet = second.canvas.options
+    assert booklet.booklet and booklet.booklet_binding == "right" and booklet.booklet_sides == "both"
+    assert booklet.scale_mode == "fit" and booklet.pages_per_face == 2
+    second.combo_layout.setCurrentIndex(0)
+    normal = second.canvas.options
+    assert normal.scale_mode == "actual" and normal.duplex == "none"
+    assert normal.pages_per_face == 4 and normal.cell_order == "column"
+
+
+@pytest.mark.parametrize("error", [OperationCancelled(), RuntimeError("queue stopped")])
+def test_cancelled_or_failed_print_keeps_previous_success(print_session, monkeypatch, error):
+    workspace, store = print_session
+    first = PrintDialog(None, workspace, store)
+    first.combo_color.setCurrentIndex(1)
+    first.do_print()
+
+    def interrupted(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr("app.printing.run_operation", interrupted)
+    monkeypatch.setattr("app.printing.QMessageBox.information", lambda *args: None)
+    monkeypatch.setattr("app.printing.QMessageBox.critical", lambda *args: None)
+    second = PrintDialog(None, workspace, store)
+    second.combo_color.setCurrentIndex(0)
+    second.do_print()
+    assert second.result() != second.DialogCode.Accepted
+    assert PrintDialog(None, workspace, store).canvas.options.color_mode == "grayscale"
+
+
+def test_unavailable_printer_or_paper_requires_a_new_choice(print_session):
+    workspace, store = print_session
+    settings = preferences()
+    settings.setValue(PRINT_SETTINGS_KEY, json.dumps({"printer_name": "Removed", "paper": "A5"}))
+    settings.sync()
+    dialog = PrintDialog(None, workspace, store)
+    assert not dialog.combo_printer.currentText() and not dialog.btn_print.isEnabled()
+    dialog.combo_printer.setCurrentText("Office")
+    assert dialog.btn_print.isEnabled() and not dialog.combo_printer.toolTip()
+
+    settings.setValue(PRINT_SETTINGS_KEY, json.dumps({"printer_name": "Office", "paper": None}))
+    settings.sync()
+    dialog = PrintDialog(None, workspace, store)
+    assert dialog.combo_paper.currentIndex() < 0 and not dialog.btn_print.isEnabled()
+    dialog.combo_paper.setCurrentIndex(0)
+    assert dialog.btn_print.isEnabled() and not dialog.combo_paper.toolTip()
+
+
+def test_bad_settings_and_failed_save_do_not_block_printing(print_session, monkeypatch):
+    workspace, store = print_session
+    settings = preferences()
+    settings.setValue(PRINT_SETTINGS_KEY, "broken")
+    settings.sync()
+    dialog = PrintDialog(None, workspace, store)
+    assert dialog.canvas.options.scale_mode == "fit" and dialog.btn_print.isEnabled()
+    notices = []
+    monkeypatch.setattr("app.printing.save_preferences", lambda *_: False)
+    monkeypatch.setattr("app.printing.QMessageBox.information", lambda *args: notices.append(args[-1]))
+    dialog.do_print()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert len(notices) == 1 and "已提交" in notices[0]
 
 
 @pytest.mark.parametrize('batch', [False, True])
@@ -259,6 +388,8 @@ def test_common_controls_and_vertical_layout_remain_discoverable(printing_case, 
     try:
         viewport = dialog.sidebar_scroll.viewport()
         assert not dialog.advanced.isVisible()
+        assert dialog.combo_color.height() == dialog.spin_copies.height()
+        assert dialog.combo_color.mapTo(viewport, QPoint()).y() == dialog.spin_copies.mapTo(viewport, QPoint()).y()
         for control in (dialog.combo_printer, dialog.edit_range, dialog.spin_copies,
                         dialog.combo_paper, dialog.combo_orient, dialog.combo_scale, dialog.combo_nup):
             top = control.mapTo(viewport, QPoint(0, 0))
@@ -404,6 +535,8 @@ def test_long_translated_print_options_wrap_before_clipping_properties(printing_
                     assert sidebar.widget().width() <= sidebar.viewport().width(), (language, mode)
                     props = dialog.btn_printer_props
                     assert props.visibleRegion().boundingRect() == props.rect(), (language, mode)
+                    reset = dialog.btn_reset_settings
+                    assert reset.text().strip("…") and reset.accessibleName() in reset.toolTip()
             finally:
                 dialog.close()
                 dialog.deleteLater()

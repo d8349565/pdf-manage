@@ -42,8 +42,8 @@ def _pdf_printer(path):
     return printer
 
 
-@pytest.mark.parametrize('orientation', ['auto', 'portrait'])
-def test_default_print_keeps_small_invoice_physical_dimensions(qapp, tmp_path, orientation):
+@pytest.mark.parametrize('orientation, expected_width', [('auto', 297), ('portrait', 210)])
+def test_default_print_fits_small_page_to_a4(qapp, tmp_path, orientation, expected_width):
     source, output = tmp_path / 'generated-150x100mm.pdf', tmp_path / 'printed-a4.pdf'
     _source(source, 150, 100)
     original = source.read_bytes()
@@ -52,7 +52,7 @@ def test_default_print_keeps_small_invoice_physical_dimensions(qapp, tmp_path, o
         pages = store.load(str(source))
         options = PrintOptions(page_indices=[0], paper=QPageSize.PageSizeId.A4, orientation=orientation)
         print_pdf(store, pages, options, output_path=str(output))
-        assert _printed_size(output) == pytest.approx((150, 100), abs=.15)
+        assert _printed_size(output) == pytest.approx((expected_width, expected_width * 2 / 3), abs=.25)
         assert source.read_bytes() == original
     finally:
         store.close_all()
@@ -90,7 +90,7 @@ def test_worker_keeps_explicit_fit_mode_and_rotated_crop_size(qapp, tmp_path):
     try:
         pages = [store.load(str(cropped))[0].rotated(90)]
         assert store.page_size(pages[0]) == pytest.approx((80 * 72 / 25.4, 110 * 72 / 25.4), abs=.01)
-        options = PrintOptions(page_indices=[0], paper=QPageSize.PageSizeId.A4)
+        options = PrintOptions(page_indices=[0], paper=QPageSize.PageSizeId.A4, scale_mode='shrink')
         print_pdf(store, pages, options, output_path=str(output))
         assert _printed_size(output) == pytest.approx((80, 110), abs=.15)
         enlarged = tmp_path / 'fit.pdf'
@@ -174,7 +174,7 @@ def test_scale_control_restores_selection_after_booklet_and_warns_about_clipping
         dialog = PrintDialog(None, workspace, store)
         dialog.show()
         qapp.processEvents()
-        assert dialog.combo_scale.currentData() == 'shrink'
+        assert dialog.combo_scale.currentData() == dialog.canvas.options.scale_mode == PrintOptions().scale_mode == 'fit'
         assert not dialog.label_scale_hint.isVisible()
         dialog.combo_scale.setCurrentIndex(dialog.combo_scale.findData('actual'))
         assert dialog._collect_options().scale_mode == dialog.canvas.options.scale_mode == 'actual'

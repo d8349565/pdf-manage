@@ -5,8 +5,9 @@ from app.themes import UI_FONT_FAMILIES, ensure_chevron_icons, scaled_font_pixel
 from collections import OrderedDict
 from bisect import bisect_left
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
+import json
 import math
 import os
 import sys
@@ -57,6 +58,8 @@ from app.pagetoolsui import ElidedComboBox, ClearSpinBox, ElidedButton
 from app.pdfio import NeedPassword, PdfError, PdfStore
 from app.output import OperationCancelled, check_cancel
 from app.progress import OperationThread, run_operation
+from app.runtime import preferences
+from app.savesettings import save_preferences
 from app import APP_NAME, winprint
 from app.workspace import PageRef, Workspace, parse_page_range, preferred_scope
 
@@ -75,6 +78,7 @@ MAX_PREVIEW_PX = 1400
 MAX_PREVIEW_PIXELS = 2_000_000
 PREVIEW_CACHE_SIZE = 48
 PREVIEW_CACHE_BYTES = 64 * 1024 * 1024
+PRINT_SETTINGS_KEY = "printing/lastSettings"
 
 BATCH_PRINT_STYLE = """
 QWidget { background: transparent; }
@@ -152,7 +156,7 @@ class PrintOptions:
     booklet_binding: str = "left"  # "left" | "right"
     booklet_sides: str = "both"  # "both" | "front" | "back"
     two_page_layout: str = "horizontal"  # "horizontal" | "vertical"
-    scale_mode: str = "shrink"  # "shrink" | "fit" | "actual"
+    scale_mode: str = "fit"  # "fit" | "shrink" | "actual"
     devmode_b64: str = ""  # Windows 打印机属性窗口返回的序列化 DEVMODE（含驱动私有段）
 
 
@@ -1321,7 +1325,7 @@ class PrintDialog(QDialog):
         if ws is None:
             root.addWidget(self._build_batch_footer())
 
-        self._on_printer_changed()
+        self._restore_print_settings()
         from app.shortcuts import bind_window
         bind_window(self)
         if ws is None and self._batch_files:
@@ -1673,11 +1677,28 @@ class PrintDialog(QDialog):
         outer = QVBoxLayout(sidebar)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        title = QLabel(tr('打印设置'))
-        set_theme_style(title, "font-size: 16px; font-weight: 600; color: #134E4A;")
+        self.settings_title = QLabel(tr('打印设置'))
+        self.settings_title.setToolTip(self.settings_title.text())
+        self.settings_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.settings_title.installEventFilter(self)
+        set_theme_style(self.settings_title, "font-size: 16px; font-weight: 600; color: #134E4A;")
+        header = QHBoxLayout()
+        header.addWidget(self.settings_title, 3)
+        self.btn_reset_settings = ElidedButton(tr('恢复默认'))
+        self.btn_reset_settings.setToolTip(self.btn_reset_settings.accessibleName() + "\n" +
+                                           tr('恢复打印设置，保留当前打印机和打印范围。'))
+        self.btn_reset_settings.clicked.connect(self._reset_print_settings)
+        set_theme_style(self.btn_reset_settings, """
+            QPushButton { min-height: 0; padding: 2px 6px; background: transparent;
+                          color: #0F766E; border: 1px solid transparent; border-radius: 4px; }
+            QPushButton:hover { background: #F0FDFA; }
+            QPushButton:focus { border-color: #0F766E; }
+            QPushButton:pressed { background: #CCFBF1; }
+        """)
+        header.addWidget(self.btn_reset_settings, 2, Qt.AlignmentFlag.AlignRight)
         if batch:
-            title.setContentsMargins(16, 16, 16, 10)
-            outer.addWidget(title)
+            header.setContentsMargins(16, 16, 16, 10)
+            outer.addLayout(header)
         self.sidebar_scroll = QScrollArea()
         self.sidebar_scroll.setObjectName("sidebarScroll")
         self.sidebar_scroll.setWidgetResizable(True)
@@ -1690,7 +1711,7 @@ class PrintDialog(QDialog):
         self.sidebar_scroll.setWidget(inner)
         outer.addWidget(self.sidebar_scroll, 1)
         if not batch:
-            lay.addWidget(title)
+            lay.addLayout(header)
 
         self.combo_printer = combo_type()
         self.combo_printer.setAccessibleName(tr('打印机'))
@@ -1785,10 +1806,10 @@ class PrintDialog(QDialog):
 
         self.combo_scale = combo_type()
         self.combo_scale.setAccessibleName(tr('页面缩放'))
-        self.combo_scale.addItem(tr('缩小过大页面'), "shrink")
         self.combo_scale.addItem(tr('适合纸张'), "fit")
+        self.combo_scale.addItem(tr('缩小过大页面'), "shrink")
         self.combo_scale.addItem(tr('实际大小（100%）'), "actual")
-        self.combo_scale.setToolTip(tr('默认不放大小页面，只有超出打印区域时才缩小。多页排列时按每个格子的大小计算。'))
+        self.combo_scale.setToolTip(tr('“适合纸张”会等比放大或缩小页面，使整页落在可打印区域内。多页排列时按每个格子的大小计算。'))
         self.combo_scale.currentIndexChanged.connect(self._refresh)
         self.scale_field = self._field(tr('页面缩放'), self.combo_scale)
         lay.addWidget(self.scale_field)
@@ -1981,6 +2002,7 @@ class PrintDialog(QDialog):
     def _fit_choice_rows(self):
         margins = self.sidebar_scroll.widget().layout().contentsMargins()
         available = self._sidebar_viewport.width() - margins.left() - margins.right()
+        self.combo_color.setMinimumHeight(self.spin_copies.sizeHint().height())
         for row, first, second in self._choice_rows:
             width = first.sizeHint().width() + second.sizeHint().width() + row.spacing()
             row.setDirection(QHBoxLayout.Direction.TopToBottom if width > available
@@ -1990,6 +2012,8 @@ class PrintDialog(QDialog):
         if event.type() == QEvent.Type.Resize:
             if obj is getattr(self, "_sidebar_viewport", None):
                 self._fit_choice_rows()
+            elif obj is getattr(self, "settings_title", None):
+                obj.setText(obj.fontMetrics().elidedText(obj.toolTip(), Qt.TextElideMode.ElideRight, obj.width()))
             elif obj is getattr(self, "label_preview_file", None):
                 self._update_batch_preview_title()
             elif isinstance(self.scroll, QScrollArea) and obj is self.scroll.viewport():
@@ -2121,13 +2145,18 @@ class PrintDialog(QDialog):
         self._geometry_cache.clear()
 
     def _on_printer_changed(self) -> None:
+        if self.combo_printer.currentIndex() >= 0:
+            self.combo_printer.setToolTip("")
+        self._configure_printer()
+        self._refresh()
+
+    def _configure_printer(self) -> None:
         name = self.combo_printer.currentText()
         if name != self._devmode_printer:
             self._clear_devmode()
         if name:
             self.printer.setPrinterName(name)
         self._reload_papers()
-        self._refresh()
 
     def _set_driver_paper_item(self, label: str, tooltip: str = "") -> None:
         self._driver_paper_label = label
@@ -2375,7 +2404,7 @@ class PrintDialog(QDialog):
             booklet_sides=sides,
             two_page_layout=("horizontal" if booklet else
                              self.combo_nup.currentData(Qt.ItemDataRole.UserRole + 1) or "horizontal"),
-            scale_mode="fit" if booklet else self.combo_scale.currentData() or "shrink",
+            scale_mode="fit" if booklet else self.combo_scale.currentData() or "fit",
             devmode_b64=base64.b64encode(active_devmode).decode("ascii") if active_devmode else "",
         )
 
@@ -2442,6 +2471,10 @@ class PrintDialog(QDialog):
         else:
             self._update_print_summary(options, sheets, geometries)
             self.btn_print.setEnabled(bool(options.printer_name) and bool(sheets) and not self._printing)
+        if self.combo_paper.currentIndex() < 0:
+            self.btn_print.setEnabled(False)
+        else:
+            self.combo_paper.setToolTip("")
         self._update_hint()
         self._update_duplex_warning(options)
         self._update_sheet_counter()
@@ -2533,7 +2566,7 @@ class PrintDialog(QDialog):
             self.label_duplex_warn.setVisible(False)
 
     def do_print(self) -> None:
-        if self._printing:
+        if self._printing or self.combo_paper.currentIndex() < 0:
             return
         options = self._collect_options()
         if self.ws is None:
@@ -2556,7 +2589,7 @@ class PrintDialog(QDialog):
             print_pdf(self.store, pages, options, progress_callback=progress, cancel=cancelled)
 
         try:
-            run_operation(self, "发送打印任务", work, cancellable=True, show_delay_ms=0)
+            self._submit_print_job(work)
             self.accept()
         except OperationCancelled:
             QMessageBox.information(self, tr('已取消打印'), tr('已请求停止发送。已经交给打印机的页面可能仍会打印，可在系统打印队列中取消。'))
@@ -2608,7 +2641,7 @@ class PrintDialog(QDialog):
                 progress(index, len(jobs), title)
 
         try:
-            run_operation(self, tr('发送打印任务'), work, cancellable=True, show_delay_ms=0)
+            self._submit_print_job(work)
         except Exception as exc:
             for file in submitted:
                 file.submission = "submitted"
@@ -2657,3 +2690,105 @@ class PrintDialog(QDialog):
             return
         self.canvas.pause_rendering()
         super().closeEvent(event)
+
+    def _reusable_choices(self) -> dict[str, QComboBox]:
+        # 保存控件本身的选项，避免小册子强制使用的缩放、排列和装订覆盖普通打印。
+        return {
+            "scale_mode": self.combo_scale,
+            "color_mode": self.combo_color,
+            "layout": self.combo_layout,
+            "booklet_binding": self.combo_booklet_binding,
+            "duplex_mode": self.combo_duplex_mode,
+            "margin_mm": self.combo_margin,
+            "cell_order": self.combo_cell_order,
+        }
+
+    def _submit_print_job(self, work) -> None:
+        # 只保留可跨文档复用的选择。份数、页码、奇偶页、手动分面和驱动私有数据仅本次有效。
+        values = {key: combo.currentData() for key, combo in self._reusable_choices().items()}
+        paper = self.combo_paper.currentData()
+        values.update(
+            printer_name=self.combo_printer.currentText(),
+            paper=paper.name if paper is not None else None,
+            orientation=self.combo_orient.currentData(),
+            pages_per_face=self.combo_nup.currentData(),
+            two_page_layout=self.combo_nup.currentData(Qt.ItemDataRole.UserRole + 1),
+            double_sided=self.radio_double.isChecked(),
+            borders=self.check_borders.isChecked(),
+            reverse=self.check_reverse.isChecked(),
+        )
+        run_operation(self, tr('发送打印任务'), work, cancellable=True, show_delay_ms=0)
+        # 队列已接收任务，偏好写入失败不能让用户以为需要重新打印。
+        try:
+            saved = save_preferences(preferences(), {PRINT_SETTINGS_KEY: json.dumps(values, ensure_ascii=False)})
+        except (OSError, RuntimeError, TypeError, ValueError):
+            saved = False
+        if not saved:
+            QMessageBox.information(self, tr('设置未保存'), tr('打印任务已提交，但未能保存打印设置。无需重复打印。'))
+
+    def _restore_print_settings(self) -> None:
+        try:
+            settings = preferences()
+            settings.sync()
+            values = json.loads(settings.value(PRINT_SETTINGS_KEY, '{}', type=str))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            values = {}
+        if not isinstance(values, dict) or not values:
+            self._on_printer_changed()
+            return
+        name = values.get("printer_name")
+        if isinstance(name, str) and name and self.combo_printer.count():
+            index = self.combo_printer.findText(name)
+            with QSignalBlocker(self.combo_printer):
+                if index < 0:
+                    # 不把原本发往其他设备的文档静默改发到系统默认打印机。
+                    self.combo_printer.setPlaceholderText(tr('请重新选择打印机'))
+                    self.combo_printer.setToolTip(tr('上次的打印机不可用，请重新选择。'))
+                self.combo_printer.setCurrentIndex(index)
+        self._configure_printer()
+        self._apply_print_settings(values)
+
+    def _reset_print_settings(self) -> None:
+        self._clear_devmode()
+        with QSignalBlocker(self.combo_paper):
+            self.combo_paper.setCurrentIndex(-1)
+        self._reload_papers()
+        self._apply_print_settings({})
+
+    def _apply_print_settings(self, values: dict) -> None:
+        choices = self._reusable_choices()
+        with ExitStack() as stack:
+            for control in (*choices.values(), self.combo_paper, self.combo_orient, self.combo_nup,
+                            self.btn_duplex_group, self.combo_booklet_sides, self.spin_copies,
+                            self.check_borders, self.check_reverse):
+                stack.enter_context(QSignalBlocker(control))
+            for key, combo in choices.items():
+                index = next((i for i in range(combo.count()) if combo.itemData(i) == values.get(key)), 0)
+                combo.setCurrentIndex(index)
+            if self.combo_printer.currentText() == values.get("printer_name") and "paper" in values:
+                # 只恢复当前设备支持的标准纸张，驱动自定义纸张需要重新确认。
+                paper = next((i for i in range(self.combo_paper.count())
+                              if self.combo_paper.itemData(i).name == values["paper"]), -1)
+                if paper < 0:
+                    self.combo_paper.setPlaceholderText(tr('请重新选择纸张大小'))
+                    self.combo_paper.setToolTip(tr('上次的纸张不可用，请重新选择纸张大小或打开打印机属性。'))
+                self.combo_paper.setCurrentIndex(paper)
+            directions = self.combo_orient.values
+            direction = values.get("orientation")
+            self.combo_orient.setCurrentIndex(directions.index(direction) if direction in directions else 0)
+            self.combo_nup.setCurrentIndex(next((
+                i for i in range(self.combo_nup.count())
+                if self.combo_nup.itemData(i) == values.get("pages_per_face")
+                and self.combo_nup.itemData(i, Qt.ItemDataRole.UserRole + 1) == values.get("two_page_layout")
+            ), 0))
+            double = values.get("double_sided") is True
+            (self.radio_double if double else self.radio_single).setChecked(True)
+            self.combo_duplex_mode.setEnabled(double)
+            self.check_borders.setChecked(values.get("borders") is True)
+            self.check_reverse.setChecked(values.get("reverse") is True)
+            self.spin_copies.setValue(1)
+            self.combo_booklet_sides.setCurrentIndex(0)
+        self.advanced_toggle.setChecked(bool(
+            self.combo_margin.currentData() or self.check_reverse.isChecked()
+            or self.check_borders.isChecked() or self.combo_cell_order.currentData() == "column"))
+        self._refresh()

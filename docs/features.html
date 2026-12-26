@@ -2998,7 +2998,7 @@
           ${pageRangeFields(doc).replace('页面范围', '打印范围')}
           ${selectField('parity', '奇偶页', ['全部', '仅奇数页', '仅偶数页'])}
           ${selectField('size', '纸张', ['A4', 'A5', 'Letter'])}${selectField('direction', '方向', ['自动', '纵向', '横向'])}
-          ${selectField('scale', '页面缩放', ['缩小过大页面', '适合纸张', '实际大小（100%）'])}
+          ${selectField('scale', '页面缩放', ['适合纸张', '缩小过大页面', '实际大小（100%）'])}
           ${selectField('color', '颜色模式', ['彩色', '灰度（黑白）'], mode === 'gray' ? '灰度（黑白）' : '彩色',
             'data-guide="' + (activeFeature?.id === 'print.gray') + '"')}
           ${selectField('layout', '排版方式', ['普通打印', '小册子（对折）'], defaultLayout,

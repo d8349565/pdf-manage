@@ -12,8 +12,9 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore
 from app.pdfworker import print_pdf
-from app.printing import PrintDialog, PrintOptions, render_pages_to_printer
+from app.printing import PRINT_SETTINGS_KEY, PrintDialog, PrintOptions, render_pages_to_printer
 from app.progress import run_operation
+from app.runtime import preferences
 from app.workspace import PageEdit, Workspace
 
 
@@ -327,9 +328,17 @@ def test_batch_print_previews_independent_sheets_and_resumes_after_failure(qapp,
         assert calls == ["A.pdf", "C.pdf"]
         assert "已提交 1 个文件，1 个待发送" in warnings[0]
         assert "C.pdf" in warnings[0]
+        assert not preferences().contains(PRINT_SETTINGS_KEY)
         dialog.btn_print.click()
         assert calls == ["A.pdf", "C.pdf", "C.pdf", "B.pdf"]
         assert dialog.result() == PrintDialog.DialogCode.Accepted
+        following = PrintDialog(None, Workspace(), PdfStore())
+        try:
+            assert following.canvas.options.duplex == "long_edge"
+            assert following.canvas.options.copies == 1
+        finally:
+            following.close()
+            following.deleteLater()
     finally:
         dialog.close()
         dialog.deleteLater()
