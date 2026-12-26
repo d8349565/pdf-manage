@@ -300,20 +300,16 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         parallel_pages = False
 
                 def drain_one():
-                    slot_current, slot_index, slot_page, slot_rotation, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
+                    slot_current, slot_index, slot_page, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
                     try:
                         lines = slot_task.result()
                         check_cancel(cancel_check)
                         lines = list(refine_spacing(slot_pix, lines, cancel_check))
                         del slot_pix
-                        slot_page.set_rotation(0)
-                        try:
-                            lines = recheck_small_text(slot_page, lines, slot_dpi, slot_reader, image, cancel_check)
-                            check_cancel(cancel_check)
-                            written = add_text_layer(slot_page, lines, slot_origin, slot_dpi,
-                                                     protect_existing=options.skip_existing_text)
-                        finally:
-                            slot_page.set_rotation(slot_rotation)
+                        lines = recheck_small_text(slot_page, lines, slot_dpi, slot_reader, image, cancel_check)
+                        check_cancel(cancel_check)
+                        written = add_text_layer(slot_page, lines, slot_origin, slot_dpi,
+                                                 protect_existing=options.skip_existing_text)
                         if not written:
                             raise OCRError('未找到可新增的文字，请检查清晰度或已有文字层。')
                         checks[slot_index] = written
@@ -363,7 +359,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         get_engine()
 
                     # Overlap MuPDF rendering with two native CPU OCR workers on multi-page jobs.
-                    busy_workers = {slot[7] for slot in page_pending}
+                    busy_workers = {slot[6] for slot in page_pending}
                     can_pipeline = (
                         parallel_pages
                         and engine is not None
@@ -384,19 +380,14 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                                     page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
                                 try:
                                     appearances[index] = _appearance_digest(page)
-                                    rotation = page.rotation
                                     dpi = _render_dpi(page.rect, DPI)
-                                    page.set_rotation(0)
-                                    try:
-                                        check_cancel(cancel_check)
-                                        pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
-                                    finally:
-                                        page.set_rotation(rotation)
+                                    check_cancel(cancel_check)
+                                    pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
                                     page_slot += 1
                                     write_raw_image(raw_path, pix.width, pix.height, 3, pix.samples_mv)
                                     origin = p.IRect(pix.irect).tl
                                     fut = page_pool.submit(reader.recognize, raw_path, index)
-                                    page_pending.append((current, index, page, rotation, origin, dpi, pix, reader, fut))
+                                    page_pending.append((current, index, page, origin, dpi, pix, reader, fut))
                                     del pix
                                 except OperationCancelled:
                                     raise
@@ -416,18 +407,14 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         get_engine()
                     try:
                         appearances[index] = _appearance_digest(page)
-                        # Normalize /Rotate for recognition; restore it before writing/saving.
-                        rotation = page.rotation
-                        page.set_rotation(0)
-                        try:
-                            page_progress(f'正在渲染第 {index + 1} 页')
-                            lines, origin, dpi = _recognize_page(
-                                page, engine, image, options.preserve_line_text, page_progress, cancel_check, get_helper)
-                            check_cancel(cancel_check)
-                            written = add_text_layer(page, lines, origin, dpi,
-                                                     protect_existing=options.skip_existing_text)
-                        finally:
-                            page.set_rotation(rotation)
+                        # Render in the visible (/Rotate-applied) orientation so OCR reads upright
+                        # text, and let add_text_layer map coordinates back via derotation_matrix.
+                        page_progress(f'正在渲染第 {index + 1} 页')
+                        lines, origin, dpi = _recognize_page(
+                            page, engine, image, options.preserve_line_text, page_progress, cancel_check, get_helper)
+                        check_cancel(cancel_check)
+                        written = add_text_layer(page, lines, origin, dpi,
+                                                 protect_existing=options.skip_existing_text)
                         if not written:
                             raise OCRError('未找到可新增的文字，请检查清晰度或已有文字层。')
                         checks[index] = written

@@ -250,13 +250,13 @@ def test_oversized_scan_scales_only_temporary_renders_and_keeps_text_in_place(jo
     assert result.processed_pages == (0, 1)
     assert source.read_bytes() == before
     assert all(0 < w * h <= 480_000 for _, _, w, h in renders)
-    assert [(w, h) for _, annots, w, h in renders if not annots] == [(600, 800), (600, 700)]
+    assert [(w, h) for _, annots, w, h in renders if not annots] == [(800, 600), (600, 700)]
     assert sum(index == 2 for index, *_ in renders) == 2
     with p.open(output) as doc:
         page = doc[0]
         assert page.rotation == 90 and page.rect == p.Rect(0, 0, 360, 270)
-        # A moderately oversized page still uses one image, at 160 DPI.
-        hit = page.search_for('中文预算')[0]
+        # A moderately oversized page still uses one image, at 160 DPI, in visible orientation.
+        hit = page.search_for('中文预算')[0] * page.rotation_matrix
         assert hit.x0 == pytest.approx(45, abs=1) and hit.y0 == pytest.approx(45, abs=1)
         assert doc[1].search_for('中文预算')[0].x0 == pytest.approx(36, abs=1)
 
@@ -306,8 +306,41 @@ def test_tiled_scan_keeps_seam_text_once_and_repeated_values_in_other_cells(job,
         assert doc[0].rotation == 90
         hits = doc[0].search_for('123.45')
         assert len(hits) == 2
-        assert p.Point(216, 216) in hits[0] and p.Point(352.8, 338.4) in hits[1]
+        visible = [hit * doc[0].rotation_matrix for hit in hits]
+        assert p.Point(216, 216) in visible[0] and p.Point(352.8, 338.4) in visible[1]
         assert len(doc[0].get_texttrace()) == 2
+
+
+@pytest.mark.parametrize('rotation', [90, 180, 270])
+def test_rotated_scan_ocr_preserves_upright_reading_order_on_export(job, monkeypatch, rotation):
+    from app.documentlayout import prepare_export_page
+
+    _, output, options = job
+    source = output.with_name(f'rot-{rotation}.pdf')
+    with p.open() as doc:
+        page = doc.new_page(width=300, height=400)
+        page.set_rotation(rotation)
+        doc.save(source)
+
+    def recognize(self, image, index, *, word_boxes=True):
+        return [
+            OCRLine('第一行标题', (40, 40, 220, 70), (40, 40, 220, 40, 220, 70, 40, 70), .99, index),
+            OCRLine('第二行正文', (40, 120, 220, 150), (40, 120, 220, 120, 220, 150, 40, 150), .99, index),
+        ]
+
+    monkeypatch.setattr(DeterministicEngine, 'recognize', recognize)
+    result = run_ocr(source, output, [0], replace(options, preserve_line_text=True))
+    assert not result.failed_pages and result.processed_pages == (0,)
+    with p.open(output) as doc:
+        page = doc[0]
+        assert page.rotation == rotation
+        prepare_export_page(page)
+        assert page.rotation == 0
+        lines = [line for block in page.get_text('dict')['blocks'] for line in block.get('lines', ())]
+        lines.sort(key=lambda item: item['bbox'][1])
+        texts = [''.join(s['text'] for s in line['spans']).strip() for line in lines]
+        assert texts == ['第一行标题', '第二行正文']
+        assert all(line['dir'][0] > .99 and abs(line['dir'][1]) < .05 for line in lines)
 
 
 @pytest.mark.parametrize('cancel', [True, False])

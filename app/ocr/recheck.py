@@ -47,7 +47,7 @@ def recheck_small_text(page, lines, dpi, engine, image_path, cancel=None):
     if not selected:
         return lines
     check_cancel(cancel)
-    display = page.get_displaylist(annots=False)
+    display = None if page.rotation else page.get_displaylist(annots=False)
     rows = []
     width = height = 0
     for _, _, _, _, box in selected:
@@ -57,7 +57,11 @@ def recheck_small_text(page, lines, dpi, engine, image_path, cancel=None):
         views = []
         for factor in (1.5, 2):
             zoom = dpi / 72 * factor
-            pix = display.get_pixmap(matrix=p.Matrix(zoom, zoom), clip=clip, colorspace=p.csRGB)
+            if display is not None:
+                pix = display.get_pixmap(matrix=p.Matrix(zoom, zoom), clip=clip, colorspace=p.csRGB)
+            else:
+                pix = page.get_pixmap(matrix=p.Matrix(zoom, zoom), clip=clip, colorspace=p.csRGB,
+                                      alpha=False, annots=False)
             local = box * p.Matrix(factor, factor) - (pix.x, pix.y, pix.x, pix.y)
             views.append((pix, local))
         width = max(width, views[-1][0].width + 12)
