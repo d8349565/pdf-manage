@@ -261,6 +261,7 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
     body_size = max(9, min(12, round(median(sizes) * 2) / 2)) if sizes else 10
     body_height = max(16, min(26, median(table.row_heights[header_rows:] or [16])), body_size * 1.5)
     header_height = max(body_height, (body_size + 1) * 1.5)
+    row_heights = [header_height if i < header_rows else body_height for i in range(table.row_count)]
     for cell_model in cell_list:
         check_cancel(cancel)
         row_idx = rows[cell_model.row] if rows else cell_model.row + 1 + row_offset
@@ -315,10 +316,8 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
             if width:
                 lines = sum(max(1, ceil(length * size / max(1, width - 4))) for length in lengths)
                 required = (lines * size * 1.42 + 2) / cell_model.row_span
-                if header:
-                    header_height = max(header_height, required)
-                else:
-                    body_height = max(body_height, required)
+                for r in range(cell_model.row, min(table.row_count, cell_model.row + cell_model.row_span)):
+                    row_heights[r] = max(row_heights[r], required)
             
         # 5. 处理合并单元格
         if end_row > row_idx or end_col > col_idx:
@@ -330,7 +329,7 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
             )
             
     for index in range(table.row_count):
-        height = header_height if index < header_rows else body_height
+        height = row_heights[index]
         first = rows[index] if rows else row_offset + index + 1
         stop = rows[index + 1] if rows else first + 1
         for sheet_row in range(first, stop):

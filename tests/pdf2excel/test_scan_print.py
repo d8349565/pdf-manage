@@ -12,15 +12,15 @@ from app.pdf2excel.models import CellModel, CellStyle, TableModel
 from app.pdf2excel.scan_print import fit_scan_sheet
 
 
-def native_table(count):
+def native_table(count, row_height=20):
     cells = []
     for row in range(count):
         for col in range(3):
             value = ('ID', 'Description', 'Qty')[col] if not row else (
                 f'{row:04d}', 'First\nSecond' if row == 2 else 'Unit', row * 3)[col]
             cells.append(CellModel(row, col, str(value), value, style=CellStyle(font_size=12)))
-    return TableModel(1, (0, 0, 300, count * 20), count, 3, cells,
-                      [20] * count, [80, 120, 100], 1)
+    return TableModel(1, (0, 0, 300, count * row_height), count, 3, cells,
+                      [row_height] * count, [80, 120, 100], 1)
 
 
 def reopen(book):
@@ -34,9 +34,9 @@ def heights(sheet):
     return [sheet.row_dimensions[r].height for r in range(1, sheet.max_row + 1)]
 
 
-@pytest.mark.parametrize('rows', [5, 20, 65])
+@pytest.mark.parametrize('rows', [5, 28, 65])
 def test_extra_space_only_reclaimed_for_small_overrun(rows):
-    grid = native_table(rows)
+    grid = native_table(rows, row_height=25 if rows == 28 else 20)
     original = reopen(build_workbook([grid]))
     scan = reopen(build_workbook([grid], scan_sizes={1: (595, 842)}))
     assert list(scan.values) == list(original.values)
@@ -46,7 +46,9 @@ def test_extra_space_only_reclaimed_for_small_overrun(rows):
     assert scan.page_setup.paperSize == int(scan.PAPERSIZE_A4)
     assert original.page_setup.paperSize is None
     assert not scan.row_breaks.brk
-    if rows == 20:
+    # A single multiline body cell must only expand its own row, not all rows.
+    assert heights(original)[2] > heights(original)[1]
+    if rows == 28:
         assert sum(heights(scan)) < 682 < sum(heights(original))
         assert heights(scan)[0] == heights(original)[0]
         assert heights(scan)[2] == heights(original)[2] > heights(scan)[1] >= 19
@@ -56,7 +58,7 @@ def test_extra_space_only_reclaimed_for_small_overrun(rows):
 
 
 def test_landscape_and_narrow_print_height_do_not_force_a_long_table_onto_one_page():
-    ws = reopen(build_workbook([native_table(20)], scan_sizes={1: (842, 595)}))
+    ws = reopen(build_workbook([native_table(32)], scan_sizes={1: (842, 595)}))
     assert ws.page_setup.orientation == 'landscape'
     assert sum(heights(ws)) > 595
     assert ws.print_title_rows == '$1:$1'
