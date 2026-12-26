@@ -792,3 +792,21 @@ def test_retry_sparse_lines_recovers_silently_dropped_text_strip(tmp_path):
         '第三行正文内容',
         '第四行正文内容',
     ]
+
+
+def test_missed_text_strips_skips_dark_shaded_header_banner_already_recognized(tmp_path):
+    from PIL import Image, ImageDraw
+    from app.ocr.service import _missed_text_strips
+
+    canvas = Image.new('RGB', (800, 320), 'white')
+    draw = ImageDraw.Draw(canvas)
+    # Dark shaded table header banner with already-recognized white column labels inside.
+    draw.rectangle((40, 200, 740, 232), fill='#595959')
+    existing = [
+        OCRLine('正文第一行', (40, 40, 700, 68), (40, 40, 700, 40, 700, 68, 40, 68), 0.99, 0),
+        OCRLine('正文第二行', (40, 100, 700, 128), (40, 100, 700, 100, 700, 128, 40, 128), 0.99, 0),
+        OCRLine('类别', (56, 204, 110, 228), (56, 204, 110, 204, 110, 228, 56, 228), 0.99, 0),
+        OCRLine('废水类型', (240, 204, 340, 228), (240, 204, 340, 204, 340, 228, 240, 228), 0.99, 0),
+        OCRLine('可行技术', (520, 204, 620, 228), (520, 204, 620, 204, 620, 228, 520, 228), 0.99, 0),
+    ]
+    assert _missed_text_strips(canvas, existing) == []

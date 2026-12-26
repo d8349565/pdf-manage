@@ -121,7 +121,8 @@ def _missed_text_strips(image, lines):
         return []
     from PIL import ImageDraw
     thresh = high - (high - low) * .35
-    mask = gray.point(lambda v: 255 if v < thresh else 0)
+    raw_mask = gray.point(lambda v: 255 if v < thresh else 0)
+    mask = raw_mask.copy()
     draw = ImageDraw.Draw(mask)
     for ln in lines:
         x0, y0, x1, y1 = ln.bbox
@@ -149,11 +150,15 @@ def _missed_text_strips(image, lines):
                     if w_full >= med_h * 4 and med_h * .45 <= h_full <= med_h * 1.85:
                         area = max(1, (bx1 - bx0) * (by1 - by0))
                         ink = mask.crop((bx0, y0 + by0, bx1, y0 + by1)).tobytes().count(255)
+                        raw_ink = raw_mask.crop((bx0, y0 + by0, bx1, y0 + by1)).tobytes().count(255)
                         density = ink / area
-                        if .04 <= density <= .60:
+                        raw_density = raw_ink / area
+                        if .04 <= density <= .60 and raw_density <= .65:
                             box = (bx0 * scale, (y0 + by0) * scale, bx1 * scale, (y0 + by1) * scale)
                             rect = p.Rect(box)
-                            if not any((rect & ex).get_area() >= rect.get_area() * .25 for ex in existing):
+                            if not any((rect & ex).get_area() >= rect.get_area() * .25
+                                       or (rect & ex).get_area() >= ex.get_area() * .35
+                                       for ex in existing):
                                 strips.append(box)
         else:
             y += 1

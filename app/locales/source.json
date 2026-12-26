@@ -4496,7 +4496,7 @@
     "app/progress.py:98"
   ],
   "已完成校验": [
-    "app/ocr/service.py:712"
+    "app/ocr/service.py:717"
   ],
   "已完整导出 1 个 PDF：\n{p0}": [
     "app/ui.py:8144"
@@ -7711,7 +7711,7 @@
     "app/installerupdate.py:337"
   ],
   "正在保存 PDF 副本": [
-    "app/ocr/service.py:688"
+    "app/ocr/service.py:693"
   ],
   "正在保存，请在保存结束后切换或打开文档。": [
     "app/ui.py:7227"
@@ -7807,7 +7807,7 @@
     "app/translation/ui.py:3499"
   ],
   "正在整理搜索文字层": [
-    "app/ocr/service.py:679"
+    "app/ocr/service.py:684"
   ],
   "正在更新此版本的菜单…": [
     "app/contextmenuui.py:89"
@@ -7831,7 +7831,7 @@
     "app/pdfio.py:729"
   ],
   "正在校验第 {p0} 页": [
-    "app/ocr/service.py:703"
+    "app/ocr/service.py:708"
   ],
   "正在核对表格行列 · 第 {p0}/{p1} 页": [
     "app/ocr/word_scan.py:335"
@@ -8901,7 +8901,7 @@
     "app/namingstudio.py:590",
     "app/ocr/named_split.py:587",
     "app/ocr/named_split.py:582",
-    "app/ocr/service.py:410",
+    "app/ocr/service.py:415",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
     "app/pagesplitui.py:424",
@@ -9837,7 +9837,7 @@
     "app/searchui.py:130"
   ],
   "识别段 {p0}": [
-    "app/ocr/service.py:410",
+    "app/ocr/service.py:415",
     "app/translation/extractor.py:415"
   ],
   "识别范围": [
