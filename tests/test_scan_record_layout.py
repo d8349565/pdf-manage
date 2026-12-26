@@ -13,7 +13,8 @@ from app.ocr.rule_fields import respect_column_rules
 from app.ocr.scan_layout import _join_graphic_fragments
 from app.ocr.spacing import tighten_numeric_fields
 from app.ocr.word_columns import plan_scan_columns
-from app.ocr.word_export import W as WORD_NS, write_table
+from app.ocr.word_export import W as WORD_NS, document_styles, write_table
+from app.ocr.word_flow import adaptive_scan_styles
 from app.pdf2excel.detector import _record_bands, _verified_lattice
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
 from app.pdf2excel.raster_grid import _complete_rule_ends
@@ -311,3 +312,45 @@ def test_margin_cropped_scan_with_hidden_ocr_does_not_emit_duplicate_full_figure
         assert all((it['bbox'][2] - it['bbox'][0]) * (it['bbox'][3] - it['bbox'][1]) < scan_box.get_area() * 0.5
                    for it in images)
         assert images == []
+
+
+def test_adaptive_scan_styles_scales_font_size_and_line_spacing_from_measured_body():
+    def body_para(y, size, pitch, lines=3):
+        return dict(kind='text', text='中文正文内容' * lines, scanned=True, size=size,
+                    line_count=lines, bbox=(72, y, 520, y + pitch * lines), bold=False)
+
+    # Dense small-font report (10pt / 15pt pitch)
+    dense_pages = [dict(width=595, height=842, items=[
+        body_para(80, 10.0, 15.0, 4),
+        body_para(144, 10.0, 15.0, 4),
+        body_para(208, 10.0, 15.0, 4),
+    ])]
+    dense = adaptive_scan_styles(dense_pages)
+    assert dense['ScanBody'].size == 9.5
+    assert 1.1 <= dense['ScanBody'].line_spacing <= 1.25
+    assert dense['ScanBody'].after <= 2.0
+    assert dense['ScanHeading3'].size > dense['ScanBody'].size
+
+    # Large official document (15pt / 28pt pitch)
+    large_pages = [dict(width=595, height=842, items=[
+        body_para(80, 15.0, 28.0, 3),
+        body_para(174, 15.0, 28.0, 3),
+        body_para(268, 15.0, 28.0, 3),
+    ])]
+    large = adaptive_scan_styles(large_pages)
+    assert large['ScanBody'].size == 14.0
+    assert 1.4 <= large['ScanBody'].line_spacing <= 1.45
+    assert large['ScanHeading3'].size > large['ScanBody'].size
+    assert large['ScanHeading2'].size > large['ScanHeading3'].size
+
+    # Condensed narrow font (tall 13.5pt box, dense 38 CJK chars across 448pt -> ~11.8pt advance)
+    condensed_pages = [dict(width=595, height=842, items=[
+        dict(kind='text', text='一' * 100, scanned=True, size=13.5, line_count=3,
+             bbox=(72, 80, 520, 80 + 24 * 3), bold=False),
+    ])]
+    condensed = adaptive_scan_styles(condensed_pages)
+    assert condensed['ScanBody'].size <= 11.5
+
+    styles_xml = document_styles(reflow=True, scan_styles=large)
+    body_style = next(el for el in styles_xml.findall(f'{W}style') if el.get(f'{W}styleId') == 'ScanBody')
+    assert body_style.find(f'{W}rPr/{W}sz').get(f'{W}val') == '28'

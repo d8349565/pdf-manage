@@ -1,8 +1,10 @@
 """Write the automatic PDF export as editable Word sections."""
 from collections import defaultdict
+from dataclasses import replace
 from itertools import groupby
 from functools import partial
 import re
+import statistics
 from unicodedata import normalize
 from xml.etree import ElementTree as ET
 
@@ -80,7 +82,7 @@ def _section_key(entry):
     return round(record['width'], 1), round(record['height'], 1), roles
 
 
-def _references(roles, available_roles, parts, links, ratio, index, width, margins):
+def _references(roles, available_roles, parts, links, ratio, index, width, margins, *, scan_styles=None):
     references = []
     for role, tag in (('header', 'hdr'), ('footer', 'ftr')):
         if role not in available_roles:
@@ -91,6 +93,7 @@ def _references(roles, available_roles, parts, links, ratio, index, width, margi
                 continue
             node = paragraph(root, size=size*ratio, bold=bold, after=0, reflow=True,
                              style='ScanMargin' if scanned else None,
+                             scan_styles=scan_styles if scanned else None,
                              tab_stops=[position*ratio-margins[0] for position in stops])
             if stops and right_edge*ratio >= width*.8:
                 # A right-hand running label stays on its line even when
@@ -272,22 +275,114 @@ def _assign_scan_headings(pages):
 
 def _is_caption(owner, item):
     return (owner and item and owner['kind'] in ('image','table') and item['kind']=='text'
-            and owner['page']==item['page'] and len(item['text'])<=100
+            and owner.get('page')==item.get('page') and len(item['text'])<=100
             and re.match(r'^(?:[图表]\s*[一二三四五六七八九十\d]+|(?:fig(?:ure)?\.?|table)\s+\d+)',
                          item['text'].strip(), flags=re.IGNORECASE))
 
 
-def _write_section(body, layout, width, height, margins, references, break_type, add_picture, cancel):
+def adaptive_scan_styles(pages):
+    """Derive editable Word scan styles from the document's measured OCR body glyph height and pitch."""
+    sizes, char_widths, pitches, para_gaps = [], [], [], []
+    for record in pages:
+        items = [item for item in record['items'] if not item.get('role')]
+        for idx, item in enumerate(items):
+            if item['kind'] != 'text' or not _uses_scan_style(item):
+                continue
+            if item.get('scan_style') not in (None, 'ScanBody'):
+                continue
+            prev = items[idx - 1] if idx else None
+            nxt = items[idx + 1] if idx + 1 < len(items) else None
+            if _is_caption(prev, item) or (nxt and nxt['kind'] == 'table' and _is_caption(nxt, item)):
+                continue
+            lc = max(1, item.get('line_count', 1))
+            sz = item.get('size', 0)
+            if 6 <= sz <= 28:
+                sizes.extend([sz] * lc)
+            w = item['bbox'][2] - item['bbox'][0]
+            h = item['bbox'][3] - item['bbox'][1]
+            if lc >= 2 and h > 0:
+                pitch = h / lc
+                if 8 <= pitch <= 48:
+                    pitches.extend([pitch] * lc)
+                txt = item['text'].strip()
+                eff = sum(1.0 if ord(c) > 127 else .52 for c in txt)
+                if eff >= lc * 12 and w > 0:
+                    cw = w / (eff / (lc - .35))
+                    if 6 <= cw <= 28:
+                        char_widths.extend([cw] * lc)
+            if (nxt and nxt['kind'] == 'text' and _uses_scan_style(nxt)
+                    and nxt.get('scan_style') in (None, 'ScanBody')
+                    and nxt.get('column', -1) == item.get('column', -1)):
+                gap = nxt['bbox'][1] - item['bbox'][3]
+                if 0 <= gap <= 40:
+                    para_gaps.append(gap)
+    if len(sizes) < 3:
+        return dict(SCAN_STYLES)
+    med_sz = statistics.median(sizes)
+    target_sz = med_sz * .93
+    if len(char_widths) >= 3:
+        # Respect condensed/narrow source fonts so Microsoft YaHei does not wrap extra lines.
+        target_sz = min(target_sz, statistics.median(char_widths) * .88)
+    body_size = max(8.5, min(14.0, round(target_sz * 2) / 2))
+    if len(pitches) >= 2:
+        med_pitch = statistics.median(pitches)
+        # Microsoft YaHei's single-line (1.0x auto) advance in Word is ~1.32x font size.
+        line_spacing = max(1.0, min(1.45, round((med_pitch / (1.32 * body_size)) * 20) / 20))
+    else:
+        med_pitch = None
+        line_spacing = SCAN_STYLES['ScanBody'].line_spacing
+    if len(para_gaps) >= 2 and med_pitch is not None:
+        med_gap = statistics.median(para_gaps)
+        inter_line = max(0.0, med_pitch - med_sz)
+        extra_gap = max(0.0, med_gap - inter_line)
+        body_after = max(1.5, min(8.0, round(extra_gap * 2) / 2))
+    else:
+        body_after = SCAN_STYLES['ScanBody'].after
+
+    def _half(val, lo, hi):
+        return max(lo, min(hi, round(val * 2) / 2))
+
+    table_body = _half(body_size - .5, 8.5, 10.5)
+    table_head = _half(table_body + .5, 9.0, 11.0)
+    styles = dict(SCAN_STYLES)
+    styles['ScanBody'] = replace(SCAN_STYLES['ScanBody'], size=body_size,
+                                 line_spacing=line_spacing, after=body_after)
+    styles['ScanHeading3'] = replace(SCAN_STYLES['ScanHeading3'],
+                                     size=_half(body_size * 1.12, 10.5, 16.0),
+                                     before=min(6.0, max(3.0, body_after * 2)),
+                                     after=min(4.0, max(2.0, body_after)))
+    styles['ScanHeading2'] = replace(SCAN_STYLES['ScanHeading2'],
+                                     size=_half(body_size * 1.28, 12.0, 18.0),
+                                     before=min(9.0, max(4.5, body_after * 3)),
+                                     after=min(4.0, max(2.0, body_after)))
+    styles['ScanHeading1'] = replace(SCAN_STYLES['ScanHeading1'],
+                                     size=_half(body_size * 1.5, 14.0, 20.0),
+                                     before=min(12.0, max(6.0, body_after * 4)),
+                                     after=min(6.0, max(3.0, body_after * 1.5)))
+    styles['ScanTitle'] = replace(SCAN_STYLES['ScanTitle'],
+                                  size=_half(body_size * 1.8, 16.0, 24.0))
+    styles['ScanTableBody'] = replace(SCAN_STYLES['ScanTableBody'], size=table_body)
+    styles['ScanTableHeader'] = replace(SCAN_STYLES['ScanTableHeader'], size=table_head)
+    styles['ScanCaption'] = replace(SCAN_STYLES['ScanCaption'], size=_half(body_size - 1.0, 8.5, 10.5))
+    styles['ScanMargin'] = replace(SCAN_STYLES['ScanMargin'], size=_half(body_size - 1.0, 8.5, 10.0))
+    return styles
+
+
+def _write_section(body, layout, width, height, margins, references, break_type, add_picture, cancel,
+                   scan_styles=None):
+    styles_map = scan_styles or SCAN_STYLES
     available = max(1, width - margins[0] - margins[2])
     content_height = max(1, height-margins[1]-margins[3])
     columns, column, previous = (), 0, None
     layout, attached = _side_figures(layout)
     keep_paired = _keep_paired_columns(layout, content_height)
     compact_lines = defaultdict(int)
+    body_style = styles_map['ScanBody']
+    compact_pitch_limit = body_style.size * 1.32 * max(1.0, body_style.line_spacing * .85)
     for item in layout:
         if item['kind'] == 'text' and item.get('scanned'):
             pitch = (item['bbox'][3]-item['bbox'][1])/max(1,item['line_count'])
-            if pitch <= SCAN_STYLES['ScanBody'].size*1.6:
+            if pitch <= compact_pitch_limit:
                 compact_lines[item['page']] += item['line_count']
     for index, item in enumerate(layout):
         check_cancel(cancel)
@@ -326,7 +421,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                                inline_left=offset, structured=True, reflow=True,
                                border_colour=item.get('border_colour', '606060'),
                                picture_writer=partial(add_picture, available_height=content_height-8),
-                               standard_scan=item.get('scanned', False))
+                               standard_scan=item.get('scanned', False), scan_styles=styles_map)
             _check_table(node, item)
         elif item['kind'] == 'image':
             has_caption = bool(_is_caption(item, following))
@@ -366,15 +461,18 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                 # to expand edited lines instead of setting an exact height.
                 pitch = (bottom-top)/max(1,item['line_count'])
                 next_table = following and following['kind']=='table' and following['page']==item['page']
+                style_spec = styles_map[style]
+                tight_limit = (style_spec.size * 1.6 if next_table
+                               else style_spec.size * 1.32 * max(1.0, style_spec.line_spacing * .85))
                 if (item.get('scanned') and not item.get('fill_bbox')
                         and ((style == 'ScanBody' and compact_lines[item['page']] >= 4) or next_table)
-                        and pitch <= SCAN_STYLES[style].size*1.6):
+                        and pitch <= tight_limit):
                     single_spacing = True
                     if next_table or (following and following['page']==item['page']
                                       and following.get('column',-1)==item.get('column',-1)):
-                        after = min(SCAN_STYLES[style].after,max(0,following['bbox'][1]-bottom))
+                        after = min(style_spec.after,max(0,following['bbox'][1]-bottom))
                 if style == 'ScanTitle' and following and following['page']==item['page']:
-                    after = min(SCAN_STYLES[style].after,max(0,following['bbox'][1]-bottom))
+                    after = min(style_spec.after,max(0,following['bbox'][1]-bottom))
                 if style in ('ScanTitle','ScanCaption'):
                     align, indent = 'center', 0
                     if not item.get('fill_bbox'):
@@ -387,6 +485,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              keep_with_next=id(item) in keep_paired or bool(caption_before_table),
                              style=style, single_spacing=single_spacing,
                              shading_padding=shading_padding,
+                             scan_styles=styles_map if style else None,
                              tab_stops=[position-column_left for position in item.get('tab_stops', ())])
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
@@ -404,6 +503,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
 
 def write_reflow_document(doc, pages, body, parts, links, warnings, progress, cancel):
     _assign_scan_headings(pages)
+    scan_styles = adaptive_scan_styles(pages)
     available_roles = {item['role'] for record in pages for item in record['items'] if item.get('role')}
     image_count = 0
 
@@ -444,13 +544,16 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
             layout.extend(content)
         margins = tuple(value*ratio for value in map(min, zip(*margins_by_page))) if margins_by_page else (36,36,36,36)
         index, record = indices[0]
-        references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins)
+        references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins,
+                                 scan_styles=scan_styles)
         start = 'nextPage' if last_section else 'continuous'
         if last_section:
             attach_section(body, **last_section)
-        columns, end = _write_section(body, layout, width, height, margins, references, start, add_picture, cancel)
+        columns, end = _write_section(body, layout, width, height, margins, references, start, add_picture, cancel,
+                                      scan_styles=scan_styles)
         last_section = dict(width=width, height=height, margins=margins, references=references,
                             columns=columns, break_type=end)
     if not len(body) or body[-1].tag == f'{{{W}}}tbl':
         paragraph(body, size=1, after=0, line_height=1.0)
     section(body, **last_section)
+    return scan_styles

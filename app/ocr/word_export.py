@@ -54,7 +54,7 @@ def element(parent, name, **attributes):
     return ET.SubElement(parent, f'{{{W}}}{name}', {f'{{{W}}}{key}': str(value) for key, value in attributes.items()})
 
 
-def document_styles(*, reflow):
+def document_styles(*, reflow, scan_styles=None):
     styles = ET.Element(f'{{{W}}}styles')
     defaults = element(styles, 'docDefaults')
     run = element(element(defaults, 'rPrDefault'), 'rPr')
@@ -67,7 +67,7 @@ def document_styles(*, reflow):
         element(heading,'qFormat')
         element(element(heading,'pPr'),'outlineLvl',val=level-1)
     if reflow:
-        for identity, spec in SCAN_STYLES.items():
+        for identity, spec in (scan_styles or SCAN_STYLES).items():
             style = element(styles, 'style', type='paragraph', styleId=identity)
             element(style, 'name', val=spec.name)
             heading = spec.outline_level is not None or identity=='ScanTitle'
@@ -106,7 +106,7 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
               after=4, before=0, first_line_indent=0, left_indent=0, right_indent=0,
               colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False,
               reflow=False, list_indent=0, tab_stops=(), picture_writer=None, keep_with_next=False,
-              shading_padding=(), style=None, single_spacing=False):
+              shading_padding=(), style=None, single_spacing=False, scan_styles=None):
     if not reflow and runs and all(run.get('hidden') for run in runs if run['text'].strip()):
         # OCR fonts describe the invisible search layer, not the scanned glyphs.
         runs=None
@@ -114,7 +114,7 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
     properties = element(node, 'pPr')
     if style:
         element(properties,'pStyle',val=style)
-        size = SCAN_STYLES[style].size
+        size = (scan_styles or SCAN_STYLES)[style].size
     elif heading_level:
         element(properties,'pStyle',val=f'Heading{heading_level}')
     if keep_with_next or reflow and heading_level:
@@ -313,9 +313,10 @@ def picture(parent,item,identity,index,available, *, positioned=False, in_paragr
 
 def write_table(body, table, available=None, available_height=None, *, positioned=False, cell_runs=None,
                 source_grid=False, inline_left=None, border_colour='606060', structured=False,
-                reflow=False, picture_writer=None, standard_scan=False):
+                reflow=False, picture_writer=None, standard_scan=False, scan_styles=None):
     import pymupdf as p
     from app.pdf2excel.table_structure import table_structure
+    styles_map = scan_styles or SCAN_STYLES
     structure = table_structure(table, table.cells) if structured else None
     ratio=min(1,available/max(1,sum(table.col_widths))) if available is not None else 1
     if available_height is not None and not reflow:
@@ -329,7 +330,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
         from app.ocr.word_columns import plan_scan_columns
         col_widths, allowances = plan_scan_columns(
             table, col_widths, padding, structure.header_rows if structure else 0,
-            SCAN_STYLES['ScanTableBody'].size, SCAN_STYLES['ScanTableHeader'].size)
+            styles_map['ScanTableBody'].size, styles_map['ScanTableHeader'].size)
     # Word adds the half-point grid rule to the specified content height.
     row_scale = ratio
     if reflow and available_height is not None:
@@ -422,7 +423,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
                     right_indent=max(0,cell.bbox[2]-max(box[2] for box in boxes)-2)*ratio
             size=(cell.style.font_size or 11)*ratio if cell else 11*ratio
             if standard_scan:
-                size = SCAN_STYLES['ScanTableHeader' if header_row else 'ScanTableBody'].size
+                size = styles_map['ScanTableHeader' if header_row else 'ScanTableBody'].size
             if positioned and runs:
                 size=max((run.get('size',size)*ratio for run in runs if not run.get('image_text')),default=size)
             scanned=any(run.get('scanned') for run in runs or ())
@@ -499,6 +500,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
                                    positioned and runs and not scanned and not structured) else None,
                       reflow=reflow, keep_with_next=bool(keep_rows and row < table.row_count-1),
                       style=('ScanTableHeader' if header_row else 'ScanTableBody') if standard_scan else None,
+                      scan_styles=styles_map if standard_scan else None,
                       single_spacing=standard_scan and cell_height <= size*2.1*line_count,
                       picture_writer=(lambda node, item: picture_writer(node, item, cell_width-2*padding-left_indent-right_indent))
                       if picture_writer else None)
@@ -784,9 +786,10 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
             pages=[] if enhancer else document_layout(doc,include_images=True,preserve_positions=True,normalize_orientation=True,
                                                       spatial=preserve_layout, editable_ocr=editable_ocr, reflow=reflow,
                                                       cancel=cancel,progress=progress)
+            scan_styles = None
             if reflow:
                 from app.ocr.word_flow import write_reflow_document
-                write_reflow_document(doc,pages,body,parts,links,warnings,progress,cancel)
+                scan_styles = write_reflow_document(doc,pages,body,parts,links,warnings,progress,cancel)
             margin_roles={item['role'] for record in pages for item in record['items'] if item.get('role')}
             for index, page in enumerate(() if reflow else doc):
                 check_cancel(cancel)
@@ -911,7 +914,7 @@ def _export_recognized_docx(source, target, overwrite, progress, cancel, *, sour
                 role='header' if name.startswith('word/header') else 'footer'
                 content_types=content_types.replace('</Types>',f'<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{role}+xml"/></Types>')
         relationships = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
-        style = document_styles(reflow=reflow)
+        style = document_styles(reflow=reflow, scan_styles=scan_styles)
         settings=ET.Element(f'{{{W}}}settings')
         element(settings,'doNotAutoCompressPictures',val=1)
         with archive:
