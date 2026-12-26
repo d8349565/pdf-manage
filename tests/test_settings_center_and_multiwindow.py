@@ -69,7 +69,7 @@ def test_live_window_mode_switch_releases_and_reattaches_instance_router(tmp_pat
         monkeypatch.setattr(window, 'open_files_in_tabs', lambda files: delivered.append(files))
         modal.setModal(True)
         modal.show()
-        router.pending.append(paths)
+        router.enqueue(paths)
         router._drain()
         assert not delivered
         settings.setValue(instance.WINDOW_OPEN_MODE_KEY, "window")

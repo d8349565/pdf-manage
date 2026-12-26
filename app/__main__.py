@@ -105,6 +105,7 @@ def main() -> None:
     from PyQt6.QtGui import QGuiApplication
     from PyQt6.QtWidgets import QApplication
     from app.themes import initialize_theme, set_theme_style
+    from app.windowactivation import show_requested_window
     mark("qt_imports_ready")
     qInstallMessageHandler(_qt_messages)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -141,7 +142,7 @@ def main() -> None:
         from app.imagequick import ImageQuickDialog
         app.setWindowIcon(_window_icon())
         win = ImageQuickDialog(sys.argv[2:], image_mode)
-        win.show()
+        show_requested_window(win)
         sys.exit(app.exec())
     shell_modes = {"--pdf-open-shell-server": "open", "--pdf-shell-server": "merge", "--image-pdf-shell-server": "images",
                    "--word-shell-server": "word", "--pdf-print-shell-server": "print"}
@@ -194,13 +195,13 @@ def main() -> None:
         from app.wordui import WordConverterWindow
         win = WordConverterWindow(sys.argv[2:])
         set_theme_style(win, STYLESHEET)
-        win.show()
+        show_requested_window(win)
         sys.exit(app.exec())
     if len(sys.argv) > 1 and sys.argv[1] == "--markdown-to-pdf":
         from app.outputui import MarkdownDialog
         win = MarkdownDialog(paths=sys.argv[2:])
         set_theme_style(win, STYLESHEET)
-        win.show()
+        show_requested_window(win)
         sys.exit(app.exec())
     win = MainWindow(opening_paths=paths, resume_last=not force_new_window)
     win._allow_quick_start = not shell_mode and not force_new_window
@@ -215,7 +216,7 @@ def main() -> None:
     if not paths:
         win.first_painted.connect(_start_pdf_warmup, Qt.ConnectionType.QueuedConnection)
     # The home page offers the guide and acknowledgements without blocking a document.
-    win.show()
+    show_requested_window(win)
     mark("window_shown")
     if BENCHMARK:
         screen = win.screen().size()

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, Qt, QTimer
+from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, QTimer
 from app import APP_SLUG
 from app.runtime import (
     PORTABLE_DATA_ERROR, directory_accepts_files, portable_data, process_is_running,
@@ -179,7 +179,7 @@ class InstanceRouter(QObject):
         self.lock = QLockFile(str(path))
         self.lock.setStaleLockTime(0)
         self.server = None
-        self.pending = deque()
+        self.pending: deque[tuple[list[str], int | None]] = deque()
         self.seen = deque(maxlen=256)
         self.window = None
         self.standby = None
@@ -346,7 +346,9 @@ class InstanceRouter(QObject):
             read()
 
     def enqueue(self, paths):
-        self.pending.append(paths)
+        from app.windowactivation import foreground_window
+        # 每次打开单独记录，后来的请求不能替之前积压的请求抢回前台。
+        self.pending.append((paths, foreground_window()))
         if not self.timer.isActive():
             self.timer.start(0)
 
@@ -358,19 +360,16 @@ class InstanceRouter(QObject):
         if window is None or self.dispatching or not self.pending:
             return
         from PyQt6.QtWidgets import QApplication
+        from app.windowactivation import show_requested_window
         if (getattr(window, '_closing', False) or getattr(window, '_saving', False) or window._opening_paths
                 or getattr(window, '_task_dialog', None) is not None
                 or QApplication.activeModalWidget() is not None):
             self.timer.start(100)
             return
-        paths = self.pending.popleft()
+        paths, requested_from = self.pending.popleft()
         self.dispatching = True
         try:
-            if window.isMinimized():
-                window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
-            window.show()
-            window.raise_()
-            window.activateWindow()
+            show_requested_window(window, requested_from=requested_from)
             if paths:
                 window.open_files_in_tabs(paths)
         finally:

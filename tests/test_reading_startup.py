@@ -175,11 +175,11 @@ assert not router.start_or_forward(sys.argv[4:])
         window.showMinimized()
         window._task_dialog = object()
         forward(second)
-        assert list(router.pending) == [[second]] and window.ws.path == first
+        assert [paths for paths, _ in router.pending] == [[second]] and window.ws.path == first
         window._task_dialog = None
         window._saving = True
         router._drain()
-        assert list(router.pending) == [[second]] and window.isMinimized()
+        assert [paths for paths, _ in router.pending] == [[second]] and window.isMinimized()
         window._saving = False
         wait_until(qapp, lambda: window.ws.path == second)
         assert window.isMaximized() and not window.isMinimized()

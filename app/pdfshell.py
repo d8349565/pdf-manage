@@ -9,6 +9,7 @@ from win32com.server import factory
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
+from app.windowactivation import show_requested_window
 from app.windows_integration import IMAGE_PDF_CLSID, PDF_MERGE_CLSID, PDF_OPEN_CLSID, PDF_PRINT_CLSID, WORD_PDF_CLSID
 
 _controller = None
@@ -137,7 +138,7 @@ class _ShellController(QObject):
             from app.ui import MainWindow
             window = MainWindow(opening_paths=paths)
         self.track(window)
-        window.show()
+        show_requested_window(window)
         if self.mode in ("merge", "open"):
             window.updates.start()
             # COM 回调立即返回，读取和错误反馈交给窗口的正常加载流程。

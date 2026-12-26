@@ -2928,8 +2928,8 @@
     "app/pagecropui.py:164"
   ],
   "右键入口无法启动": [
-    "app/__main__.py:168",
-    "app/pdfshell.py:160"
+    "app/__main__.py:169",
+    "app/pdfshell.py:161"
   ],
   "右键快捷工具": [
     "app/contextmenuui.py:27",
@@ -3793,7 +3793,7 @@
     "app/updateui.py:423"
   ],
   "完全退出": [
-    "app/quickstart.py:77"
+    "app/quickstart.py:78"
   ],
   "完成": [
     "app/annotcropui.py:602",
@@ -5155,7 +5155,7 @@
     "app/shortcutcommands.py:watermark.nudge_right_fast"
   ],
   "快速启动": [
-    "app/quickstart.py:73",
+    "app/quickstart.py:74",
     "app/settingsui.py:677",
     "app/settingsui.py:381"
   ],
@@ -5524,7 +5524,7 @@
     "app/printing.py:1712"
   ],
   "打开纸序 PDF": [
-    "app/quickstart.py:74"
+    "app/quickstart.py:75"
   ],
   "打开绿色版发布页": [
     "app/aboutui.py:325",
@@ -6300,7 +6300,7 @@
     "app/signatureui.py:48"
   ],
   "数据目录无法使用": [
-    "app/__main__.py:125"
+    "app/__main__.py:126"
   ],
   "整份 PDF 将替换为摘录结果，只显示选中的区域。原有的书签、附件和辅助阅读信息将丢失。": [
     "app/annotcropui.py:522"
@@ -6720,15 +6720,15 @@
     "app/ui.py:7784"
   ],
   "无法打开合并入口": [
-    "app/pdfshell.py:160"
+    "app/pdfshell.py:161"
   ],
   "无法打开打印机属性": [
     "app/printing.py:2253"
   ],
   "无法打开文件": [
-    "app/__main__.py:133",
-    "app/__main__.py:212",
-    "app/__main__.py:186"
+    "app/__main__.py:134",
+    "app/__main__.py:213",
+    "app/__main__.py:187"
   ],
   "无法打开文件夹": [
     "app/storageui.py:87"
@@ -7963,7 +7963,7 @@
     "app/storageui.py:85"
   ],
   "此右键入口的位置已改变，请从“文件 → 应用设置 → 更新与系统集成 → 右键快捷工具”修复。": [
-    "app/__main__.py:162"
+    "app/__main__.py:163"
   ],
   "此按键用于取消、切换焦点或系统操作，请选择其他组合。": [
     "app/shortcuts.py:51"
@@ -9858,7 +9858,7 @@
     "app/wordui.py:765"
   ],
   "请从“文件 → 应用设置 → 更新与系统集成 → 右键快捷工具”修复此版本的菜单。": [
-    "app/__main__.py:166"
+    "app/__main__.py:167"
   ],
   "请先保存当前文档，再在新窗口中打开。": [
     "app/ui.py:3960"
@@ -10128,7 +10128,7 @@
     "app/pdfio.py:1775"
   ],
   "请重新运行安装程序，并勾选右键快捷工具。": [
-    "app/__main__.py:167"
+    "app/__main__.py:168"
   ],
   "请降低 DPI、缩小导出范围或改用逐页导出。": [
     "app/imaging.py:122"

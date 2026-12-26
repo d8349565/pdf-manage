@@ -10,6 +10,7 @@ from app import APP_NAME
 from app.i18n import tr
 from app.instance import InstanceRouter, opens_in_new_window
 from app.startup import BENCHMARK, next_reader, observation
+from app.windowactivation import show_requested_window
 
 
 def park_reader(window):
@@ -152,16 +153,14 @@ class _Standby(QObject):
         if opens_in_new_window(window._window_settings):
             window.sync_window_open_mode()
         # Restore the normal startup path. A passed document takes precedence over resume.
-        paths = router.pending.popleft()
+        paths, requested_from = router.pending.popleft()
         window._opening_paths = tuple(paths)
         if paths:
             window.refresh()
         else:
             window._resume_last = True
         window.schedule_startup_tasks()
-        window.show()
-        window.raise_()
-        window.activateWindow()
+        show_requested_window(window, requested_from=requested_from)
         window.updates.start()
         if BENCHMARK:
             observation('reader_woken')
