@@ -9,7 +9,6 @@ from PIL import Image, ImageDraw
 
 from app.documentlayout import _decorated_folios, _note_markers, _paragraphs
 from app.ocr.contracts import OCRLine
-from app.ocr.line_review import _consensus, _line_tiles, review_wide_lines
 from app.ocr.rule_fields import respect_column_rules
 from app.ocr.scan_layout import _join_graphic_fragments
 from app.ocr.spacing import tighten_numeric_fields
@@ -62,46 +61,6 @@ def test_field_padding_never_reinterprets_a_blank_scan_or_glyph_boxes():
 def test_scanned_field_direction_is_not_rotated_when_neighbouring_columns_overlap():
     original=[line('12.3',x,y,6) for x in (0,76,152) for y in (15,66)]
     assert tighten_numeric_fields(None,original)==original
-
-
-def test_recheck_agreement_preserves_all_geometry():
-    original=line('w de  sp  c  d   ne')
-    expected='Wide spacing in the second line'
-    better=_consensus(original,[(expected,.99),(expected,.96),('Different reading',.999)])
-    assert better==replace(original,text=expected,confidence=.99)
-
-
-@pytest.mark.parametrize('candidates',[
-    [('An improved heading 475',.99)],
-    [('An improved heading 475',.99),('An improved heading 485',.99)],
-    [('An improved heading 475',.99),('An improved heading 475',.88)],
-    [('An improved heading 471',.99)]*3,
-    [('An improved heading',.99)]*2,
-])
-def test_uncertain_or_different_digits_are_not_substituted(candidates):
-    original=line('T t e 475')
-    assert _consensus(original,candidates)==original
-
-
-@pytest.mark.parametrize('prior,new', [('-4.6','4.6'),('6.1%','6.1'),('(307)','307'),('8.02','802')])
-def test_long_line_consensus_cannot_override_an_existing_sign_or_scale(prior,new):
-    original=line('Pr c of '+prior)
-    assert _consensus(original,[('Price of goods after adjustment '+new,.99)]*3)==original
-
-
-def test_no_review_for_a_clean_sentence_or_a_numeric_code(tmp_path):
-    lines=[line('The volunteers revised the schedule',confidence=.991),line('0043670001932')]
-    assert review_wide_lines(None,tmp_path/'absent.png',lines)==lines
-
-
-def test_long_line_splits_only_at_real_whitespace():
-    image=Image.new('RGB',(500,26),'white')
-    draw=ImageDraw.Draw(image)
-    draw.rectangle((2,4,497,21),fill='black')
-    assert not _line_tiles(image,12)
-    draw.rectangle((246,0,253,25),fill='white')
-    parts=_line_tiles(image,16)
-    assert len(parts)==2 and all(245<part.width<255 for part in parts)
 
 
 def field(x,y,label,w=25):

@@ -1,0 +1,213 @@
+"""Fit native scan cells to paper without hard page breaks or shrinking long tables."""
+from copy import copy
+from functools import lru_cache
+from math import ceil
+import re
+from unicodedata import east_asian_width
+
+from openpyxl.utils import get_column_letter
+
+from app.output import check_cancel
+from app.pdf2excel.table_structure import table_structure
+
+
+@lru_cache(maxsize=24)
+def _font(size, bold):
+    from PIL import ImageFont
+    try:
+        # All editable cells are emitted in Microsoft YaHei. Measure in quarter points.
+        return ImageFont.truetype('msyhbd.ttc' if bold else 'msyh.ttc', round(size * 4))
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=4096)
+def _advance(char, size, bold):
+    font = _font(size, bold)
+    if font:
+        return font.getlength(char) / 4
+    return size * (1 if east_asian_width(char) in 'WF' else .62) * (1.06 if bold else 1)
+
+
+def _lines(cell, width):
+    """Count explicit breaks and soft wraps, keeping Latin words together."""
+    size = cell.font.sz or 11
+    usable = max(1, (width - 4) * .95)
+    count = 0
+    for line in str(cell.value).split('\n'):
+        count += 1
+        used = 0
+        for token in re.findall(r"[a-zA-Z0-9_.,'%-]+|.", line):
+            advances = [_advance(c, size, cell.font.b) for c in token]
+            total = sum(advances)
+            if used and used + total > usable and not token.isspace():
+                count += 1
+                used = 0
+            for step in advances:
+                if used and used + step > usable and not token.isspace():
+                    count += 1
+                    used = 0
+                used += step
+    return count
+
+
+def _height(cell, lines):
+    return min(409, ceil(lines * (cell.font.sz or 11) * 1.4 + 2.5))
+
+
+def _fit_text(ws, row, width):
+    # Work right-to-left. A right-aligned unit can use blank cells to its
+    # left; reserve those before extending a title from the other direction.
+    end = ws.max_column
+    for cell in reversed(ws[row]):
+        col = cell.column
+        if cell.value is None:
+            if cell.has_style and cell.alignment.horizontal != 'centerContinuous':
+                end = col - 1
+            continue
+        if cell.data_type != 's':
+            end = col - 1
+            continue
+        last = end
+        end = col - 1
+        if cell.alignment.horizontal == 'right':
+            last = col
+            while end and _lines(cell, width(end + 1, col)) > 1:
+                blank = ws.cell(row, end)
+                if blank.value is not None or blank.has_style:
+                    break
+                end -= 1
+            if _lines(cell, width(end + 1, col)) == 1:
+                continue
+        lines = _lines(cell, width(col, last))
+        if lines == 1:
+            continue
+        if last > col:
+            ws.merge_cells(start_row=row, end_row=row, start_column=col, end_column=last)
+        alignment = copy(cell.alignment)
+        if alignment.horizontal == 'centerContinuous':
+            alignment.horizontal = 'center'
+        alignment.wrap_text = True
+        cell.alignment = alignment
+        dim = ws.row_dimensions[row]
+        dim.height = max(dim.height or 0, _height(cell, lines))
+
+
+def _paper(ws, size, sheet_width):
+    # Print limits are in points; the workbook stores margins in inches.
+    sheets = {'9': (595.28, 841.89), '8': (841.89, 1190.55), '11': (419.53, 595.28),
+              '1': (612, 792), '5': (612, 1008)}
+    setup = ws.page_setup
+    if not setup.paperSize:
+        short, long = sorted(size)
+        for code, (w, h) in sheets.items():
+            if abs(short - w) <= 4 and abs(long - h) <= 4:
+                setup.paperSize = code
+                break
+    if not setup.orientation:
+        setup.orientation = 'landscape' if size[0] > size[1] else 'portrait'
+    w, h = sheets.get(str(setup.paperSize), sorted(size))
+    if setup.orientation == 'landscape':
+        w, h = h, w
+    margins = ws.page_margins
+    available = w - 72 * (margins.left + margins.right)
+    if sheet_width > available and not setup.fitToWidth:
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        setup.fitToWidth, setup.fitToHeight = 1, 0
+    scale = min(1, available / max(sheet_width, 1)) if setup.fitToWidth == 1 else 1
+    printable = h - 72 * (margins.top + margins.bottom) - 16
+    return printable / max(.1, scale)
+
+
+def _repeat_rows(table, heads):
+    """Close the title band over vertical merges only for confirmed subheadings."""
+    while 0 < heads < table.row_count:
+        crossing = [c for c in table.cells if c.row < heads < c.row + c.row_span]
+        if not crossing:
+            return heads
+        parents = [c for c in table.cells if c.row + c.row_span == heads
+                   and c.col_span > 1 and c.text.strip()]
+        children = [c for c in table.cells if c.row == heads and c.text.strip()]
+        if not children or any(not isinstance(c.value, (str, type(None))) for c in children):
+            return 0
+        covered = set()
+        for parent in parents:
+            slots = range(parent.col, parent.col + parent.col_span)
+            parts = [c for c in children if c.col in slots]
+            if len(parts) < 2 or [j for c in sorted(parts, key=lambda c: c.col)
+                                  for j in range(c.col, c.col + c.col_span)] != list(slots):
+                return 0
+            covered.update(slots)
+        if any(c.col not in covered for c in children):
+            return 0
+        heads += 1
+    return 0
+
+
+def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=()):
+    """Prevent scan text clipping and reclaim minor padding without adding hard page breaks."""
+    # Excel uses seven pixels per Calibri 11 digit at 96 dpi. Measure the
+    # final widths, including numeric columns widened by the table writer.
+    edges = [0]
+    for col in range(1, ws.max_column + 1):
+        edges.append(edges[-1] + ws.column_dimensions[get_column_letter(col)].width * 5.25)
+
+    def width(start, end):
+        return edges[end] - edges[start - 1]
+
+    def height(row):
+        return ws.row_dimensions[row].height or ws.sheet_format.defaultRowHeight
+
+    budget = _paper(ws, size, edges[-1])
+    for row in text_rows:
+        check_cancel(cancel)
+        _fit_text(ws, row, width)
+
+    for start, table in tables:
+        heads = table_structure(table, table.cells).header_rows
+        end = start + table.row_count - 1
+        fixed = set(range(start, start + heads))
+        minimum = {}
+        for item in table.cells:
+            check_cancel(cancel)
+            row = start + item.row
+            col = item.col + 1
+            cell = ws.cell(row, col)
+            if cell.value is None:
+                continue
+            lines = _lines(cell, width(col, col + item.col_span - 1)) if cell.data_type == 's' else 1
+            needed = _height(cell, lines)
+            if item.row_span > 1 or lines > 1:
+                band = range(row, row + item.row_span)
+                fixed.update(band)
+                extra = needed - sum(height(r) for r in band)
+                if extra > 0:
+                    for r in band:
+                        ws.row_dimensions[r].height = min(409, height(r) + ceil(extra / len(band)))
+            else:
+                minimum[row] = max(needed, minimum.get(row, 0))
+
+        # Reclaim minor row padding when a single table barely spills past one page.
+        if len(tables) != 1:
+            continue
+        prefix = sum(height(r) for r in range(1, end + 1))
+        tail = sum(height(r) for r in range(end + 1, ws.max_row + 1))
+        table_height = sum(height(r) for r in range(start, end + 1))
+        slack = {r: height(r) - floor for r, floor in minimum.items()
+                 if r not in fixed and height(r) > floor}
+        excess = prefix + tail - budget
+        if excess > min(sum(slack.values()), budget * .15):
+            excess = prefix - budget
+            if excess > sum(slack.values()) and tail:
+                gap_floor = ceil(min(minimum.values(), default=20) / 2)
+                slack.update({r: height(r) - gap_floor for r in gaps
+                              if r < start and height(r) > gap_floor})
+        room = sum(slack.values())
+        if table_height <= budget * 1.15 and 0 < excess <= room:
+            for r, spare in slack.items():
+                ws.row_dimensions[r].height = height(r) - min(spare, ceil(spare * excess / room))
+        printed = sum(height(r) for r in range(1, end + 1))
+        if printed > budget:
+            repeat = _repeat_rows(table, heads)
+            if repeat:
+                ws.print_title_rows = f'{start}:{start + repeat - 1}'

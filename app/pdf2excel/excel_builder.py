@@ -19,11 +19,12 @@ from app.pdf2excel.type_parser import parse_value
 from app.output import check_cancel
 
 def build_workbook(tables: list[TableModel], *, pages: list[dict] | None = None,
-                   editable_content=False, cancel=None) -> openpyxl.Workbook:
+                   editable_content=False, scan_sizes=None, cancel=None) -> openpyxl.Workbook:
     """
     将 TableModel 列表转换为 openpyxl Workbook。
     默认每个表格一张工作表；提供 pages 时保留各页全部内容。
     """
+    scan_sizes = scan_sizes or {}
     wb = openpyxl.Workbook()
     try:
         check_cancel(cancel)
@@ -36,9 +37,9 @@ def build_workbook(tables: list[TableModel], *, pages: list[dict] | None = None,
             for page in pages:
                 check_cancel(cancel)
                 if editable_content or page.get('structured'):
-                    _write_editable_page(wb, page, cancel=cancel)
+                    _write_editable_page(wb, page, scan_size=scan_sizes.get(page['page_no']), cancel=cancel)
                 else:
-                    write_page(wb, page, cancel=cancel)
+                    write_page(wb, page, cancel=cancel, scanned=page['page_no'] in scan_sizes)
             if not pages:
                 wb.create_sheet(title="Sheet1")
             return wb
@@ -55,6 +56,9 @@ def build_workbook(tables: list[TableModel], *, pages: list[dict] | None = None,
             sub_idx = page_table_counts[p_no]
             sheet_name = _sheet_name(sub_idx, table, len(tables))
             _write_table(wb, table, sheet_name, cancel=cancel)
+            if p_no in scan_sizes:
+                from app.pdf2excel.scan_print import fit_scan_sheet
+                fit_scan_sheet(wb[sheet_name], scan_sizes[p_no], [(1, table)], [], cancel)
         return wb
     except Exception:
         wb.close()
@@ -133,7 +137,7 @@ def _write_form_line(ws, row, fields, edges):
     ws.row_dimensions[row].height = min(409, max(14, max(item['size'] * 1.5 for item in fields)))
 
 
-def _write_editable_page(wb, page, *, cancel=None):
+def _write_editable_page(wb, page, *, scan_size=None, cancel=None):
     """Lay out each table by its own field indices. Page furniture adds no grid lines."""
     ws = wb.create_sheet(title=f"第{page['page_no']}页")
     ws.sheet_view.showGridLines = False
@@ -147,12 +151,14 @@ def _write_editable_page(wb, page, *, cancel=None):
             widths[column] = max(widths.get(column, 0), pt_to_excel_width(points))
     for column, width in (widths or {1: 72}).items():
         ws.column_dimensions[get_column_letter(column)].width = min(255, width)
+    table_rows, text_rows, gaps = [], [], []
     previous_bottom = None
     for fields in _editable_rows(page['items']):
         check_cancel(cancel)
         item = fields[0]
         top = min(field['bbox'][1] for field in fields)
         if edges and previous_bottom is not None and top - previous_bottom >= 12:
+            gaps.append(row)
             ws.row_dimensions[row].height = min(42, top - previous_bottom)
             row += 1
         previous_bottom = max(field['bbox'][3] for field in fields)
@@ -174,10 +180,12 @@ def _write_editable_page(wb, page, *, cancel=None):
             continue
         if item['kind'] == 'table':
             table = item['table']
+            table_rows.append((row, table))
             _write_cells(ws, table, row_offset=row - 1, enable_filter=len(tables) == 1, cancel=cancel)
             row += table.row_count
             continue
         if edges:
+            text_rows.append(row)
             _write_form_line(ws, row, fields, edges)
             row += 1
             continue
@@ -199,6 +207,9 @@ def _write_editable_page(wb, page, *, cancel=None):
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.print_area = f'A1:{get_column_letter(ws.max_column)}{max(ws.max_row, row - 1)}'
+    if scan_size and table_rows:
+        from app.pdf2excel.scan_print import fit_scan_sheet
+        fit_scan_sheet(ws, scan_size, table_rows, text_rows, cancel, gaps=gaps)
 
 
 def _write_table(wb: openpyxl.Workbook, table: TableModel, sheet_name: str, *, cancel=None) -> None:

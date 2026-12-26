@@ -13,7 +13,6 @@ import pymupdf as p
 from app.i18n import tr
 from app.ocr.contracts import OCROptions, OCRJobResult, OCRError
 from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
-from app.ocr.line_review import review_wide_lines
 from app.ocr.model_manager import validate_runtime
 from app.ocr.page_detector import has_effective_text
 from app.ocr.pdf_export import add_text_layer
@@ -149,7 +148,6 @@ def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_h
         del pix
         if preserve_lines:
             lines = retry_sparse_lines(engine, primary_path, lines, index, cancel)
-            lines = review_wide_lines(engine, primary_path, lines, cancel)
         lines = recheck_small_text(page, lines, dpi, engine, image, cancel)
         progress(writing)
         return lines, origin, dpi
@@ -176,7 +174,6 @@ def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_h
         check_cancel(cancel)
         if preserve_lines:
             lines = retry_sparse_lines(reader, path, lines, index, cancel)
-            lines = review_wide_lines(reader, path, lines, cancel)
         lines = list(refine_spacing(pix, lines, cancel))
         if preserve_lines:
             lines = respect_column_rules(

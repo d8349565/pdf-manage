@@ -27,8 +27,12 @@ def _decimal_format(raw: str, grouped: bool = False) -> str:
 
 # Only a complete grouping is evidence that a space is a separator artefact.
 # Do not join digits across line breaks, fields, or malformed groups.
-_GROUPED = re.compile(r'-?(?:[$¥￥][ \u00a0\u2009\u202f\u3000]*)?[1-9]\d{0,2}'
+_GROUPED = re.compile(r'[+＋−－-]?(?:[$¥￥][ \u00a0\u2009\u202f\u3000]*)?[1-9]\d{0,2}'
                       r'(?:[ \u00a0\u2009\u202f\u3000]*[,，][ \u00a0\u2009\u202f\u3000]*\d{3})+(?:\.\d+)?')
+
+
+def _signed_format(fmt: str, explicit_plus: bool) -> str:
+    return f'+{fmt};-{fmt};{fmt}' if explicit_plus else fmt
 
 
 def parse_value(text: str) -> tuple[object, str | None]:
@@ -50,6 +54,10 @@ def parse_value(text: str) -> tuple[object, str | None]:
         # 仅当括号内包含数字时才将其作为负数处理
         if re.search(r'\d', inner):
             process_text = '-' + inner
+    elif process_text[:1] in ('−', '－'):
+        process_text = '-' + process_text[1:].lstrip()
+    elif process_text[:1] == '＋':
+        process_text = '+' + process_text[1:].lstrip()
 
     if ',' in process_text or '，' in process_text:
         if not _GROUPED.fullmatch(process_text):
@@ -78,29 +86,32 @@ def parse_value(text: str) -> tuple[object, str | None]:
         except ValueError:
             pass # 回退到普通处理
 
-    # 3. 整数
+    # 3. 整数（不转换带前导 '+' 的纯整数，避免把国家/电话区号如 +86 当作数值）
     if re.match(r'^-?\d{1,15}$', process_text):
         try:
             return int(process_text), None
         except ValueError:
             return text, None
             
-    # 千位分隔符整数 (部分 9)
-    if re.match(r'^-?\d{1,3}(,\d{3})+$', process_text):
+    # 千位分隔符整数 (部分 9)，兼容显式正号如 +1,234
+    if re.match(r'^[+-]?\d{1,3}(,\d{3})+$', process_text):
         try:
-            val = _safe_number(process_text)
-            return (val, '#,##0') if val is not None else (text, None)
+            explicit_plus = process_text.startswith('+')
+            val = _safe_number(process_text[1:] if explicit_plus else process_text)
+            return (val, _signed_format('#,##0', explicit_plus)) if val is not None else (text, None)
         except ValueError:
             pass
 
-    # 4 & 9. 小数和带有千位分隔符的小数
-    if re.match(r'^-?\d+\.\d+$', process_text) or re.match(r'^-?\d{1,3}(,\d{3})+\.\d+$', process_text):
-        has_comma = ',' in process_text
+    # 4 & 9. 小数和带有千位分隔符的小数，兼容显式正号如 +6.6、+1,234.50
+    if re.match(r'^[+-]?\d+\.\d+$', process_text) or re.match(r'^[+-]?\d{1,3}(,\d{3})+\.\d+$', process_text):
+        explicit_plus = process_text.startswith('+')
+        unsigned = process_text[1:] if explicit_plus else process_text
+        has_comma = ',' in unsigned
         try:
-            val = _safe_number(process_text)
+            val = _safe_number(unsigned)
             if val is None:
                 return text, None
-            return val, _decimal_format(process_text, grouped=has_comma)
+            return val, _signed_format(_decimal_format(unsigned, grouped=has_comma), explicit_plus)
         except ValueError:
             pass
 

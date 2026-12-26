@@ -139,7 +139,49 @@ def _merge_text_regions(ws, regions, tables, cancel):
                            end_row=end_row, end_column=end_column)
 
 
-def write_page(wb,page, *, cancel=None):
+def _scan_directions(ws, directions):
+    """Fit tilted scan labels after neighbouring anchors have limited their cells."""
+    from math import cos, radians, sin
+    from app.pdf2excel.scan_print import _advance
+
+    tilted = {key: angle for key, angle in directions.items() if 3 <= abs(angle) <= 95}
+    if not tilted:
+        return
+    bounds = {(r.min_col, r.min_row): (r.max_col, r.max_row) for r in ws.merged_cells.ranges}
+    for (col, row), angle in directions.items():
+        last, bottom = bounds.get((col, row), (col, row))
+        cell = ws.cell(row, col)
+        if cell.value is None or '\n' in cell.value:
+            continue
+        size = cell.font.sz
+        length = sum(_advance(ch, size, cell.font.b) for ch in cell.value)
+        columns = [ws.column_dimensions[get_column_letter(i)] for i in range(col, last + 1)]
+        width = sum(c.width * 5.25 for c in columns)
+        if (col, row) in tilted:
+            # PDF Y increases downward. Excel stores clockwise 1..90 as 91..180.
+            degrees = max(-90, min(90, round(angle)))
+            rotation = -degrees if degrees < 0 else 90 + degrees
+            min_width = size * 1.4 + 2 if abs(degrees) == 90 else 0
+            theta = radians(abs(degrees))
+            height = length * sin(theta) + size * 1.4 * cos(theta) + 4
+            align = 'center' if abs(degrees) == 90 else 'left'
+        else:
+            if (abs(angle) >= 3 or width >= length / 2
+                    or not any((last + 1, r) in tilted for r in range(row, bottom + 1))):
+                continue
+            rotation, align = 0, 'right'
+            min_width, height = length + 5, size * 1.4 + 2
+        if min_width > width:
+            columns[-1].width += (min_width - width) / 5.25
+        band = [ws.row_dimensions[r] for r in range(row, bottom + 1)]
+        extra = ceil(height - sum(dim.height for dim in band))
+        if extra > 0:
+            band[-1].height = min(409, band[-1].height + extra)
+        cell.alignment = Alignment(horizontal=align, vertical='center', textRotation=rotation,
+                                   shrink_to_fit=False)
+
+
+def write_page(wb,page, *, cancel=None, scanned=False):
     """Use geometry for placement; item iteration never determines the next row."""
     page=_backgrounds(page,cancel)
     xs=_grid(page); ys=_grid(page,True)
@@ -170,6 +212,7 @@ def write_page(wb,page, *, cancel=None):
 
     table_regions = []
     text_regions = {}
+    directions = {}
     priority={'table':0,'fill':1,'text':2,'image':3}
     for item in sorted(page['items'],key=lambda item:(priority[item['kind']],item['bbox'][1],item['bbox'][0])):
         check_cancel(cancel)
@@ -220,6 +263,8 @@ def write_page(wb,page, *, cancel=None):
             # slot; do not overwrite earlier content while resolving overlaps.
             cell.value=(str(cell.value)+'\n'+text) if cell.value is not None else text
             cell.data_type='s'
+            if scanned:
+                directions[column, row] = item.get('angle', 0)
             cell.font=Font(name='微软雅黑',size=max(6,min(72,item.get('size',11))),bold=item.get('bold',False),
                            color=item.get('colour','000000').lstrip('#'))
             if item.get('fill_colour'):
@@ -234,6 +279,8 @@ def write_page(wb,page, *, cancel=None):
                             offset_x=max(0,left-xs[column-1]), offset_y=max(0,top-ys[start_y]))
 
     _merge_text_regions(ws, text_regions, table_regions, cancel)
+    if directions:
+        _scan_directions(ws, directions)
     ws.print_title_rows='1:1'
     ws.print_area=f'A1:{get_column_letter(last_column)}{max(1,rows[-1]-1)}'
     ws.page_setup.orientation='landscape' if page['width']>page['height'] else 'portrait'

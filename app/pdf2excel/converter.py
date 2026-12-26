@@ -9,6 +9,7 @@ from app.pdf2excel.models import TableModel, ConversionResult
 from app.pdf2excel.analyzer import analyze_page, extract_spans, extract_drawings
 from app.pdf2excel.detector import detect_tables, editable_table_grid
 from app.ocr.export_input import page_has_ocr_text
+from app.ocr.page_detector import has_large_image_area
 from app.pdf2excel.page_merger import merge_cross_page_tables
 from app.pdf2excel.preflight import is_blank_raster
 from app.pdf2excel.excel_builder import build_workbook
@@ -101,6 +102,7 @@ def convert_pdf_to_excel(
     
     all_tables: list[TableModel] = []
     content_pages: list[dict] = []
+    scan_sizes: dict[int, tuple[float, float]] = {}
     
     try:
         annotated_scans = set()
@@ -134,6 +136,11 @@ def convert_pdf_to_excel(
             
             # 1. 分析页面，检查是否为电子版
             page_analysis = analyze_page(page)
+            # A native page with an image and hidden watermark is not a scan.
+            if (page_analysis.image_count and has_large_image_area(page) and page_has_ocr_text(page)
+                    and not any(s['type'] != 3 and any(chr(c[0]).isalnum() for c in s['chars'])
+                                for s in page.get_texttrace())):
+                scan_sizes[page_idx + 1] = (page.cropbox.width, page.cropbox.height)
             if include_all_content:
                 from app.documentlayout import page_layout
                 raster_without_text = not page_analysis.text_length and page_analysis.image_count
@@ -215,7 +222,7 @@ def convert_pdf_to_excel(
                 progress_callback(0, 0, "正在生成 Excel 文件...")
             check_cancelled()
             wb = build_workbook(merged_tables, pages=content_pages if include_all_content else None,
-                                editable_content=editable_content, cancel=cancel_check)
+                                editable_content=editable_content, scan_sizes=scan_sizes, cancel=cancel_check)
             temp_path = None
             try:
                 check_cancelled()

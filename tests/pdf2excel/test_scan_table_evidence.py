@@ -13,13 +13,25 @@ from app.pdf2excel.type_parser import parse_value
     ("-7,112, 395.30", -7112395.30),
     ("(9,\u2009817.20)", -9817.20),
     ("￥ 87， 654.30", 87654.3),
+    ("−4.3", -4.3),
 ])
 def test_ocr_spaces_at_grouped_separators(raw, expected):
     assert parse_value(raw)[0] == expected
 
 
+@pytest.mark.parametrize(("raw", "expected", "fmt"), [
+    ("+6.6", 6.6, "+0.0;-0.0;0.0"),
+    ("＋2.0", 2.0, "+0.0;-0.0;0.0"),
+    ("+1,234", 1234, "+#,##0;-#,##0;#,##0"),
+    ("+1, 234.50", 1234.5, "+#,##0.00;-#,##0.00;#,##0.00"),
+])
+def test_explicit_plus_signed_decimals_and_grouped_numbers(raw, expected, fmt):
+    assert parse_value(raw) == (expected, fmt)
+
+
 @pytest.mark.parametrize("raw", ["00, 438", "05, 123.00", "6, 42", "1 2,345", "984, 1032.40", "12,\t987",
-                                 "001257", "12,\n300", "45,  000 55", "2,012,345,678,901,234"])
+                                 "001257", "12,\n300", "45,  000 55", "2,012,345,678,901,234",
+                                 "+86", "+852", "+8613800138000"])
 def test_malformed_grouping_and_identifiers_are_not_rewritten(raw):
     assert parse_value(raw) == (raw, None)
 
