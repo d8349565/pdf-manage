@@ -1077,6 +1077,33 @@ def _decorated_folios(pages):
                                          role='footer')
 
 
+def _header_folios(pages):
+    """Detect consecutive decorated page numbers embedded inside running headers (e.g. 'Title - 81 -' / '-82- Title')."""
+    if len(pages) < 2 or any('folio_start' in pg for pg in pages):
+        return
+    pattern = re.compile(r'(?:^|\s|\t)[-–—·]\s*(\d{1,4})\s*[-–—·](?=$|\s|\t)|^[-–—·]\s*(\d{1,4})\s*[-–—·]|[-–—·]\s*(\d{1,4})\s*[-–—·]$')
+    per_page = []
+    for index, page in enumerate(pages):
+        headers = [it for it in page['items'] if it.get('role') == 'header' and it['kind'] == 'text']
+        if not headers:
+            per_page.append(None)
+            continue
+        joined = ' '.join(it['text'].strip() for it in headers)
+        nums = [int(m.group(1) or m.group(2) or m.group(3)) for m in pattern.finditer(joined)]
+        per_page.append(nums[0] - index if len(nums) == 1 and nums[0] - index >= 1 else None)
+    counts = Counter(s for s in per_page if s is not None)
+    if not counts:
+        return
+    start, hits = counts.most_common(1)[0]
+    min_req = len(pages) if len(pages) == 2 else max(2, math.ceil(len(pages) * .5))
+    if hits < min_req:
+        return
+    if any(s is not None and s != start for s in per_page):
+        return
+    for page in pages:
+        page['folio_start'] = start
+
+
 def _identify_page_margins(pages, *, reflow):
     from app.pdf2excel.analyzer import text_rows
 
@@ -1135,6 +1162,7 @@ def _identify_page_margins(pages, *, reflow):
                 for page, index, *_ in entries:
                     pages[page]['items'][index]['role'] = role
     if reflow:
+        _header_folios(pages)
         _recover_numbered_footers(pages)
 
 

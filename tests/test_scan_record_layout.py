@@ -394,3 +394,17 @@ def test_excerpted_folios_and_mirrored_running_headers_merge_into_single_section
     _identify_page_margins(bare_pages, reflow=True)
     assert all(pg['items'][1].get('role') == 'footer' and pg.get('folio_start') == 15 for pg in bare_pages)
     assert len({_section_key((i, pg)) for i, pg in enumerate(bare_pages)}) == 1
+
+    # Odd/even mirrored running headers carrying excerpted folios ('制度 - 81 -' / '-82- 制度')
+    mirrored = [
+        dict(width=595, height=842, items=[
+            dict(kind='text', text='能源统计报表制度\t- 81 -' if i % 2 == 0 else f'-{81+i}-\t能源统计报表制度',
+                 size=9.5, bold=False, scanned=True, bbox=(60, 42, 530, 56)),
+            dict(kind='text', text=f'正文第 {i+1} 页', size=10.5, bold=False, scanned=True, bbox=(72, 110, 520, 740)),
+        ])
+        for i in range(4)
+    ]
+    mirrored[2]['items'][0]['text'] = '能源统计报表制度\t-83-'
+    _identify_page_margins(mirrored, reflow=True)
+    assert all(pg['items'][0].get('role') == 'header' and pg.get('folio_start') == 81 for pg in mirrored)
+    assert len({_section_key((i, pg)) for i, pg in enumerate(mirrored)}) == 1

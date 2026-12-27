@@ -16,9 +16,9 @@ from app.pdf2excel.analyzer import text_rows
 
 
 def _footer_runs(text, index, page_start=1):
-    """识别页脚区中与当前页码匹配的装饰型/中英文页码并转为 PAGE/NUMPAGES 域，避免逐页强制分节。
+    """识别页眉/页脚区中与当前页码匹配的装饰型/中英文页码并转为 PAGE/NUMPAGES 域，避免逐页强制分节。
 
-    注：该启发式仅作用于页脚候选区（role='footer'），若页脚恰有与页码同值的 (1) 类编号会合并分节，不影响正文文字。
+    注：该启发式仅作用于页眉/页脚候选区，若恰有与页码同值的 (1) 类编号会合并分节，不影响正文文字。
     """
     page_num = index + page_start
     value = text.strip()
@@ -27,6 +27,14 @@ def _footer_runs(text, index, page_start=1):
     decorated = re.match(r'^(\s*[-—–·(\[（【]\s*)(\d+)(\s*[-—–·)\]）】]\s*)$', text)
     if decorated and int(decorated[2]) == page_num:
         return ((None, decorated[1]), ('PAGE', decorated[2]), (None, decorated[3]))
+    # Running header/footer with decorated folio attached to the start or end (e.g. '能源统计报表制度\t- 81 -' or '-82-\t能源统计报表制度')
+    edge_deco = (re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·][\s\t]+)(.+)$', text)
+                 or re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·])(\S.*)$', text))
+    if edge_deco and int(edge_deco[2]) == page_num:
+        return ((None, edge_deco[1]), ('PAGE', edge_deco[2]), (None, edge_deco[3]), (None, edge_deco[4]))
+    tail_deco = re.match(r'^(.+?)([\s\t]*[-—–·]\s*)(\d{1,4})(\s*[-—–·]\s*)$', text)
+    if tail_deco and int(tail_deco[3]) == page_num:
+        return ((None, tail_deco[1]), (None, tail_deco[2]), ('PAGE', tail_deco[3]), (None, tail_deco[4]))
     # 共 N 页 第 X 页 / 共N页，第X页
     total_first = re.search(
         r'(共\s*)(\d+)(\s*[页頁][\s,，/|｜·\-—]*第\s*)(\d+)(\s*[页頁]\s*)$',
@@ -67,7 +75,7 @@ def _roles(record, index):
             entries.append(record['running_folio'])
         for row in text_rows(entries):
             text = '\t'.join(item['text'] for item in row)
-            runs = _footer_runs(text, index, page_start=page_start) if role == 'footer' else ((None, text),)
+            runs = _footer_runs(text, index, page_start=page_start)
             stops = [*row[0].get('tab_stops', ())]
             for item in row[1:]:
                 stops.extend([item['bbox'][0], *item.get('tab_stops', ())])
@@ -78,12 +86,19 @@ def _roles(record, index):
 
 def _section_key(entry):
     index, record = entry
-    roles = tuple(
-        (role, tuple((field, '' if field else re.sub(r'[—–−－]', '-', ''.join(normalize('NFKC', text).split())))
-                     for field, text in runs))
-        for role, runs, *_ in _roles(record, index)
-    )
-    return round(record['width'], 1), round(record['height'], 1), roles
+    norm_roles = []
+    for role, runs, *_ in _roles(record, index):
+        tokens = tuple((field, '' if field else re.sub(r'[—–−－]', '-', ''.join(normalize('NFKC', text).split())))
+                       for field, text in runs)
+        # Odd/even mirrored running headers swap folio and title sides (e.g. 'Title -81-' vs '-82- Title').
+        # Canonicalize order when a PAGE field is present so odd/even pages stay in one continuous section.
+        if any(field == 'PAGE' for field, _ in tokens):
+            fields = tuple(sorted(field for field, _ in tokens if field))
+            literals = ''.join(sorted(t for field, t in tokens if not field and t))
+            norm_roles.append((role, fields, literals))
+        else:
+            norm_roles.append((role, tokens))
+    return round(record['width'], 1), round(record['height'], 1), tuple(norm_roles)
 
 
 def _references(roles, available_roles, parts, links, ratio, index, width, margins, *, scan_styles=None):
@@ -483,6 +498,11 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                     align, indent = 'center', 0
                     if not item.get('fill_bbox'):
                         left_indent = right_indent = 0
+            raw_stops = [position - column_left for position in item.get('tab_stops', ()) if position - column_left > 0]
+            max_stop = max(12.0, room - 24.0)
+            if raw_stops and max(raw_stops) > max_stop:
+                stop_scale = max_stop / max(raw_stops)
+                raw_stops = [pos * stop_scale for pos in raw_stops]
             node = paragraph(body, item['text'], size=item['size'], bold=item['bold'], runs=item.get('runs'),
                              heading_level=item.get('heading_level'), colour=item.get('colour'),
                              fill_colour=item.get('fill_colour'), alignment=align, before=before, after=after,
@@ -492,14 +512,15 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              style=style, single_spacing=single_spacing,
                              shading_padding=shading_padding,
                              scan_styles=styles_map if style else None,
-                             tab_stops=[position-column_left for position in item.get('tab_stops', ())])
+                             tab_stops=raw_stops)
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
             for figure in attached[id(item)]:
                 x, y, x1, y1 = figure['bbox']
                 side = max(0, x-column_left)
                 add_picture(node, figure, room-side, wrap=(side, max(0, y-top+(before or 0))),
-                            wrap_text=max(x1-x,y1-y) > 36, available_height=content_height-8)
+                            wrap_text=max(x1-x, y1-y) > 36 and not raw_stops and (x1 - x) < room * .55,
+                            available_height=content_height-8)
                 run = node[-1]
                 node.remove(run)
                 node.insert(1, run)

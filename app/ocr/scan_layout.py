@@ -598,6 +598,21 @@ def _flow_scan_artwork(page, layout, original, background, marks, pixels, scale,
                 top = bottom
         if min(box.width, box.height) < 8 or panels:
             continue
+        # Reject hollow page/section border frames whose interior content was
+        # already extracted as editable Word text or tables.
+        if box.get_area() >= page.rect.get_area() * .15 and any(
+                box.contains(p.Rect(item['bbox'])) for item in layout if item['kind'] in ('text', 'table')):
+            inset = max(12.0, min(48.0, min(box.width, box.height) * .10))
+            x0, y0, x1, y1 = int(box.x0), int(box.y0), int(math.ceil(box.x1)), int(math.ceil(box.y1))
+            cx0, cy0 = int(box.x0 + inset), int(box.y0 + inset)
+            cx1, cy1 = int(box.x1 - inset), int(box.y1 - inset)
+            if cx1 > cx0 and cy1 > cy0 and x1 > x0 and y1 > y0:
+                box_ink = mask.crop((x0, y0, x1, y1)).histogram()[255]
+                core_ink = mask.crop((cx0, cy0, cx1, cy1)).histogram()[255]
+                box_ratio = box_ink / max(1, (x1 - x0) * (y1 - y0))
+                core_ratio = core_ink / max(1, (cx1 - cx0) * (cy1 - cy0))
+                if box_ratio < .035 and core_ratio < .010:
+                    continue
         envelope = next((area for area in envelopes if area.contains(box) and area.get_area() < box.get_area()*3
                          and not any(area.intersects(p.Rect(item['bbox'])) for item in layout if item['kind']=='text')), None)
         if envelope is not None:
