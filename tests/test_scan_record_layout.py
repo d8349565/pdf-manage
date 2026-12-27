@@ -306,6 +306,45 @@ def test_scan_page_adjustments_are_bounded_and_local():
     assert _scan_spacing([body], SCAN_STYLES, 560, 410) == roomy
 
 
+def test_scan_spacing_shares_concurrent_columns_but_counts_each_section():
+    from app.ocr.word_flow import _scan_spacing, SCAN_STYLES
+
+    def column(i, n, y=30):
+        left = 210*i
+        return dict(kind='text', text='文'*n, line_count=n, bbox=(left, y, left+190, y+n*19),
+                    column=i, column_count=2, column_bounds=((0, 190), (210, 400)))
+
+    def scale(items, height):
+        return _scan_spacing(items, SCAN_STYLES, height, 400)[2]
+
+    pair = [column(0, 20), column(1, 20)]
+    assert scale(pair, 505) == 1
+    assert scale([column(0, 20), column(1, 6)], 300) < 1
+    # A full-width divider ends one group of parallel columns and starts another.
+    divider = dict(kind='image', bbox=(20, 412, 420, 482))
+    assert scale([*pair, divider, column(0, 3, 484), column(1, 20, 484)], 610) < 1
+    assert scale([dict(column(0, 1), text='文'*350), column(1, 2)], 250) < 1
+
+
+@pytest.mark.parametrize('dash', ['－', '−'])
+def test_scan_decorated_folios_keep_original_marks_and_dynamic_page(dash):
+    from app.ocr.word_flow import _footer_runs
+    from app.documentlayout import _header_folios
+
+    pages = [dict(width=600, height=800, items=[
+        dict(kind='text', text=f'{dash} {n} {dash}', bbox=(270, 740, 330, 756))]) for n in (81, 82)]
+    _decorated_folios(pages)
+    assert all(pg.get('folio_start') == 81 for pg in pages)
+    headers = [dict(items=[dict(kind='text', role='header', text=f'年度报告\t{dash} {n} {dash}')])
+               for n in (81, 82)]
+    _header_folios(headers)
+    assert all(pg.get('folio_start') == 81 for pg in headers)
+    for text in (f'{dash} 81 {dash}', f'年度报告\t{dash} 81 {dash}', f'{dash}81{dash}\t年度报告'):
+        runs = _footer_runs(text, 0, 81)
+        assert ('PAGE', '81') in runs and ''.join(t for _, t in runs) == text
+        assert _footer_runs(text, 0, 82) == ((None, text),)
+
+
 def test_caption_stroke_does_not_hide_a_complete_two_row_table():
     from app.pdf2excel.raster_grid import _supported_frame
     rules = [(1, 60, 68), (10, 0, 120), (35, 0, 120), (60, 0, 120)]

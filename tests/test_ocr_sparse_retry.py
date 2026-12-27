@@ -50,3 +50,36 @@ def test_low_confidence_sparse_line_uses_geometry_even_without_many_spaces(tmp_p
     class Engine:
         def recognize(self,*args,**kwargs):return [candidate]
     assert retry_sparse_lines(Engine(),image,[line],0)[0].text==candidate.text
+
+
+def test_sparse_retry_does_not_join_widely_spaced_amount_to_label(tmp_path):
+    from PIL import ImageDraw, ImageOps
+
+    path = tmp_path / 'columns.png'
+    image = Image.new('RGB', (520, 90), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((12, 25, 54, 44), fill='black')
+    draw.rectangle((390, 25, 479, 44), fill='black')
+    image.save(path)
+    original = OCRLine('利润          -120.0', (10, 25, 480, 45),
+                       (10, 25, 480, 25, 480, 45, 10, 45), .80, 0)
+
+    class Reader:
+        def __init__(self, amount):
+            self.amount = amount
+
+        def recognize(self, path, index, *, word_boxes):
+            with Image.open(path) as sheet:
+                ink = ImageOps.invert(sheet.convert('L'))
+            # The batched reader receives two separate, vertically stacked crops.
+            mid = ink.height // 2
+            top = ink.crop((0, 0, ink.width, mid)).getbbox()
+            x, y, r, b = ink.crop((0, mid, ink.width, ink.height)).getbbox()
+            return [replace(original, text='利润', bbox=top, confidence=.99),
+                    replace(original, text=self.amount, bbox=(x, y+mid, r, b+mid), confidence=.98)]
+
+    assert retry_sparse_lines(Reader('-120.0'), path, [original], 0) == [original]
+    result = retry_sparse_lines(Reader('-120.00'), path, [original], 0)
+    assert [line.text for line in result] == ['利润', '-120.00']
+    assert [line.bbox for line in result] == [(12, 25, 55, 45), (390, 25, 480, 45)]
+    assert result[1].polygon == (390, 25, 480, 25, 480, 45, 390, 45)

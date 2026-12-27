@@ -73,9 +73,16 @@ def format_scan_paragraph(node, item, style, size, pitch, line_multiple, availab
     """Keep the original runs editable. Only paragraph and run properties change."""
     props = node.find(_NS + 'pPr')
     if item.get('rule_gap'):
-        border = ET.Element(_NS + 'pBdr')
-        props.insert(list(props).index(props.find(_NS + 'autoSpaceDE')), border)
-        element(border, 'bottom', val='single', sz=10, space=item['rule_gap'], color='B51F22')
+        border = props.find(_NS + 'pBdr')
+        if border is None:
+            border = ET.Element(_NS + 'pBdr')
+            anchor = next(child for child in props if child.tag in (_NS+'shd', _NS+'tabs', _NS+'autoSpaceDE'))
+            props.insert(list(props).index(anchor), border)
+        bottom = border.find(_NS + 'bottom')
+        if bottom is None:
+            bottom = element(border, 'bottom')
+        bottom.attrib.update({_NS+'val': 'single', _NS+'sz': '10', _NS+'color': 'B51F22',
+                              _NS+'space': str(round(item['rule_gap']))})
     if item.get('letterhead'):
         text_width = item['bbox'][2] - item['bbox'][0]
         runs = node.findall(_NS + 'r')

@@ -25,15 +25,15 @@ def _footer_runs(text, index, page_start=1):
     value = text.strip()
     if value.isdecimal() and int(value) == page_num:
         return (('PAGE', value),)
-    decorated = re.match(r'^(\s*[-—–·(\[（【]\s*)(\d+)(\s*[-—–·)\]）】]\s*)$', text)
+    decorated = re.match(r'^(\s*[-—–−－·(\[（【]\s*)(\d+)(\s*[-—–−－·)\]）】]\s*)$', text)
     if decorated and int(decorated[2]) == page_num:
         return ((None, decorated[1]), ('PAGE', decorated[2]), (None, decorated[3]))
     # Running header/footer with decorated folio attached to the start or end (e.g. '能源统计报表制度\t- 81 -' or '-82-\t能源统计报表制度')
-    edge_deco = (re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·][\s\t]+)(.+)$', text)
-                 or re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·])(\S.*)$', text))
+    edge_deco = (re.match(r'^(\s*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·][\s\t]+)(.+)$', text)
+                 or re.match(r'^(\s*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·])(\S.*)$', text))
     if edge_deco and int(edge_deco[2]) == page_num:
         return ((None, edge_deco[1]), ('PAGE', edge_deco[2]), (None, edge_deco[3]), (None, edge_deco[4]))
-    tail_deco = re.match(r'^(.+?)([\s\t]*[-—–·]\s*)(\d{1,4})(\s*[-—–·]\s*)$', text)
+    tail_deco = re.match(r'^(.+?)([\s\t]*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·]\s*)$', text)
     if tail_deco and int(tail_deco[3]) == page_num:
         return ((None, tail_deco[1]), (None, tail_deco[2]), ('PAGE', tail_deco[3]), (None, tail_deco[4]))
     # 共 N 页 第 X 页 / 共N页，第X页
@@ -416,15 +416,15 @@ def _table_extent(item, styles):
     return sum(heights)
 
 
-def _scan_spacing(layout, styles, height, width):
-    """Budget one source page. Tables and inline artwork consume space before paragraphs."""
+def _scan_extent(layout, styles, width, previous_bottom):
     fixed = 0
     text_height = 0
     gaps = 0
-    for i, item in enumerate(layout):
+    for item in layout:
         _, top, _, bottom = item['bbox']
         if item['kind'] != 'text':
             fixed += (_table_extent(item, styles) if item['kind'] == 'table' else bottom - top) + 5
+            previous_bottom = bottom
             continue
         style = styles[item.get('scan_style', 'ScanBody')]
         lines = max(1, item['line_count'])
@@ -432,8 +432,33 @@ def _scan_spacing(layout, styles, height, width):
             units = sum(1 if ord(c) > 127 else .52 for c in item['text'])
             lines = max(lines, ceil((units * style.size + item.get('first_line_indent', 0)) / width))
         text_height += style.size * SCAN_LINE_FACTOR * lines
-        if i:
-            gaps += max(0, top - layout[i-1]['bbox'][3] - style.size * .5)
+        if previous_bottom is not None:
+            gaps += max(0, top - previous_bottom - style.size * .5)
+        previous_bottom = bottom
+    return fixed, text_height, gaps
+
+
+def _scan_spacing(layout, styles, height, width, left_margin=0):
+    """Each consecutive group of parallel columns occupies only its tallest column."""
+    fixed = text_height = gaps = 0
+    previous_bottom = None
+    for columns, group in groupby(layout, key=lambda item: _columns(item, width, left_margin)):
+        items = list(group)
+        if columns:
+            lanes = defaultdict(list)
+            for item in items:
+                lanes[item['column']].append(item)
+            costs = [_scan_extent(lane, styles, columns[i][0], previous_bottom)
+                     for i, lane in lanes.items()]
+            # The column with the most whitespace need not have the most text.
+            f, t, _ = max(costs, key=lambda c: c[0] + 1.06*c[1])
+            g = max(a + 1.06*b + c for a, b, c in costs) - (f + 1.06*t)
+        else:
+            f, t, g = _scan_extent(items, styles, width, previous_bottom)
+        fixed += f
+        text_height += t
+        gaps += g
+        previous_bottom = max(item['bbox'][3] for item in items) if columns else items[-1]['bbox'][3]
     usable = max(1, height - fixed - 8)
     gap_scale = min(1, max(0, usable - text_height * 1.06) / max(1, gaps))
     pitch_limit = (usable - gaps * gap_scale) / max(1, text_height)
@@ -448,7 +473,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
     columns, column, previous = (), 0, None
     layout, attached = _side_figures(layout)
     if scanned_page:
-        pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available)
+        pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available, margins[0])
         from app.ocr.scan_typography import body_pitch, format_scan_paragraph
         pitch_target = body_pitch(layout, styles_map['ScanBody'].size) if font_scale == 1 and not attached else None
     keep_paired = _keep_paired_columns(layout, content_height)

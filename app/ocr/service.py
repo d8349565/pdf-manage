@@ -264,18 +264,20 @@ def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
                 if key not in unique or hit.confidence > unique[key].confidence:
                     unique[key] = hit
             hits = list(unique.values())
-            by_sparse.setdefault(owner_id, []).append((hits, gap_after, chunk_h))
+            by_sparse.setdefault(owner_id, []).append((hits, gap_after, bounds[0] + off_x - margin,
+                                                        bounds[1] - paste_y))
         else:
             by_missed.setdefault(owner_id, []).append((hits, bounds, off_x, paste_y, chunk_h, gap_after))
 
+    separated = {}
     for idx, chunk_hits in by_sparse.items():
-        if not chunk_hits or any(not h for h, _, _ in chunk_hits):
+        if not chunk_hits or any(not part[0] for part in chunk_hits):
             continue
         pieces = []
         min_conf = 1.0
         prev_gap = 0
         line_h = max(1, lines[idx].bbox[3] - lines[idx].bbox[1])
-        for hits, gap_after, _ in chunk_hits:
+        for hits, gap_after, _, _ in chunk_hits:
             pieces.append((' '.join(h.text.strip() for h in hits), prev_gap))
             prev_gap = gap_after
             min_conf = min(min_conf, min(h.confidence for h in hits))
@@ -285,8 +287,26 @@ def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
         new_compact = ''.join(joined.split())
         if (min_conf >= max(.85, old_line.confidence + .05)
                 and len(new_compact) > len(old_compact)):
+            # Keep an existing column break only when the crop geometry confirms it.
+            fields = re.split(r'(?:\s{2,}|\t)', old_line.text.strip())
+            if len(fields) > 1:
+                boxes = []
+                for hits, _, dx, dy in chunk_hits:
+                    for hit in hits:
+                        box = (p.Rect(hit.bbox) + (dx, dy, dx, dy)) & p.Rect(old_line.bbox)
+                        if box.is_empty:
+                            break
+                        boxes.append((hit, box))
+                if (len(boxes) == len(fields) == sum(len(part[0]) for part in chunk_hits)
+                        and all(b.x0 - a.x1 > line_h * 1.8 for (_, a), (_, b) in zip(boxes, boxes[1:]))):
+                    separated[idx] = [OCRLine(hit.text.strip(), tuple(box),
+                                              (*box.tl, *box.tr, *box.br, *box.bl), hit.confidence, page_index)
+                                      for hit, box in boxes]
+                continue
             output[idx] = replace(old_line, text=joined, confidence=min_conf)
 
+    if separated:
+        output = [part for i, line in enumerate(output) for part in separated.get(i, (line,))]
     added = []
     alnum_re = re.compile(r'[\u3400-\u9fffA-Za-z0-9]')
     for strip_i, strip_box, _, _ in missed_entries:

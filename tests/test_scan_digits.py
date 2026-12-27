@@ -84,3 +84,41 @@ def test_replace_one_only_with_matching_diagonal_and_same_table_reference():
         cells[0] = CellModel(0, 1, '/', '/', bbox=cells[0].bbox)
         scan_digits.restore_slashes(page, [grid], None)
         assert [c.value for c in cells] == ['/', '/', '/', 1, 1]
+
+
+@pytest.mark.parametrize('mode', ['tables', 'editable', 'layout'])
+def test_previously_recognized_scan_rechecks_cells_in_each_export_mode(tmp_path, monkeypatch, mode):
+    import pymupdf as p
+    from openpyxl import load_workbook
+    from app import documentlayout
+    from app.pdf2excel import converter
+    from app.pdf2excel.models import TableModel
+
+    source, target = tmp_path / 'recognized.pdf', tmp_path / 'out.xlsx'
+    cells = []
+    with p.open() as paper, p.open() as pdf:
+        scan = paper.new_page(width=100, height=180)
+        for i in range(5):
+            y = 10 + i*30
+            scan.draw_line((42, y+7), (37 if i < 3 else 42, y+22), width=1.4)
+            cells.append(CellModel(i, 0, '1' if i else '/', 1 if i else '/', bbox=(20,y,60,y+30)))
+        page = pdf.new_page(width=100, height=180)
+        page.insert_image(page.rect, stream=scan.get_pixmap(dpi=240).tobytes('png'))
+        page.insert_text((22, 25), 'Hidden OCR layer', fontsize=8, render_mode=3)
+        pdf.save(source)
+
+    table = TableModel(1, (20, 10, 60, 160), 5, 1, cells, [30]*5, [40], detection_strategy='raster_grid')
+    monkeypatch.setattr(converter, 'detect_tables', lambda *a, **k: [table])
+    block = dict(kind='table', bbox=table.bbox, table=table, cell_runs={})
+    monkeypatch.setattr(documentlayout, 'page_layout', lambda *a, **k: ([block], []))
+    reread = []
+    monkeypatch.setattr(scan_digits, 'fill_missing_digits',
+                        lambda page, tables, runtime, cancel: reread.append((page.number, runtime)))
+    converter.convert_pdf_to_excel(str(source), str(target), content_mode=mode, ocr_runtime=tmp_path)
+    workbook = load_workbook(target)
+    try:
+        values = [c.value for row in workbook.active for c in row if c.value is not None]
+        assert values == ['/', '/', '/', 1, 1]
+    finally:
+        workbook.close()
+    assert reread == [(0, tmp_path)]

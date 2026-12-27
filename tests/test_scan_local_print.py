@@ -94,6 +94,25 @@ def test_red_separator_requires_visible_red_ink_not_just_a_red_title(line):
         assert ''.join(node.itertext()) == '27'
 
 
+def test_scan_rule_reuses_shaded_border_and_scales_with_last_line():
+    from app.ocr.word_export import scaled_layout
+
+    item = dict(kind='text', bbox=(20, 10, 340, 70), last_line_box=(20, 50, 100, 70), rule_gap=9)
+    body = ET.Element('body')
+    node = paragraph(body, 'Title', reflow=True, style='ScanTitle',
+                     fill_colour='#DDDDDD', shading_padding=(2, 0, 4, 0))
+    format_scan_paragraph(node, item, 'ScanTitle', 22, None, 1.15, 360)
+    borders = node.findall(f'{{{W}}}pPr/{{{W}}}pBdr')
+    assert len(borders) == 1
+    assert [edge.tag.split('}')[-1] for edge in borders[0]] == ['top', 'left', 'bottom', 'right']
+    bottom = borders[0].find(f'{{{W}}}bottom')
+    assert bottom.get(f'{{{W}}}color') == 'B51F22' and bottom.get(f'{{{W}}}space') == '9'
+    assert borders[0].find(f'{{{W}}}top').get(f'{{{W}}}color') == 'DDDDDD'
+    scaled, = scaled_layout([item], .5)
+    assert scaled['last_line_box'] == (10, 25, 50, 35)
+    assert scaled['rule_gap'] == 4.5 and item['rule_gap'] == 9
+
+
 def test_spacing_uses_prose_evidence_and_excludes_tables_and_columns():
     item = dict(kind='text', text='段落正文' * 25, scanned=True, size=15, line_count=5,
                 bbox=(20, 100, 430, 240))

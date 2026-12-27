@@ -167,6 +167,31 @@ def test_compact_weak_grid_keeps_narrow_digit_and_blank_final_cell(tmp_path, mon
     assert tables == [expected]
 
 
+@pytest.mark.parametrize('turn', [90, 180, 270])
+def test_enhanced_image_only_scan_orients_before_measuring_crops(tmp_path, monkeypatch, turn):
+    source, target = tmp_path / 'turned.pdf', tmp_path / 'upright.docx'
+    with p.open() as paper, p.open() as doc:
+        upright = paper.new_page(width=320, height=400)
+        upright.insert_text((40, 86), 'Reference 210', fontsize=14)
+        field = p.Rect(upright.get_texttrace()[0]['bbox'])
+        w, h = (400, 320) if turn != 180 else (320, 400)
+        page = doc.new_page(width=w, height=h)
+        page.insert_image(page.rect, stream=upright.get_pixmap(dpi=180).tobytes('png'), rotate=turn)
+        doc.save(source)
+    before = source.read_bytes()
+    calls = recognition_from_fields(monkeypatch, [(field, 'Reference 210')])
+    probes = []
+    monkeypatch.setattr(word_scan.OCREngine, 'supports_turn', True, raising=False)
+    monkeypatch.setattr(word_scan.OCREngine, 'page_turn',
+                        lambda self, path: probes.append(path.is_file()) or turn, raising=False)
+    assert export(source, target, enhance_scan=True)[0] == 'success'
+    xml, text, _ = read_docx(target)
+    assert probes == [True] and len(calls) == 1 and text.count('Reference 210') == 1
+    size = xml.find('.//w:pgSz', NS)
+    assert [int(size.get(f'{{{W}}}{key}')) for key in ('w', 'h')] == [6400, 8000]
+    assert source.read_bytes() == before
+
+
 def test_narrow_digit_without_horizontal_peers_keeps_its_orientation():
     box = p.Rect(50, 25, 56, 37)
     line = OCRLine('6', tuple(box), (50, 25, 56, 25, 56, 37, 50, 37), .99, 0)

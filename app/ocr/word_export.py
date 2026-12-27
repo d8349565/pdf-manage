@@ -673,11 +673,11 @@ def scaled_layout(layout, ratio):
     output=[]
     for item in layout:
         item=dict(item,bbox=scale_box(item['bbox']))
-        for key in ('size','first_line_indent','list_indent','wrap_right','scan_line_height'):
+        for key in ('size','first_line_indent','list_indent','wrap_right','scan_line_height','rule_gap'):
             if item.get(key) is not None:
                 item[key]*=ratio
-        for key in ('fill_bbox','tab_stops'):
-            if key in item:
+        for key in ('fill_bbox','tab_stops','last_line_box'):
+            if item.get(key) is not None:
                 item[key]=scale_box(item[key])
         if 'runs' in item:
             item['runs']=[scale_run(run) for run in item['runs']]

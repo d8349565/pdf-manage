@@ -2017,6 +2017,7 @@ class ConversionThread(QThread):
         expected_target=None,
         ocr_runtime=None,
         scan_indices=(),
+        recheck_existing=True,
     ) -> None:
         super().__init__(parent)
         self.pdf_path = pdf_path
@@ -2029,6 +2030,7 @@ class ConversionThread(QThread):
         self.expected_target = expected_target
         self.ocr_runtime = ocr_runtime
         self.scan_indices = tuple(scan_indices)
+        self.recheck_existing = recheck_existing
         self.result = None
         self.report = None
         self.error_message = None
@@ -2113,6 +2115,7 @@ class ConversionThread(QThread):
                 content_mode=self.content_mode,
                 expected_target=self.expected_target,
                 expected_source=expected_source, scan_indices=self.scan_indices, ocr_runtime=self.ocr_runtime,
+                recheck_existing=self.recheck_existing,
             )
         except (InterruptedError, OperationCancelled):
             self.error_message = tr('转换已被取消')
@@ -9017,7 +9020,9 @@ class MainWindow(QMainWindow):
         thread = ConversionThread(source_pdf, out_path, None, self,
                                   store=store, pages=target_pages, content_mode=content_mode,
                                   expected_target=expected_target, ocr_runtime=ocr_runtime,
-                                  scan_indices=scanned if ocr_runtime is not None else ())
+                                  scan_indices=scanned if ocr_runtime is not None else (),
+                                  recheck_existing=(not scanned or ocr_runtime is not None)
+                                  and not store.operation_reason(target_pages, 'content_edit'))
         self._conv_thread = thread
         self._conv_prog = prog
 

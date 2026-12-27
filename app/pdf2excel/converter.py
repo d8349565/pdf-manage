@@ -64,6 +64,7 @@ def convert_pdf_to_excel(
     expected_source=None,
     scan_indices=(),
     ocr_runtime=None,
+    recheck_existing=True,
 ) -> tuple[ConversionResult, QualityReport]:
     """
     转换电子版 PDF 为 Excel (XLSX) 格式的主入口。
@@ -107,13 +108,27 @@ def convert_pdf_to_excel(
     scan_sizes: dict[int, tuple[float, float]] = {}
 
     def recheck_scan_cells(page, tables):
-        if tables and scan_indices and page.number in scan_indices and page.number + 1 in scan_sizes:
-            from app.ocr.scan_digits import (fill_bilingual_labels, fill_missing_digits, recheck_wrapped_labels,
-                                             restore_slashes)
-            restore_slashes(page, tables, cancel_check)
-            fill_missing_digits(page, tables, ocr_runtime, cancel_check)
-            fill_bilingual_labels(page, tables, ocr_runtime, cancel_check)
-            recheck_wrapped_labels(page, tables, ocr_runtime, cancel_check)
+        if not tables or page.number + 1 not in scan_sizes:
+            return
+        from app.ocr.scan_digits import (fill_bilingual_labels, fill_missing_digits, recheck_wrapped_labels,
+                                         restore_slashes)
+        # Same-table ink evidence needs no OCR worker, even on a saved searchable PDF.
+        restore_slashes(page, tables, cancel_check)
+        if not recheck_existing and page.number not in (scan_indices or ()):
+            return
+        runtime = ocr_runtime
+        if runtime is None:
+            from app.ocr.contracts import OCRError
+            from app.ocr.model_manager import default_runtime_dir
+            try:
+                runtime = default_runtime_dir()
+                if not (runtime / 'manifest.json').is_file():
+                    return
+            except (OSError, OCRError):
+                return
+        fill_missing_digits(page, tables, runtime, cancel_check)
+        fill_bilingual_labels(page, tables, runtime, cancel_check)
+        recheck_wrapped_labels(page, tables, runtime, cancel_check)
     
     try:
         annotated_scans = set()
