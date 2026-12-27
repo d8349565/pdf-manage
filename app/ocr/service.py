@@ -256,6 +256,14 @@ def retry_sparse_lines(engine, image_path, lines, page_index, cancel=None):
             key=lambda r: r.bbox[0],
         )
         if kind == 'sparse':
+            # Repeated proposals for the very same glyph run are one observation.
+            # Keep other boxes independent, including repeated words on the line.
+            unique = {}
+            for hit in hits:
+                key = (hit.bbox, hit.text)
+                if key not in unique or hit.confidence > unique[key].confidence:
+                    unique[key] = hit
+            hits = list(unique.values())
             by_sparse.setdefault(owner_id, []).append((hits, gap_after, chunk_h))
         else:
             by_missed.setdefault(owner_id, []).append((hits, bounds, off_x, paste_y, chunk_h, gap_after))

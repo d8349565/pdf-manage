@@ -29,6 +29,19 @@ def test_ordinary_identifiers_do_not_trigger_rewriting(tmp_path):
     assert retry_sparse_lines(Engine(),image,[line],0)==[line]
 
 
+def test_duplicate_retry_boxes_keep_repeated_words_at_distinct_positions(tmp_path):
+    image = tmp_path / 'page.png'
+    Image.new('RGB', (300, 100), 'white').save(image)
+    bad = OCRLine('ab        ', (20, 20, 180, 40), (20, 20, 180, 20, 180, 40, 20, 40), .6, 0)
+    word = replace(bad, text='test', bbox=(36, 40, 72, 60), confidence=.98)
+
+    class Engine:
+        def recognize(self, *args, **kwargs):
+            return [word, replace(word, confidence=.62), replace(word, bbox=(80, 40, 116, 60))]
+
+    assert retry_sparse_lines(Engine(), image, [bad], 0)[0].text == 'test test'
+
+
 def test_low_confidence_sparse_line_uses_geometry_even_without_many_spaces(tmp_path):
     image=tmp_path/'page.png';Image.new('RGB',(1000,100),'white').save(image)
     line=OCRLine('Ab c d ef',(20,20,900,40),(20,20,900,20,900,40,20,40),.65,0)
