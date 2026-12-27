@@ -1,7 +1,8 @@
-"""Conservative second pass for isolated missing digits in measured scan grids."""
+"""Conservative second pass for missing content in measured scan grids."""
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+import re
 from statistics import median
 
 import pymupdf as p
@@ -45,15 +46,20 @@ def _isolated_ink(cell, mask, origin):
     return rect, shape.resize((16,24))
 
 
-def _digit_reads(page, engine, image_path, box, dpi, targets, cancel):
+def _read_crop(page, engine, image_path, box, dpi, cancel, *, numeric):
     check_cancel(cancel)
     pix = page.get_pixmap(dpi=dpi, clip=box, alpha=False, annots=False, colorspace=p.csRGB)
     if getattr(engine, 'supports_raw', False):
         write_raw_image(image_path, pix.width, pix.height, 3, pix.samples_mv)
     else:
         pix.save(image_path, output='png')
-    lines = engine.recognize(image_path, page.number, word_boxes=False, stabilize_numeric=True)
-    mapped = [(line, (p.Rect(line.bbox)+(pix.x,pix.y,pix.x,pix.y)) * (72/dpi)) for line in lines]
+    lines = engine.recognize(image_path, page.number, word_boxes=False, stabilize_numeric=numeric)
+    check_cancel(cancel)
+    return [(line, (p.Rect(line.bbox)+(pix.x,pix.y,pix.x,pix.y)) * (72/dpi)) for line in lines]
+
+
+def _digit_reads(page, engine, image_path, box, dpi, targets, cancel):
+    mapped = _read_crop(page, engine, image_path, box, dpi, cancel, numeric=True)
     reads = {}
     for key, (cell, ink, _) in targets.items():
         bounds = p.Rect(cell.bbox)
@@ -159,3 +165,53 @@ def fill_missing_digits(page, tables, runtime_dir, cancel):
             if digit is not None and not cell.text.strip() and cell.value in (None, ''):
                 table.cells[index] = replace(cell, text=digit, value=int(digit),
                                              style=replace(cell.style, horizontal='right'))
+
+
+def _second_line(readings, box, original):
+    """Accept only two distinct lines in the same cell, with the first already known."""
+    if len(readings) != 2:
+        return None
+    (first, a), (second, b) = sorted(readings, key=lambda reading: reading[1].y0)
+    mid = (box.y0 + box.y1) / 2
+    if not (first.confidence >= .98 and second.confidence >= .98
+            and box.y0 < (a.y0+a.y1)/2 < mid < (b.y0+b.y1)/2 < box.y1
+            and b.y0 - a.y0 >= box.height*.25
+            and ''.join(first.text.split()) == ''.join(original.split())):
+        return None
+    label = ''.join(second.text.split())
+    return label if re.fullmatch(r'[\u3400-\u9fff]{4,36}', label) else None
+
+
+def fill_bilingual_labels(page, tables, runtime_dir, cancel):
+    """Recheck isolated single-line labels surrounded by paired Latin/Chinese labels."""
+    pending = []
+    for table in tables:
+        if table.detection_strategy != 'measured_grid' or page.rotation:
+            continue
+        paired = {(c.row, c.col) for c in table.cells if c.row_span == c.col_span == 1
+                  and re.fullmatch(r'[A-Za-z][^\n]*\n[\u3400-\u9fff ]{4,}', c.text)}
+        support = Counter(col for _, col in paired)
+        for i, cell in enumerate(table.cells):
+            if (cell.row_span != 1 or cell.col_span != 1 or not cell.bbox or support[cell.col] < 4
+                    or (cell.row-1, cell.col) not in paired or (cell.row+1, cell.col) not in paired
+                    or cell.text != cell.value or not re.fullmatch(r'[A-Za-z][ -~]{4,}', cell.text)):
+                continue
+            box = p.Rect(cell.bbox) + (1, 1, -1, -1)
+            if 12 <= box.height <= 80 and box.height * 2 < box.width <= 320:
+                pending.append((table, i, cell, box))
+    if not pending or len(pending) > 8:
+        return
+    try:
+        def validated():
+            return validate_runtime(runtime_dir, cancel=cancel)[0]
+
+        with TemporaryWorkspace('label') as scratch, acquire_engine(runtime_dir, validated, cancel) as engine:
+            image = Path(scratch) / ('label.zxraw' if getattr(engine, 'supports_raw', False) else 'label.png')
+            for table, i, cell, box in pending:
+                labels = [_second_line(_read_crop(page, engine, image, box, dpi, cancel, numeric=False),
+                                       box, cell.text) for dpi in (300, 400)]
+                if labels[0] and labels[0] == labels[1]:
+                    text = cell.text + '\n' + labels[0]
+                    table.cells[i] = replace(cell, text=text, value=text)
+    except (OSError, OCRError):
+        return

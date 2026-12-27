@@ -52,3 +52,16 @@ def test_unbalanced_candidate_group_stays_inside_retry_crop(monkeypatch):
     monkeypatch.setattr(scan_digits, '_digit_reads', read)
     assert scan_digits._confirm_digits(None, None, None, cells, [], targets.copy(), None, None, None) == {}
     assert checked == set(targets)
+
+
+def test_second_label_must_match_existing_first_line_and_use_its_own_baseline():
+    import pymupdf as p
+    top = (SimpleNamespace(text='AcmeCo', confidence=.999), p.Rect(4, 1, 80, 13))
+    bottom = (SimpleNamespace(text='公司名称', confidence=.995), p.Rect(4, 12, 80, 25))
+    cell = p.Rect(0, 0, 120, 26)
+    assert scan_digits._second_line([bottom, top], cell, 'Acme Co') == '公司名称'
+    assert scan_digits._second_line([top, bottom], cell, 'Other') is None
+    assert scan_digits._second_line([top, (bottom[0], top[1])], cell, 'AcmeCo') is None
+    assert scan_digits._second_line([top, bottom, bottom], cell, 'AcmeCo') is None
+    bottom[0].confidence = .8
+    assert scan_digits._second_line([top, bottom], cell, 'AcmeCo') is None
