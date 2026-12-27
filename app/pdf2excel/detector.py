@@ -575,9 +575,9 @@ def _record_rows(fields, divider):
 
     def script(row):
         text = ''.join(s['text'] for s in row)
-        if re.search(r'[一-鿿]', text):
-            return 'han'
-        return 'latin' if re.search('[A-Za-z]', text) else ''
+        if re.search(r'[A-Za-z]{2,}', text):
+            return 'latin'
+        return 'han' if re.search(r'[一-鿿]', text) else ''
 
     h = median(max(1., s['bbox'][3] - s['bbox'][1]) for s in fields)
     ys = [center(row) for row in values]
@@ -592,10 +592,11 @@ def _record_rows(fields, divider):
     # Repeated bilingual names may have the numbers aligned with the translation.
     # Require the same pattern across records before joining lines on one side.
     scripts = [script(row) for row in labels]
+
     def translation(i):
         return (i > 0 and scripts[i - 1:i + 1] == ['han', 'latin']
                 and ly[i] - ly[i - 1] <= h * .97
-                and abs(labels[i][0]['bbox'][0] - labels[i - 1][0]['bbox'][0]) <= h * .55)
+                and abs(labels[i][0]['bbox'][0] - labels[i - 1][0]['bbox'][0]) <= h * .75)
 
     bilingual = sum(any(translation(i) and abs(ly[i] - y) <= h * .35 for i in indices)
                     for y, indices in zip(ys, candidates)) >= 3
@@ -614,6 +615,7 @@ def _record_rows(fields, divider):
             if i + 1 in indices and scripts[i + 1] == 'latin' and ly[i + 1] - ly[i] <= h * .95:
                 last += 1
         elif (len(indices) in (2, 3) and ly[indices[0]] < y < ly[indices[-1]]
+              and not any(_is_table_numeric_text(_row_text(labels[k])) for k in indices)
               and abs((ly[indices[0]] + ly[indices[-1]]) / 2 - y) <= h * .24
               and all(.48 * h <= ly[b] - ly[a] <= 2 * h for a, b in zip(indices, indices[1:]))
               and (len(indices) == 2 or (abs(ly[i] - y) <= h * .24 and

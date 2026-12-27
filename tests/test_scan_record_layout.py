@@ -73,10 +73,19 @@ def test_record_label_is_centered_on_its_own_values(offsets):
     fields = [field(x, y + jitter, str(y + x))
               for y in (20, 43, 66) for x, jitter in ((102, -.4), (161, .4))]
     fields += [field(4, 20, '上条'), field(4, 66, '下条')]
-    fields += [field(4, 43 + d, str(i), 80) for i, d in enumerate(offsets)]
+    fields += [field(4, 43 + d, f'第{i}行', 80) for i, d in enumerate(offsets)]
     rows = _record_rows(fields[::-1], 90)
     assert [[s['text'] for s in r] for r in rows] == [
-        ['上条', '122', '181'], [*map(str, range(len(offsets))), '145', '204'], ['下条', '168', '227']]
+        ['上条', '122', '181'], [*[f'第{i}行' for i in range(len(offsets))], '145', '204'], ['下条', '168', '227']]
+
+
+def test_bilingual_year_number_stays_numeric_in_a_separate_cell():
+    fields = [s for y in (20, 50, 80) for s in (
+        field(4, y - 10, '本年'), field(5, y, '底 End of'), field(8, y + 10, '2020'),
+        field(100, y, str(y)), field(160, y, '2'))]
+    rows = _record_rows(fields, 90)
+    assert [len(row) for row in rows] == [4, 1] * 3
+    assert all(row[0]['text'] == '2020' for row in rows[1::2])
 
 
 def test_record_standalone_headings_never_attach_to_complete_nearby_rows():
