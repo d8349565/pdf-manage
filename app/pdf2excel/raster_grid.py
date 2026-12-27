@@ -159,7 +159,11 @@ def _supported_frame(hs, vs, scale, contrast):
         if len(xs) >= 2:
             horizontal.append((h[0], xs[0], xs[-1]))
     full = [y for y, x0, x1 in horizontal if x0 == left and x1 == right]
-    if len(full) < 2 or len({y for y, _, _ in horizontal}) < 4:
+    # A two-row table can lose a spurious fourth stroke from the caption.
+    # Require three full rules and every long divider to cross all three.
+    compact = (len(horizontal) == len(set(full)) == 3 and len(sides) >= 4
+               and all(crosses(h, v) for h in horizontal for v in sides))
+    if len(full) < 2 or (len({y for y, _, _ in horizontal}) < 4 and not compact):
         return []
     top = min(y for y, _, _ in horizontal)
     bottom = max(y for y, _, _ in horizontal)

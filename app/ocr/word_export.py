@@ -106,7 +106,7 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
               after=4, before=0, first_line_indent=0, left_indent=0, right_indent=0,
               colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False,
               reflow=False, list_indent=0, tab_stops=(), picture_writer=None, keep_with_next=False,
-              shading_padding=(), style=None, single_spacing=False, scan_styles=None):
+              shading_padding=(), style=None, single_spacing=False, scan_styles=None, page_break_before=False):
     if not reflow and runs and all(run.get('hidden') for run in runs if run['text'].strip()):
         # OCR fonts describe the invisible search layer, not the scanned glyphs.
         runs=None
@@ -119,6 +119,8 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
         element(properties,'pStyle',val=f'Heading{heading_level}')
     if keep_with_next or reflow and heading_level:
         element(properties, 'keepNext')
+    if page_break_before:
+        element(properties, 'pageBreakBefore')
     element(properties, 'widowControl', val=int(reflow))
     if shading_padding:
         borders = element(properties, 'pBdr')

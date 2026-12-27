@@ -257,6 +257,27 @@ def test_record_bands_splits_statistical_tables_with_group_gaps_wrapped_stubs_an
     assert _record_bands(ruled_rects, ruled_xs, ruled_ys, ruled_spans) is None
 
 
+def test_preserve_page_start_only_for_numbered_scan_section_with_its_own_table():
+    from app.ocr.word_flow import _starts_table_section
+    start = dict(kind='text', page=1, text='3、进度', bbox=(20, 40, 90, 60), line_count=1, scanned=True)
+    caption = dict(start, text='表 3 项目进度')
+    table = dict(kind='table', page=1)
+    assert _starts_table_section([start, caption, table], 600)
+    assert not _starts_table_section([dict(start, scanned=False), caption, table], 600)
+    assert not _starts_table_section([dict(start, text='3、继续说明。'), caption, table], 600)
+    assert not _starts_table_section([start, table], 600)
+
+
+def test_caption_stroke_does_not_hide_a_complete_two_row_table():
+    from app.pdf2excel.raster_grid import _supported_frame
+    rules = [(1, 60, 68), (10, 0, 120), (35, 0, 120), (60, 0, 120)]
+    columns = [(0, 10, 60), (40, 10, 60), (65, 1, 60), (120, 10, 60)]
+    assert _supported_frame(rules, columns, 1, None)
+    assert not _supported_frame(rules, columns[1:], 1, None)
+    rules[2] = (35, 0, 70)
+    assert not _supported_frame(rules, columns, 1, None)
+
+
 @pytest.mark.parametrize('present',[True,False])
 def test_partial_rule_needs_continuous_pixel_evidence(present):
     image=Image.new('L',(330,130),0)

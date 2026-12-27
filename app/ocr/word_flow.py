@@ -299,6 +299,17 @@ def _is_caption(owner, item):
                          item['text'].strip(), flags=re.IGNORECASE))
 
 
+def _starts_table_section(content, height):
+    """Respect a new numbered scan section with its own captioned table."""
+    if not content:
+        return False
+    first = content[0]
+    return bool(first['kind'] == 'text' and first.get('scanned') and first.get('line_count') == 1
+                and first.get('column', -1) == -1 and first['bbox'][1] < height * .15
+                and re.fullmatch(r'\d{1,2}、[^。！？：；]{2,28}', first['text'].strip())
+                and any(b['kind'] == 'table' and _is_caption(b, a) for a, b in zip(content, content[1:])))
+
+
 def adaptive_scan_styles(pages):
     """Derive editable Word scan styles from the document's measured OCR body glyph height and pitch."""
     sizes, char_widths, pitches, para_gaps = [], [], [], []
@@ -512,6 +523,7 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              style=style, single_spacing=single_spacing,
                              shading_padding=shading_padding,
                              scan_styles=styles_map if style else None,
+                             page_break_before=item.get('start_section_page', False),
                              tab_stops=raw_stops)
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
@@ -570,6 +582,8 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
                 previous, current = layout[-1], content.pop(0)
                 previous['text'], previous['runs'] = join_paragraph_text(previous, current, reflow=True)
                 previous['line_count'] += current['line_count']
+            elif layout and _starts_table_section(content, height):
+                content[0]['start_section_page'] = True
             layout.extend(content)
         margins = tuple(value*ratio for value in map(min, zip(*margins_by_page))) if margins_by_page else (36,36,36,36)
         index, record = indices[0]

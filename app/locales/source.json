@@ -2386,7 +2386,7 @@
     "app/ocr/scan_layout.py:404"
   ],
   "原 PDF 第 {p0} 页文字完整性校验失败，未保存 Word。": [
-    "app/ocr/word_export.py:877"
+    "app/ocr/word_export.py:879"
   ],
   "原 PDF 第 {p0} 页有图片文字待核对，已保留原样。": [
     "app/ocr/word_scan.py:360",
@@ -4592,7 +4592,7 @@
     "app/translation/ui.py:918"
   ],
   "已生成 Word（增强扫描版式）。请核对识别文字及关键表格。": [
-    "app/ocr/word_export.py:950"
+    "app/ocr/word_export.py:952"
   ],
   "已用管理密码打开": [
     "app/signatureui.py:105"
@@ -7939,7 +7939,7 @@
     "app/arrowstyleui.py:295"
   ],
   "正在还原 Word 页面 · 第 {p0}/{p1} 页": [
-    "app/ocr/word_export.py:808"
+    "app/ocr/word_export.py:810"
   ],
   "正在远程下载更新包": [
     "app/updateui.py:669"
