@@ -299,7 +299,69 @@ def raster_grid_lines(page, *, incomplete=None, include_inline=False, horizontal
     # Dense, large tables lose their thin rules when reduced to a 1600px page.
     scale = min(2, 3200 / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=p.Matrix(scale, scale), colorspace=p.csGRAY, alpha=False, annots=False)
-    return _grid_lines(pix, scale, incomplete, horizontal_support=horizontal_support, scan_frames=scan_frames)
+    lines = _grid_lines(pix, scale, incomplete, horizontal_support=horizontal_support, scan_frames=scan_frames)
+    if not lines and scan_frames is not None:
+        return _shaded_grid(pix, scale)
+    return lines
+
+
+def _shaded_grid(pix, scale):
+    """Recover a dense, dark-headed grid when textured fill broke the contrast ridges."""
+    from itertools import groupby
+    from PIL import Image, ImageFilter
+
+    image = Image.frombytes('L', (pix.width, pix.height), pix.samples)
+    # Look for a broad shaded strip first. Plain scans and sparse charts stay
+    # on the original path. Limit dilation to one pixel of registration error.
+    shade = image.resize((1, image.height), Image.Resampling.BOX).tobytes()
+    if min(shade) > 165:
+        return []
+    ink = image.point(lambda x: 255 if x < 80 else 0).filter(ImageFilter.MaxFilter(3))
+
+    def tracks(mask, fraction):
+        projection = mask.resize((1, mask.height), Image.Resampling.BOX).tobytes()
+        for on, group in groupby(enumerate(projection), lambda p: p[1] > 255 * fraction):
+            if on:
+                band = [i for i, _ in group]
+                if len(band) <= 5 * scale:
+                    yield round(mean(band))
+
+    ys = list(tracks(ink, .55))
+    if (not 8 <= len(ys) <= 160 or ys[-1] - ys[0] < pix.height * .15
+            or sum(s < 165 for s in shade[ys[0]:ys[3]]) < 6 * scale):
+        return []
+    strip = ink.crop((0, ys[0], ink.width, ys[-1]))
+    xs = list(tracks(strip.transpose(Image.Transpose.TRANSPOSE), .75))
+    if (not 4 <= len(xs) <= 40 or xs[-1] - xs[0] < .55 * pix.width
+            or any(b - a < max(8, 5 * scale) for coords in (xs, ys) for a, b in zip(coords, coords[1:]))):
+        return []
+
+    def point(x, y):
+        # Include the outside half of the final stroke: the half-open cell
+        # interval otherwise strands digits centred exactly on that rule.
+        outer = 1.5 if x == xs[-1] else 0
+        return ((x + pix.x) / scale + outer, (y + pix.y) / scale)
+
+    result = []
+    for y in ys:
+        row = ink.crop((xs[0], y-2, xs[-1], y+3))
+        if max(row.resize((1, 5), Image.Resampling.BOX).tobytes()) < .76 * 255:
+            return []
+        result.append((point(xs[0], y), point(xs[-1], y)))
+    for x in xs:
+        # A group heading can span several columns. Never extend a line
+        # through it. Demand continuous sides and dividers in the data rows.
+        start = None
+        for top, bottom in zip(ys, ys[1:]):
+            col = ink.crop((x-3, top+3, x+4, bottom-3))
+            supported = max(col.resize((7, 1), Image.Resampling.BOX).tobytes()) > .82 * 255
+            if not supported:
+                if start is not None or x in (xs[0], xs[-1]) or top >= ys[2]:
+                    return []
+            elif start is None:
+                start = top
+        result.append((point(x, start), point(x, ys[-1])))
+    return result
 
 
 def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None, scan_frames=None):

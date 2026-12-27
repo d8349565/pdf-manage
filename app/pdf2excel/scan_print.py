@@ -136,6 +136,53 @@ def fit_scan_page(ws, size):
     ws.print_options.horizontalCentered = True
 
 
+def _place_ruled_table(ws, size, tables, height):
+    """Fit the measured scan frame, leaving titles and notes in the same print area."""
+    if len(tables) != 1 or ws._images or not ws.page_setup.paperSize:
+        return
+    first, table = tables[0]
+    if (table.detection_strategy != 'raster_grid' or table.col_count != ws.max_column
+            or table.row_count < 3 or table.col_count < 2):
+        return
+    x0, y0, x1, y1 = table.bbox
+    w, h = size
+    if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h
+            and x1 - x0 >= .42 * w and y1 - y0 >= .1 * h):
+        return
+    columns = [ws.column_dimensions[get_column_letter(i)] for i in range(1, table.col_count + 1)]
+    last = first + table.row_count
+    # In the Office PDF renderer the row advance is slightly smaller than
+    # the stored height. Keep the correction separate from the text minima.
+    def printed(start, stop):
+        return .97 * sum(height(i) for i in range(start, stop))
+
+    header = printed(1, first)
+    grid = printed(first, last)
+    tail = printed(last, ws.max_row + 1)
+    # Excel rounds each grid track and row to printer pixels. Fit-to-page only
+    # shrinks, so grow the shorter axis before applying the original margins.
+    sheet_width = sum(c.width for c in columns) * 5.5
+    target_width, target_height = x1 - x0, y1 - y0
+    ratio = max(1, sheet_width / target_width, grid / target_height,
+                (grid + tail) / max(1, h - y0 - 18))
+    if not sheet_width or not grid:
+        return
+    ratio = min(ratio, 1.35)
+    widen = target_width * ratio / sheet_width
+    stretch = target_height * ratio / grid
+    if (widen > 1.5 or stretch > 1.5 or any(c.width * widen > 255 for c in columns)
+            or any(height(i) * stretch > 409 for i in range(first, last))):
+        return
+    for c in columns:
+        c.width *= max(1, widen)
+    for i in range(first, last):
+        ws.row_dimensions[i].height = height(i) * max(1, stretch)
+    margins = ws.page_margins
+    margins.left = max(.2, x0 / 72)
+    margins.right = max(.2, (w - x1) / 72)
+    margins.top = max(.2, (y0 - header / ratio) / 72)
+
+
 def _balance_page(ws, size, edges, height, cancel):
     """Trade surplus paper width for fewer wrapped lines before fitting to one page."""
     available, printable = _printable_area(ws, size)
@@ -351,3 +398,4 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_
         for start, table in tables:
             _align_period_rows(ws, start, table)
         _balance_page(ws, size, edges, height, cancel)
+        _place_ruled_table(ws, size, tables, height)

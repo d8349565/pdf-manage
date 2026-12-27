@@ -185,7 +185,8 @@ def _write_editable_page(wb, page, *, scan_size=None, cancel=None):
         if item['kind'] == 'table':
             table = item['table']
             table_rows.append((row, table))
-            _write_cells(ws, table, row_offset=row - 1, enable_filter=len(tables) == 1, cancel=cancel)
+            _write_cells(ws, table, row_offset=row - 1, enable_filter=len(tables) == 1, cancel=cancel,
+                         scan_grid=bool(scan_size) and table.detection_strategy == 'raster_grid')
             row += table.row_count
             continue
         if edges:
@@ -240,7 +241,7 @@ def _write_table(wb: openpyxl.Workbook, table: TableModel, sheet_name: str, *, c
     _write_cells(ws, table, enable_filter=True, cancel=cancel)
 
 
-def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=False,
+def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=False, scan_grid=False,
                  columns: list[int] | None = None, rows: list[int] | None = None, cancel=None) -> None:
     """Write native table cells to their own sheet or a page's shared column grid."""
     # Check before openpyxl replaces covered cells with empty placeholders.
@@ -314,9 +315,9 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
             # code beside a left-aligned date can also look like one long number.
             style = replace(style, horizontal=cell_model.style.horizontal or style.horizontal,
                             vertical=cell_model.style.vertical if cell_model.row_span > 1 else 'center')
-        if header:
+        if header and not scan_grid:
             style = replace(style, fill_color=header_fill or '#E8EEF3', font_color=header_ink or '#253347')
-        _apply_style(cell, style)
+        _apply_style(cell, style, rule_color='424242' if scan_grid else None)
         if cell_model.text:
             width = sum(table.col_widths[cell_model.col:cell_model.col + cell_model.col_span])
             lengths = [sum(1 if east_asian_width(ch) in 'WF' else .53 for ch in line)
@@ -383,7 +384,7 @@ def _color_hex_to_excel(hex_color: str | None) -> str | None:
         return None
     return hex_color.lstrip('#')
 
-def _apply_style(cell, style: CellStyle) -> None:
+def _apply_style(cell, style: CellStyle, *, rule_color=None) -> None:
     """
     将 CellStyle 应用于 openpyxl 单元格。
     映射:
@@ -431,13 +432,13 @@ def _apply_style(cell, style: CellStyle) -> None:
     # 边框
     border_kwargs = {}
     if style.border_left:
-        border_kwargs['left'] = _side(style.border_left)
+        border_kwargs['left'] = _side(style.border_left, rule_color)
     if style.border_right:
-        border_kwargs['right'] = _side(style.border_right)
+        border_kwargs['right'] = _side(style.border_right, rule_color)
     if style.border_top:
-        border_kwargs['top'] = _side(style.border_top)
+        border_kwargs['top'] = _side(style.border_top, rule_color)
     if style.border_bottom:
-        border_kwargs['bottom'] = _side(style.border_bottom)
+        border_kwargs['bottom'] = _side(style.border_bottom, rule_color)
         
     if border_kwargs:
         cell.border = Border(**border_kwargs)

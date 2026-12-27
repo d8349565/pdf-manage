@@ -449,6 +449,8 @@ def _write_section(body, layout, width, height, margins, references, break_type,
     layout, attached = _side_figures(layout)
     if scanned_page:
         pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available)
+        from app.ocr.scan_typography import body_pitch, format_scan_paragraph
+        pitch_target = body_pitch(layout, styles_map['ScanBody'].size) if font_scale == 1 and not attached else None
     keep_paired = _keep_paired_columns(layout, content_height)
     compact_lines = defaultdict(int)
     body_style = styles_map['ScanBody']
@@ -493,11 +495,19 @@ def _write_section(body, layout, width, height, margins, references, break_type,
             if previous and previous['kind'] == 'table':
                 paragraph(body, size=1, after=0, line_height=max(1.3, before))
             offset = min(max(0, left-column_left), max(0, room-sum(item['table'].col_widths)))
+            cell_scale = 1
+            if scanned_page and pitch_limit < 1 and bottom-top > content_height * .55:
+                # A long, wrapped note can expand an at-least row beyond
+                # its scan box. Reserve space for remaining text and figures.
+                needed = _table_extent(item, styles_map)
+                if needed > bottom-top:
+                    cell_scale = max(.86, ((bottom-top) / needed) ** .5)
             node = write_table(body, item['table'], room-offset, content_height, cell_runs=item['cell_runs'],
                                inline_left=offset, structured=True, reflow=True,
                                border_colour=item.get('border_colour', '606060'),
                                picture_writer=partial(add_picture, available_height=content_height-8),
                                compact_rows=scanned_page and pitch_limit < 1.05,
+                               scan_font_scale=cell_scale,
                                standard_scan=item.get('scanned', False), scan_styles=styles_map)
             _check_table(node, item)
         elif item['kind'] == 'image':
@@ -568,7 +578,20 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                 before = 0
                 if previous:
                     before = max(0, top - previous['bbox'][3] - style_spec.size * .5) * gap_scale
+                    if previous.get('rule_gap') and pitch_target and line_multiple > 1:
+                        # The border consumes extra leading. Keep the original
+                        # gap on headings already packed to single spacing.
+                        distance = top - previous['bbox'][3]
+                        advance = min(pitch_target, style_spec.size * SCAN_LINE_FACTOR * line_multiple)
+                        before = min(before, max(0, distance - previous['rule_gap'] - advance + style_spec.size*1.4))
                 after = 0
+                if (pitch_target and style == 'ScanBody' and item['line_count'] >= 2
+                        and not raw_stops and not item.get('list_indent') and not item.get('fill_bbox')):
+                    units = sum(1 if ord(c) > 127 else .55 for c in item['text'])
+                    floor = (units * style_spec.size + indent) / item['line_count']
+                    if floor + style_spec.size <= right - left and right - left >= room * .65:
+                        left_indent = left_gap
+                        right_indent = right_gap
             node = paragraph(body, item['text'], size=item['size'], bold=item['bold'], runs=item.get('runs'),
                              heading_level=item.get('heading_level'), colour=item.get('colour'),
                              fill_colour=item.get('fill_colour'), alignment=align, before=before, after=after,
@@ -581,6 +604,8 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              shading_padding=shading_padding,
                              scan_styles=styles_map if style else None,
                              tab_stops=raw_stops)
+            if scanned_page and style:
+                format_scan_paragraph(node, item, style, style_spec.size, pitch_target, line_multiple, room)
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
             for figure in attached[id(item)]:
@@ -628,6 +653,8 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
             if scanned:
                 from app.ocr.word_columns import restore_open_columns
                 items = restore_open_columns(doc[index], items)
+                from app.ocr.scan_typography import mark_letterhead
+                mark_letterhead(doc[index], [item for item in items if not item.get('role')])
             warnings.extend(record['warnings'])
             _check_page_text(doc[index], items)
             if ratio < 1:
@@ -643,10 +670,16 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
                 previous['line_count'] += current['line_count']
             layout.extend(content)
         margins = tuple(value*ratio for value in map(min, zip(*margins_by_page))) if margins_by_page else (36,36,36,36)
+        index, record = indices[0]
         if scanned and layout:
             top = min(item['bbox'][1] for item in layout)
             margins = (margins[0], max(margins[1], min(top - 4, height * .35)), *margins[2:])
-        index, record = indices[0]
+            # Word positions the actual footer above the bottom margin. Small
+            # trailing scan marks must not push the final paragraph to a new page.
+            footer_lines = sum(role[0] == 'footer' for role in _roles(record, index))
+            if footer_lines:
+                reserve = 9 + footer_lines * scan_styles['ScanMargin'].size * SCAN_LINE_FACTOR
+                margins = (*margins[:3], max(margins[3], reserve))
         # A separate page need not duplicate the same running header/footer.
         if key != last_key:
             references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins,
