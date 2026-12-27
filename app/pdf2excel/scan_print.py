@@ -1,4 +1,4 @@
-"""Fit native scan cells to paper without hard page breaks or shrinking long tables."""
+"""Size editable scan cells and distinguish source pages from free-standing tables."""
 from copy import copy
 from functools import lru_cache
 from math import ceil
@@ -119,6 +119,18 @@ def _paper(ws, size, sheet_width):
     return printable / max(.1, scale)
 
 
+def fit_scan_page(ws, size):
+    """One scanned source page owns this entire worksheet, including its notes."""
+    from openpyxl.worksheet.page import PageMargins
+    ws.page_margins = PageMargins(left=.25, right=.25, top=.25, bottom=.25,
+                                  header=.1, footer=.1)
+    _paper(ws, size, 0)
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.scale = None
+    ws.page_setup.fitToWidth = ws.page_setup.fitToHeight = 1
+    ws.print_options.horizontalCentered = True
+
+
 def _repeat_rows(table, heads):
     """Close the title band over vertical merges only for confirmed subheadings."""
     while 0 < heads < table.row_count:
@@ -144,7 +156,7 @@ def _repeat_rows(table, heads):
     return 0
 
 
-def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=()):
+def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_page=False):
     """Prevent scan text clipping and reclaim minor padding without adding hard page breaks."""
     # Keep short English words intact in stacked, multilingual scan headings.
     # Excel wraps a word even if it only exceeds the column by one glyph.
@@ -224,7 +236,7 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=()):
             for r, spare in slack.items():
                 ws.row_dimensions[r].height = height(r) - min(spare, ceil(spare * excess / room))
         printed = sum(height(r) for r in range(1, end + 1))
-        if printed > budget:
+        if not source_page and printed > budget:
             repeat = _repeat_rows(table, heads)
             if repeat:
                 ws.print_title_rows = f'{start}:{start + repeat - 1}'

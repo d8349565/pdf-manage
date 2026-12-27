@@ -99,6 +99,22 @@ def test_tilted_scan_labels_rotate_without_clipping():
     rotated = [c for row in ws for c in row if c.value == 'Category One'][0]
     assert rotated.alignment.textRotation == 45
     assert not rotated.alignment.shrink_to_fit
+    assert ws.page_setup.fitToHeight == ws.page_setup.fitToWidth == 1
+    assert not ws.print_title_rows and '$A$2:' in ws.print_area
+
+
+def test_one_source_page_prints_its_table_and_notes_together_without_forcing_native_pdfs():
+    table = native_table(38, 18)
+    note = dict(kind='text', bbox=(0, 712, 290, 730), text='Last line', size=10, bold=False)
+    page = dict(page_no=1, width=595, height=842, structured=True,
+                items=[dict(kind='table', table=table, bbox=table.bbox), note])
+    for scanned in (True, False):
+        sheet = reopen(build_workbook([], pages=[page], scan_sizes={1: (595, 842)} if scanned else {}))
+        assert sheet.page_setup.fitToWidth == 1
+        assert sheet.page_setup.fitToHeight == (1 if scanned else 0)
+        assert sheet.cell(sheet.max_row, 1).value == 'Last line'
+        assert sheet.print_area.endswith(f'${sheet.max_row}') and not sheet.row_breaks.brk
+        assert not sheet.print_title_rows
 
 
 @pytest.mark.parametrize('mode', ['layout', 'editable', 'tables'])

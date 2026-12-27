@@ -209,7 +209,10 @@ def _write_editable_page(wb, page, *, scan_size=None, cancel=None):
     ws.print_area = f'A1:{get_column_letter(ws.max_column)}{max(ws.max_row, row - 1)}'
     if scan_size and table_rows:
         from app.pdf2excel.scan_print import fit_scan_sheet
-        fit_scan_sheet(ws, scan_size, table_rows, text_rows, cancel, gaps=gaps)
+        fit_scan_sheet(ws, scan_size, table_rows, text_rows, cancel, gaps=gaps, source_page=True)
+    if scan_size:
+        from app.pdf2excel.scan_print import fit_scan_page
+        fit_scan_page(ws, scan_size)
 
 
 def _write_table(wb: openpyxl.Workbook, table: TableModel, sheet_name: str, *, cancel=None) -> None:

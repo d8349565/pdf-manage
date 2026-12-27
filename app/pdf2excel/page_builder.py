@@ -281,9 +281,15 @@ def write_page(wb,page, *, cancel=None, scanned=False):
     _merge_text_regions(ws, text_regions, table_regions, cancel)
     if directions:
         _scan_directions(ws, directions)
-    ws.print_title_rows='1:1'
-    ws.print_area=f'A1:{get_column_letter(last_column)}{max(1,rows[-1]-1)}'
+    # The first row identifies the worksheet in Excel. Keep it off the source print.
+    first = 2 if scanned and rows[-1] > 2 else 1
+    ws.print_area=f'A{first}:{get_column_letter(last_column)}{max(1,rows[-1]-1)}'
     ws.page_setup.orientation='landscape' if page['width']>page['height'] else 'portrait'
-    ws.page_setup.fitToWidth=1; ws.page_setup.fitToHeight=0
-    ws.sheet_properties.pageSetUpPr.fitToPage=True
-    ws.oddFooter.center.text=f"原 PDF 第 {page['page_no']} 页"
+    if scanned:
+        from app.pdf2excel.scan_print import fit_scan_page
+        fit_scan_page(ws, (page['width'], page['height']))
+    else:
+        ws.print_title_rows='1:1'
+        ws.page_setup.fitToWidth=1; ws.page_setup.fitToHeight=0
+        ws.sheet_properties.pageSetUpPr.fitToPage=True
+        ws.oddFooter.center.text=f"原 PDF 第 {page['page_no']} 页"
