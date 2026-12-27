@@ -125,6 +125,24 @@ def test_combined_multi_page_table_does_not_inherit_single_page_scaling():
     assert ws.print_title_rows == '$1:$1'
 
 
+def test_period_label_keeps_year_numeric_and_never_merges_over_a_value():
+    from app.pdf2excel.scan_print import _align_period_rows
+    table = native_table(8)
+    table.detection_strategy = 'record_bands'
+    ws = openpyxl.Workbook().active
+    table.cells = []
+    for i in range(4):
+        ws.append(['年度\nYear', 144 + i, 220 + i])
+        ws.append([2018 + i, None, 0 if i == 3 else None])
+    for row in ws.rows:
+        for c in row:
+            table.cells.append(CellModel(c.row-1, c.column-1, '' if c.value is None else str(c.value), c.value))
+    _align_period_rows(ws, 1, table)
+    assert 'B1:B2' in ws.merged_cells and 'C5:C6' in ws.merged_cells
+    assert 'B7:B8' not in ws.merged_cells and ws['C8'].value == 0
+    assert ws['A2'].data_type == 'n' and ws['A2'].value == 2018
+
+
 def test_dense_wrapped_rows_use_available_width_without_changing_values():
     table = native_table(35)
     page = dict(page_no=1, width=595, height=842, structured=True,

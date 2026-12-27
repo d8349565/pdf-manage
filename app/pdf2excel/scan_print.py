@@ -219,6 +219,42 @@ def _repeat_rows(table, heads):
     return 0
 
 
+def _align_period_rows(ws, start, table):
+    """Centre values over the full bilingual period label. Keep the year numeric."""
+    if table.detection_strategy != 'record_bands' or ws.auto_filter.ref:
+        return
+    rows = {}
+    for cell in table.cells:
+        if cell.row_span == cell.col_span == 1:
+            rows.setdefault(cell.row, {})[cell.col] = cell
+    candidates = {}
+    for i, lower in rows.items():
+        upper = rows.get(i-1, {})
+        if len(lower) != table.col_count or len(upper) != table.col_count:
+            continue
+        year = lower[0].value
+        label = upper[0].text
+        if (type(year) is not int or not 1000 <= year <= 9999 or '\n' not in label
+                or not re.search(r'年|\byear\b', label, re.I)
+                or any(c.text.strip() or c.value not in (None, '') for j,c in lower.items() if j)
+                or sum(type(c.value) in (int, float) for j,c in upper.items() if j) < 2):
+            continue
+        candidates[i] = year
+    if len(candidates) < 3:
+        return
+    for i, year in candidates.items():
+        if not any(abs(candidates.get(j, year)-year) == 1 for j in (i-2, i+2)):
+            continue
+        row = start+i
+        for j in range(2, table.col_count+1):
+            ws.merge_cells(start_row=row-1, end_row=row, start_column=j, end_column=j)
+        for r in (row-1, row):
+            cell = ws.cell(r, 1)
+            alignment = copy(cell.alignment)
+            alignment.horizontal = 'center'
+            cell.alignment = alignment
+
+
 def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_page=False):
     """Prevent scan text clipping and reclaim minor padding without adding hard page breaks."""
     # Keep short English words intact in stacked, multilingual scan headings.
@@ -312,4 +348,6 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_
                         al.vertical = 'top'
                         cell.alignment = al
     if source_page:
+        for start, table in tables:
+            _align_period_rows(ws, start, table)
         _balance_page(ws, size, edges, height, cancel)
