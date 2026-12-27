@@ -326,7 +326,7 @@ def test_scan_reflow_rejoins_prose_at_the_observed_wide_line_spacing(tmp_path):
     assert '第二天继续核对晚班登记册。' in paragraphs
 
 
-def test_default_scan_export_uses_named_fixed_word_styles(tmp_path):
+def test_default_scan_export_uses_named_adaptive_word_styles(tmp_path):
     source, target = tmp_path / 'scan.pdf', tmp_path / 'scan.docx'
     make_recognized_pages(source, [[
         ((164,75), '馆藏巡检记录', 28),
@@ -344,12 +344,14 @@ def test_default_scan_export_uses_named_fixed_word_styles(tmp_path):
     root, _ = export(source, target)
     with ZipFile(target) as archive:
         styles = ET.fromstring(archive.read('word/styles.xml'))
+    # This narrow scan reaches the 8.5 pt body floor. The heading hierarchy
+    # and auto line pitch belong to the named styles, never to individual runs.
     specimens = (
-        ('馆藏巡检记录', 'ScanTitle', 'SimHei', 44),
-        ('交接检查', 'ScanHeading1', 'SimHei', 36),
-        ('设备检查', 'ScanHeading2', 'Microsoft YaHei', 28),
-        ('备用钥匙', 'ScanHeading3', 'Microsoft YaHei', 24),
-        ('先在登记册上记录', 'ScanBody', 'Microsoft YaHei', 21),
+        ('馆藏巡检记录', 'ScanTitle', 'SimHei', 32),
+        ('交接检查', 'ScanHeading1', 'SimHei', 28),
+        ('设备检查', 'ScanHeading2', 'Microsoft YaHei', 24),
+        ('备用钥匙', 'ScanHeading3', 'Microsoft YaHei', 21),
+        ('先在登记册上记录', 'ScanBody', 'Microsoft YaHei', 17),
     )
     for phrase, identity, font, size in specimens:
         node = next(entry for entry in root.findall(f'.//{{{W}}}body/{{{W}}}p') if phrase in text(entry))
@@ -359,7 +361,7 @@ def test_default_scan_export_uses_named_fixed_word_styles(tmp_path):
         rpr = style.find(f'{{{W}}}rPr')
         assert rpr.find(f'{{{W}}}rFonts').get(f'{{{W}}}eastAsia') == font
         assert rpr.find(f'{{{W}}}sz').get(f'{{{W}}}val') == str(size)
-    assert style.find(f'{{{W}}}pPr/{{{W}}}spacing').get(f'{{{W}}}line') == '312'
+    assert style.find(f'{{{W}}}pPr/{{{W}}}spacing').get(f'{{{W}}}line') == '348'
 
 
 def test_reflow_picture_fits_content_height_without_stretching():
