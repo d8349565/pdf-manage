@@ -167,6 +167,59 @@ def fill_missing_digits(page, tables, runtime_dir, cancel):
                                              style=replace(cell.style, horizontal='right'))
 
 
+def _slash_shape(page, bounds):
+    """Require a single, straight diagonal, with no stem, hook, serif or baseline."""
+    box = p.Rect(bounds) + (2, 2, -2, -2)
+    if box.is_empty or max(box.width, box.height) > 150:
+        return None
+    pix = page.get_pixmap(dpi=240, clip=box, colorspace=p.csGRAY, alpha=False, annots=False)
+    mask = Image.frombytes('L', (pix.width, pix.height), pix.samples).point(lambda g: 255 if g < 160 else 0)
+    area = mask.getbbox()
+    if not area or min(area[0], area[1], pix.width-area[2], pix.height-area[3]) < 2:
+        return None
+    ink = mask.crop(area)
+    w, h = ink.size
+    if not 12 <= h <= 100 or not .2 < w / h < .85:
+        return None
+    centers = []
+    for i in range(h):
+        span = ink.crop((0, i, w, i+1)).getbbox()
+        if not span or span[2] - span[0] > h * .22:
+            return None
+        centers.append((span[0]+span[2])/2)
+    mid, x = (h-1)/2, sum(centers)/h
+    slope = sum((i-mid)*(v-x) for i,v in enumerate(centers)) / sum((i-mid)**2 for i in range(h))
+    if (-.7 < slope < -.22
+            and max(abs(v-x-slope*(i-mid)) for i,v in enumerate(centers)) < min(1.6, max(.9, h*.03))):
+        return h, slope
+    return None
+
+
+def restore_slashes(page, tables, cancel):
+    """A scanned '1' can only be changed if a slash in the same table matches its ink."""
+    for table in tables:
+        if table.detection_strategy != 'raster_grid' or page.rotation:
+            continue
+        cells = [(i,c) for i,c in enumerate(table.cells) if c.bbox and c.text in ('1', '/')
+                 and c.row_span == c.col_span == 1]
+        if not 3 <= len(cells) <= 200 or not any(c.text == '/' for _,c in cells):
+            continue
+        support = Counter(c.col for _,c in cells)
+        refs = []
+        for _,cell in cells:
+            check_cancel(cancel)
+            if cell.text == '/' and (shape := _slash_shape(page, cell.bbox)):
+                refs.append(shape)
+        for i,cell in cells:
+            check_cancel(cancel)
+            if not refs or cell.value != 1 or support[cell.col] < 3:
+                continue
+            shape = _slash_shape(page, cell.bbox)
+            if shape and any(.88 <= shape[0]/h <= 1.12 and abs(shape[1]-s) < .045 for h,s in refs):
+                table.cells[i] = replace(cell, text='/', value='/', number_format=None,
+                                         style=replace(cell.style, horizontal='center'))
+
+
 def _second_line(readings, box, original):
     """Accept only two distinct lines in the same cell, with the first already known."""
     if len(readings) != 2:

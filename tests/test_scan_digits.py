@@ -65,3 +65,22 @@ def test_second_label_must_match_existing_first_line_and_use_its_own_baseline():
     assert scan_digits._second_line([top, bottom, bottom], cell, 'AcmeCo') is None
     bottom[0].confidence = .8
     assert scan_digits._second_line([top, bottom], cell, 'AcmeCo') is None
+
+
+def test_replace_one_only_with_matching_diagonal_and_same_table_reference():
+    import pymupdf as p
+    cells = []
+    with p.open() as pdf:
+        page = pdf.new_page(width=100, height=180)
+        for i in range(5):
+            y = 10 + i*30
+            page.draw_line((42, y+7), (37 if i != 3 else 42, y+22), width=1.4)
+            if i == 4:
+                page.draw_line((36, y+22), (45, y+22), width=1.4)
+            cells.append(CellModel(i, 1, '1', 1, bbox=(20,y,60,y+30)))
+        grid = SimpleNamespace(cells=cells, detection_strategy='raster_grid')
+        scan_digits.restore_slashes(page, [grid], None)
+        assert [c.value for c in cells] == [1]*5
+        cells[0] = CellModel(0, 1, '/', '/', bbox=cells[0].bbox)
+        scan_digits.restore_slashes(page, [grid], None)
+        assert [c.value for c in cells] == ['/', '/', '/', 1, 1]
