@@ -2112,7 +2112,7 @@ class ConversionThread(QThread):
                 cancel_check=c_check,
                 content_mode=self.content_mode,
                 expected_target=self.expected_target,
-                expected_source=expected_source,
+                expected_source=expected_source, scan_indices=self.scan_indices, ocr_runtime=self.ocr_runtime,
             )
         except (InterruptedError, OperationCancelled):
             self.error_message = tr('转换已被取消')

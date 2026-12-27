@@ -62,6 +62,8 @@ def convert_pdf_to_excel(
     content_mode: str | None = None,
     expected_target=_TARGET_UNCONFIRMED,
     expected_source=None,
+    scan_indices=(),
+    ocr_runtime=None,
 ) -> tuple[ConversionResult, QualityReport]:
     """
     转换电子版 PDF 为 Excel (XLSX) 格式的主入口。
@@ -167,6 +169,9 @@ def convert_pdf_to_excel(
                 check_cancelled()
                 warnings.extend(page_warnings)
                 tables = [item['table'] for item in layout if item['kind'] == 'table']
+                if tables and scan_indices and page_idx in scan_indices and page_idx + 1 in scan_sizes:
+                    from app.ocr.scan_digits import fill_missing_digits
+                    fill_missing_digits(page, tables, ocr_runtime, cancel_check)
                 if tables:
                     pages_with_tables += 1
                     all_tables.extend(tables)
