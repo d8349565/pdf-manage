@@ -178,7 +178,7 @@ def make_recognized_pages(path, pages, *, artwork=None, fontname='china-s'):
         recognized.save(path)
 
 
-def test_scan_reflow_joins_page_spanning_prose_and_moves_footer_to_its_own_part(tmp_path):
+def test_scan_reflow_keeps_page_spanning_prose_on_separate_pages_with_running_footer(tmp_path):
     source, target = tmp_path / 'scan.pdf', tmp_path / 'scan.docx'
     make_recognized_pages(source, [
         [((45, 94), '夜班交接', 20), ((430, 36), '值班记录', 10), ((45, 36), '公园办公室', 10),
@@ -188,11 +188,17 @@ def test_scan_reflow_joins_page_spanning_prose_and_moves_footer_to_its_own_part(
     ])
     root, _ = export(source, target)
     body = root.find(f'{{{W}}}body')
-    assert any('确认走廊通道无阻后' in text(node) for node in body.findall(f'{{{W}}}p'))
+    paragraphs = body.findall(f'{{{W}}}p')
+    last = next(i for i, node in enumerate(paragraphs) if '确认走廊' in text(node))
+    assert text(paragraphs[last]).endswith('确认走廊')
+    assert text(paragraphs[last + 1]).startswith('通道无阻后')
+    assert paragraphs[last].find(f'{{{W}}}pPr/{{{W}}}sectPr') is not None
     assert '夜班记录' not in text(body)
-    assert len(list(root.iter(f'{{{W}}}sectPr'))) == 1
+    sections = list(root.iter(f'{{{W}}}sectPr'))
+    assert [s.find(f'{{{W}}}type').get(f'{{{W}}}val') for s in sections] == ['continuous', 'nextPage']
     with ZipFile(target) as archive:
         footer = ET.fromstring(archive.read('word/footer1.xml'))
+        assert 'word/footer2.xml' not in archive.namelist()
     assert '夜班记录' in text(footer)
     assert [node.get(f'{{{W}}}instr') for node in footer.iter(f'{{{W}}}fldSimple')] == ['PAGE', 'NUMPAGES']
 
@@ -232,8 +238,10 @@ def test_scan_reflow_joins_a_ragged_print_line_before_the_page_boundary(tmp_path
          ((45, 675), 'Night log', 9), ((420, 675), 'Page 2 of 2', 9)],
     ], fontname='Times-Roman')
     root, _ = export(source, target)
-    assert any('the recorded key with the building attendant in the main lobby until the cleanup team' in text(node)
-               for node in root.findall(f'.//{{{W}}}body/{{{W}}}p'))
+    paragraphs = root.findall(f'.//{{{W}}}body/{{{W}}}p')
+    assert any(text(node).endswith('the recorded key with the building attendant in the main lobby')
+               for node in paragraphs)
+    assert any(text(node).startswith('until the cleanup team') for node in paragraphs)
 
 
 def test_scan_reflow_keeps_paired_titles_inside_their_columns(tmp_path):

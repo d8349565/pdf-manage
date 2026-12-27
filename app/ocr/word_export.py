@@ -37,6 +37,9 @@ class ScanParagraphStyle:
     outline_level: int | None = None
 
 
+# Measured single-line advance of the scan body font in Word, including leading.
+SCAN_LINE_FACTOR = 1.72
+
 SCAN_STYLES = {
     'ScanTitle': ScanParagraphStyle('扫描稿主标题', 22, 'SimHei', True, after=12, alignment='center'),
     'ScanHeading1': ScanParagraphStyle('扫描稿一级标题', 18, 'SimHei', True, before=12, after=6, outline_level=0),
@@ -106,7 +109,8 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
               after=4, before=0, first_line_indent=0, left_indent=0, right_indent=0,
               colour=None, fill_colour=None, line_height=None, alignment=None, fit_width=None, hidden=False,
               reflow=False, list_indent=0, tab_stops=(), picture_writer=None, keep_with_next=False,
-              shading_padding=(), style=None, single_spacing=False, scan_styles=None, page_break_before=False):
+              shading_padding=(), style=None, single_spacing=False, scan_styles=None,
+              line_multiple=None, font_scale=1):
     if not reflow and runs and all(run.get('hidden') for run in runs if run['text'].strip()):
         # OCR fonts describe the invisible search layer, not the scanned glyphs.
         runs=None
@@ -119,8 +123,6 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
         element(properties,'pStyle',val=f'Heading{heading_level}')
     if keep_with_next or reflow and heading_level:
         element(properties, 'keepNext')
-    if page_break_before:
-        element(properties, 'pageBreakBefore')
     element(properties, 'widowControl', val=int(reflow))
     if shading_padding:
         borders = element(properties, 'pBdr')
@@ -139,6 +141,8 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
     spacing = {side: round(points*20) for side,points in (('after',after),('before',before)) if points is not None}
     if line_height:
         spacing.update(line=round(max(size*1.25,line_height)*20), lineRule='atLeast' if reflow else 'exact')
+    elif reflow and line_multiple is not None:
+        spacing.update(line=round(240 * line_multiple), lineRule='auto')
     elif reflow and single_spacing:
         spacing.update(line=240, lineRule='auto')
     if spacing:
@@ -152,10 +156,10 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
         element(properties,'outlineLvl',val=heading_level-1)
     # Word's paragraph/cell-end mark otherwise keeps the 11pt default and
     # expands dense rows even when every visible run has a smaller font.
-    if not style:
+    if not style or font_scale < 1:
         mark=element(properties,'rPr')
-        element(mark,'sz',val=max(2,min(144,round(size*2))))
-        element(mark,'szCs',val=max(2,min(144,round(size*2))))
+        element(mark,'sz',val=max(2,min(144,round(size*font_scale*2))))
+        element(mark,'szCs',val=max(2,min(144,round(size*font_scale*2))))
     if not text and not runs:
         return node
     chunks=runs or [dict(text=text)]
@@ -183,6 +187,9 @@ def paragraph(parent, text='', *, size=11, bold=False, italic=False, font=None, 
         if not style:
             element(run_properties, 'sz', val=max(2, min(3276, round(run_size*2))))
             element(run_properties, 'szCs', val=max(2, min(3276, round(run_size*2))))
+        elif font_scale < 1:
+            for tag in ('sz', 'szCs'):
+                element(run_properties, tag, val=round(size * font_scale * 2))
         if fit_width and not runs:
             element(run_properties, 'fitText', val=max(20, round(fit_width*20)))
         if fit_width and runs and chunk.get('bbox') and not chunk.get('scanned'):
@@ -320,7 +327,7 @@ def picture(parent,item,identity,index,available, *, positioned=False, in_paragr
 
 def write_table(body, table, available=None, available_height=None, *, positioned=False, cell_runs=None,
                 source_grid=False, inline_left=None, border_colour='606060', structured=False,
-                reflow=False, picture_writer=None, standard_scan=False, scan_styles=None):
+                reflow=False, picture_writer=None, standard_scan=False, scan_styles=None, compact_rows=False):
     import pymupdf as p
     from app.pdf2excel.table_structure import table_structure
     styles_map = scan_styles or SCAN_STYLES
@@ -508,6 +515,9 @@ def write_table(body, table, available=None, available_height=None, *, positione
                       reflow=reflow, keep_with_next=bool(keep_rows and row < table.row_count-1),
                       style=('ScanTableHeader' if header_row else 'ScanTableBody') if standard_scan else None,
                       scan_styles=styles_map if standard_scan else None,
+                      line_multiple=(max(.9, cell_height / (size * SCAN_LINE_FACTOR * line_count))
+                                     if standard_scan and compact_rows and cell_height < size * SCAN_LINE_FACTOR * line_count
+                                     else None),
                       single_spacing=standard_scan and cell_height <= size*2.1*line_count,
                       picture_writer=(lambda node, item: picture_writer(node, item, cell_width-2*padding-left_indent-right_indent))
                       if picture_writer else None)

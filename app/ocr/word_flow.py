@@ -5,12 +5,13 @@ from itertools import groupby
 from functools import partial
 import re
 import statistics
+from math import ceil
 from unicodedata import normalize
 from xml.etree import ElementTree as ET
 
 from app.documentlayout import join_paragraph_text
 from app.output import check_cancel
-from app.ocr.word_export import (W, SCAN_STYLES, attach_section, character_counts, column_settings, element, page_margins,
+from app.ocr.word_export import (W, SCAN_STYLES, SCAN_LINE_FACTOR, attach_section, character_counts, column_settings, element, page_margins,
                                  paragraph, picture, scaled_layout, section, write_table)
 from app.pdf2excel.analyzer import text_rows
 
@@ -99,6 +100,17 @@ def _section_key(entry):
         else:
             norm_roles.append((role, tokens))
     return round(record['width'], 1), round(record['height'], 1), tuple(norm_roles)
+
+
+def _page_groups(pages):
+    """Keep scan pages independent while retaining continuous native PDF prose."""
+    def key(entry):
+        index, record = entry
+        scan = any(_uses_scan_style(item) for item in record['items'])
+        return _section_key(entry), index if scan else None
+
+    for (section_key, source), group in groupby(enumerate(pages), key=key):
+        yield section_key, list(group), source is not None
 
 
 def _references(roles, available_roles, parts, links, ratio, index, width, margins, *, scan_styles=None):
@@ -299,17 +311,6 @@ def _is_caption(owner, item):
                          item['text'].strip(), flags=re.IGNORECASE))
 
 
-def _starts_table_section(content, height):
-    """Respect a new numbered scan section with its own captioned table."""
-    if not content:
-        return False
-    first = content[0]
-    return bool(first['kind'] == 'text' and first.get('scanned') and first.get('line_count') == 1
-                and first.get('column', -1) == -1 and first['bbox'][1] < height * .15
-                and re.fullmatch(r'\d{1,2}、[^。！？：；]{2,28}', first['text'].strip())
-                and any(b['kind'] == 'table' and _is_caption(b, a) for a, b in zip(content, content[1:])))
-
-
 def adaptive_scan_styles(pages):
     """Derive editable Word scan styles from the document's measured OCR body glyph height and pitch."""
     sizes, char_widths, pitches, para_gaps = [], [], [], []
@@ -356,7 +357,7 @@ def adaptive_scan_styles(pages):
     body_size = max(8.5, min(14.0, round(target_sz * 2) / 2))
     if len(pitches) >= 2:
         med_pitch = statistics.median(pitches)
-        # Microsoft YaHei's single-line (1.0x auto) advance in Word is ~1.32x font size.
+        # Nominal style spacing. The source-page budget below uses Word's full line advance.
         line_spacing = max(1.0, min(1.45, round((med_pitch / (1.32 * body_size)) * 20) / 20))
     else:
         med_pitch = None
@@ -398,13 +399,56 @@ def adaptive_scan_styles(pages):
     return styles
 
 
+def _table_extent(item, styles):
+    """Word expands at-least rows when a narrow cell wraps to another line."""
+    table = item['table']
+    heights = list(table.row_heights)
+    size = styles['ScanTableBody'].size
+    for cell in table.cells:
+        if not cell.text or cell.row_span != 1:
+            continue
+        width = max(1, sum(table.col_widths[cell.col:cell.col + cell.col_span]) - 3)
+        runs = item['cell_runs'].get((cell.row, cell.col))
+        text = ''.join(r['text'] for r in runs if not r.get('image_text')) if runs else cell.text
+        lines = sum(max(1, ceil(sum(1 if ord(c) > 127 else .52 for c in line) * size / width))
+                    for line in text.splitlines())
+        heights[cell.row] = max(heights[cell.row], lines * size * SCAN_LINE_FACTOR)
+    return sum(heights)
+
+
+def _scan_spacing(layout, styles, height, width):
+    """Budget one source page. Tables and inline artwork consume space before paragraphs."""
+    fixed = 0
+    text_height = 0
+    gaps = 0
+    for i, item in enumerate(layout):
+        _, top, _, bottom = item['bbox']
+        if item['kind'] != 'text':
+            fixed += (_table_extent(item, styles) if item['kind'] == 'table' else bottom - top) + 5
+            continue
+        style = styles[item.get('scan_style', 'ScanBody')]
+        lines = max(1, item['line_count'])
+        if not item.get('tab_stops'):
+            units = sum(1 if ord(c) > 127 else .52 for c in item['text'])
+            lines = max(lines, ceil((units * style.size + item.get('first_line_indent', 0)) / width))
+        text_height += style.size * SCAN_LINE_FACTOR * lines
+        if i:
+            gaps += max(0, top - layout[i-1]['bbox'][3] - style.size * .5)
+    usable = max(1, height - fixed - 8)
+    gap_scale = min(1, max(0, usable - text_height * 1.06) / max(1, gaps))
+    pitch_limit = (usable - gaps * gap_scale) / max(1, text_height)
+    return max(.9, pitch_limit), gap_scale, max(.85, min(1, pitch_limit / .9))
+
+
 def _write_section(body, layout, width, height, margins, references, break_type, add_picture, cancel,
-                   scan_styles=None, page_start=None):
+                   scan_styles=None, page_start=None, scanned_page=False):
     styles_map = scan_styles or SCAN_STYLES
     available = max(1, width - margins[0] - margins[2])
     content_height = max(1, height-margins[1]-margins[3])
     columns, column, previous = (), 0, None
     layout, attached = _side_figures(layout)
+    if scanned_page:
+        pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available)
     keep_paired = _keep_paired_columns(layout, content_height)
     compact_lines = defaultdict(int)
     body_style = styles_map['ScanBody']
@@ -453,12 +497,16 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                                inline_left=offset, structured=True, reflow=True,
                                border_colour=item.get('border_colour', '606060'),
                                picture_writer=partial(add_picture, available_height=content_height-8),
+                               compact_rows=scanned_page and pitch_limit < 1.05,
                                standard_scan=item.get('scanned', False), scan_styles=styles_map)
             _check_table(node, item)
         elif item['kind'] == 'image':
             has_caption = bool(_is_caption(item, following))
             offset = min(max(0, left-column_left), max(0, room-(right-left)))
             gap = 4 if has_caption else after
+            if scanned_page:
+                gap = min(4, gap)
+                before = 0
             node = paragraph(body, size=1, after=gap, before=before, left_indent=offset, reflow=True,
                              keep_with_next=has_caption)
             add_picture(node, item, room-offset,
@@ -514,6 +562,13 @@ def _write_section(body, layout, width, height, margins, references, break_type,
             if raw_stops and max(raw_stops) > max_stop:
                 stop_scale = max_stop / max(raw_stops)
                 raw_stops = [pos * stop_scale for pos in raw_stops]
+            line_multiple = None
+            if scanned_page and style:
+                line_multiple = min(pitch_limit, 1 if single_spacing else style_spec.line_spacing)
+                before = 0
+                if previous:
+                    before = max(0, top - previous['bbox'][3] - style_spec.size * .5) * gap_scale
+                after = 0
             node = paragraph(body, item['text'], size=item['size'], bold=item['bold'], runs=item.get('runs'),
                              heading_level=item.get('heading_level'), colour=item.get('colour'),
                              fill_colour=item.get('fill_colour'), alignment=align, before=before, after=after,
@@ -521,9 +576,10 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              list_indent=item.get('list_indent', 0), reflow=True,
                              keep_with_next=id(item) in keep_paired or bool(caption_before_table),
                              style=style, single_spacing=single_spacing,
+                             line_multiple=line_multiple,
+                             font_scale=font_scale if scanned_page and style else 1,
                              shading_padding=shading_padding,
                              scan_styles=styles_map if style else None,
-                             page_break_before=item.get('start_section_page', False),
                              tab_stops=raw_stops)
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
@@ -558,8 +614,8 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
                 available_height=available_height)
 
     last_section = None
-    for key, group in groupby(enumerate(pages), key=_section_key):
-        indices = list(group)
+    last_key = None
+    for key, indices, scanned in _page_groups(pages):
         source_width, source_height, _ = key
         ratio = min(1, 1584/max(source_width, source_height))
         width, height = source_width*ratio, source_height*ratio
@@ -569,6 +625,9 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
             if progress:
                 progress(f'正在生成可编辑 Word · 第 {index+1}/{len(pages)} 页')
             items = record['items']
+            if scanned:
+                from app.ocr.word_columns import restore_open_columns
+                items = restore_open_columns(doc[index], items)
             warnings.extend(record['warnings'])
             _check_page_text(doc[index], items)
             if ratio < 1:
@@ -582,20 +641,26 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
                 previous, current = layout[-1], content.pop(0)
                 previous['text'], previous['runs'] = join_paragraph_text(previous, current, reflow=True)
                 previous['line_count'] += current['line_count']
-            elif layout and _starts_table_section(content, height):
-                content[0]['start_section_page'] = True
             layout.extend(content)
         margins = tuple(value*ratio for value in map(min, zip(*margins_by_page))) if margins_by_page else (36,36,36,36)
+        if scanned and layout:
+            top = min(item['bbox'][1] for item in layout)
+            margins = (margins[0], max(margins[1], min(top - 4, height * .35)), *margins[2:])
         index, record = indices[0]
-        references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins,
-                                 scan_styles=scan_styles)
+        # A separate page need not duplicate the same running header/footer.
+        if key != last_key:
+            references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins,
+                                     scan_styles=scan_styles)
+            last_key = key
+        else:
+            references = last_section['references']
         start = 'nextPage' if last_section else 'continuous'
         if last_section:
             attach_section(body, **last_section)
         page_start = record.get('folio_start') if last_section is None else None
         columns, end, page_start = _write_section(
             body, layout, width, height, margins, references, start, add_picture, cancel,
-            scan_styles=scan_styles, page_start=page_start)
+            scan_styles=scan_styles, page_start=page_start, scanned_page=scanned)
         last_section = dict(width=width, height=height, margins=margins, references=references,
                             columns=columns, break_type=end, page_start=page_start)
     if not len(body) or body[-1].tag == f'{{{W}}}tbl':

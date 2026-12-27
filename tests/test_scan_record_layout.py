@@ -257,15 +257,53 @@ def test_record_bands_splits_statistical_tables_with_group_gaps_wrapped_stubs_an
     assert _record_bands(ruled_rects, ruled_xs, ruled_ys, ruled_spans) is None
 
 
-def test_preserve_page_start_only_for_numbered_scan_section_with_its_own_table():
-    from app.ocr.word_flow import _starts_table_section
-    start = dict(kind='text', page=1, text='3、进度', bbox=(20, 40, 90, 60), line_count=1, scanned=True)
-    caption = dict(start, text='表 3 项目进度')
-    table = dict(kind='table', page=1)
-    assert _starts_table_section([start, caption, table], 600)
-    assert not _starts_table_section([dict(start, scanned=False), caption, table], 600)
-    assert not _starts_table_section([dict(start, text='3、继续说明。'), caption, table], 600)
-    assert not _starts_table_section([start, table], 600)
+def test_scan_boundaries_do_not_depend_on_numbering_or_table_captions():
+    from app.ocr.word_flow import _page_groups
+    heading = dict(kind='text', text='3、进度', scanned=True)
+    caption = dict(heading, text='表 3 项目进度')
+    table = dict(kind='table', scanned=True)
+    native = dict(heading, scanned=False)
+    pages = [dict(width=595, height=842, items=items) for items in
+             ([native], [native], [heading, caption, table], [table], [heading], [native])]
+    assert [[i for i, _ in group] for _, group, _ in _page_groups(pages)] == [[0, 1], [2], [3], [4], [5]]
+
+
+def test_open_table_columns_require_matching_rules_at_both_ends(monkeypatch):
+    from app.ocr.word_columns import restore_open_columns
+    from app.pdf2excel import raster_grid
+    edges = [(20, 0, 200), (40, 50, 200), (60, 50, 200), (80, 0, 200)]
+    monkeypatch.setattr(raster_grid, 'raster_grid_lines',
+                        lambda page, horizontal_support: horizontal_support.extend(edges))
+    table = TableModel(1, (50, 20, 150, 80), 3, 2,
+                       [CellModel(r, c, '值') for r in range(3) for c in range(2)],
+                       [20]*3, [50]*2, detection_strategy='raster_grid')
+    grid = dict(kind='table', table=table, bbox=table.bbox, scanned=True, cell_runs={})
+
+    def label(x, y, value):
+        return dict(kind='text', scanned=True, text=value, column_count=2,
+                    runs=[dict(text=value)], bbox=(x, y, x+25, y+10))
+
+    note = label(155, 90, '尾注')
+    items = [grid, label(5, 40, '组别'), label(155, 25, '数量'),
+             label(155, 45, '四'), label(155, 65, '五'), note]
+    expanded, rest = restore_open_columns(None, items)
+    assert rest is note and expanded['table'].col_count == 4
+    cells = {(c.row, c.col): c for c in expanded['table'].cells}
+    assert cells[0, 0].row_span == 3 and cells[2, 3].text == '五'
+    assert table.col_count == 2
+    edges[-1] = (80, 0, 150)
+    assert restore_open_columns(None, items) == items
+
+
+def test_scan_page_adjustments_are_bounded_and_local():
+    from app.ocr.word_flow import _scan_spacing, SCAN_STYLES
+    body = dict(kind='text', text='正文' * 30, line_count=2, bbox=(45, 50, 455, 90))
+    art = dict(kind='image', bbox=(45, 110, 455, 630))
+    roomy = _scan_spacing([body], SCAN_STYLES, 560, 410)
+    tight = _scan_spacing([body, art], SCAN_STYLES, 560, 410)
+    assert roomy[2] == 1 and tight[2] >= .85
+    assert .9 <= tight[0] < roomy[0]
+    assert _scan_spacing([body], SCAN_STYLES, 560, 410) == roomy
 
 
 def test_caption_stroke_does_not_hide_a_complete_two_row_table():
