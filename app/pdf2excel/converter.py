@@ -108,10 +108,12 @@ def convert_pdf_to_excel(
 
     def recheck_scan_cells(page, tables):
         if tables and scan_indices and page.number in scan_indices and page.number + 1 in scan_sizes:
-            from app.ocr.scan_digits import fill_bilingual_labels, fill_missing_digits, restore_slashes
+            from app.ocr.scan_digits import (fill_bilingual_labels, fill_missing_digits, recheck_wrapped_labels,
+                                             restore_slashes)
             restore_slashes(page, tables, cancel_check)
             fill_missing_digits(page, tables, ocr_runtime, cancel_check)
             fill_bilingual_labels(page, tables, ocr_runtime, cancel_check)
+            recheck_wrapped_labels(page, tables, ocr_runtime, cancel_check)
     
     try:
         annotated_scans = set()

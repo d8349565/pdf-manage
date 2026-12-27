@@ -235,6 +235,50 @@ def _second_line(readings, box, original):
     return label if re.fullmatch(r'[\u3400-\u9fff]{4,36}', label) else None
 
 
+def _wrapped_label(readings, original):
+    """Only repair badly fragmented lines if the surrounding label agrees."""
+    lines = original.splitlines()
+    if len(readings) != len(lines) or len(lines) < 3:
+        return None
+    recovered = []
+    for line, (hit, _) in zip(lines, sorted(readings, key=lambda v: v[1].y0)):
+        word = hit.text.strip()
+        if (hit.confidence < .98 or not word or re.findall(r'\d+', word) != re.findall(r'\d+', line)):
+            return None
+        if ''.join(word.split()) == ''.join(line.split()):
+            recovered.append(line)
+        elif len(word) > len(line) * 1.3 and re.fullmatch(r'[a-zA-Z ()\-,.]+', word):
+            recovered.append(word)
+        else:
+            return None
+    if sum(a == b for a,b in zip(lines, recovered)) < 2:
+        return None
+    return '\n'.join(recovered)
+
+
+def recheck_wrapped_labels(page, tables, runtime_dir, cancel):
+    candidates = [(t, i, c) for t in tables if t.detection_strategy == 'scan_records'
+                  for i,c in enumerate(t.cells) if c.col == 0 and c.bbox and c.text.count('\n') >= 2
+                  and len(re.findall(r'\b[A-Za-z]{1,2}\b', c.text)) >= 4 and c.text == c.value]
+    if not candidates or len(candidates) > 6 or page.rotation:
+        return
+    try:
+        def validated():
+            return validate_runtime(runtime_dir, cancel=cancel)[0]
+        with TemporaryWorkspace('label') as scratch, acquire_engine(runtime_dir, validated, cancel) as engine:
+            image = Path(scratch) / ('label.zxraw' if getattr(engine, 'supports_raw', False) else 'label.png')
+            for table, i, cell in candidates:
+                box = p.Rect(cell.bbox) + (1, 1, -1, -1)
+                if box.is_empty or box.width > 420 or box.height > 150:
+                    continue
+                pair = [_wrapped_label(_read_crop(page, engine, image, box, dpi, cancel, numeric=False),
+                                       cell.text) for dpi in (300,400)]
+                if pair[0] and pair[0] == pair[1]:
+                    table.cells[i] = replace(cell, text=pair[0], value=pair[0])
+    except (OSError, OCRError):
+        return
+
+
 def fill_bilingual_labels(page, tables, runtime_dir, cancel):
     """Recheck isolated single-line labels surrounded by paired Latin/Chinese labels."""
     pending = []

@@ -23,3 +23,38 @@ def test_split_year_table_preserves_missing_amount_and_signed_change():
     assert cells[3,2] == 34 and cells[3,3] == ''
     assert cells[6,2] == 300 and cells[7,2] == '(-2.3)'
     assert recover_records(None, original[:-1] + [field(142,64,'19'), body]) == original[:-1] + [field(142,64,'19'), body]
+
+
+def test_rates_share_the_ruled_row_and_two_unrelated_descriptions_stay_separate(monkeypatch):
+    from types import SimpleNamespace
+    from app.pdf2excel import raster_grid
+    grid = [(y, 0, 300) for y in range(0, 141, 20)]
+    monkeypatch.setattr(raster_grid, 'raster_grid_lines',
+                        lambda page, horizontal_support: horizontal_support.extend(grid))
+    page = SimpleNamespace(number=0, rect=SimpleNamespace(width=320))
+    items = [field(10, 1, 'upper'), field(10, 8, 'limit')]
+    for i in range(7):
+        if i:
+            items.append(field(10, i*20+3, 'group'))
+        items.extend([field(160, i*20+4, '1.20%'), field(260, i*20+4, '2.00%')])
+    recovered = recover_records(page, items)
+    assert _contents(recovered) == _contents(items)
+    assert len(recovered) == 1
+    table = recovered[0]['table']
+    assert table.row_count == 7
+    assert table.cells[0].text == 'upper\nlimit'
+    assert table.cells[1].value == .012 and table.cells[2].number_format == '0.00%'
+    grid.clear()
+    assert recover_records(page, items) is items
+
+
+def test_wrapped_label_recheck_needs_agreement_and_protects_numbers():
+    from types import SimpleNamespace
+    from app.ocr.scan_digits import _wrapped_label
+    original = 'a b c\ncomparison 10\nper year'
+    def read(s, y):
+        return SimpleNamespace(text=s, confidence=.995), SimpleNamespace(y0=y)
+    readings = [read('adjusted earnings', 3), read('comparison 10', 14), read('per year', 26)]
+    assert _wrapped_label(readings, original) == 'adjusted earnings\ncomparison 10\nper year'
+    assert _wrapped_label(readings, original.replace('10', '11')) is None
+    assert _wrapped_label(readings[:2], original) is None

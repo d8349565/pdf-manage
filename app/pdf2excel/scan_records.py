@@ -111,9 +111,85 @@ def _year_fragments(items):
     return items[:a] + [block] + items[b+1:]
 
 
+def _label(fields):
+    # Read a short stacked qualifier in full before the adjacent description.
+    if 1 < len(fields) <= 16:
+        ordered = sorted(fields, key=lambda t: t['bbox'][0])
+        for i in range(1, len(ordered)):
+            if ordered[i]['bbox'][0] > max(t['bbox'][2] for t in ordered[:i]) + ordered[i]['size']:
+                return _label(ordered[:i]) + '\n' + _label(ordered[i:])
+    return '\n'.join(' '.join(f['text'] for f in row) for row in text_rows(fields))
+
+
+def _ruled_rates(page, fields):
+    """A wrapped description and both period rates inside one pair of horizontal rules."""
+    from app.pdf2excel.raster_grid import raster_grid_lines
+
+    pairs = []
+    for row in text_rows(fields):
+        rates = [t for t in row if re.fullmatch(r'[+-]?\d+(?:\.\d+)?[%％]', t['text'].strip())]
+        if len(rates) == 2:
+            pairs.append(rates)
+    if len(pairs) < 3:
+        return
+    size = median(t['size'] for pair in pairs for t in pair)
+    ends = [median(t['bbox'][2] for t in col) for col in zip(*pairs)]
+    if (ends[1]-ends[0] < size*5 or any(abs(t['bbox'][2]-x) > size
+                                       for pair in pairs for t,x in zip(pair, ends))):
+        return
+    rules = []
+    raster_grid_lines(page, horizontal_support=rules)
+    lines = sorted((y, a, b) for y,a,b in rules if b-a > page.rect.width*.55
+                   and abs(b-ends[1]) < size*2 and a < ends[0]-8*size)
+    groups = []
+    for line in lines:
+        if (not groups or line[0]-groups[-1][-1][0] > size*5
+                or abs(line[1]-groups[-1][-1][1]) > size):
+            groups.append([])
+        groups[-1].append(line)
+    if not groups:
+        return
+    rows = max(groups, key=len)
+    if len(rows) < 6 or any(b[0]-a[0] < size*.6 for a,b in zip(rows, rows[1:])):
+        return
+    top, bottom = rows[0][0], rows[-1][0]
+    inside = [t for t in fields if top <= _y(t) < bottom]
+    if any(t not in inside for pair in pairs for t in pair):
+        return
+    # The right edges repeat even where the fields contain units instead of percentages.
+    buckets = [[], [], []]
+    for t in inside:
+        matches = [i+1 for i,end in enumerate(ends) if abs(t['bbox'][2]-end) <= size*1.2]
+        buckets[matches[0] if matches else 0].append(t)
+    if not all(buckets):
+        return
+    xs = [min(r[1] for r in rows)]
+    for a,b in zip(buckets,buckets[1:]):
+        right, left = max(t['bbox'][2] for t in a), min(t['bbox'][0] for t in b)
+        if right >= left:
+            return
+        xs.append((right+left)/2)
+    xs.append(max(r[2] for r in rows))
+    bands = []
+    for (y,_,_), (end,_,_) in zip(rows,rows[1:]):
+        cells = [[t for t in group if y <= _y(t) < end] for group in buckets]
+        if any(sum(bool(re.fullmatch(r'[+-]?\d+(?:\.\d+)?[%％]', t['text'].strip()))
+                   for t in col) > 1 for col in cells[1:]):
+            return
+        if any(cells):
+            bands.append((y, end, [_label(c) for c in cells]))
+    if not bands:
+        return
+    block = _block(page.number+1, xs, bands, 1, size, header=True)
+    return ([i for i in fields if _y(i)<top] + [block] + [i for i in fields if _y(i)>=bottom])
+
+
 def recover_records(page, items):
     """Reject any reconstruction that loses a source character or duplicates a field."""
     candidate = _year_fragments(items)
+    if (not candidate and 8 <= len(items) <= 1200
+            and all(t['kind'] == 'text' and t.get('positioned') and abs(t.get('angle', 0)) < 2 for t in items)):
+        candidate = _ruled_rates(page, items)
     if candidate and _contents(candidate) == _contents(items):
         return candidate
     return items
