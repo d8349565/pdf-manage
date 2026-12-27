@@ -332,6 +332,25 @@ def _verified_lattice(table, lines, spans):
     return RecordGrid(table.bbox,cells,len(ys)-1,len(xs)-1,[])
 
 
+def _number_between_rules(text, spans, rect, dividers):
+    """Parse a number only when each extra bar is a separate OCR glyph on a measured rule."""
+    bars = '|丨｜'
+    raw = text.strip()
+    if not raw or (raw[0] not in bars and raw[-1] not in bars):
+        return None
+    edges = [edge for char, edge in ((raw[0], rect[0]), (raw[-1], rect[2])) if char in bars]
+    marks = sorted((s['bbox'][0] + s['bbox'][2]) / 2 for s in spans
+                   if s.get('alpha') == 0 and s['text'].strip() in tuple(bars))
+    if len(marks) != len(edges) or any(edge not in dividers or abs(x - edge) > EPSILON
+                                       for x, edge in zip(marks, edges)):
+        return None
+    clean = raw.strip(bars).strip()
+    if not re.fullmatch(r'[1-9]\d*(?:[,，]\d{3})*(?:\.\d+)?|0(?:\.\d+)?', clean):
+        return None
+    value, fmt = parse_value(clean)
+    return (value, fmt) if isinstance(value, (float, int)) else None
+
+
 def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnings=None):
     """Build the shared table models from measured cell rectangles and PDF glyphs."""
     result_models = []
@@ -364,6 +383,7 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     )
 
         detected_by = strategy
+        measured_dividers = set(col_bounds[1:-1])
         if strategy == 'raster_grid' and 4 <= len(col_bounds) <= 65 and len(spans) <= 8000:
             refined = _record_bands(raw_cell_rects, col_bounds, row_bounds, spans)
             if refined:
@@ -399,6 +419,7 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                 cell_spans_map[idx].append(dict(span, text=text, bbox=bbox, chars=chars))
 
         cells: list[CellModel] = []
+        rule_numbers = {}
         for idx, cell_rect in enumerate(raw_cell_rects):
             r, c, r_span, c_span = _detect_merges(cell_rect, col_bounds, row_bounds)
             c_spans = cell_spans_map[idx]
@@ -409,6 +430,10 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
             # 类型推断
             value, num_fmt = parse_value(text) if text else ("", None)
             is_numeric = isinstance(value, (int, float))
+            if detected_by == 'record_bands' and c > 0 and c_span == 1 and not is_numeric:
+                number = _number_between_rules(text, c_spans, cell_rect, measured_dividers)
+                if number is not None:
+                    rule_numbers[idx] = number
 
             # 样式推断
             style = build_cell_style(
@@ -436,6 +461,14 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
             )
 
         _parse_column_spaced_numbers(cells, len(col_bounds) - 1)
+        if rule_numbers:
+            support = Counter(c.col for c in cells if c.col_span == 1 and isinstance(c.value, (float, int)))
+            for idx, (value, fmt) in rule_numbers.items():
+                cell = cells[idx]
+                if support[cell.col] >= 3:
+                    # Keep cell.text verbatim for the source coverage check and Word export.
+                    cells[idx] = replace(cell, value=value, number_format=fmt,
+                                         style=replace(cell.style, horizontal='right'))
 
         strategy_base = 0.95
         if strategy == "lines_strict":
