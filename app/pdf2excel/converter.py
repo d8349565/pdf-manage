@@ -233,7 +233,8 @@ def convert_pdf_to_excel(
                 progress_callback(0, 0, "正在生成 Excel 文件...")
             check_cancelled()
             wb = build_workbook(merged_tables, pages=content_pages if include_all_content else None,
-                                editable_content=editable_content, scan_sizes=scan_sizes, cancel=cancel_check)
+                                editable_content=editable_content, scan_sizes=scan_sizes,
+                                source_tables=not include_all_content, cancel=cancel_check)
             temp_path = None
             try:
                 check_cancelled()

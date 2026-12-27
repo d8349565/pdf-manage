@@ -93,7 +93,7 @@ def _fit_text(ws, row, width):
         dim.height = max(dim.height or 0, _height(cell, lines))
 
 
-def _paper(ws, size, sheet_width):
+def _printable_area(ws, size):
     # Print limits are in points; the workbook stores margins in inches.
     sheets = {'9': (595.28, 841.89), '8': (841.89, 1190.55), '11': (419.53, 595.28),
               '1': (612, 792), '5': (612, 1008)}
@@ -111,11 +111,16 @@ def _paper(ws, size, sheet_width):
         w, h = h, w
     margins = ws.page_margins
     available = w - 72 * (margins.left + margins.right)
+    return available, h - 72 * (margins.top + margins.bottom) - 16
+
+
+def _paper(ws, size, sheet_width):
+    available, printable = _printable_area(ws, size)
+    setup = ws.page_setup
     if sheet_width > available and not setup.fitToWidth:
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         setup.fitToWidth, setup.fitToHeight = 1, 0
     scale = min(1, available / max(sheet_width, 1)) if setup.fitToWidth == 1 else 1
-    printable = h - 72 * (margins.top + margins.bottom) - 16
     return printable / max(.1, scale)
 
 
@@ -124,11 +129,69 @@ def fit_scan_page(ws, size):
     from openpyxl.worksheet.page import PageMargins
     ws.page_margins = PageMargins(left=.25, right=.25, top=.25, bottom=.25,
                                   header=.1, footer=.1)
-    _paper(ws, size, 0)
+    _printable_area(ws, size)
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.scale = None
     ws.page_setup.fitToWidth = ws.page_setup.fitToHeight = 1
     ws.print_options.horizontalCentered = True
+
+
+def _balance_page(ws, size, edges, height, cancel):
+    """Trade surplus paper width for fewer wrapped lines before fitting to one page."""
+    available, printable = _printable_area(ws, size)
+    width = edges[-1]
+    heights = [height(i) for i in range(1, ws.max_row+1)]
+    total = sum(heights)
+    if (not width or not total or total <= printable * 1.05 or ws._images
+            or ws.max_row * ws.max_column > 12000 or available/width <= printable/total):
+        return
+    merges = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
+    fields = []
+    for row in ws.rows:
+        check_cancel(cancel)
+        for c in row:
+            if c.value is None:
+                continue
+            span = merges.get((c.row, c.column))
+            end = span.max_col if span else c.column
+            fields.append((c, edges[end] - edges[c.column-1], span.max_row if span else c.row))
+
+    best = printable/total
+    plan = None
+    columns = [ws.column_dimensions[get_column_letter(c)] for c in range(1, ws.max_column+1)]
+    # All columns grow in proportion so gutters remain on the same tracks.
+    for step in range(1, 8):
+        factor = 1 + step/10
+        horizontal = available / (width*factor)
+        if horizontal <= best or any(col.width*factor > 255 for col in columns):
+            break
+        required = [0] * len(heights)
+        spanning = []
+        for c, points, last in fields:
+            check_cancel(cancel)
+            lines = _lines(c, points*factor) if c.data_type == 's' and c.alignment.wrap_text else 1
+            needed = _height(c, lines)
+            if c.row == last:
+                required[last-1] = max(required[last-1], needed)
+            else:
+                spanning.append((c.row-1, last, needed))
+        fitted = [min(h, floor) if floor else h for floor, h in zip(required, heights)]
+        for first, last, needed in spanning:
+            deficit = needed - sum(fitted[first:last])
+            if deficit > 0:
+                for r in range(first, last):
+                    fitted[r] = min(heights[r], fitted[r] + ceil(deficit / (last-first)))
+                if sum(fitted[first:last]) < needed:
+                    fitted[first:last] = heights[first:last]
+        scale = min(1, horizontal, printable / sum(fitted))
+        if scale > best:
+            best, plan = scale, (factor, fitted)
+    if plan:
+        factor, fitted = plan
+        for col in columns:
+            col.width *= factor
+        for row, points in enumerate(fitted, 1):
+            ws.row_dimensions[row].height = points
 
 
 def _repeat_rows(table, heads):
@@ -217,7 +280,7 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_
                 minimum[row] = max(needed, minimum.get(row, 0))
 
         # Reclaim minor row padding when a single table barely spills past one page.
-        if len(tables) != 1:
+        if source_page or len(tables) != 1:
             continue
         prefix = sum(height(r) for r in range(1, end + 1))
         tail = sum(height(r) for r in range(end + 1, ws.max_row + 1))
@@ -236,7 +299,7 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_
             for r, spare in slack.items():
                 ws.row_dimensions[r].height = height(r) - min(spare, ceil(spare * excess / room))
         printed = sum(height(r) for r in range(1, end + 1))
-        if not source_page and printed > budget:
+        if printed > budget:
             repeat = _repeat_rows(table, heads)
             if repeat:
                 ws.print_title_rows = f'{start}:{start + repeat - 1}'
@@ -248,3 +311,5 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=(), source_
                         al = copy(cell.alignment)
                         al.vertical = 'top'
                         cell.alignment = al
+    if source_page:
+        _balance_page(ws, size, edges, height, cancel)

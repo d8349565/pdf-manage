@@ -19,7 +19,7 @@ from app.pdf2excel.type_parser import parse_value
 from app.output import check_cancel
 
 def build_workbook(tables: list[TableModel], *, pages: list[dict] | None = None,
-                   editable_content=False, scan_sizes=None, cancel=None) -> openpyxl.Workbook:
+                   editable_content=False, scan_sizes=None, source_tables=False, cancel=None) -> openpyxl.Workbook:
     """
     将 TableModel 列表转换为 openpyxl Workbook。
     默认每个表格一张工作表；提供 pages 时保留各页全部内容。
@@ -57,8 +57,12 @@ def build_workbook(tables: list[TableModel], *, pages: list[dict] | None = None,
             sheet_name = _sheet_name(sub_idx, table, len(tables))
             _write_table(wb, table, sheet_name, cancel=cancel)
             if p_no in scan_sizes:
-                from app.pdf2excel.scan_print import fit_scan_sheet
-                fit_scan_sheet(wb[sheet_name], scan_sizes[p_no], [(1, table)], [], cancel)
+                from app.pdf2excel.scan_print import fit_scan_page, fit_scan_sheet
+                single = source_tables and table.continuation_of is None
+                if single:
+                    fit_scan_page(wb[sheet_name], scan_sizes[p_no])
+                fit_scan_sheet(wb[sheet_name], scan_sizes[p_no], [(1, table)], [], cancel,
+                               source_page=single)
         return wb
     except Exception:
         wb.close()
@@ -207,12 +211,11 @@ def _write_editable_page(wb, page, *, scan_size=None, cancel=None):
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.print_area = f'A1:{get_column_letter(ws.max_column)}{max(ws.max_row, row - 1)}'
-    if scan_size and table_rows:
-        from app.pdf2excel.scan_print import fit_scan_sheet
-        fit_scan_sheet(ws, scan_size, table_rows, text_rows, cancel, gaps=gaps, source_page=True)
     if scan_size:
-        from app.pdf2excel.scan_print import fit_scan_page
+        from app.pdf2excel.scan_print import fit_scan_page, fit_scan_sheet
         fit_scan_page(ws, scan_size)
+        if table_rows:
+            fit_scan_sheet(ws, scan_size, table_rows, text_rows, cancel, gaps=gaps, source_page=True)
 
 
 def _write_table(wb: openpyxl.Workbook, table: TableModel, sheet_name: str, *, cancel=None) -> None:
@@ -304,6 +307,11 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
         style = replace(cell_model.style, font_name='微软雅黑', font_size=size,
                         bold=header or cell_model.row == structure.total_row, italic=False,
                         horizontal=structure.alignment(cell_model), vertical='center')
+        if table.detection_strategy == 'measured_grid' and not header:
+            # Tall merged labels often start with their first record. A right-aligned
+            # code beside a left-aligned date can also look like one long number.
+            style = replace(style, horizontal=cell_model.style.horizontal or style.horizontal,
+                            vertical=cell_model.style.vertical if cell_model.row_span > 1 else 'center')
         if header:
             style = replace(style, fill_color=header_fill or '#E8EEF3', font_color=header_ink or '#253347')
         _apply_style(cell, style)
