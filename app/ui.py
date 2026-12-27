@@ -4369,7 +4369,9 @@ class MainWindow(QMainWindow):
         can_edit_content = bool(count) and not self.store.operation_reason(self.ws.pages, 'content_edit')
         self.ocr_action.setEnabled(can_edit_content and not copy_reason)
         self.watermark_action.setEnabled(bool(count) and not self.store.operation_reason(self.ws.pages, "annotate"))
-        self.image_export_action.setEnabled(bool(count) and not copy_reason)
+        # 检查中仍可点击，_allow_operation 会等检查完成。签名结构不明时只允许导出页面外观。
+        image_reason = raster_reason if unknown_signature else copy_reason
+        self.image_export_action.setEnabled(bool(count) and not image_reason)
         self.text_export_action.setEnabled(bool(count) and not copy_reason)
         can_capture = bool(count) and not copy_reason
         for action in (self.capture_menu.menuAction(), self.capture_action, self.capture_copy_action):
@@ -8162,7 +8164,7 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def pdf_to_images(self):
-        if not self.ws.pages or getattr(self, "_task_dialog", None) or not self._allow_operation("copy"):
+        if not self.ws.pages or getattr(self, "_task_dialog", None) or not self._allow_operation("raster_copy"):
             return
         tools = getattr(self, "annotation_tools", None)
         if tools is not None and not tools.finish_text_box():
