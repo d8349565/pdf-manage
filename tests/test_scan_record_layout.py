@@ -276,6 +276,21 @@ def test_table_width_rebalances_slack_instead_of_splitting_amounts():
     assert sum(int(z.get(W+'w'))for z in tbl.iter(W+'gridCol'))==pytest.approx(201*20,abs=1)
 
 
+def test_scan_print_reserves_short_latin_words_only_for_stacked_headings():
+    import openpyxl
+    from app.pdf2excel.scan_print import fit_scan_sheet
+    t = model([['区域\nDistricts', '单列', '金额'], ['南', 'A', '3']], [36, 36, 36])
+    t = replace(t, detection_strategy='record_bands')
+    ws = openpyxl.Workbook().active
+    for c in t.cells:
+        ws.cell(c.row + 1, c.col + 1).value = c.text
+    for col in 'ABC':
+        ws.column_dimensions[col].width = 7
+    fit_scan_sheet(ws, (595, 842), [(1, t)], [])
+    assert 7 < ws.column_dimensions['A'].width <= 7 * 1.65
+    assert ws.column_dimensions['B'].width == 7
+
+
 def test_no_room_never_borrows_from_other_long_numbers():
     t=model([['17,638','516,980','875,009']]*4,[24,25,25])
     assert plan_scan_columns(t,t.col_widths,1,0,10,10.5)[0]==t.col_widths

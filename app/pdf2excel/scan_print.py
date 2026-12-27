@@ -146,6 +146,23 @@ def _repeat_rows(table, heads):
 
 def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=()):
     """Prevent scan text clipping and reclaim minor padding without adding hard page breaks."""
+    # Keep short English words intact in stacked, multilingual scan headings.
+    # Excel wraps a word even if it only exceeds the column by one glyph.
+    for start, table in tables:
+        if table.detection_strategy != 'record_bands':
+            continue
+        for item in table.cells:
+            if item.col_span != 1 or '\n' not in item.text or item.row > 3:
+                continue
+            words = re.findall(r'[a-zA-Z]{4,}', item.text)
+            if not words:
+                continue
+            cell = ws.cell(start + item.row, item.col + 1)
+            font_size = cell.font.sz or 11
+            longest = max(sum(_advance(c, font_size, cell.font.b) for c in word) for word in words)
+            dim = ws.column_dimensions[get_column_letter(item.col + 1)]
+            dim.width = max(dim.width, min(dim.width * 1.65, (longest * 1.1 + 6) / 5.25))
+
     # Excel uses seven pixels per Calibri 11 digit at 96 dpi. Measure the
     # final widths, including numeric columns widened by the table writer.
     edges = [0]
