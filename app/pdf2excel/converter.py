@@ -150,6 +150,7 @@ def convert_pdf_to_excel(
                 scan_sizes[page_idx + 1] = (page.cropbox.width, page.cropbox.height)
             if include_all_content:
                 from app.documentlayout import page_layout
+                scan_sheet = page_idx + 1 in scan_sizes
                 raster_without_text = not page_analysis.text_length and page_analysis.image_count
                 if editable_content and raster_without_text and page_idx not in annotated_scans and is_blank_raster(page):
                     layout, page_warnings = [], []
@@ -167,9 +168,10 @@ def convert_pdf_to_excel(
                     if scale < 1.25:
                         page_warnings.append(f"第 {page_idx + 1} 页尺寸较大，图片已按像素预算降低分辨率，页面范围完整保留。")
                 elif editable_content:
-                    layout, page_warnings = page_layout(page, editable_text=True)
+                    layout, page_warnings = page_layout(page, editable_text=True, scan_sheet=scan_sheet)
                 else:
-                    layout, page_warnings = page_layout(page, include_images=True, spatial=True, editable_text=True)
+                    layout, page_warnings = page_layout(page, include_images=True, spatial=True, editable_text=True,
+                                                        scan_sheet=scan_sheet)
                     layout = [item for item in layout if not item.get('image_text')]
                 check_cancelled()
                 warnings.extend(page_warnings)
@@ -192,7 +194,7 @@ def convert_pdf_to_excel(
             lines, fills = extract_drawings(page)
             
             # 3. 检测表格
-            tables = detect_tables(page, spans, lines, fills, warnings=warnings)
+            tables = detect_tables(page, spans, lines, fills, warnings=warnings, scan_sheet=page_idx + 1 in scan_sizes)
             recheck_digits(page, tables)
             check_cancelled()
             if tables:

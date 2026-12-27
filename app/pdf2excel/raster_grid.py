@@ -241,7 +241,57 @@ def _regular_grid(hs, vs, ink, width, height, scale):
     return [((left, y), (right, y)) for y in ys] + [((x, ys[0]), (x, ys[-1])) for x in xs]
 
 
-def raster_grid_lines(page, *, incomplete=None, include_inline=False, horizontal_support=None):
+def _stepped_grid(hs, vs, scale):
+    """Follow long row rules interrupted by a shared stub or an inset header."""
+    slop = max(3, 2 * scale)
+    height = max(h[0] for h in hs) - min(h[0] for h in hs)
+    sides = sorted(v for v in vs if v[2] - v[1] >= height * .68)
+    if not 4 <= len(sides) <= 64:
+        return []
+    xs = [s[0] for s in sides]
+    left, right = xs[0], xs[-1]
+    if min(b-a for a,b in zip(xs, xs[1:])) < 6 * scale:
+        return []
+    # Require the opposite edge and actual divider intersections. A short
+    # underline, glyph or rule within an unrelated table cannot close a row.
+    rows = []
+    for y, a, b in sorted(hs):
+        x = min(xs, key=lambda pos: abs(pos-a))
+        if abs(right-b) <= slop and abs(x-a) <= slop and right-x >= (right-left)*.5:
+            rows.append((y, x, right))
+    steps = [b[0]-a[0] for a,b in zip(rows, rows[1:])]
+    if len(rows) < 7 or min(steps) < 5*scale or max(steps) > 4*median(steps):
+        return []
+    top, bottom = rows[0][0], rows[-1][0]
+    if bottom-top < height*.9 or any(abs(b-bottom) > slop for _,_,b in sides):
+        return []
+    starts = {x for _, x, _ in rows}
+    if left not in starts or xs[1] not in starts:
+        return []
+    # Only the first column may end without a closing stroke. Internal cell
+    # boundaries still come entirely from the scan, including grouped rows.
+    if rows[0][1] not in xs[:2] or rows[-1][1] not in xs[:2]:
+        return []
+    if rows[0][1] == rows[-1][1] == left and (
+            len(starts) < 3 or sum(x == xs[1] for _, x, _ in rows) < 2):
+        return []
+    if any(not any(abs(a-y) <= slop for y,_,_ in rows) for _,a,_ in sides):
+        return []
+    if max(sides[xs.index(rows[0][1])][1], sides[-1][1]) > top+slop:
+        return []
+    rows[0], rows[-1] = (top, left, right), (bottom, left, right)
+    output = [((a, y), (b, y)) for y,a,b in rows]
+    for x,a,b in vs:
+        divider = min(xs, key=lambda pos: abs(pos-x))
+        if abs(x-divider) > slop:
+            continue
+        crossings = [y for y,start,_ in rows if a-slop <= y <= b+slop and start <= divider]
+        if len(crossings) >= 2:
+            output.append(((divider, top if divider == left else crossings[0]), (divider, crossings[-1])))
+    return output
+
+
+def raster_grid_lines(page, *, incomplete=None, include_inline=False, horizontal_support=None, scan_frames=None):
     """Return closed grids and optionally collect bounds of incomplete grids."""
     import pymupdf as p
     if not include_inline and not page.get_images():
@@ -249,10 +299,10 @@ def raster_grid_lines(page, *, incomplete=None, include_inline=False, horizontal
     # Dense, large tables lose their thin rules when reduced to a 1600px page.
     scale = min(2, 3200 / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=p.Matrix(scale, scale), colorspace=p.csGRAY, alpha=False, annots=False)
-    return _grid_lines(pix, scale, incomplete, horizontal_support=horizontal_support)
+    return _grid_lines(pix, scale, incomplete, horizontal_support=horizontal_support, scan_frames=scan_frames)
 
 
-def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None):
+def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None, scan_frames=None):
     """Recover rule fragments and supported outer edges from grayscale pixels."""
     width, height = pix.width, pix.height
     from PIL import Image,ImageChops,ImageFilter
@@ -312,6 +362,14 @@ def _grid_lines(pix, scale, incomplete=None, *, horizontal_support=None):
         if right - left < 40 * scale or bottom - top < 32 * scale:
             continue
         hs = list(_complete_rule_ends(hs, vs, contrast, scale))
+        if scan_frames is not None:
+            stepped = _stepped_grid(hs, vs, scale)
+            if stepped:
+                rules = [(((x + pix.x) / scale, (y + pix.y) / scale),
+                          ((r + pix.x) / scale, (b + pix.y) / scale)) for (x,y),(r,b) in stepped]
+                scan_frames.append((*rules[0][0], rules[0][1][0], max(end[1] for _, end in rules)))
+                output.extend(rules)
+                continue
         # Outer horizontal/vertical rules separate the table from nearby prose.
         closed_rows = all(any(abs(h[0] - y) <= 3 and h[1] <= left + 3 and h[2] >= right - 3 for h in hs)
                           for y in (top, bottom))
