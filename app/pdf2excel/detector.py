@@ -379,6 +379,36 @@ def _close_scan_markers(rectangles, fields):
             fields[left].append(mark)
 
 
+def _restore_decimal_tail(rectangles, fields):
+    """Return a stranded fractional digit only if both amount columns confirm the split."""
+    amounts = re.compile(r'-?(?:0|[1-9]\d{0,2}(?:,\d{3})*)\.\d{2}')
+    left_cells = {(right, top, bottom): i for i, (_, top, right, bottom) in enumerate(rectangles)}
+    rows = {}
+    support = Counter()
+    for i, (x, top, right, bottom) in enumerate(rectangles):
+        spans = fields[i]
+        if not spans or any(s.get('alpha') != 0 for s in spans):
+            continue
+        text = ''.join(s['text'].strip() for s in sorted(spans, key=lambda s: s['bbox'][0]))
+        rows[i] = text
+        if amounts.fullmatch(text):
+            support[x, right] += 1
+    for i, text in rows.items():
+        x, top, right, bottom = rectangles[i]
+        prev = left_cells.get((x, top, bottom))
+        if (prev not in rows or support[x, right] < 3 or support[rectangles[prev][0], x] < 3
+                or len(text) < 2 or not text[0].isdigit() or amounts.fullmatch(text)
+                or not amounts.fullmatch(text[1:]) or not amounts.fullmatch(rows[prev] + text[0])):
+            continue
+        mark = min(fields[i], key=lambda s: s['bbox'][0])
+        last = max(fields[prev], key=lambda s: s['bbox'][2])
+        a, b = mark['bbox'], last['bbox']
+        if (mark['text'] == text[0] and (a[0] + a[2]) / 2 - x <= (a[2] - a[0]) / 2
+                and a[0] - b[2] <= (a[2] - a[0]) and abs(a[1] - b[1]) < (b[3] - b[1]) / 2):
+            fields[i].remove(mark)
+            fields[prev].append(mark)
+
+
 def _scan_date_columns(cells):
     """Preserve slash order. Ambiguous day/month pairs need evidence in their own column."""
     from datetime import datetime
@@ -470,6 +500,8 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
 
         if detected_by == 'measured_grid':
             _close_scan_markers(raw_cell_rects, cell_spans_map)
+        elif detected_by == 'raster_grid':
+            _restore_decimal_tail(raw_cell_rects, cell_spans_map)
         cells: list[CellModel] = []
         rule_numbers = {}
         for idx, cell_rect in enumerate(raw_cell_rects):
