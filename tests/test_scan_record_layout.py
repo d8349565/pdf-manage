@@ -145,6 +145,53 @@ def test_repeated_records_restore_body_only_and_preserve_the_merged_header():
     assert not _record_bands(crossing,xs,ys,rows)
 
 
+def test_record_bands_splits_statistical_tables_with_group_gaps_wrapped_stubs_and_subcolumns():
+    from app.pdf2excel.detector import _parse_column_spaced_numbers
+
+    # Vertical-ruled, horizontal-open body band with 6 records, a blank group gap, a col-0 section heading,
+    # a 3-row wrapped stub label, and 2 unruled numeric sub-columns inside col 1.
+    xs = [0, 120, 320, 420]
+    ys = [0, 30, 310]
+    header = [(0, 0, 120, 30), (120, 0, 320, 30), (320, 0, 420, 30)]
+    body = [(0, 30, 120, 310), (120, 30, 320, 310), (320, 30, 420, 310)]
+    spans = [
+        field(10, 40, '类别一', 50),  # section header (col 0 only)
+        # 4 normal rows (with 2 sub-columns in col 1: x=135..175 and x=245..295)
+        *[item for i, y in enumerate((65, 90, 140, 165)) for item in (
+            field(10, y, f'项目{i+1}', 50),
+            field(135, y, f'1 {100+i}', 38),
+            field(245, y, f'2 {200+i}', 38),
+            field(345, y, str(300 + i), 30),
+        )],
+        # 3-row wrapped stub straddling row y=215
+        field(10, 204, '电力燃气及水的生', 95),
+        field(135, 215, '1 500', 38),
+        field(245, 215, '2 600', 38),
+        field(345, 215, '900', 30),
+        field(10, 226, '产和供应业', 60),
+    ]
+    cells = _record_bands(header + body, xs, ys, spans)
+    assert cells is not None
+    # Header preserved untouched; body split into 6 logical rows x 4 columns (col 1 split into 2 sub-columns)
+    assert cells[:3] == header
+    body_cells = cells[3:]
+    assert len(body_cells) == 6 * 4
+
+    # Space-grouped numbers parsed ONLY in numeric columns, never on leading-zero codes
+    numeric_col = [
+        CellModel(1, 1, text='1 643', value='1 643', style=CellStyle()),
+        CellModel(2, 1, text='11 278', value='11 278', style=CellStyle()),
+        CellModel(3, 1, text='92', value=92, style=CellStyle()),
+        CellModel(1, 2, text='012 345', value='012 345', style=CellStyle()),
+        CellModel(2, 2, text='123 456', value='123 456', style=CellStyle()),
+        CellModel(3, 2, text='234 567', value='234 567', style=CellStyle()),
+    ]
+    _parse_column_spaced_numbers(numeric_col, 3)
+    assert numeric_col[0].value == 1643 and numeric_col[0].number_format == '#,##0'
+    assert numeric_col[1].value == 11278
+    assert numeric_col[3].value == '012 345' and numeric_col[4].value == '123 456'
+
+
 @pytest.mark.parametrize('present',[True,False])
 def test_partial_rule_needs_continuous_pixel_evidence(present):
     image=Image.new('L',(330,130),0)

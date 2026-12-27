@@ -211,3 +211,11 @@ def fit_scan_sheet(ws, size, tables, text_rows, cancel=None, *, gaps=()):
             repeat = _repeat_rows(table, heads)
             if repeat:
                 ws.print_title_rows = f'{start}:{start + repeat - 1}'
+            # Avoid Excel slicing vertically-centered text inside tall vertical merges that cross a page break.
+            for item in table.cells:
+                if item.row_span >= 3:
+                    cell = ws.cell(start + item.row, item.col + 1)
+                    if cell.value is not None and cell.alignment and cell.alignment.vertical == 'center':
+                        al = copy(cell.alignment)
+                        al.vertical = 'top'
+                        cell.alignment = al

@@ -114,7 +114,7 @@ def _wrapped_ranges(first, second):
 def alignment_grid_lines(page,spans, *, scan_columns=False, horizontal_rules=()):
     """Require at least a header plus two stable rows; do not guess from prose alone."""
     import pymupdf as p
-    if len(spans)>2500:
+    if len(spans)>8000:
         return [],[]
     canonical=[]
     for span in spans:

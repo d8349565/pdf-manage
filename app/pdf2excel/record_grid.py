@@ -131,7 +131,7 @@ def _grid(rows, indices, size, width, height):
 
 def record_grids(spans, width, height):
     """Find three or more nearby records with at least three shared numeric edges."""
-    if not 9 <= len(spans) <= 2500 or any(s.get('alpha',255) or s.get('dir',(1,0))[0] < .98 for s in spans):
+    if not 9 <= len(spans) <= 8000 or any(s.get('alpha',255) or s.get('dir',(1,0))[0] < .98 for s in spans):
         return
     if sum(any(c.isdigit() for c in s['text']) for s in spans)<9:
         return

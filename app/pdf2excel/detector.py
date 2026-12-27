@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import pymupdf
 from collections import Counter
 from bisect import bisect_right
@@ -7,10 +8,57 @@ from dataclasses import replace
 from itertools import accumulate
 from statistics import median
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
-from app.pdf2excel.type_parser import parse_value
+from app.pdf2excel.type_parser import _decimal_format, _safe_number, _signed_format, parse_value
 from app.pdf2excel.style_parser import build_cell_style
 
 EPSILON = 1.5  # PDF 点数容差
+_SPACE_GROUPED_NUM = re.compile(r'^[+＋−－-]?[1-9]\d{0,2}(?:[ \u00a0\u2009\u202f]\d{3})+(?:\.\d+)?$')
+_LEADING_ZERO_SPACED = re.compile(r'^0\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3})+')
+_VAL_WITH_PARENS = re.compile(r'^[+＋−－-]?\d+(?:[ ,，]\d{3})*(?:\.\d+)?\s*\([+＋−－-]?\d+(?:\.\d+)?%?\)$')
+_PAREN_CHANGE = re.compile(r'^\([+＋−－-]\d+(?:\.\d+)?%?\)$')
+
+
+def _is_table_numeric_text(text: str) -> bool:
+    s = text.strip()
+    if not s:
+        return False
+    if isinstance(parse_value(s)[0], (int, float)):
+        return True
+    return bool(_SPACE_GROUPED_NUM.fullmatch(s) or _VAL_WITH_PARENS.fullmatch(s) or _PAREN_CHANGE.fullmatch(s))
+
+
+def _parse_column_spaced_numbers(cells: list[CellModel], col_count: int) -> None:
+    """In predominantly numeric table columns (c >= 1), parse ISO/HK/TW space-grouped thousands like '1 643'."""
+    by_col: dict[int, list[tuple[int, CellModel]]] = {}
+    for idx, cell in enumerate(cells):
+        if cell.col >= 1 and cell.col_span == 1 and cell.row >= 1:
+            by_col.setdefault(cell.col, []).append((idx, cell))
+    for col_idx, col_entries in by_col.items():
+        non_empty = [(idx, c) for idx, c in col_entries if c.text.strip()]
+        if len(non_empty) < 3:
+            continue
+        if any(_LEADING_ZERO_SPACED.match(c.text.strip()) for _, c in non_empty):
+            continue
+        spaced = [(idx, c) for idx, c in non_empty if not isinstance(c.value, (int, float))
+                  and _SPACE_GROUPED_NUM.fullmatch(c.text.strip())]
+        if len(spaced) < 2:
+            continue
+        plain_num = sum(1 for _, c in non_empty if isinstance(c.value, (int, float)))
+        if (plain_num + len(spaced)) < max(3, len(non_empty) * .5):
+            continue
+        for idx, cell in spaced:
+            raw = cell.text.strip()
+            explicit_plus = raw[:1] in ('+', '＋')
+            sign = '-' if raw[:1] in ('-', '−', '－') else ''
+            unsigned = re.sub(r'[ \u00a0\u2009\u202f]', '', raw[1:] if raw[:1] in ('+', '＋', '-', '−', '－') else raw)
+            val = _safe_number(sign + unsigned)
+            if val is not None:
+                cells[idx] = replace(
+                    cell,
+                    value=val,
+                    number_format=_signed_format(_decimal_format(unsigned, grouped=True), explicit_plus),
+                    style=replace(cell.style, horizontal='right'),
+                )
 
 
 def _outer_fill_paths(page):
@@ -316,7 +364,7 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                     )
 
         detected_by = strategy
-        if strategy == 'raster_grid' and 4 <= len(col_bounds) <= 65 and len(spans) <= 4000:
+        if strategy == 'raster_grid' and 4 <= len(col_bounds) <= 65 and len(spans) <= 8000:
             refined = _record_bands(raw_cell_rects, col_bounds, row_bounds, spans)
             if refined:
                 raw_cell_rects = refined
@@ -387,6 +435,8 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                 )
             )
 
+        _parse_column_spaced_numbers(cells, len(col_bounds) - 1)
+
         strategy_base = 0.95
         if strategy == "lines_strict":
             strategy_base = 0.98
@@ -414,52 +464,251 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
     return result_models
 
 
+def _subcolumn_cuts(x_left, x_right, data_rows, col_idx):
+    """Detect unruled internal numeric sub-columns inside a wide measured column (e.g. Arrivals | NRT)."""
+    if x_right - x_left < 65 or len(data_rows) < 4:
+        return [x_left, x_right]
+    # Collect spans per row that belong to this column and group into horizontal tokens
+    row_tokens = []
+    for col_fields in data_rows:
+        fields = col_fields[col_idx]
+        if not fields:
+            continue
+        fields = sorted(fields, key=lambda f: f['bbox'][0])
+        h = median(max(1.0, f['bbox'][3] - f['bbox'][1]) for f in fields)
+        tokens = [[fields[0]]]
+        for f in fields[1:]:
+            gap = f['bbox'][0] - tokens[-1][-1]['bbox'][2]
+            prev_t = tokens[-1][-1]['text'].strip()
+            cur_t = f['text'].strip()
+            # Keep space-separated thousands (e.g. '6 440') together while splitting distinct columns.
+            same_num_group = (prev_t[-1:].isdigit() and cur_t[:1].isdigit()
+                              and len(cur_t) <= 3 and gap <= max(5.0, h * .85))
+            # Split cleanly before an opening '(' of a parenthesized percentage column (e.g. '970' | '(+35.7)').
+            starts_paren = cur_t.startswith(('(', '（')) and prev_t[-1:].isdigit()
+            if (gap <= max(2.2, h * .42) or same_num_group) and not starts_paren:
+                tokens[-1].append(f)
+            else:
+                tokens.append([f])
+        boxes = [(min(f['bbox'][0] for f in tok), max(f['bbox'][2] for f in tok),
+                  _row_text(tok)) for tok in tokens]
+        if len(boxes) >= 2:
+            row_tokens.append(boxes)
+    if len(row_tokens) < max(4, len(data_rows) * .45):
+        return [x_left, x_right]
+    # Project horizontal occupancy across all multi-token rows to find clean shared vertical gutters
+    intervals = sorted((bx0, bx1) for boxes in row_tokens for bx0, bx1, _ in boxes)
+    merged = []
+    for a, b in intervals:
+        if not merged or a - merged[-1][1] > 2.5:
+            merged.append([a, b])
+        else:
+            merged[-1][1] = max(merged[-1][1], b)
+    if not 2 <= len(merged) <= 6:
+        return [x_left, x_right]
+    cuts = [(a[1] + b[0]) / 2 for a, b in zip(merged, merged[1:])]
+    # Verify tokens sit cleanly on one side of the cuts and at least 2 sub-cols contain numbers
+    sub_num = Counter()
+    cross_count = 0
+    for boxes in row_tokens:
+        for bx0, bx1, txt in boxes:
+            if any(bx0 < cut - EPSILON and bx1 > cut + EPSILON for cut in cuts):
+                cross_count += 1
+                continue
+            sub_idx = bisect_right(cuts, (bx0 + bx1) / 2)
+            if _is_table_numeric_text(txt):
+                sub_num[sub_idx] += 1
+    if cross_count > max(1, len(row_tokens) * .1):
+        return [x_left, x_right]
+    if sum(1 for cnt in sub_num.values() if cnt >= max(3, len(row_tokens) * .35)) < 2:
+        return [x_left, x_right]
+    return [x_left, *cuts, x_right]
+
+
 def _record_bands(rectangles, xs, ys, spans):
     """Recover stacked records inside a measured grid, leaving the original header intact."""
     from app.pdf2excel.analyzer import text_rows
 
-    # A rule-free body often appears as one tall row. Require a stable
-    # sequence of populated fields at the *measured* column boundaries.
-    for top, bottom in zip(ys[1:], ys[2:]):
+    # Build candidate body bands: first exact adjacent horizontal bands, then full-body
+    # bands down to ys[-1] when spurious internal short rules created partial vertical splits.
+    candidates = list(zip(ys[1:], ys[2:]))
+    for y_start in ys[1:-1]:
+        if (y_start, ys[-1]) not in candidates and ys[-1] - y_start >= 64:
+            candidates.append((y_start, ys[-1]))
+
+    updated = list(rectangles)
+    changed = False
+    consumed_ranges: list[tuple[float, float]] = []
+    for top, bottom in candidates:
         if bottom - top < 32:
             continue
-        band = [r for r in rectangles if r[1] < bottom - EPSILON and r[3] > top + EPSILON]
-        if not band or any(abs(r[1]-top) > EPSILON or abs(r[3]-bottom) > EPSILON for r in band):
-            continue  # Never cut a vertical merge across two measured bands.
-        selected = [s for s in spans if xs[0] <= sum(s['bbox'][::2])/2 < xs[-1]
-                    and top <= sum(s['bbox'][1::2])/2 < bottom]
-        if any(s.get('alpha', 255) or s.get('dir', (1, 0))[0] < .98 for s in selected):
+        if any(not (bottom <= ct + EPSILON or top >= cb - EPSILON) for ct, cb in consumed_ranges):
+            continue
+        band = [r for r in updated if r[1] < bottom - EPSILON and r[3] > top + EPSILON]
+        if not band:
+            continue
+        # Never cut a vertical merge that crosses ABOVE `top` or BELOW `bottom`.
+        if any(r[1] < top - EPSILON or r[3] > bottom + EPSILON for r in band):
+            continue
+        # For adjacent bands, keep exact edge alignment (so partial sub-rules don't split half a band);
+        # for full-body bands (bottom == ys[-1]), allow spurious partial rules strictly inside (top, bottom).
+        if bottom < ys[-1] - EPSILON and any(abs(r[1] - top) > EPSILON or abs(r[3] - bottom) > EPSILON for r in band):
+            continue
+        selected = [s for s in spans if xs[0] <= sum(s['bbox'][::2]) / 2 < xs[-1]
+                    and top <= sum(s['bbox'][1::2]) / 2 < bottom]
+        if not selected or any(s.get('alpha', 255) or s.get('dir', (1, 0))[0] < .98 for s in selected):
             continue
         rows = text_rows(selected)
-        if not 3 <= len(rows) <= 250 or len(rows)*(len(xs)-1) > 3000:
+        if not 3 <= len(rows) <= 250 or len(rows) * (len(xs) - 1) > 5000:
             continue
-        centers = [median(sum(s['bbox'][1::2])/2 for s in row) for row in rows]
-        steps = [b-a for a, b in zip(centers, centers[1:])]
+        centers = [median(sum(s['bbox'][1::2]) / 2 for s in row) for row in rows]
+        steps = [b - a for a, b in zip(centers, centers[1:])]
         pitch = median(steps)
-        if (pitch <= EPSILON*2 or max(abs(d-pitch) for d in steps) > pitch*.25
-                or centers[0]-top > pitch or bottom-centers[-1] > pitch):
+        if pitch <= EPSILON * 2:
             continue
-        support = Counter()
+
+        # Assign fields to measured columns for every row and verify no cross-divider straddling.
+        parsed_rows = []
+        straddle_rows = 0
         for row in rows:
             columns = [[] for _ in xs[1:]]
             for field in row:
-                col = bisect_right(xs, sum(field['bbox'][::2])/2)-1
+                # Ignore 1-char OCR vertical-rule noise ('|', '丨') sitting right on a column divider.
+                cx = sum(field['bbox'][::2]) / 2
+                if field['text'].strip() in ('|', '丨', '｜') and any(abs(cx - x) <= 3.0 for x in xs):
+                    continue
+                col = bisect_right(xs, cx) - 1
+                col = max(0, min(len(columns) - 1, col))
                 columns[col].append(field)
-            if not all(columns):
-                break
-            # Every inferred boundary needs whitespace on every record.
-            if any(a[-1]['bbox'][2] + EPSILON >= b[0]['bbox'][0] for a,b in zip(columns, columns[1:])):
-                break
-            for i, fields in enumerate(columns[1:], 1):
-                if isinstance(parse_value(_row_text(fields))[0], (int,float)):
-                    support[i] += 1
-        else:
-            if sum(n >= len(rows)*.8 for n in support.values()) < 2:
+            pop = [c for c in columns if c]
+            if any(a[-1]['bbox'][2] + EPSILON >= b[0]['bbox'][0] for a, b in zip(pop, pop[1:])):
+                straddle_rows += 1
+            parsed_rows.append(columns)
+        if (len(rows) <= 4 and straddle_rows > 0) or straddle_rows > max(1, len(rows) * .08):
+            continue
+
+        # Merge wrapped col-0 stub continuations when a multi-column numeric row's label wraps onto 2 lines
+        # tightly around the numeric row center (both 2-row and 3-row straddle patterns).
+        merged_indices = []
+        row_h = median(max(1.0, s['bbox'][3] - s['bbox'][1]) for s in selected)
+        i = 0
+        while i < len(rows):
+            cols_i = parsed_rows[i]
+            pop_i = [idx for idx, c in enumerate(cols_i) if c]
+            # 3-row straddle: col-0 top line + middle numeric row (empty col-0) + col-0 bottom line
+            if (i + 2 < len(rows) and pop_i == [0]):
+                cols_m = parsed_rows[i + 1]
+                cols_b = parsed_rows[i + 2]
+                pop_m = [idx for idx, c in enumerate(cols_m) if c]
+                pop_b = [idx for idx, c in enumerate(cols_b) if c]
+                if len(pop_m) >= 2 and 0 not in pop_m and pop_b == [0]:
+                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_m for f in cols_m[c_idx])
+                    y_top = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
+                    y_bot = median(sum(f['bbox'][1::2]) / 2 for f in cols_b[0])
+                    if abs((y_top + y_bot) / 2 - num_y) <= row_h * .65 and (y_bot - y_top) <= row_h * 2.4:
+                        merged_indices.append((i, i + 2))
+                        i += 3
+                        continue
+            if (i + 1 < len(rows) and len(pop_i) == 1 and pop_i[0] == 0):
+                cols_n = parsed_rows[i + 1]
+                pop_n = [idx for idx, c in enumerate(cols_n) if c]
+                if len(pop_n) >= 3 and 0 in pop_n:
+                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_n if c_idx > 0 for f in cols_n[c_idx])
+                    y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
+                    y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[0])
+                    if abs((y_a + y_b) / 2 - num_y) <= row_h * .45 and (y_b - y_a) <= row_h * 1.6:
+                        merged_indices.append((i, i + 1))
+                        i += 2
+                        continue
+            if (i + 1 < len(rows) and len(pop_i) >= 3 and 0 in pop_i):
+                cols_n = parsed_rows[i + 1]
+                pop_n = [idx for idx, c in enumerate(cols_n) if c]
+                if len(pop_n) == 1 and pop_n[0] == 0:
+                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_i if c_idx > 0 for f in cols_i[c_idx])
+                    y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
+                    y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[0])
+                    if abs((y_a + y_b) / 2 - num_y) <= row_h * .45 and (y_b - y_a) <= row_h * 1.6:
+                        merged_indices.append((i, i + 1))
+                        i += 2
+                        continue
+            merged_indices.append((i, i))
+            i += 1
+
+        # Build logical rows & centers after merging wrapped col-0 pairs/triples
+        logical_cols = []
+        logical_centers = []
+        for a_i, b_i in merged_indices:
+            if a_i == b_i:
+                logical_cols.append(parsed_rows[a_i])
+                logical_centers.append(centers[a_i])
+            else:
+                comb = [[f for r_i in range(a_i, b_i + 1) for f in parsed_rows[r_i][c]] for c in range(len(xs) - 1)]
+                logical_cols.append(comb)
+                logical_centers.append((centers[a_i] + centers[b_i]) / 2)
+
+        if len(logical_cols) < 3:
+            continue
+
+        # Small bands (3-4 rows): retain strict regularity & completeness to never split normal prose cells.
+        if len(logical_cols) <= 4:
+            lsteps = [b - a for a, b in zip(logical_centers, logical_centers[1:])]
+            lpitch = median(lsteps)
+            if (max(abs(d - lpitch) for d in lsteps) > lpitch * .25
+                    or logical_centers[0] - top > lpitch or bottom - logical_centers[-1] > lpitch):
                 continue
-            splits = [top, *((a+b)/2 for a,b in zip(centers, centers[1:])), bottom]
-            return ([r for r in rectangles if r not in band]
-                    + [(x, y, x1, y1) for y,y1 in zip(splits,splits[1:]) for x,x1 in zip(xs,xs[1:])])
-    return None
+            if not all(all(cols) for cols in logical_cols):
+                continue
+            support = Counter()
+            for cols in logical_cols:
+                for c_idx, fields in enumerate(cols[1:], 1):
+                    if _is_table_numeric_text(_row_text(fields)):
+                        support[c_idx] += 1
+            if sum(n >= len(logical_cols) * .8 for n in support.values()) < 2:
+                continue
+            band_xs = list(xs)
+        else:
+            # Multi-record statistical body band (>= 5 rows): allow group blank gaps, dashes, and col-0 headers.
+            min_cols_data = min(len(xs) - 1, max(3, (len(xs) - 1) // 2 + 1))
+            data_rows = [cols for cols in logical_cols if sum(1 for c in cols if c) >= min_cols_data]
+            if len(data_rows) < 4:
+                continue
+            # Require at least 2 numeric value columns (including unruled sub-columns inside wide columns).
+            band_xs = [xs[0]]
+            for c_idx, (xl, xr) in enumerate(zip(xs, xs[1:])):
+                if c_idx >= 1:
+                    sub = _subcolumn_cuts(xl, xr, data_rows, c_idx)
+                    band_xs.extend(sub[1:])
+                else:
+                    band_xs.append(xr)
+            # Measure numeric support across band_xs on data_rows
+            support = Counter()
+            for cols in data_rows:
+                all_f = [f for c in cols for f in c]
+                sub_cols = [[] for _ in band_xs[1:]]
+                for f in all_f:
+                    sc = max(0, min(len(sub_cols) - 1, bisect_right(band_xs, sum(f['bbox'][::2]) / 2) - 1))
+                    sub_cols[sc].append(f)
+                for sc_idx, fields in enumerate(sub_cols[1:], 1):
+                    if fields and _is_table_numeric_text(_row_text(fields)):
+                        support[sc_idx] += 1
+            if sum(n >= max(3, len(data_rows) * .5) for n in support.values()) < 2:
+                continue
+
+        # Compute clean horizontal split y-coordinates between logical rows
+        row_bounds_y = []
+        for a_i, b_i in merged_indices:
+            f_all = [f for r_i in range(a_i, b_i + 1) for f in rows[r_i]]
+            row_bounds_y.append((min(f['bbox'][1] for f in f_all), max(f['bbox'][3] for f in f_all)))
+        splits = [top]
+        for (a_top, a_bot), (b_top, b_bot) in zip(row_bounds_y, row_bounds_y[1:]):
+            mid = (a_bot + b_top) / 2 if b_top >= a_bot else (a_top + a_bot + b_top + b_bot) / 4
+            splits.append(max(splits[-1] + EPSILON, min(bottom - EPSILON, mid)))
+        splits.append(bottom)
+        updated = ([r for r in updated if r not in band]
+                   + [(x, y, x1, y1) for y, y1 in zip(splits, splits[1:]) for x, x1 in zip(band_xs, band_xs[1:])])
+        consumed_ranges.append((top, bottom))
+        changed = True
+    return updated if changed else None
 
 
 def _build_grid(cells: list, table_bbox: tuple) -> tuple[list[float], list[float]]:
