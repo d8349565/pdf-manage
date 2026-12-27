@@ -105,6 +105,11 @@ def convert_pdf_to_excel(
     all_tables: list[TableModel] = []
     content_pages: list[dict] = []
     scan_sizes: dict[int, tuple[float, float]] = {}
+
+    def recheck_digits(page, tables):
+        if tables and scan_indices and page.number in scan_indices and page.number + 1 in scan_sizes:
+            from app.ocr.scan_digits import fill_missing_digits
+            fill_missing_digits(page, tables, ocr_runtime, cancel_check)
     
     try:
         annotated_scans = set()
@@ -169,9 +174,7 @@ def convert_pdf_to_excel(
                 check_cancelled()
                 warnings.extend(page_warnings)
                 tables = [item['table'] for item in layout if item['kind'] == 'table']
-                if tables and scan_indices and page_idx in scan_indices and page_idx + 1 in scan_sizes:
-                    from app.ocr.scan_digits import fill_missing_digits
-                    fill_missing_digits(page, tables, ocr_runtime, cancel_check)
+                recheck_digits(page, tables)
                 if tables:
                     pages_with_tables += 1
                     all_tables.extend(tables)
@@ -190,6 +193,7 @@ def convert_pdf_to_excel(
             
             # 3. 检测表格
             tables = detect_tables(page, spans, lines, fills, warnings=warnings)
+            recheck_digits(page, tables)
             check_cancelled()
             if tables:
                 pages_with_tables += 1

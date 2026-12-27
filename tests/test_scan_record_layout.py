@@ -106,7 +106,7 @@ def test_bilingual_stub_accepts_translation_continuation_only_with_repeated_evid
 
 @pytest.mark.parametrize('raw,mark,expected', [
     ('26|', 100, 26), ('| 1,234', 50, 1234), ('26|', 95, None),
-    ('026|', 100, None), ('2|6', 100, None), ('| 13', 100, None)])
+    ('026|', 100, None), ('2|6', 100, None), ('| 13', 100, None), ('26||', 100, None)])
 def test_noise_must_be_separate_and_on_the_correct_measured_divider(raw, mark, expected):
     from app.pdf2excel.detector import _number_between_rules
     bar = field(mark - 1, 0, '|', 2)

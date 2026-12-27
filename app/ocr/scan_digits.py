@@ -117,7 +117,8 @@ def _confirm_digits(page, engine, image_path, cells, numbers, targets, mask, ori
             del targets[key]
         midrow = round(median(k[0] for k in group))
         midcol = round(median(k[1] for k in group))
-        context = [c for c in cells.values() if c.col and abs(c.row-midrow) <= 2 and abs(c.col-midcol) <= 2]
+        context = [c for key, c in cells.items()
+                   if key in group or (c.col and abs(c.row-midrow) <= 2 and abs(c.col-midcol) <= 2)]
         box = p.Rect()
         for cell in context:
             box |= p.Rect(cell.bbox)
@@ -146,6 +147,7 @@ def _confirm_digits(page, engine, image_path, cells, numbers, targets, mask, ori
                     candidates[key] = value
                     break
     return candidates
+
 
 def fill_missing_digits(page, tables, runtime_dir, cancel):
     for table in tables:

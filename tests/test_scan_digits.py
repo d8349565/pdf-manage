@@ -35,3 +35,20 @@ def test_confirmed_digit_never_overwrites_existing_text_or_zero(monkeypatch):
     scan_digits.fill_missing_digits(None, [table], None, None)
     assert table.cells[:2] == cells[:2]
     assert table.cells[2].value == 3 and table.cells[2].text == '3'
+
+
+def test_unbalanced_candidate_group_stays_inside_retry_crop(monkeypatch):
+    cells = {(r, c): CellModel(r, c, bbox=(c*20, r*20, c*20+20, r*20+20))
+             for r in range(8) for c in range(1, 7)}
+    targets = {k: (cells[k], None, None) for k in ((2, 2), (2, 3), (5, 4))}
+    checked = set()
+
+    def read(page, engine, image_path, box, dpi, group, cancel):
+        for key, (cell, _, _) in group.items():
+            assert box.contains((cell.bbox[0]+10, cell.bbox[1]+10))
+            checked.add(key)
+        return {k: '1' if dpi == 300 else '7' for k in group}
+
+    monkeypatch.setattr(scan_digits, '_digit_reads', read)
+    assert scan_digits._confirm_digits(None, None, None, cells, [], targets.copy(), None, None, None) == {}
+    assert checked == set(targets)

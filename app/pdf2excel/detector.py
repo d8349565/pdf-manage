@@ -344,7 +344,7 @@ def _number_between_rules(text, spans, rect, dividers):
     if len(marks) != len(edges) or any(edge not in dividers or abs(x - edge) > EPSILON
                                        for x, edge in zip(marks, edges)):
         return None
-    clean = raw.strip(bars).strip()
+    clean = raw[int(raw[0] in bars):len(raw) - int(raw[-1] in bars)].strip()
     if not re.fullmatch(r'[1-9]\d*(?:[,，]\d{3})*(?:\.\d+)?|0(?:\.\d+)?', clean):
         return None
     value, fmt = parse_value(clean)
