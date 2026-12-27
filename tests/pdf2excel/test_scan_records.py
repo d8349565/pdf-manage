@@ -58,3 +58,23 @@ def test_wrapped_label_recheck_needs_agreement_and_protects_numbers():
     assert _wrapped_label(readings, original) == 'adjusted earnings\ncomparison 10\nper year'
     assert _wrapped_label(readings, original.replace('10', '11')) is None
     assert _wrapped_label(readings[:2], original) is None
+
+
+def test_wrapped_description_and_partial_numeric_row_keep_column_positions():
+    from types import SimpleNamespace
+    from app.pdf2excel.scan_records import _coded_ledger
+    page = SimpleNamespace(number=0)
+    items = []
+    for i in range(5):
+        y = 12+i*32
+        items.extend([field(10, y, f'003{i}AB'), field(65, y, 'Item'),
+                      field(68, y+13, 'continued'), field(170, y+13, '10'),
+                      field(280, y+13, '25')])
+        if i != 2:
+            items.append(field(225, y+13, '14'))
+    grid, = _coded_ledger(page, items)
+    cells = {(c.row,c.col): c.value for c in grid['table'].cells}
+    assert cells[2,0] == '0032AB' and cells[2,1] == 'Item\ncontinued'
+    assert cells[2,2] == 10 and cells[2,3] == '' and cells[2,4] == 25
+    assert _contents([grid]) == _contents(items)
+    assert not _coded_ledger(page, items[:9])

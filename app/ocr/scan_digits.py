@@ -256,20 +256,65 @@ def _wrapped_label(readings, original):
     return '\n'.join(recovered)
 
 
+def _description_tail(page, box):
+    """Look for an unaccounted line above a row's amount baseline. Exclude dotted leaders."""
+    box = p.Rect(box)
+    box.y0 = (box.y0 + box.y1) / 2
+    box.y1 -= 1
+    pix = page.get_pixmap(dpi=216, clip=box, colorspace=p.csGRAY, alpha=False, annots=False)
+    ink = Image.frombytes('L', (pix.width, pix.height), pix.samples).point(lambda c: 255 if c < 175 else 0)
+    cols = [x for x in range(pix.width)
+            if ink.crop((x, 0, x+1, pix.height)).histogram()[255] > pix.height * .2]
+    if len(cols) < 5 or cols[0] < 8 or cols[-1] >= pix.width - 8:
+        return None
+    box.x0, box.x1 = (pix.x + cols[0])/3-3, (pix.x + cols[-1])/3+3
+    return box
+
+
+def _label_candidates(page, tables):
+    for table in tables:
+        if table.detection_strategy not in ('scan_records', 'scan_codes'):
+            continue
+        for i, c in enumerate(table.cells):
+            if not c.bbox or c.text != c.value:
+                continue
+            box = p.Rect(c.bbox)
+            if (table.detection_strategy == 'scan_records' and c.col == 0 and c.text.count('\n') >= 2
+                    and len(re.findall(r'\b[A-Za-z]{1,2}\b', c.text)) >= 4):
+                yield table, i, c, box + (1, 1, -1, -1)
+            elif (table.detection_strategy == 'scan_codes' and c.col == 1 and 0 < box.width <= 360
+                  and 2*(c.style.font_size or 11) < box.height < 3.5*(c.style.font_size or 11)
+                  and re.fullmatch(r'[\u3400-\u9fff－—-]{6,}', c.text)):
+                tail = _description_tail(page, box)
+                if tail:
+                    yield table, i, c, tail
+
+
 def recheck_wrapped_labels(page, tables, runtime_dir, cancel):
-    candidates = [(t, i, c) for t in tables if t.detection_strategy == 'scan_records'
-                  for i,c in enumerate(t.cells) if c.col == 0 and c.bbox and c.text.count('\n') >= 2
-                  and len(re.findall(r'\b[A-Za-z]{1,2}\b', c.text)) >= 4 and c.text == c.value]
-    if not candidates or len(candidates) > 6 or page.rotation:
+    if page.rotation:
+        return
+    candidates = list(_label_candidates(page, tables))
+    if not candidates or len(candidates) > 6:
         return
     try:
         def validated():
             return validate_runtime(runtime_dir, cancel=cancel)[0]
         with TemporaryWorkspace('label') as scratch, acquire_engine(runtime_dir, validated, cancel) as engine:
             image = Path(scratch) / ('label.zxraw' if getattr(engine, 'supports_raw', False) else 'label.png')
-            for table, i, cell in candidates:
-                box = p.Rect(cell.bbox) + (1, 1, -1, -1)
+            for table, i, cell, box in candidates:
                 if box.is_empty or box.width > 420 or box.height > 150:
+                    continue
+                if table.detection_strategy == 'scan_codes':
+                    tails = []
+                    for dpi in (300, 400, 500):
+                        readings = _read_crop(page, engine, image, box, dpi, cancel, numeric=False)
+                        if len(readings) != 1 or readings[0][0].confidence < .93:
+                            break
+                        tails.append(readings[0][0].text.strip())
+                    if (len(tails) == 3 and len(set(tails)) == 1 and tails[0] not in cell.text
+                            and re.fullmatch(r'[A-Za-z ]{0,8}[\u3400-\u9fff]{2,24}', tails[0])):
+                        text = cell.text + '\n' + tails[0]
+                        table.cells[i] = replace(cell, text=text, value=text)
                     continue
                 pair = [_wrapped_label(_read_crop(page, engine, image, box, dpi, cancel, numeric=False),
                                        cell.text) for dpi in (300,400)]

@@ -1,6 +1,6 @@
 """Reconcile scanned fields using their original positions, before mapping to a sheet."""
 from collections import Counter
-from itertools import accumulate
+from itertools import accumulate, groupby
 import re
 from statistics import median
 
@@ -184,12 +184,116 @@ def _ruled_rates(page, fields):
     return ([i for i in fields if _y(i)<top] + [block] + [i for i in fields if _y(i)>=bottom])
 
 
+def _code(text):
+    value = ''.join(text.split())
+    return (re.fullmatch(r'[A-Za-z0-9-]{4,16}', value)
+            and any(c.isdigit() for c in value) and any(c.isalpha() for c in value))
+
+
+def _coded_ledger(page, fields):
+    """Bind a code to its wrapped description and right-aligned amounts on the last line."""
+    rows = text_rows(fields)
+    keys = [i for i, row in enumerate(rows) if len(row) >= 2 and _code(row[0]['text'])
+            and any(c.isalpha() for c in row[1]['text'])]
+    if len(keys) < 3:
+        return
+    size = median(rows[i][0]['size'] for i in keys)
+    code_end = max(rows[i][0]['bbox'][2] for i in keys)
+    label_start = min(rows[i][1]['bbox'][0] for i in keys)
+    if (label_start - code_end < size or code_end - min(rows[i][0]['bbox'][2] for i in keys) > size):
+        return
+    # Repeated right edges are stronger evidence than a fixed count of values.
+    # Permit empty numeric cells, never shift remaining values to fill holes.
+    numeric = [t for row in rows[keys[0]:] for t in row
+               if t['bbox'][0] > label_start + size*3 and re.fullmatch(r'[+-]?\d[\d,]*(?:\.\d+)?', t['text'])]
+    clusters = []
+    for t in sorted(numeric, key=lambda t: t['bbox'][2]):
+        if not clusters or t['bbox'][2] - clusters[-1][0]['bbox'][2] > size*.75:
+            clusters.append([])
+        clusters[-1].append(t)
+    clusters = [group for group in clusters if len(group) >= 3]
+    if not 3 <= len(clusters) <= 16:
+        return
+    ends = [median(t['bbox'][2] for t in group) for group in clusters]
+    if min(b-a for a,b in zip(ends,ends[1:])) < size*2:
+        return
+    tracks = {id(t): col for col, group in enumerate(clusters) for t in group}
+    data = [i for i,row in enumerate(rows) if any(
+        id(t) in tracks or (re.fullmatch(r'[+-]?\d[\d,.]*[†‡*]', t['text'])
+                            and abs(t['bbox'][2] - ends[-1]) < size) for t in row)]
+    if sum(sum(id(t) in tracks for t in rows[i]) >= 3 for i in data) < 3:
+        return
+    start, stop = keys[0], data[-1]+1
+    first_value = min(t['bbox'][0] for t in clusters[0])
+    first_x = min(rows[i][0]['bbox'][0] for i in keys) - size*.5
+    xs = [first_x, (code_end+label_start)/2, first_value-size*.5, *(v+size*.6 for v in ends)]
+    if xs[2] - label_start < size*3:
+        return
+    bands = []
+    pending = []
+    assigned = 0
+    for i in range(start, stop):
+        row = rows[i]
+        if pending and (i in keys or _y(row[0]) - _y(pending[-1]) > size * 1.8):
+            return
+        if i in keys:
+            pending = list(row)
+        else:
+            pending.extend(row)
+        if i not in data and i+1 < stop and _code(pending[0]['text']) and i+1 not in keys:
+            continue
+        values = [''] * (2 + len(ends))
+        label = []
+        for t in pending:
+            x, _, right, _ = t['bbox']
+            if id(t) in tracks:
+                col = tracks[id(t)]+2
+            elif x < xs[1] and _code(t['text']):
+                col = 0
+            elif right <= first_value:
+                label.append(t)
+                continue
+            else:
+                nearest = min(range(len(ends)), key=lambda j: abs(right-ends[j]))
+                if abs(right-ends[nearest]) > size or x < xs[nearest+2]-size*.5:
+                    return
+                col = nearest+2
+            if values[col]:
+                return
+            values[col] = t['text']
+        values[1] = _label(label)
+        if values[0] and not values[1]:
+            return
+        if values[0] and any(values[2:]):
+            assigned += 1
+        bands.append((min(t['bbox'][1] for t in pending), max(t['bbox'][3] for t in pending), values))
+        pending = []
+    if assigned < 3:
+        return
+    block = _block(page.number+1, xs, bands, 2, size)
+    block['table'].detection_strategy = 'scan_codes'
+    return [t for row in rows[:start] for t in row] + [block] + [t for row in rows[stop:] for t in row]
+
+
+def _positioned(item):
+    return item['kind'] == 'text' and item.get('positioned') and abs(item.get('angle', 0)) < 2
+
+
 def recover_records(page, items):
     """Reject any reconstruction that loses a source character or duplicates a field."""
     candidate = _year_fragments(items)
-    if (not candidate and 8 <= len(items) <= 1200
-            and all(t['kind'] == 'text' and t.get('positioned') and abs(t.get('angle', 0)) < 2 for t in items)):
+    if not candidate and 8 <= len(items) <= 1200 and all(map(_positioned, items)):
         candidate = _ruled_rates(page, items)
+    if not candidate and len(items) <= 1200:
+        candidate = []
+        changed = False
+        for positioned, group in groupby(items, key=_positioned):
+            fields = list(group)
+            block = _coded_ledger(page, fields) if positioned and len(fields) >= 12 else None
+            changed |= block is not None
+            candidate.extend(block or fields)
+        if not changed:
+            return items
     if candidate and _contents(candidate) == _contents(items):
         return candidate
     return items
