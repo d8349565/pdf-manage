@@ -525,10 +525,80 @@ def _subcolumn_cuts(x_left, x_right, data_rows, col_idx):
     return [x_left, *cuts, x_right]
 
 
-def _record_bands(rectangles, xs, ys, spans):
-    """Recover stacked records inside a measured grid, leaving the original header intact."""
+def _record_rows(fields, divider):
+    """Match the stub to value baselines without letting a wrapped label split the amounts."""
     from app.pdf2excel.analyzer import text_rows
 
+    left, right = [], []
+    for field in fields:
+        (left if sum(field['bbox'][::2]) / 2 < divider else right).append(field)
+    labels = text_rows(left)
+    values = text_rows(right)
+    if not labels or len(values) < 3 or len(values) > 250:
+        return text_rows(fields)
+
+    def center(row):
+        return median(sum(s['bbox'][1::2]) / 2 for s in row)
+
+    def script(row):
+        text = ''.join(s['text'] for s in row)
+        if re.search(r'[一-鿿]', text):
+            return 'han'
+        return 'latin' if re.search('[A-Za-z]', text) else ''
+
+    h = median(max(1., s['bbox'][3] - s['bbox'][1]) for s in fields)
+    ys = [center(row) for row in values]
+    ly = [center(row) for row in labels]
+    candidates = [[] for _ in values]
+    for i, y in enumerate(ly):
+        j = bisect_right(ys, y)
+        nearest = min(range(max(0, j - 1), min(len(ys), j + 1)), key=lambda r: abs(ys[r] - y))
+        if abs(ys[nearest] - y) <= h * 1.2:
+            candidates[nearest].append(i)
+
+    # Repeated bilingual names may have the numbers aligned with the translation.
+    # Require the same pattern across records before joining lines on one side.
+    scripts = [script(row) for row in labels]
+    def translation(i):
+        return (i > 0 and scripts[i - 1:i + 1] == ['han', 'latin']
+                and ly[i] - ly[i - 1] <= h * .97
+                and abs(labels[i][0]['bbox'][0] - labels[i - 1][0]['bbox'][0]) <= h * .55)
+
+    bilingual = sum(any(translation(i) and abs(ly[i] - y) <= h * .35 for i in indices)
+                    for y, indices in zip(ys, candidates)) >= 3
+    used = set()
+    for row, y, indices in zip(values, ys, candidates):
+        if not indices:
+            continue
+        i = min(indices, key=lambda k: abs(ly[k] - y))
+        first = last = i
+        if bilingual and translation(i) and abs(ly[i] - y) <= h * .35:
+            first -= 1
+            if (first > 0 and scripts[first - 1] == 'han' and ly[first] - ly[first - 1] <= h * .95
+                    and abs(labels[first - 1][0]['bbox'][0] - labels[first][0]['bbox'][0]) <= h * .4
+                    and first - 1 not in used):
+                first -= 1
+            if i + 1 in indices and scripts[i + 1] == 'latin' and ly[i + 1] - ly[i] <= h * .95:
+                last += 1
+        elif (len(indices) in (2, 3) and ly[indices[0]] < y < ly[indices[-1]]
+              and abs((ly[indices[0]] + ly[indices[-1]]) / 2 - y) <= h * .24
+              and all(.48 * h <= ly[b] - ly[a] <= 2 * h for a, b in zip(indices, indices[1:]))
+              and (len(indices) == 2 or (abs(ly[i] - y) <= h * .24 and
+                   all(labels[k][-1]['bbox'][2] >= divider - h for k in indices[:-1])))):
+            first, last = indices[0], indices[-1]
+        elif abs(ly[i] - y) > h * .55:
+            continue
+        if any(k in used for k in range(first, last + 1)):
+            continue
+        for k in range(first, last + 1):
+            used.add(k)
+            row.extend(labels[k])
+        row.sort(key=lambda f: f['bbox'][0])
+    return sorted(values + [row for k, row in enumerate(labels) if k not in used], key=center)
+
+
+def _record_bands(rectangles, xs, ys, spans):
+    """Recover stacked records inside a measured grid, leaving the original header intact."""
     # Build candidate body bands: first exact adjacent horizontal bands, then full-body
     # bands down to ys[-1] when spurious internal short rules created partial vertical splits.
     candidates = list(zip(ys[1:], ys[2:]))
@@ -566,7 +636,7 @@ def _record_bands(rectangles, xs, ys, spans):
                     and top <= sum(s['bbox'][1::2]) / 2 < bottom]
         if not selected or any(s.get('alpha', 255) or s.get('dir', (1, 0))[0] < .98 for s in selected):
             continue
-        rows = text_rows(selected)
+        rows = _record_rows(selected, xs[1])
         if not 3 <= len(rows) <= 250 or len(rows) * (len(xs) - 1) > 5000:
             continue
         if is_full_body:
@@ -599,45 +669,19 @@ def _record_bands(rectangles, xs, ys, spans):
         if (len(rows) <= 4 and straddle_rows > 0) or straddle_rows > max(1, len(rows) * .08):
             continue
 
-        # Merge wrapped col-0 stub continuations when a multi-column numeric row's label wraps onto 2 lines
-        # tightly around the numeric row center (both 2-row and 3-row straddle patterns).
+        # Only non-stub text fields can still continue below the value row.
         merged_indices = []
         row_h = median(max(1.0, s['bbox'][3] - s['bbox'][1]) for s in selected)
         i = 0
         while i < len(rows):
             cols_i = parsed_rows[i]
             pop_i = [idx for idx, c in enumerate(cols_i) if c]
-            # 3-row straddle: col-0 top line + middle numeric row (empty col-0) + col-0 bottom line
-            if (i + 2 < len(rows) and pop_i == [0]):
-                cols_m = parsed_rows[i + 1]
-                cols_b = parsed_rows[i + 2]
-                pop_m = [idx for idx, c in enumerate(cols_m) if c]
-                pop_b = [idx for idx, c in enumerate(cols_b) if c]
-                if len(pop_m) >= 2 and 0 not in pop_m and pop_b == [0]:
-                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_m for f in cols_m[c_idx])
-                    y_top = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
-                    y_bot = median(sum(f['bbox'][1::2]) / 2 for f in cols_b[0])
-                    if abs((y_top + y_bot) / 2 - num_y) <= row_h * .65 and (y_bot - y_top) <= row_h * 2.4:
-                        merged_indices.append((i, i + 2))
-                        i += 3
-                        continue
-            if (i + 1 < len(rows) and len(pop_i) == 1 and pop_i[0] == 0):
-                cols_n = parsed_rows[i + 1]
-                pop_n = [idx for idx, c in enumerate(cols_n) if c]
-                if len(pop_n) >= 3 and 0 in pop_n:
-                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_n if c_idx > 0 for f in cols_n[c_idx])
-                    y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
-                    y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[0])
-                    if abs((y_a + y_b) / 2 - num_y) <= row_h * .45 and (y_b - y_a) <= row_h * 1.6:
-                        merged_indices.append((i, i + 1))
-                        i += 2
-                        continue
             if (i + 1 < len(rows) and len(pop_i) >= 3):
                 cols_n = parsed_rows[i + 1]
                 pop_n = [idx for idx, c in enumerate(cols_n) if c]
                 if len(pop_n) == 1 and pop_n[0] in pop_i:
                     c_wrap = pop_n[0]
-                    if c_wrap == 0 or not _is_table_numeric_text(_row_text(cols_n[c_wrap])):
+                    if c_wrap != 0 and not _is_table_numeric_text(_row_text(cols_n[c_wrap])):
                         num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_i if c_idx != c_wrap for f in cols_i[c_idx])
                         y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[c_wrap])
                         y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[c_wrap])
@@ -649,7 +693,7 @@ def _record_bands(rectangles, xs, ys, spans):
             merged_indices.append((i, i))
             i += 1
 
-        # Build logical rows & centers after merging wrapped col-0 pairs/triples
+        # Build logical rows & centers after merging continuations
         logical_cols = []
         logical_centers = []
         for a_i, b_i in merged_indices:

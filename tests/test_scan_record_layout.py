@@ -15,7 +15,7 @@ from app.ocr.spacing import tighten_numeric_fields
 from app.ocr.word_columns import plan_scan_columns
 from app.ocr.word_export import W as WORD_NS, document_styles, write_table
 from app.ocr.word_flow import _section_key, adaptive_scan_styles
-from app.pdf2excel.detector import _record_bands, _verified_lattice
+from app.pdf2excel.detector import _record_bands, _record_rows, _verified_lattice
 from app.pdf2excel.models import CellModel, CellStyle, TableModel
 from app.pdf2excel.raster_grid import _complete_rule_ends
 from app.pdf2excel.record_grid import record_grids, supplement_tables
@@ -66,6 +66,33 @@ def test_scanned_field_direction_is_not_rotated_when_neighbouring_columns_overla
 
 def field(x,y,label,w=25):
     return {'bbox':(x,y,x+w,y+12),'text':label,'alpha':0}
+
+
+@pytest.mark.parametrize('offsets', [(-7, 7), (-9, 0, 9)])
+def test_record_label_is_centered_on_its_own_values(offsets):
+    fields = [field(x, y + jitter, str(y + x))
+              for y in (20, 43, 66) for x, jitter in ((102, -.4), (161, .4))]
+    fields += [field(4, 20, '上条'), field(4, 66, '下条')]
+    fields += [field(4, 43 + d, str(i), 80) for i, d in enumerate(offsets)]
+    rows = _record_rows(fields[::-1], 90)
+    assert [[s['text'] for s in r] for r in rows] == [
+        ['上条', '122', '181'], [*map(str, range(len(offsets))), '145', '204'], ['下条', '168', '227']]
+
+
+def test_record_standalone_headings_never_attach_to_complete_nearby_rows():
+    fields = [field(x, y, str(y)) for x in (31, 102, 161) for y in (30, 50, 60)]
+    fields += [field(4, 20, '分组'), field(15, 40, '比例')]
+    assert [[s['text'] for s in r] for r in _record_rows(fields, 90)] == [
+        ['分组'], ['30'] * 3, ['比例'], ['50'] * 3, ['60'] * 3]
+
+
+def test_bilingual_stub_accepts_translation_continuation_only_with_repeated_evidence():
+    fields = [s for y in (20, 54, 88) for s in
+              (field(4, y - 9, '地名'), field(5, y, 'Place'), field(100, y, str(y)), field(160, y, '2'))]
+    fields.append(field(5, 29, 'Name'))
+    rows = _record_rows(fields, 90)
+    assert len(rows) == 3
+    assert [s['text'] for s in rows[0]] == ['地名', 'Place', 'Name', '20', '2']
 
 
 def sparse_data(base):
