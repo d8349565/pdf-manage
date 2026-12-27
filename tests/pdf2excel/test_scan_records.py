@@ -78,3 +78,23 @@ def test_wrapped_description_and_partial_numeric_row_keep_column_positions():
     assert cells[2,2] == 10 and cells[2,3] == '' and cells[2,4] == 25
     assert _contents([grid]) == _contents(items)
     assert not _coded_ledger(page, items[:9])
+
+
+def test_only_matching_bilingual_quarters_can_split_a_compound_heading():
+    from types import SimpleNamespace
+    from app.pdf2excel.scan_records import _quarter_grid
+    page = SimpleNamespace(number=1)
+    positions = [160, 210, 260, 310]
+    fields = [field(x, 20, '2025') for x in positions]
+    fields += [field(x, 35, f'第{j}季') for j,x in enumerate(positions,1)]
+    fields += [field(5, 50, '类别'), field(65, 50, 'Type'), field(160, 50, '1st qtr2nd qtr 3rd qtr 4th qtr', 190)]
+    for y in (70, 90, 110):
+        fields.extend([field(5, y, '合计'), field(65, y, 'Total')])
+        fields.extend(field(x, y, v) for x,v in zip(positions, ('+2.0', '-0.3', '+1.2', '-9.6')))
+    block, = _quarter_grid(page, fields)
+    assert _contents([block]) == _contents(fields)
+    values = [c.value for c in block['table'].cells]
+    assert values[2] == '2025' and values[14:18] == ['1st qtr', '2nd qtr', '3rd qtr', '4th qtr']
+    assert values[-4:] == [2, -.3, 1.2, -9.6]
+    fields[4]['text'] = '第3季'
+    assert not _quarter_grid(page, fields)

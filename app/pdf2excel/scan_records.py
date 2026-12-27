@@ -1,5 +1,6 @@
 """Reconcile scanned fields using their original positions, before mapping to a sheet."""
 from collections import Counter
+from dataclasses import replace
 from itertools import accumulate, groupby
 import re
 from statistics import median
@@ -279,9 +280,122 @@ def _positioned(item):
     return item['kind'] == 'text' and item.get('positioned') and abs(item.get('angle', 0)) < 2
 
 
+def _quarter_grid(page, items):
+    """Matched year, quarter, and translated quarter bands define the data columns."""
+    if any(not _positioned(t) and t['kind'] != 'table' for t in items):
+        return
+    tables = [t for t in items if t['kind'] == 'table']
+    fields = [t for t in items if t['kind'] == 'text']
+    if sum(bool(re.fullmatch(r'1[0-9]{3}|2[0-9]{3}', t['text'])) for t in fields) < 4:
+        return
+    rows = text_rows(fields)
+    start = next((i for i,r in enumerate(rows[:-2]) if len(r) >= 4
+                  and all(re.fullmatch(r'[12]\d{3}', f['text']) for f in r)), None)
+    if start is None:
+        return
+    years, quarters, labels = rows[start:start+3]
+    count = len(years)
+    if (len(quarters) != count or len(labels) < 3 or count > 48
+            or any(t['table'].col_count != count + 2 for t in tables)):
+        return
+    size = median(t['size'] for t in years)
+    centers = [sum(t['bbox'][::2])/2 for t in years]
+    if min(b-a for a,b in zip(centers, centers[1:])) < size*1.6:
+        return
+    tokens, spans = [], []
+    for field in labels[2:]:
+        chunks = re.findall(r'[1-4](?:st|nd|rd|th)\s*qtr', field['text'], re.I)
+        if ''.join(chunks).replace(' ', '') != field['text'].replace(' ', ''):
+            return
+        if not chunks:
+            return
+        spans.append(len(chunks))
+        tokens.extend(chunks)
+    if len(tokens) != count or any(not re.fullmatch(r'第?\s*'+q[0]+r'\s*季', c['text'])
+                                   or abs(sum(c['bbox'][::2])/2-x) > size
+                                   for q,c,x in zip(tokens, quarters, centers)):
+        return
+    pitch = median(b-a for a,b in zip(centers, centers[1:]))
+    xs = [max(0, t['bbox'][0]-size*.5) for t in labels[:2]]
+    xs += [centers[0]-pitch*.5, *((a+b)/2 for a,b in zip(centers,centers[1:])), centers[-1]+pitch*.5]
+    if min(b-a for a,b in zip(xs,xs[1:])) < size:
+        return
+
+    def band(row, values):
+        return min(f['bbox'][1] for f in row), max(f['bbox'][3] for f in row), values
+
+    bands = [band(row, ['', ''] + [f['text'] for f in row]) for row in (years, quarters)]
+    bands.append(band(labels, [t['text'] for t in labels[:2]] + tokens))
+    stop = start+3
+    if not tables:
+        # Refuse partial or drifting numeric records rather than shifting an amount.
+        data = [i for i,row in enumerate(rows[stop:], stop) if len(row) == count+2]
+        if len(data) < 3:
+            return
+        for i in range(stop, data[-1]+1):
+            row = rows[i]
+            if i in data:
+                if any(not _is_table_numeric_text(t['text']) or not xs[j] <= sum(t['bbox'][::2])/2 < xs[j+1]
+                       for j,t in enumerate(row[2:],2)):
+                    return
+                bands.append(band(row, [f['text'] for f in row]))
+            elif len(row) <= 2 and all(t['bbox'][2] < xs[2]+size*.4 for t in row):
+                values = ['', ''] + ['']*count
+                for t in row:
+                    col = int(t['bbox'][0] >= xs[1]-2)
+                    if values[col]:
+                        return
+                    values[col] = t['text']
+                bands.append(band(row, values))
+            else:
+                return
+        stop = data[-1]+1
+    # Only extend a heading across the periods actually under it. The adjacent
+    # English runs above tell us how many quarters each group contains.
+    headings = []
+    while start and len(headings) < 4:
+        line = rows[start-1]
+        widths = [count] if len(line) == 1 else spans
+        if (len(line) != len(widths) or _y(rows[start][0])-_y(line[0]) > size*1.8
+                or any(not any(c.isalpha() for c in f['text']) for f in line)):
+            break
+        cols = list(accumulate(widths, initial=2))
+        if any(t['bbox'][0] < xs[i] or t['bbox'][2] > xs[j] or
+               abs(sum(t['bbox'][::2])-xs[i]-xs[j]) > (xs[j]-xs[i])*.4
+               for t,i,j in zip(line,cols,cols[1:])):
+            break
+        values = ['']*(count+2)
+        for col, field in zip(cols,line):
+            values[col] = field['text']
+        bands.insert(0, band(line, values))
+        headings.insert(0, dict(zip(cols, widths)))
+        start -= 1
+    block = _block(page.number+1, xs, bands, 2, size)
+    table = block['table']
+    aligned = []
+    for c in table.cells:
+        if c.row < len(headings) and c.col >= 2:
+            span = headings[c.row].get(c.col)
+            if not span:
+                continue
+            c = replace(c, col_span=span, bbox=(xs[c.col], c.bbox[1], xs[c.col+span], c.bbox[3]))
+        if c.row < len(headings)+3:
+            c = replace(c, value=c.text, number_format=None, style=replace(c.style, horizontal='center'))
+        aligned.append(c)
+    table.cells = aligned
+    table.detection_strategy = 'period_grid'
+    before = [t for row in rows[:start] for t in row]
+    after = [t for row in rows[stop:] for t in row] + tables
+    if tables and min(t['bbox'][1] for t in tables) < block['bbox'][3]:
+        return
+    return before + [block] + sorted(after, key=lambda t:t['bbox'][1])
+
+
 def recover_records(page, items):
     """Reject any reconstruction that loses a source character or duplicates a field."""
     candidate = _year_fragments(items)
+    if not candidate and len(items) <= 1200:
+        candidate = _quarter_grid(page, items)
     if not candidate and 8 <= len(items) <= 1200 and all(map(_positioned, items)):
         candidate = _ruled_rates(page, items)
     if not candidate and len(items) <= 1200:

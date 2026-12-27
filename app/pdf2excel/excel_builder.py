@@ -307,6 +307,8 @@ def _write_cells(ws, table: TableModel, *, row_offset: int = 0, enable_filter=Fa
         style = replace(cell_model.style, font_name='微软雅黑', font_size=size,
                         bold=header or cell_model.row == structure.total_row, italic=False,
                         horizontal=structure.alignment(cell_model), vertical='center')
+        if table.detection_strategy == 'period_grid':
+            style = replace(style, horizontal=cell_model.style.horizontal)
         if table.detection_strategy == 'measured_grid' and not header:
             # Tall merged labels often start with their first record. A right-aligned
             # code beside a left-aligned date can also look like one long number.
