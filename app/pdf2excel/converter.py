@@ -177,6 +177,9 @@ def convert_pdf_to_excel(
                     layout = [item for item in layout if not item.get('image_text')]
                 check_cancelled()
                 warnings.extend(page_warnings)
+                if scan_sheet:
+                    from app.pdf2excel.scan_records import recover_records
+                    layout = recover_records(page, layout)
                 tables = [item['table'] for item in layout if item['kind'] == 'table']
                 recheck_scan_cells(page, tables)
                 if tables:
