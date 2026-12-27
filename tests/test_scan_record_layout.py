@@ -191,6 +191,22 @@ def test_record_bands_splits_statistical_tables_with_group_gaps_wrapped_stubs_an
     assert numeric_col[1].value == 11278
     assert numeric_col[3].value == '012 345' and numeric_col[4].value == '123 456'
 
+    # Complete already-ruled lattice table with wrapped multi-line cells MUST NOT be overwritten
+    ruled_xs = [0, 80, 180, 260, 340]
+    ruled_ys = [0, 24, 54, 84, 114, 144, 174]
+    ruled_rects = [(x0, y0, x1, y1) for y0, y1 in zip(ruled_ys, ruled_ys[1:])
+                   for x0, x1 in zip(ruled_xs, ruled_xs[1:])]
+    ruled_spans = [
+        *[item for idx, y in enumerate((30, 60, 90, 120, 150)) for item in (
+            field(10, y, f'油类{idx}', 40),
+            field(90, y, '金龙鱼一级桶', 60),
+            field(90, y + 12, '/5L', 25),
+            field(195, y, f'{70 + idx}.5', 30),
+            field(275, y, f'{80 + idx}.5', 30),
+        )]
+    ]
+    assert _record_bands(ruled_rects, ruled_xs, ruled_ys, ruled_spans) is None
+
 
 @pytest.mark.parametrize('present',[True,False])
 def test_partial_rule_needs_continuous_pixel_evidence(present):

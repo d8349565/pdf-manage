@@ -551,9 +551,17 @@ def _record_bands(rectangles, xs, ys, spans):
         if any(r[1] < top - EPSILON or r[3] > bottom + EPSILON for r in band):
             continue
         # For adjacent bands, keep exact edge alignment (so partial sub-rules don't split half a band);
-        # for full-body bands (bottom == ys[-1]), allow spurious partial rules strictly inside (top, bottom).
+        # for full-body bands (bottom == ys[-1]), ONLY merge across spurious partial internal rules
+        # when the band actually contains giant unruled multi-record cells (never overwrite a complete ruled lattice!).
+        is_full_body = bottom >= ys[-1] - EPSILON and any(
+            abs(r[1] - top) > EPSILON or abs(r[3] - bottom) > EPSILON for r in band
+        )
         if bottom < ys[-1] - EPSILON and any(abs(r[1] - top) > EPSILON or abs(r[3] - bottom) > EPSILON for r in band):
             continue
+        if is_full_body:
+            max_cell_h = max(r[3] - r[1] for r in band)
+            if max_cell_h < max(80.0, (bottom - top) * .35):
+                continue
         selected = [s for s in spans if xs[0] <= sum(s['bbox'][::2]) / 2 < xs[-1]
                     and top <= sum(s['bbox'][1::2]) / 2 < bottom]
         if not selected or any(s.get('alpha', 255) or s.get('dir', (1, 0))[0] < .98 for s in selected):
@@ -561,6 +569,10 @@ def _record_bands(rectangles, xs, ys, spans):
         rows = text_rows(selected)
         if not 3 <= len(rows) <= 250 or len(rows) * (len(xs) - 1) > 5000:
             continue
+        if is_full_body:
+            existing_row_bands = len({round(r[1], 1) for r in band})
+            if len(rows) < existing_row_bands * 2:
+                continue
         centers = [median(sum(s['bbox'][1::2]) / 2 for s in row) for row in rows]
         steps = [b - a for a, b in zip(centers, centers[1:])]
         pitch = median(steps)
@@ -620,17 +632,20 @@ def _record_bands(rectangles, xs, ys, spans):
                         merged_indices.append((i, i + 1))
                         i += 2
                         continue
-            if (i + 1 < len(rows) and len(pop_i) >= 3 and 0 in pop_i):
+            if (i + 1 < len(rows) and len(pop_i) >= 3):
                 cols_n = parsed_rows[i + 1]
                 pop_n = [idx for idx, c in enumerate(cols_n) if c]
-                if len(pop_n) == 1 and pop_n[0] == 0:
-                    num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_i if c_idx > 0 for f in cols_i[c_idx])
-                    y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[0])
-                    y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[0])
-                    if abs((y_a + y_b) / 2 - num_y) <= row_h * .45 and (y_b - y_a) <= row_h * 1.6:
-                        merged_indices.append((i, i + 1))
-                        i += 2
-                        continue
+                if len(pop_n) == 1 and pop_n[0] in pop_i:
+                    c_wrap = pop_n[0]
+                    if c_wrap == 0 or not _is_table_numeric_text(_row_text(cols_n[c_wrap])):
+                        num_y = median(sum(f['bbox'][1::2]) / 2 for c_idx in pop_i if c_idx != c_wrap for f in cols_i[c_idx])
+                        y_a = median(sum(f['bbox'][1::2]) / 2 for f in cols_i[c_wrap])
+                        y_b = median(sum(f['bbox'][1::2]) / 2 for f in cols_n[c_wrap])
+                        if ((abs((y_a + y_b) / 2 - num_y) <= row_h * .45 or abs(y_a - num_y) <= row_h * .45)
+                                and 0 < (y_b - y_a) <= row_h * 1.6):
+                            merged_indices.append((i, i + 1))
+                            i += 2
+                            continue
             merged_indices.append((i, i))
             i += 1
 
