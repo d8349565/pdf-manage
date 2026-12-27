@@ -2088,7 +2088,7 @@ class ConversionThread(QThread):
                 try:
                     recognized = run_ocr(
                         source_pdf, Path(scratch.name) / 'recognized.pdf', self.scan_indices,
-                        OCROptions(runtime_dir=self.ocr_runtime), ocr_progress, c_check,
+                        OCROptions(runtime_dir=self.ocr_runtime, auto_orient=True), ocr_progress, c_check,
                     )
                 except OCRError as exc:
                     raise PdfError(tr('OCR 未完成，未生成 Excel。\n{p0}', p0=str(exc))) from exc

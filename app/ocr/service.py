@@ -366,6 +366,25 @@ def _worker_healthy(worker, *, allow_busy=False):
     return True
 
 
+def _auto_orient_page(page, engine, scratch_dir, cancel):
+    """Correct physically rotated scans (90/180/270 deg) before OCR when explicitly enabled."""
+    if not getattr(engine, 'supports_turn', False):
+        return 0
+    dpi = _render_dpi(page.rect, min(DPI, 150))
+    use_raw = getattr(engine, 'supports_raw', False)
+    probe = Path(scratch_dir) / ('orient.zxraw' if use_raw else 'orient.png')
+    check_cancel(cancel)
+    pix = page.get_pixmap(dpi=dpi, colorspace=p.csRGB, alpha=False, annots=False)
+    _save_render(pix, probe, use_raw)
+    del pix
+    check_cancel(cancel)
+    turn = engine.page_turn(probe)
+    if turn in (90, 180, 270):
+        page.set_rotation((page.rotation + turn) % 360)
+        return turn
+    return 0
+
+
 def _recognize_page(page, engine, image, preserve_lines, progress, cancel, get_helper):
     index = page.number
     dpi = _render_dpi(page.rect, DPI)
@@ -485,6 +504,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
     processed, skipped, failures = [], [], []
     checks = {}
     appearances = {}
+    oriented_pages = set()
     def report(current, total, message):
         check_cancel(cancel_check)
         if progress_callback:
@@ -550,7 +570,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         parallel_pages = False
 
                 def drain_one():
-                    slot_current, slot_index, slot_page, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
+                    slot_current, slot_index, slot_page, slot_prev_rot, slot_origin, slot_dpi, slot_pix, slot_reader, slot_task = page_pending.popleft()
                     try:
                         lines = slot_task.result()
                         check_cancel(cancel_check)
@@ -567,6 +587,9 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     except OperationCancelled:
                         raise
                     except Exception as exc:
+                        if slot_index in oriented_pages:
+                            slot_page.set_rotation(slot_prev_rot)
+                            oriented_pages.discard(slot_index)
                         retire_if_unhealthy(slot_reader)
                         failures.append((slot_index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
                     report(slot_current + 1, len(indices), f'已处理第 {slot_index + 1} 页')
@@ -609,7 +632,7 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                         get_engine()
 
                     # Overlap MuPDF rendering with two native CPU OCR workers on multi-page jobs.
-                    busy_workers = {slot[6] for slot in page_pending}
+                    busy_workers = {slot[7] for slot in page_pending}
                     can_pipeline = (
                         parallel_pages
                         and engine is not None
@@ -628,7 +651,10 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                             if reader not in busy_workers and _worker_healthy(reader, allow_busy=False):
                                 if page_pool is None:
                                     page_pool = resources.enter_context(ThreadPoolExecutor(max_workers=2))
+                                prev_rot = page.rotation
                                 try:
+                                    if options.auto_orient and _auto_orient_page(page, reader, scratch, cancel_check):
+                                        oriented_pages.add(index)
                                     appearances[index] = _appearance_digest(page)
                                     dpi = _render_dpi(page.rect, DPI)
                                     check_cancel(cancel_check)
@@ -637,11 +663,14 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                                     write_raw_image(raw_path, pix.width, pix.height, 3, pix.samples_mv)
                                     origin = p.IRect(pix.irect).tl
                                     fut = page_pool.submit(reader.recognize, raw_path, index)
-                                    page_pending.append((current, index, page, origin, dpi, pix, reader, fut))
+                                    page_pending.append((current, index, page, prev_rot, origin, dpi, pix, reader, fut))
                                     del pix
                                 except OperationCancelled:
                                     raise
                                 except Exception as exc:
+                                    if index in oriented_pages:
+                                        page.set_rotation(prev_rot)
+                                        oriented_pages.discard(index)
                                     drain_all()
                                     failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
                                     report(current + 1, len(indices), f'已处理第 {index + 1} 页')
@@ -655,7 +684,10 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     if engine is None:
                         report(current, len(indices), '正在加载本地 CPU 模型')
                         get_engine()
+                    prev_rot = page.rotation
                     try:
+                        if options.auto_orient and _auto_orient_page(page, engine, scratch, cancel_check):
+                            oriented_pages.add(index)
                         appearances[index] = _appearance_digest(page)
                         # Render in the visible (/Rotate-applied) orientation so OCR reads upright
                         # text, and let add_text_layer map coordinates back via derotation_matrix.
@@ -672,6 +704,9 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                     except OperationCancelled:
                         raise
                     except Exception as exc:
+                        if index in oriented_pages:
+                            page.set_rotation(prev_rot)
+                            oriented_pages.discard(index)
                         retire_if_unhealthy(engine)
                         retire_if_unhealthy(helper)
                         failures.append((index, str(exc) if isinstance(exc, OCRError) else '页面内容或文字层异常，该页未识别。'))
@@ -682,6 +717,8 @@ def run_ocr(source_path, destination_path, page_indices, options=None,
                 # Count verified pages only, including skipped and unselected pages.
                 pages_to_verify = doc.page_count
                 report(0, pages_to_verify, tr('正在整理搜索文字层'))
+                if oriented_pages:
+                    structure = document_signature(doc)
                 if safety.signature == 'present':
                     from app.pdfsecurity import freeze_signatures
                     freeze_signatures(doc, cancel=cancel_check)

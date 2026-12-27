@@ -810,3 +810,56 @@ def test_missed_text_strips_skips_dark_shaded_header_banner_already_recognized(t
         OCRLine('可行技术', (520, 204, 620, 228), (520, 204, 620, 204, 620, 228, 520, 228), 0.99, 0),
     ]
     assert _missed_text_strips(canvas, existing) == []
+
+
+@pytest.mark.parametrize('turn', [90, 180, 270])
+def test_run_ocr_auto_orient_rotates_physically_turned_scans_and_keeps_default_immutable(
+        tmp_path, monkeypatch, turn):
+    runtime = make_runtime(tmp_path / 'runtime')
+    src = tmp_path / 'rotated.pdf'
+    with p.open() as doc:
+        page = doc.new_page(width=400, height=560)
+        page.draw_rect(p.Rect(40, 40, 200, 120), color=(0, 0, 0), fill=(0.2, 0.2, 0.2))
+        doc.save(src)
+
+    calls = []
+
+    class OrientEngine:
+        supports_turn = True
+        supports_raw = False
+        reusable = True
+
+        def __init__(self, root, cancel=None):
+            pass
+
+        def page_turn(self, image_path):
+            calls.append(('turn', Path(image_path).name))
+            return turn
+
+        def recognize(self, image_path, page_index, word_boxes=True, **kwargs):
+            calls.append(('rec', page_index))
+            return [OCRLine('正向中文内容', (40, 40, 220, 76), (40, 40, 220, 40, 220, 76, 40, 76), 0.99, page_index)]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr('app.ocr.service.OCREngine', OrientEngine)
+
+    # Default auto_orient=False must NOT call page_turn or change page rotation.
+    out_default = tmp_path / 'default.pdf'
+    res_default = run_ocr(src, out_default, [0], OCROptions(runtime_dir=str(runtime)))
+    assert res_default.processed_pages == (0,)
+    assert [c[0] for c in calls] == ['rec']
+    with p.open(out_default) as doc:
+        assert doc[0].rotation == 0
+
+    # auto_orient=True rotates page by `turn` clockwise and writes searchable upright text.
+    calls.clear()
+    out_oriented = tmp_path / 'oriented.pdf'
+    res_oriented = run_ocr(src, out_oriented, [0], OCROptions(runtime_dir=str(runtime), auto_orient=True))
+    assert res_oriented.processed_pages == (0,)
+    assert [c[0] for c in calls] == ['turn', 'rec']
+    with p.open(out_oriented) as doc:
+        assert doc[0].rotation == turn
+        assert '正向中文内容' in doc[0].get_text()
+        assert doc[0].search_for('正向中文内容')
