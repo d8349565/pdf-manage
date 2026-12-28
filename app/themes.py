@@ -347,6 +347,9 @@ def _configure_combo_popup(combo: QComboBox) -> None:
 class CommandMenu(QMenu):
     """Main-window commands share toolbar actions but have their own presentation."""
 
+    content_margin = 12
+    check_column = 22
+
     @classmethod
     def add_to(cls, parent, title):
         menu = cls(title, parent)
@@ -379,7 +382,7 @@ class CommandMenu(QMenu):
 def _configure_menu_window(menu: QMenu) -> None:
     if menu.property("_menuWindowStyled"):
         return
-    if any(isinstance(a, QWidgetAction) for a in menu.actions()):
+    if not isinstance(menu, CommandMenu) and any(isinstance(a, QWidgetAction) for a in menu.actions()):
         return
     menu.setProperty("_menuWindowStyled", True)
     flags = menu.windowFlags() | Qt.WindowType.FramelessWindowHint
@@ -431,7 +434,7 @@ class _MenuPainter(QObject):
         if kind != QEvent.Type.Paint or not isinstance(watched, QMenu):
             return False
         actions = [a for a in watched.actions() if a.isVisible()]
-        if any(isinstance(a, QWidgetAction) for a in actions):
+        if not isinstance(watched, CommandMenu) and any(isinstance(a, QWidgetAction) for a in actions):
             return False
         # Preserve native Qt scroll arrows when a tall menu overflows the screen.
         if watched.height() < watched.sizeHint().height() - 4:
@@ -474,7 +477,7 @@ class _MenuPainter(QObject):
 
         for action in actions:
             item_rect = QRectF(watched.actionGeometry(action))
-            if item_rect.isEmpty():
+            if item_rect.isEmpty() or isinstance(action, QWidgetAction):
                 continue
             if action.isSeparator():
                 sec_title = _strip_mnemonic(action.text()).strip()
@@ -503,7 +506,7 @@ class _MenuPainter(QObject):
                 painter.drawRoundedRect(pill_rect, 5.5, 5.5)
 
             icon_mode = QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled
-            left_x = item_rect.left() + 12.0
+            left_x = item_rect.left() + CommandMenu.content_margin
             if has_checks and (command_menu or not has_icons):
                 mark = QRect(int(left_x), int(item_rect.center().y() - 8), 16, 16)
                 if checked:
@@ -516,7 +519,7 @@ class _MenuPainter(QObject):
                     else:
                         from app.icons import toolbar_icon
                         toolbar_icon("check", color, 16, themed=False).paint(painter, mark)
-                left_x += 22.0
+                left_x += CommandMenu.check_column
             if wide_swatch and has_icons and not action.icon().isNull():
                 icon_rect = QRect(int(left_x), int(item_rect.center().y() - 9), 36, 18)
                 action.icon().paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter, icon_mode)
@@ -546,7 +549,7 @@ class _MenuPainter(QObject):
             label = _strip_mnemonic(label)
             shortcut = inline_shortcut or action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
 
-            right_x = item_rect.right() - 12.0
+            right_x = item_rect.right() - CommandMenu.content_margin
             if action.menu() is not None:
                 cx = right_x - 3.0
                 cy = item_rect.center().y()
@@ -596,6 +599,10 @@ class _CheckboxStyle(QProxyStyle):
     _draws_combo_arrow = True
 
     def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay and isinstance(widget, QAbstractButton):
+            parent = widget.parentWidget()
+            if parent and parent.objectName() in ('workbench', 'readerToolbar', 'modeSwitch', 'readingLayoutStrip'):
+                return min(300, super().styleHint(hint, option, widget, returnData))
         if hint == QStyle.StyleHint.SH_Menu_Scrollable and isinstance(widget, CommandMenu):
             return 1
         if hint == QStyle.StyleHint.SH_ComboBox_Popup:

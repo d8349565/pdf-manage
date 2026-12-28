@@ -429,6 +429,8 @@ class TextSelection(QObject):
                 action = menu.addAction(title)
                 action.setEnabled(editable)
                 action.triggered.connect(lambda checked=False, k=kind: tools.mark_selection(k, ref, position))
+                if kind == 'highlight':
+                    tools.add_highlight_colors(menu, ref, position, editable)
             menu.addSeparator()
             self.host._sync_selection_bar_action()
             menu.addAction(self.host.selection_bar_action)

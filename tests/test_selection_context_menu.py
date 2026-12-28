@@ -2,9 +2,9 @@
 import pymupdf as p
 import pytest
 from PyQt6.QtCore import QCoreApplication, QEvent, QPointF, Qt
-from PyQt6.QtGui import QContextMenuEvent
+from PyQt6.QtGui import QColor, QContextMenuEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMenu
+from PyQt6.QtWidgets import QApplication, QMenu, QToolButton
 
 from app.textselection import _single_paragraph
 from app.themes import CommandMenu
@@ -71,6 +71,13 @@ def menu_at(reader, monkeypatch, x, y, click=None):
     def choose(menu, where):
         actions = {a.text().split('\t')[0]: a for a in menu.actions() if not a.isSeparator()}
         captured.update({key: a.isEnabled() for key, a in actions.items()})
+        if isinstance(click, tuple):
+            row, name = click
+            button = next(b for b in actions[row].defaultWidget().findChildren(QToolButton)
+                          if b.accessibleName() == name)
+            captured[click] = button.isEnabled()
+            button.click()
+            return None
         if click in actions:
             actions[click].trigger()
             return actions[click]
@@ -179,7 +186,7 @@ def test_read_only_menu_disables_writing_but_keeps_copy_and_search(reader, monke
     monkeypatch.setattr(reader.store, 'operation_reason',
                         lambda pages, op: '只读' if op == 'annotate' else original(pages, op))
     actions = menu_at(reader, monkeypatch, 92, 102)
-    assert all(not actions[key] for key in ('高亮所选文字', '下划线', '添加便签'))
+    assert all(not actions[key] for key in ('高亮所选文字', '高亮颜色', '下划线', '添加便签'))
     assert actions['复制文字'] and actions['在文档中查找']
     assert not menu_at(reader, monkeypatch, 245, 335)['添加便签']
     assert not reader.ws.dirty
@@ -194,3 +201,115 @@ def test_selection_search_leaves_borderless_mode(reader, monkeypatch):
     reader.immersive.sync()
     assert not reader.immersive.borderless and reader.search_bar.isVisible()
     assert reader.search_bar.input.text() == 'Project review and meeting notes.'
+
+
+def test_page_menu_opens_full_text_search(reader, monkeypatch):
+    menu_at(reader, monkeypatch, 245, 335, '全文搜索')
+    assert reader.search_bar.isVisible()
+    assert not reader.ws.dirty
+
+
+@pytest.mark.parametrize('label,value', [('金黄', '#eab308'), ('亮黄', '#ffff00'),
+                                         ('绿色', '#60e685'), ('红色', '#ff6969')])
+def test_highlight_palette_writes_selected_color_and_keeps_it_after_undo(reader, monkeypatch, tmp_path, label, value):
+    select(reader)
+    menu_at(reader, monkeypatch, 92, 102, ('高亮颜色', label))
+    expected = QColor(value).getRgbF()[:3]
+    assert reader.ws.pages[0].edits[-1].color == pytest.approx(expected)
+    path = tmp_path / 'color.pdf'
+    reader.store.write(reader.ws.pages, str(path))
+    with p.open(path) as doc:
+        page = doc[0]
+        annot = next(a for a in page.annots() if a.type[0] == p.PDF_ANNOT_HIGHLIGHT)
+        assert annot.colors['stroke'] == pytest.approx(expected, abs=.001)
+    reader.ws.undo_stack.undo()
+    select(reader)
+    menu_at(reader, monkeypatch, 92, 102, '高亮所选文字')
+    assert reader.ws.pages[0].edits[-1].color == pytest.approx(expected)
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    tools.tool.setCurrentIndex(tools.tool.findData('highlight'))
+    assert tools.color.name() == value
+    tools.tool.setCurrentIndex(tools.tool.findData('underline'))
+    assert tools.color.name() == '#eab308'
+
+
+def test_custom_highlight_cancel_and_review_color_persistence(reader, monkeypatch):
+    select(reader)
+    choice = QColor()
+    monkeypatch.setattr('app.editingui.QColorDialog.getColor', lambda *_: choice)
+    menu_at(reader, monkeypatch, 92, 102, ('高亮颜色', '自定义颜色'))
+    assert not reader.ws.dirty and reader.text_selection.text
+    assert not reader._window_settings.contains('annotations/highlightColor')
+    choice = QColor('#72b4ff')
+    menu_at(reader, monkeypatch, 92, 102, ('高亮颜色', '自定义颜色'))
+    assert reader.ws.pages[0].edits[-1].color == pytest.approx(choice.getRgbF()[:3])
+    reader.open_annotation_tools()
+    tools = reader.annotation_tools
+    tools.tool.setCurrentIndex(tools.tool.findData('highlight'))
+    assert tools.color == choice
+    choice = QColor('#5add93')
+    tools.choose_color()
+    reader._window_settings.sync()
+    reopened = MainWindow(resume_last=False)
+    try:
+        assert reopened._ensure_annotation_tools().highlight_color == choice
+    finally:
+        reopened.close()
+
+
+def test_reading_buttons_and_notice_keep_status_bar_compact(reader, qapp):
+    from PyQt6.QtWidgets import QStyle
+
+    reader.change_theme('forest')
+    qapp.processEvents()
+    for action in (reader.find_command_action, reader.act_pages, reader.act_tools):
+        button = next(b for b in reader.findChildren(QToolButton) if b.defaultAction() is action and b.isVisible())
+        assert button.style().styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay, None, button) <= 300
+        assert not button.icon().isNull()
+    status = reader.statusBar()
+    before = status.height()
+    assert before <= max(36, status.fontMetrics().height() + 12)
+    reader.update_notice_button.setText('查看更新')
+    reader.update_notice_button.show()
+    qapp.processEvents()
+    assert reader.update_notice_button.height() >= reader.update_notice_button.fontMetrics().height()
+    assert status.rect().contains(reader.update_notice_button.geometry())
+    reader.update_notice_button.hide()
+    qapp.processEvents()
+    assert status.height() == before
+
+
+def test_highlight_colors_work_with_keyboard_in_large_dark_menu(reader, qapp, monkeypatch):
+    from app.themes import current_font_scale, current_theme, theme_manager
+
+    theme, scale = current_theme().key, current_font_scale()
+    try:
+        theme_manager().apply('night', font_scale=120)
+        qapp.processEvents()
+        select(reader)
+
+        def choose(menu, where):
+            menu.popup(where)
+            qapp.processEvents()
+            highlight = next(a for a in menu.actions() if a.text() == '高亮所选文字')
+            palette = next(a for a in menu.actions() if a.text() == '高亮颜色').defaultWidget()
+            buttons = palette.findChildren(QToolButton)
+            assert len({(b.y(), b.height()) for b in buttons}) == 1
+            first = buttons[0]
+            ink_left = first.mapTo(menu, first.rect().topLeft()).x() + (first.width() - first.iconSize().width()) // 2
+            assert ink_left == menu.actionGeometry(highlight).left() + menu.content_margin + menu.check_column
+            menu.setActiveAction(highlight)
+            QTest.keyClick(menu, Qt.Key.Key_Down)
+            for label in ('金黄', '亮黄', '绿色'):
+                assert qapp.focusWidget().accessibleName() == label
+                if label != '绿色':
+                    QTest.keyClick(qapp.focusWidget(), Qt.Key.Key_Right)
+            QTest.keyClick(qapp.focusWidget(), Qt.Key.Key_Space)
+            assert not menu.isVisible()
+
+        monkeypatch.setattr(QMenu, 'exec', choose)
+        reader.text_selection.menu(point(reader, 92, 102))
+        assert reader.ws.pages[0].edits[-1].color == pytest.approx(QColor('#60e685').getRgbF()[:3])
+    finally:
+        theme_manager().apply(theme, font_scale=scale)

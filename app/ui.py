@@ -3222,7 +3222,7 @@ class MainWindow(QMainWindow):
         self.act_tools = QAction(tr('工具面板'), self)
         self.act_tools.setCheckable(True)
         self.act_tools.setChecked(False)
-        self.act_tools.setIcon(toolbar_icon("panel-right"))
+        self.act_tools.setIcon(toolbar_icon("tools-sidebar", size=ICON_PX))
         self.act_tools.setToolTip(tr('工具面板'))
         self.act_tools.setStatusTip(tr('显示或隐藏右侧工具面板'))
         self.act_tools.toggled.connect(self._set_tools_visible)
@@ -3543,7 +3543,7 @@ class MainWindow(QMainWindow):
         self.update_notice_button.setObjectName("updateNotice")
         set_theme_style(self.update_notice_button, '''
             QToolButton#updateNotice { color: #0F766E; background: #E9F3ED;
-                border: 1px solid #C8DDD0; border-radius: 6px; padding: 3px 10px; }
+                border: 1px solid #C8DDD0; border-radius: 6px; min-height: 20px; padding: 1px 10px; }
             QToolButton#updateNotice:hover { background: #DCEDE2; }
             QToolButton#updateNotice:focus { border: 2px solid #0F766E; }
         ''')
@@ -3765,7 +3765,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.find_command_action = self._act(tr('查找功能'), self.show_command_search)
-        self.find_command_action.setIcon(toolbar_icon('more-horizontal'))
+        self.find_command_action.setIcon(toolbar_icon('command-search', size=ICON_PX))
         self.workbench_bar = self._workbench_bar()
         layout.addWidget(self.workbench_bar)
         self.tab_bar = DocumentTabBar(self)
