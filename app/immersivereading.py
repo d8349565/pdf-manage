@@ -371,6 +371,8 @@ class ImmersiveReading(QObject):
         if self.panel.isVisible() and width > 0:
             self._preferred_width = width
             self.host._window_settings.setValue('reading/sidebarWidth', width)
+            if self.host.left_view.isVisible() and self.host._sidebar_thumb_w:
+                self.host._window_settings.setValue('reading/sidebarThumbWidth', self.host._sidebar_thumb_w)
 
     def _finish_resize(self):
         self._resizing = False
