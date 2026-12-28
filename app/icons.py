@@ -255,6 +255,14 @@ _PAGE_SIDEBAR = (
 )
 
 _REFRESHED_PATHS: dict[str, str] = {
+    "read-aloud": (
+        '<path d="M3 8.5h4L12 4v16l-5-4.5H3z"/>'
+        '<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.25 9.25 0 0 1 0 13"/>'
+    ),
+    "speech-pause": '<path d="M8 5v14m8-14v14" stroke-width="3.5"/>',
+    "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+    "speech-play": '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+    "speech-stop": '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
     "document-open": (
         '<path d="M2.75 18.5V5a2.25 2.25 0 0 1 2.25-2.25h3.5l2.5 3H17a2 2 0 0 1 2 2v2.5M2.75 18.5l3.5-6.75'
         'a2.5 2.5 0 0 1 2.25-1.5H20a1.25 1.25 0 0 1 1.25 1.25c0 .2-.05.4-.14.6l-3.4 7.75a2.5 2.5 0 0 1-2.27 1.4H5A2.25 2.25 0 0 1 2.75 19z"/>'

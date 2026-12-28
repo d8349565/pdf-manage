@@ -1536,6 +1536,7 @@ class PreviewView(QGraphicsView):
         self.active_page = 0
         self.neighbors = {}
         self.search_areas = {}
+        self.spoken_line = None
         self.note_markers = {}
         self.current_search = -1
         self.reading_colors = ReadingColors()
@@ -1848,6 +1849,8 @@ class PreviewView(QGraphicsView):
         scale = max(self.transform().m11(), .001)
         for page in self.visible_pages(rect):
             origin = self.page_rects[page].topLeft()
+            if self.spoken_line and self.spoken_line[0] == page:
+                painter.fillPath(self.spoken_line[1].translated(origin), QColor(255, 193, 7, 96))
             for index, points in self.search_areas.get(page, ()):
                 polygon = QPolygonF([origin + QPointF(x, y) for x, y in points])
                 active = index == self.current_search
@@ -4070,7 +4073,7 @@ class MainWindow(QMainWindow):
         modes = QHBoxLayout(self.mode_switch)
         modes.setContentsMargins(2, 1, 2, 1)
         modes.setSpacing(2)
-        document = QHBoxLayout()
+        self._document_actions = document = QHBoxLayout()
         document.setSpacing(2)
         self.mode_group = QButtonGroup(self)
         self.mode_buttons = []
@@ -4095,6 +4098,18 @@ class MainWindow(QMainWindow):
         self.search_button = self._action_btn(self.find_action)
         self.search_button.setFixedSize(28, 28)
         document.addWidget(self.search_button)
+        self._aloud = None
+        self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud)
+        self.aloud_button.setText(tr('朗读'))
+        self.aloud_button.setToolTip(tr('朗读选中文字，未选中时从当前页开始'))
+        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.aloud_button.setIconSize(QSize(20, 20))
+        set_theme_style(self.aloud_button, '''
+            QToolButton { background: #E6F7F4; border: 1px solid #C8DDD0; font-weight: 600; }
+            QToolButton:hover { background: #CCFBF1; border-color: #99B2AC; }
+            QToolButton:focus { border: 2px solid #0D9488; }
+        ''')
+        document.addWidget(self.aloud_button)
         self.translation_button = self._action_btn(self.act_translation)
         self.translation_button.setFixedSize(28, 28)
         document.addWidget(self.translation_button)
@@ -4151,6 +4166,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.theme_button)
         return bar
 
+    def _toggle_read_aloud(self):
+        if self._aloud is None:
+            from app.readaloudui import ReadAloud
+            self._aloud = ReadAloud(self)
+        self._aloud.toggle()
+
     def _fit_workbench(self):
         if not hasattr(self, 'workbench_bar'):
             return
@@ -4167,7 +4188,19 @@ class MainWindow(QMainWindow):
             button.setVisible(editing_pages)
         for button in (self.review_button, self.search_button):
             button.setVisible(not arrange)
+        show_speech = not arrange and bool(self.ws.pages)
+        self.aloud_button.setVisible(show_speech)
+        compact = show_speech and self.width() < 1150
+        self.workbench_bar.layout().setSpacing(0 if compact else 2)
+        self.navigation_bar.layout().setSpacing(4 if compact else 8)
+        self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
+        speech_width = max(self.aloud_button.fontMetrics().horizontalAdvance(text)
+                           for text in (tr('朗读'), tr('暂停'), tr('继续')))
+        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if compact
+                                             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.aloud_button.setFixedSize(speech_width + (10 if compact else 40), 28)
         self.translation_button.setVisible(not arrange and bool(self._translation_ready))
+        self._document_actions.invalidate()
         expanded = self.isMaximized() and not arrange and self.width() >= 1100
         self.reading_layout_strip.setVisible(expanded)
         self.reading_layout_button.setVisible(not expanded)
@@ -4197,6 +4230,10 @@ class MainWindow(QMainWindow):
             # Keep the page controls intact. Commands stay in the Page menu.
             for button in self.top_page_buttons:
                 button.hide()
+        if show_speech and self.workbench_bar.layout().minimumSize().width() > self.width():
+            self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self.aloud_button.setFixedSize(28, 28)
+            self._document_actions.invalidate()
 
     def open_export_tool(self, index: int) -> None:
         self._ensure_tools()
@@ -4243,6 +4280,8 @@ class MainWindow(QMainWindow):
         self.split()
 
     def _sync_mode(self, index: int) -> None:
+        if getattr(self, '_aloud', None):
+            self._aloud.sync()
         if index == 1 and hasattr(self, 'immersive') and self.immersive.fullscreen:
             self.stack.setCurrentIndex(0)
             return
@@ -6043,6 +6082,8 @@ class MainWindow(QMainWindow):
             self._reader_updating = updating
 
     def _update_preview_content(self, *, lightweight=False) -> None:
+        if getattr(self, '_aloud', None):
+            self._aloud.sync()
         if not lightweight:
             self._sync_controls()
         else:
@@ -9163,6 +9204,8 @@ class MainWindow(QMainWindow):
             self._history_timer.stop()
             self._clipboard_cleanup_timer.stop()
             self._closing = True
+            if self._aloud is not None:
+                self._aloud.stop()
             if hasattr(self, 'attachments_panel'):
                 self.attachments_panel.stop_loading()
             if hasattr(self, 'annotations_panel'):

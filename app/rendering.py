@@ -103,6 +103,9 @@ class _RenderJob(QRunnable):
                 result.value = self.store.prepare_safety_step(request.ref)
             elif request.kind == 'text':
                 result.value = self.store.text_snapshot(request.ref, include_tables=False)
+            elif request.kind == 'read_aloud':
+                from app.readaloud import page_sentences
+                result.value = page_sentences(self.store.text_snapshot(request.ref, include_tables=False))
             elif request.region is None:
                 render = getattr(self.store, 'render_preview', self.store.render_qimage)
                 if TRACE_PAGES:
