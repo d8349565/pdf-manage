@@ -5,6 +5,7 @@ import pytest
 import pymupdf
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QListView
 
 from app.ui import ARRANGE_ZOOM_STEP, MainWindow, PageListView, THUMB_MIN_W
@@ -159,6 +160,87 @@ def test_five_landscape_pages_fill_three_columns_and_align_last_row(window, qapp
     assert not window.ws.dirty
 
 
+def test_splitter_drag_reflows_while_held_then_keeps_the_same_cards(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=324, pages=5, size=(620, 400))
+    split = window.reader_split
+    handle = split.handle(1)
+    center = handle.rect().center()
+    window.go_to_page(2)
+    view.scrollToTop()
+    QTest.qWait(160)
+    assert _assert_filled_row(view) == 1
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+    try:
+        for width in (420, 624, 350, 624):
+            target = handle.mapFrom(split, QPoint(width + center.x(), center.y()))
+            QTest.mouseMove(handle, target)
+            QTest.qWait(65)
+            assert split.sizes()[0] == width and window.immersive._resizing
+            assert _assert_filled_row(view) == (2 if width == 624 else 1)
+        held = [view.visualRect(window.model.index(i)) for i in range(5)]
+    finally:
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
+    QTest.qWait(150)
+    assert not window.immersive._resizing
+    assert [view.visualRect(window.model.index(i)) for i in range(5)] == held
+    assert window.ws.preview_index() == 1 and not window.ws.dirty
+
+
+def test_splitter_reuses_loaded_page_until_release(window, qapp, tmp_path, monkeypatch):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=300, pages=1, size=(620, 400))
+    model = window.model
+    key = model._thumb_key(window.ws.pages[0])
+    for _ in range(100):
+        if key in model.thumbs:
+            break
+        QTest.qWait(10)
+    assert key in model.thumbs
+    requests = []
+    request = window.rendering.request
+
+    def record(page, width, job_key, signals, *args, **kwargs):
+        if signals is model.signals:
+            requests.append(width)
+        return request(page, width, job_key, signals, *args, **kwargs)
+
+    monkeypatch.setattr(window.rendering, 'request', record)
+    split = window.reader_split
+    handle = split.handle(1)
+    center = handle.rect().center()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+    try:
+        for width in (460, 530, 600):
+            QTest.mouseMove(handle, handle.mapFrom(split, QPoint(width + center.x(), center.y())))
+            QTest.qWait(60)
+            assert _assert_filled_row(view) == 1
+        assert not requests
+    finally:
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
+    QTest.qWait(160)
+    assert requests == [model._thumb_render_width(window.ws.pages[0])]
+
+
+def test_dragging_inward_does_not_flicker_between_column_counts(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=324, pages=5, size=(620, 400))
+    split = window.reader_split
+    handle = split.handle(1)
+    center = handle.rect().center()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+    try:
+        QTest.mouseMove(handle, handle.mapFrom(split, QPoint(624 + center.x(), center.y())))
+        QTest.qWait(80)
+        assert _assert_filled_row(view) == 2
+        for width in range(620, 539, -4):
+            QTest.mouseMove(handle, handle.mapFrom(split, QPoint(width + center.x(), center.y())))
+            QTest.qWait(4)
+            # 这段宽度足够放两列，不能先用上一次的卡片宽度挤掉第二列。
+            assert len(_first_row(view)) == 2
+        QTest.qWait(60)
+        assert _assert_filled_row(view) == 2
+    finally:
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
+
+
 def test_arrange_ctrl_wheel_zoom_still_independent(window, qapp, tmp_path):
     _prepare_sidebar(window, qapp, tmp_path, width=400)
     window.set_work_mode(1)
@@ -238,7 +320,6 @@ def test_sidebar_size_survives_tabs_restart_and_reset(window, qapp, tmp_path):
 
 def test_sidebar_grid_click_and_gap_drop_match_visible_cards(window, qapp, tmp_path):
     from PyQt6.QtGui import QDragMoveEvent, QDropEvent
-    from PyQt6.QtTest import QTest
 
     view = _prepare_sidebar(window, qapp, tmp_path, width=400)
     _ctrl_wheel(view, -600)

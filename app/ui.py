@@ -976,7 +976,8 @@ class PageThumbDelegate(QStyledItemDelegate):
             max(1, rect.width() - 16),
             max(1, rect.height() - 16 - label_h),
         )
-        pix = index.data(Qt.ItemDataRole.DecorationRole)
+        resizing = self.parent()._resize_anchor is not None
+        pix = index.data(PageListModel.ResizePreviewRole if resizing else Qt.ItemDataRole.DecorationRole)
         if isinstance(pix, QPixmap) and not pix.isNull():
             dpr = pix.devicePixelRatioF() or 1.0
             pw = pix.width() / dpr
@@ -1078,8 +1079,8 @@ class PageListView(QListView):
         self.setItemDelegate(PageThumbDelegate(self))
         self.setMovement(QListView.Movement.Static)
         self.setViewMode(QListView.ViewMode.IconMode)
-        # Sidebar starts single-column; _sync_sidebar_grid turns on wrapping when
-        # Ctrl+wheel zoom or a wider bar leaves room for more than one column (#132).
+        # 侧栏始终由 _fit_thumbs 统一更新列数和卡片大小，避免 Qt 先按旧宽度换行。
+        # 整理页面的卡片大小独立于窗口宽度，仍由 Qt 自动换行。
         self.setFlow(QListView.Flow.LeftToRight if arrange else QListView.Flow.TopToBottom)
         self.setWrapping(arrange)
         self.setResizeMode(QListView.ResizeMode.Adjust if arrange else QListView.ResizeMode.Fixed)
@@ -1445,13 +1446,16 @@ class PageListView(QListView):
         self._resize_anchor = (first.row(), self.visualRect(first).top(), at_end)
 
     def finish_sidebar_resize(self):
-        anchor, self._resize_anchor = self._resize_anchor, None
-        if not self.isVisible() or self._host is None:
+        if self._host is None or not self.isVisible():
+            self._resize_anchor = None
             return
+        self._host._thumb_timer.stop()
         self._host._fit_thumbs()
-        if anchor is None:
-            return
-        first, top, at_end = anchor
+        self._resize_anchor = None
+        self.viewport().update()
+
+    def restore_sidebar_anchor(self):
+        first, top, at_end = self._resize_anchor
         if at_end:
             self.scrollToBottom()
         elif 0 <= first < self.model().rowCount():
@@ -2070,6 +2074,7 @@ class ConversionThread(QThread):
 
 class PageListModel(QAbstractListModel):
     NoteMarkersRole = Qt.ItemDataRole.UserRole + 1
+    ResizePreviewRole = Qt.ItemDataRole.UserRole + 2
     reordered = pyqtSignal()
     busy = pyqtSignal()
 
@@ -2113,6 +2118,10 @@ class PageListModel(QAbstractListModel):
             return f"{index.row() + 1}"
         if role == Qt.ItemDataRole.DecorationRole:
             return self._thumb(page)
+        if role == self.ResizePreviewRole:
+            # 拖动中由委托直接把缓存图画进新卡片，只有首次露出的页面需要取图。
+            cached = self.thumbs.get(self._thumb_key(page))
+            return cached[0] if cached is not None else self._thumb(page)
         if role == self.NoteMarkersRole:
             cached = self.thumbs.get(self._thumb_key(page))
             if cached is not None and cached[2]:
@@ -5489,7 +5498,9 @@ class MainWindow(QMainWindow):
         left_vp = getattr(self, "left_view", None)
         if left_vp is not None and obj is left_vp.viewport() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             if left_vp._resize_anchor is not None:
-                left_vp.viewport().update()
+                # 合并同一帧内的移动，不把重排推迟到鼠标松开。
+                if not self._thumb_timer.isActive():
+                    self._thumb_timer.start(16)
             else:
                 self._thumb_timer.start(0 if event.type() == QEvent.Type.Show else 120)
         preview = getattr(self, "preview_view", None)
@@ -5785,6 +5796,8 @@ class MainWindow(QMainWindow):
         if not self._sidebar_thumb_w:
             self._sidebar_thumb_w = self._sidebar_w
         self._apply_thumb_size()
+        if view._resize_anchor is not None:
+            view.restore_sidebar_anchor()
 
     def _arrange_width(self) -> int:
         return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
@@ -5812,7 +5825,6 @@ class MainWindow(QMainWindow):
             return
         view.setFlow(QListView.Flow.LeftToRight if multi else QListView.Flow.TopToBottom)
         view.setWrapping(multi)
-        view.setResizeMode(QListView.ResizeMode.Adjust if multi else QListView.ResizeMode.Fixed)
 
     def _apply_thumb_size(self) -> None:
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
