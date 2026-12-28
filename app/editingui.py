@@ -13,9 +13,9 @@ from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPointF, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
 from PyQt6.QtGui import QAction, QActionGroup, QColor, QContextMenuEvent, QIcon, QFont, QFontMetrics, QImage, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (
-    QApplication, QBoxLayout, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QApplication, QBoxLayout, QButtonGroup, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFrame, QGraphicsDropShadowEffect, QGraphicsPathItem, QGraphicsView, QHeaderView, QHBoxLayout, QInputDialog, QLabel,
-    QMenu, QMessageBox, QPlainTextEdit, QProxyStyle, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QProxyStyle, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from app.icons import toolbar_icon
@@ -1144,6 +1144,10 @@ class AnnotationTools(QWidget):
         self._move_preview = None
         self._move_committing = False
         self.color = QColor("#EAB308")
+        saved = host._window_settings.value('annotations/highlightColor', '#EAB308')
+        self.highlight_color = QColor(saved) if isinstance(saved, str) else QColor()
+        if not self.highlight_color.isValid():
+            self.highlight_color = QColor('#EAB308')
         from app.mosaic import DEFAULTS
         self.mosaic_settings = dict(DEFAULTS)
 
@@ -1517,11 +1521,13 @@ class AnnotationTools(QWidget):
             self.color_button.setToolTip(tr('选择批注颜色'))
 
     def choose_color(self):
-        color = QColorDialog.getColor(self.color, self, "选择批注颜色")
+        color = QColorDialog.getColor(self.color, self, tr('选择批注颜色'))
         if color.isValid():
             self.color = color
             if self.tool.currentData() == 'arrow':
                 self.arrow_color = color
+            elif self.tool.currentData() == 'highlight':
+                self._remember_highlight_color(color)
             self._update_color_button_style()
 
     def _ensure_filter(self):
@@ -1592,8 +1598,10 @@ class AnnotationTools(QWidget):
                 self.tool.setCurrentIndex(0)
                 return
             self._ensure_filter()
-            self.color = QColor("#EAB308" if kind in ("highlight", "underline", "note") else "#DC2626")
-            if kind == "arrow":
+            self.color = QColor("#EAB308" if kind in ("underline", "note") else "#DC2626")
+            if kind == "highlight":
+                self.color = QColor(self.highlight_color)
+            elif kind == "arrow":
                 self.color = QColor(self.arrow_color)
                 self.width.setValue(1.5)
             self._update_color_button_style()
@@ -2097,7 +2105,86 @@ class AnnotationTools(QWidget):
                         annotation_id='zhixu-' + uuid.uuid4().hex)
         self._start_inline_note(index, ref, (*location, *location), matrix, edit)
 
-    def mark_selection(self, kind, ref, position):
+    def _remember_highlight_color(self, color):
+        self.highlight_color = QColor(color)
+        self.host._window_settings.setValue('annotations/highlightColor', color.name())
+
+    def add_highlight_colors(self, menu, ref, position, editable):
+        from app.arrowstyleui import ink_icon
+
+        row = QWidget(menu)
+        row.setObjectName('highlightRow')
+        row.setAccessibleName(tr('高亮颜色'))
+        outer = QHBoxLayout(row)
+        panel = QFrame(row)
+        panel.setObjectName('highlightColors')
+        outer.addWidget(panel)
+        group = QButtonGroup(row)
+        group.setExclusive(False)
+        # 颜色是上一行高亮命令的快捷选项。色块左边缘与菜单文字对齐。
+        button_size = max(28, menu.fontMetrics().height() + 8)
+        swatch_size = 18
+        padding = 4
+        inset = menu.content_margin + menu.check_column - (button_size - swatch_size) // 2
+        outer.setContentsMargins(inset - padding - 1, 0, menu.content_margin, 8)
+        row.setFixedHeight(button_size + 16)
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(padding, 3, padding, 3)
+        layout.setSpacing(2)
+        set_theme_style(row, """
+            QWidget#highlightRow { background: transparent; }
+            QFrame#highlightColors { background: #EEF4F2; border: 1px solid #CBDCD4; border-radius: 6px; }
+            QFrame#colorDivider { background: #C5D5D2; border: none; }
+            QToolButton { padding: 0 3px; min-width: 0; min-height: 0; font-size: 12px;
+                color: #4D6B67; background: transparent; border: 1px solid transparent; border-radius: 4px; }
+            QToolButton:hover { color: #0F766E; background: #DCEDE2; }
+            QToolButton:pressed { background: #CCFBF1; }
+            QToolButton:focus { border: 2px solid #0F766E; }
+        """)
+
+        def apply_color(value):
+            menu.close()
+            color = (QColor(value) if value else
+                     QColorDialog.getColor(self.highlight_color, self.host, tr('高亮颜色')))
+            if color.isValid():
+                self.mark_selection('highlight', ref, position, color=color)
+
+        for value, label in (('#eab308', tr('金黄')), ('#ffff00', tr('亮黄')),
+                             ('#60e685', tr('绿色')), ('#ff6969', tr('红色')), (None, tr('自定义颜色'))):
+            button = QToolButton(panel)
+            group.addButton(button)
+            button.setFixedHeight(button_size)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            if value:
+                color = QColor(value)
+                button.setFixedWidth(button_size)
+                button.setIconSize(QSize(swatch_size, swatch_size))
+                current = color == self.highlight_color
+                if current:
+                    button.setAccessibleDescription(tr('高亮所选文字'))
+                button.setIcon(ink_icon(color, self.devicePixelRatioF(), checked=current))
+            else:
+                divider = QFrame(panel)
+                divider.setObjectName('colorDivider')
+                divider.setFixedSize(1, swatch_size)
+                layout.addSpacing(4)
+                layout.addWidget(divider)
+                layout.addSpacing(4)
+                button.setText(label)
+                button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            button.clicked.connect(lambda checked=False, v=value: apply_color(v))
+            layout.addWidget(button, 0 if value else 1)
+        row.setFocusProxy(group.buttons()[0])
+        row.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        action = QWidgetAction(menu)
+        action.setText(tr('高亮颜色'))
+        action.setDefaultWidget(row)
+        action.setEnabled(editable)
+        menu.addAction(action)
+
+    def mark_selection(self, kind, ref, position, *, color=None):
         import pymupdf as p
         selection = self.host.text_selection
         selection.sync()
@@ -2118,9 +2205,11 @@ class AnnotationTools(QWidget):
             y = max(0, min(line.y0, page.height() - 20))
             self._new_note_at(index, ref, matrix, page.topLeft() + QPointF(x, y))
         elif kind in ('highlight', 'underline'):
-            edit = PageEdit(kind, selection.quads, color=QColor('#EAB308').getRgbF()[:3],
+            ink = (color or self.highlight_color) if kind == 'highlight' else QColor('#EAB308')
+            edit = PageEdit(kind, selection.quads, color=ink.getRgbF()[:3],
                             annotation_id='zhixu-' + uuid.uuid4().hex)
-            self.commit(edit, page_index=index, expected_ref=ref)
+            if self.commit(edit, page_index=index, expected_ref=ref) and color is not None:
+                self._remember_highlight_color(color)
 
     def _page_menu(self, event):
         point = self.view.mapToScene(event.pos())
@@ -2141,6 +2230,7 @@ class AnnotationTools(QWidget):
         menu.addAction(self.host.reading_zoom_actions['page'])
         actual = menu.addAction(tr('实际大小（100%）'))
         menu.addSeparator()
+        menu.addAction(self.host.find_action)
         note = menu.addAction(tr('添加便签'))
         note.setEnabled(not self.host.store.operation_reason(pages, 'annotate'))
         try:

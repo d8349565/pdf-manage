@@ -95,14 +95,16 @@ def test_new_image_document_uses_the_saved_view_without_changing_existing_tabs(q
         reading_action(window, '适合宽度').trigger()
         reading_action(window, '将当前视图设为默认').trigger()
         reading_action(window, '单页连续').trigger()
-        reading_action(window, '适合页面').trigger()
+        # 手动缩放只影响当前文档，新文件仍沿用已保存的页面布局和适配方式。
+        window._set_zoom(.8)
         assert window.open_files_in_tabs(image_paths)
         assert reading_action(window, '四页预览（2×2）').isChecked()
         assert reading_action(window, '适合宽度').isChecked()
         expect_page_columns(window, 4)
         window.step_tab(-1)
         assert reading_action(window, '单页连续').isChecked()
-        assert reading_action(window, '适合页面').isChecked()
+        assert reading_action(window, '手动缩放').isChecked()
+        assert window._zoom == pytest.approx(.8)
         assert not window.ws.dirty
     finally:
         window.ws.reset()
@@ -159,6 +161,66 @@ def test_restore_interface_layout_also_restores_the_default_reading_view(qapp, t
         assert reading_action(window, '适合页面').isChecked()
         assert not window.ws.dirty
     finally:
+        window.ws.reset()
+        window.close()
+        qapp.processEvents()
+
+
+def test_fit_choice_persists_without_save_and_leaves_layout_and_tabs_alone(qapp, tmp_path):
+    first = make_pdf(tmp_path / 'first.pdf')
+    second = make_pdf(tmp_path / 'second.pdf')
+    window = MainWindow()
+    try:
+        window.resize(1400, 900)
+        window.show()
+        assert window.open_files_in_tabs([first])
+        reading_action(window, '双页对开').trigger()
+        window.zoom_fit_button.click()
+        assert window._zoom_mode == 'width'
+        assert window.open_files_in_tabs([second])
+        assert window._reading_layout == 'single' and window._zoom_mode == 'width'
+        reading_action(window, '适合页面').trigger()
+        window.step_tab(-1)
+        assert window._reading_layout == 'spread' and window._zoom_mode == 'width'
+        assert window._default_reading_view() == ('single', 'page')
+        window.fit_view_action.trigger()
+        window._set_zoom(.75)
+        assert window._default_reading_view() == ('single', 'width')
+        assert not window.ws.dirty
+    finally:
+        window.ws.reset()
+        window.close()
+        qapp.processEvents()
+
+    again = MainWindow()
+    try:
+        again.show()
+        assert again.open_files_in_tabs([first])
+        assert again._zoom_mode == 'width'
+        again.zoom_fit_button.click()
+        assert again._default_reading_view() == ('single', 'page')
+        assert not again.ws.dirty
+    finally:
+        again.ws.reset()
+        again.close()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize('mode', ['fullscreen', 'borderless'])
+def test_temporary_fit_does_not_replace_normal_reading_choice(qapp, tmp_path, mode):
+    window = MainWindow()
+    try:
+        window.show()
+        assert window.open_files_in_tabs([make_pdf(tmp_path / 'example.pdf')])
+        reading_action(window, '适合页面').trigger()
+        getattr(window.immersive, mode + '_action').setChecked(True)
+        qapp.processEvents()
+        assert getattr(window.immersive, mode)
+        reading_action(window, '适合宽度').trigger()
+        assert window._zoom_mode == 'width'
+        assert window._default_reading_view() == ('single', 'page')
+    finally:
+        getattr(window.immersive, mode + '_action').setChecked(False)
         window.ws.reset()
         window.close()
         qapp.processEvents()

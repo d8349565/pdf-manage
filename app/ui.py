@@ -3222,7 +3222,7 @@ class MainWindow(QMainWindow):
         self.act_tools = QAction(tr('工具面板'), self)
         self.act_tools.setCheckable(True)
         self.act_tools.setChecked(False)
-        self.act_tools.setIcon(toolbar_icon("panel-right"))
+        self.act_tools.setIcon(toolbar_icon("tools-sidebar", size=ICON_PX))
         self.act_tools.setToolTip(tr('工具面板'))
         self.act_tools.setStatusTip(tr('显示或隐藏右侧工具面板'))
         self.act_tools.toggled.connect(self._set_tools_visible)
@@ -3543,7 +3543,7 @@ class MainWindow(QMainWindow):
         self.update_notice_button.setObjectName("updateNotice")
         set_theme_style(self.update_notice_button, '''
             QToolButton#updateNotice { color: #0F766E; background: #E9F3ED;
-                border: 1px solid #C8DDD0; border-radius: 6px; padding: 3px 10px; }
+                border: 1px solid #C8DDD0; border-radius: 6px; min-height: 20px; padding: 1px 10px; }
             QToolButton#updateNotice:hover { background: #DCEDE2; }
             QToolButton#updateNotice:focus { border: 2px solid #0F766E; }
         ''')
@@ -3765,7 +3765,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.find_command_action = self._act(tr('查找功能'), self.show_command_search)
-        self.find_command_action.setIcon(toolbar_icon('more-horizontal'))
+        self.find_command_action.setIcon(toolbar_icon('command-search', size=ICON_PX))
         self.workbench_bar = self._workbench_bar()
         layout.addWidget(self.workbench_bar)
         self.tab_bar = DocumentTabBar(self)
@@ -4773,7 +4773,7 @@ class MainWindow(QMainWindow):
         for mode, label, icon in (('page', tr('适合页面'), 'reader-fit-page'),
                                    ('width', tr('适合宽度'), 'reader-fit-width'),
                                    ('custom', tr('手动缩放'), 'zoom-in')):
-            action = self._act(label, lambda checked=False, m=mode: self._set_zoom_mode(m, animate=True))
+            action = self._act(label, lambda checked=False, m=mode: self._choose_reading_zoom(m))
             action.setIcon(toolbar_icon(icon, '#526B63', 18))
             action.setCheckable(True)
             action.setChecked(mode == self._zoom_mode)
@@ -5839,13 +5839,20 @@ class MainWindow(QMainWindow):
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('width', animate=True)
+        self._choose_reading_zoom('width')
 
     def toggle_zoom_fit(self) -> None:
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('page' if self._zoom_mode == 'width' else 'width', animate=True)
+        self._choose_reading_zoom('page' if self._zoom_mode == 'width' else 'width')
+
+    def _choose_reading_zoom(self, mode: str) -> None:
+        # 只记主动选择的适配方式。布局切换、全屏和无边框阅读会临时调整缩放。
+        if (mode in ('width', 'page') and self.ws.pages and not self._in_arrange()
+                and not self.immersive.fullscreen and not self.immersive.borderless):
+            self._window_settings.setValue('reading/defaultZoomMode', mode)
+        self._set_zoom_mode(mode, animate=True)
 
     def _make_reading_layout_strip(self, parent):
         strip = QFrame(parent)
