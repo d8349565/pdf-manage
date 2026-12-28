@@ -4773,7 +4773,7 @@ class MainWindow(QMainWindow):
         for mode, label, icon in (('page', tr('适合页面'), 'reader-fit-page'),
                                    ('width', tr('适合宽度'), 'reader-fit-width'),
                                    ('custom', tr('手动缩放'), 'zoom-in')):
-            action = self._act(label, lambda checked=False, m=mode: self._set_zoom_mode(m, animate=True))
+            action = self._act(label, lambda checked=False, m=mode: self._choose_reading_zoom(m))
             action.setIcon(toolbar_icon(icon, '#526B63', 18))
             action.setCheckable(True)
             action.setChecked(mode == self._zoom_mode)
@@ -5839,13 +5839,20 @@ class MainWindow(QMainWindow):
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('width', animate=True)
+        self._choose_reading_zoom('width')
 
     def toggle_zoom_fit(self) -> None:
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('page' if self._zoom_mode == 'width' else 'width', animate=True)
+        self._choose_reading_zoom('page' if self._zoom_mode == 'width' else 'width')
+
+    def _choose_reading_zoom(self, mode: str) -> None:
+        # 只记主动选择的适配方式。布局切换、全屏和无边框阅读会临时调整缩放。
+        if (mode in ('width', 'page') and self.ws.pages and not self._in_arrange()
+                and not self.immersive.fullscreen and not self.immersive.borderless):
+            self._window_settings.setValue('reading/defaultZoomMode', mode)
+        self._set_zoom_mode(mode, animate=True)
 
     def _make_reading_layout_strip(self, parent):
         strip = QFrame(parent)
