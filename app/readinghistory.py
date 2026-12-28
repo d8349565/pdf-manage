@@ -66,7 +66,7 @@ class ReadingHistory(QObject):
             seen.add(path_key(path))
             state = self._state(entry)
             speech = entry.get('speech')
-            if (isinstance(speech, list) and len(speech) == 4
+            if (isinstance(speech, list) and len(speech) in (4, 5)
                     and all(type(n) is int and n >= 0 for n in speech)):
                 state['speech'] = speech
             if entry.get('pinned') is True and pinned < self.PIN_LIMIT:
@@ -136,7 +136,7 @@ class ReadingHistory(QObject):
         ])
 
     def remember_speech(self, path, position):
-        """Store only page, sentence, file size and modification time with the reading entry."""
+        """Store page, sentence, file size, modification time and an optional character offset."""
         key = path_key(path)
 
         def update(entries):

@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QToolButton
 
 from app.i18n import tr
 from app.icons import toolbar_icon
-from app.readaloud import WindowsVoice, selection_sentences
+from app.readaloud import WindowsVoice, selection_sentences, speech_start
 from app.rendering import RenderSignals
 from app.themes import CommandMenu, set_theme_style
 from app import voicepack
@@ -201,7 +201,8 @@ class ReadAloud(QObject):
         self.end_page = self.minutes = None
         self.checkpoint = None
         self.resumed = False
-        self.resume_pos = 0
+        self.resume_pos = None
+        self.offset = 0
         self.fallback = False
         self.signals = RenderSignals(self)
         self.signals.done.connect(self._ready)
@@ -237,7 +238,7 @@ class ReadAloud(QObject):
         if visible and self.state == 'playing':
             label = tr('继续') if self.paused else tr('暂停')
             icon = 'speech-play' if self.paused else 'speech-pause'
-            tip = label
+            tip = label if self.selection else label + '\n' + tr('单击正文可跳到该处朗读')
         else:
             label, icon = tr('朗读'), 'read-aloud'
             tip = tr('点击朗读，右键下载或切换音色')
@@ -306,11 +307,56 @@ class ReadAloud(QObject):
         else:
             self._load(self._start_page())
 
-    def _start_page(self):
+    def jump_to_text(self, index, point, snapshot):
+        if self.state != 'playing' or self.selection or not self._current():
+            return
+        transform, ok = QTransform(*snapshot['matrix']).inverted()
+        if not ok:
+            return
+        pos = transform.map(point)
+        if index == self.page:
+            found = speech_start(self.sentences, pos.x(), pos.y(), strict=True)
+            if found is not None:
+                self._silence()
+                self.pos, self.offset = found
+                self.paused = False
+                self.resumed = True
+                self._speak()
+                self._remember()
+            return
+        # A click in the margin on a neighbouring page must not restart playback.
+        from app.pdfedits import selection_word
+        _, area = selection_word(snapshot['raw'], (pos.x(), pos.y()))
+        if not area.is_empty:
+            self.read_from(index, point)
+
+    def read_from(self, index, point):
+        """Start continuous reading at a point in the displayed page, ignoring saved progress."""
+        pages = self.host.ws.pages
+        if (not 0 <= index < len(pages) or self.host._in_arrange() or self.host._closing
+                or not self.host._allow_operation('copy') or self.host.ws.pages is not pages):
+            return
+        if self._current() and self.state == 'playing' and not self.selection:
+            self._silence()
+            if self.end_page is not None and index > self.end_page:
+                self._set_sleep()
+        else:
+            self.stop()
+            self.fallback = False
+        self.host.text_selection.clear()
+        self.pages = pages
+        self.selection = self.paused = False
+        self.resumed = True
+        self.resume_pos = None
+        self.margins.clear()
+        self._load(self._start_page(index), origin=point)
+
+    def _start_page(self, explicit=None):
         from app.output import stamp
         ws = self.host.ws
-        page = ws.preview_index() or 0
+        page = (ws.preview_index() or 0) if explicit is None else explicit
         history = self.host.reading_history
+        self.checkpoint = None
         if (not ws.path or ws.dirty or not history.enabled
                 or self.host.store.is_temporary_source(ws.path)):
             return page
@@ -321,11 +367,11 @@ class ReadAloud(QObject):
         if not fingerprint:
             return page
         self.checkpoint = (ws.path, *fingerprint[-2:])
-        saved = (history.find(ws.path) or {}).get('speech')
-        if (saved and saved[2:] == list(fingerprint[-2:]) and saved[0] < len(self.pages)
+        saved = (history.find(ws.path) or {}).get('speech') if explicit is None else None
+        if (saved and saved[2:4] == list(fingerprint[-2:]) and saved[0] < len(self.pages)
                 and page in (0, saved[0])):
             self.resumed = True
-            self.resume_pos = saved[1]
+            self.resume_pos = (saved[1], saved[4] if len(saved) == 5 else 0)
             return saved[0]
         return page
 
@@ -334,6 +380,8 @@ class ReadAloud(QObject):
             return
         path, size, modified = self.checkpoint
         value = None if clear else (self.page, self.page_offset + self.pos, size, modified)
+        if value and self.offset:
+            value += (self.offset,)
         self.host.reading_history.remember_speech(path, value)
 
     def restart(self):
@@ -343,7 +391,7 @@ class ReadAloud(QObject):
         self._set_sleep()
         self._load(0)
 
-    def _load(self, page, *, last=False):
+    def _load(self, page, *, last=False, origin=None):
         if not 0 <= page < len(self.pages):
             self._complete()
             return
@@ -354,6 +402,8 @@ class ReadAloud(QObject):
             self.margins.clear()
         self.page = page
         self.pos = -1 if last else 0
+        self.origin = origin
+        self.offset = 0
         self.state = 'loading'
         self.notice = tr('正在准备朗读…')
         self.sentences = []
@@ -385,13 +435,22 @@ class ReadAloud(QObject):
             self._update()
             return
         self.page_offset = items.index(self.sentences[0])
-        if self.resume_pos:
-            self.pos = max(0, min(self.resume_pos - self.page_offset, len(self.sentences) - 1))
-            self.resume_pos = 0
+        if self.origin is not None:
+            transform, ok = QTransform(*self.matrix).inverted()
+            point = transform.map(self.origin)
+            found = speech_start(self.sentences, point.x(), point.y()) if ok else None
+            if found is not None:
+                self.pos, self.offset = found
+        elif self.resume_pos is not None:
+            pos, offset = self.resume_pos
+            self.pos = max(0, min(pos - self.page_offset, len(self.sentences) - 1))
+            if self.pos == pos - self.page_offset and offset < len(self.sentences[self.pos].text):
+                self.offset = offset
+            self.resume_pos = None
         elif self.pos < 0:
             self.pos = len(self.sentences) - 1
         self._speak()
-        if self.pos == 0:
+        if self.pos == 0 or self.origin is not None:
             self._remember()
 
     def _without_repeated_edges(self, items):
@@ -432,7 +491,7 @@ class ReadAloud(QObject):
             return
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.WindingFill)
-        for x, y, right, bottom in self.sentences[self.pos].boxes:
+        for x, y, right, bottom in self.sentences[self.pos].from_offset(self.offset).boxes:
             path.addRect(QRectF(x, y, right - x, bottom - y))
         path = QTransform(*self.matrix).map(path)
         self.view.spoken_line = self.page, path
@@ -462,7 +521,7 @@ class ReadAloud(QObject):
                             self._fallback()
                     if self.speaker is None:
                         self.speaker = WindowsVoice()
-                self.speaker.speak(self.sentences[self.pos].text, self.voice, self.rate)
+                self.speaker.speak(self.sentences[self.pos].text[self.offset:], self.voice, self.rate)
                 if isinstance(self.speaker, NaturalVoice):
                     self._prefetch()
             except Exception:
@@ -497,6 +556,7 @@ class ReadAloud(QObject):
         self.timer.stop()
         if self.pos + 1 < len(self.sentences):
             self.pos += 1
+            self.offset = 0
             self._speak()
         elif self.end_page is not None and self.page >= self.end_page:
             self._sleep_done()
@@ -512,6 +572,7 @@ class ReadAloud(QObject):
         if 0 <= target < len(self.sentences):
             self._silence()
             self.pos = target
+            self.offset = 0
             self._speak()
         elif not self.selection and 0 <= self.page + delta < len(self.pages):
             self._silence()
@@ -537,7 +598,8 @@ class ReadAloud(QObject):
         self._remember()
         self.checkpoint = None
         self.resumed = False
-        self.resume_pos = 0
+        self.resume_pos = None
+        self.offset = 0
         self.sleep_timer.stop()
         self.end_page = self.minutes = None
         self._silence()

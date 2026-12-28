@@ -4,7 +4,7 @@ from math import isfinite
 from time import perf_counter
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
 from PyQt6.QtGui import QColor, QContextMenuEvent, QPainterPath, QPen, QShortcut, QTransform
 from PyQt6.QtWidgets import QApplication, QGraphicsPathItem
 
@@ -233,10 +233,28 @@ class TextSelection(QObject):
             self.host.statusBar().showMessage(tr('当前页文字已准备好，可继续拖动选择。'), 3500)
 
     def _finish(self):
-        self.start = None
+        point, self.start = self.start, None
         self._layout = None
         if not self.text:
+            reader = getattr(self.host, '_aloud', None)
+            jump = (point is not None and not self._dragging and not self.selecting_translation
+                    and reader and reader.state == 'playing' and not reader.selection and reader._current())
+            if jump:
+                index = self.page_index
+                local = point - self.view.page_rects[index].topLeft()
+                generation = reader.generation
+                snapshot = self.snapshot
             self.clear()
+            if jump:
+                # Wait for the system double-click interval so word selection wins.
+                serial = self._selection_serial
+
+                def seek():
+                    if (not sip.isdeleted(self) and serial == self._selection_serial
+                            and self.active() and reader.generation == generation):
+                        reader.jump_to_text(index, local, snapshot)
+
+                QTimer.singleShot(QApplication.doubleClickInterval(), seek)
             return
         if self.selecting_translation:
             self.host.statusBar().showMessage(self.host.shortcut_manager.hint('reader.copy_text', tr('复制译文')), 5000)
@@ -401,6 +419,18 @@ class TextSelection(QObject):
                 return center
         return viewport.center()
 
+    def _read_on(self):
+        self.sync()
+        if not self.quads or self.selecting_translation or self.page_index is None:
+            return
+        # Anchor at the start of the first painted band, including reversed selections.
+        a, b, c, d = (QPointF(*p) for p in self.quads[0])
+        start = (a + c) / 2
+        along = (b + d) / 2 - start
+        point = start + along / max(2., abs(along.x()) + abs(along.y()))
+        local = QTransform(*self.snapshot['matrix']).map(point)
+        self.host._ensure_aloud().read_from(self.page_index, local)
+
     def menu(self, position):
         self.sync()
         if not self.text or not self.active():
@@ -417,6 +447,8 @@ class TextSelection(QObject):
             menu.addAction(tr('复制为单段文字')).triggered.connect(lambda: self.copy(as_paragraph=True))
             menu.addSeparator()
             if self.text.strip():
+                if self.quads:
+                    menu.addAction(tr('从选区开头往下读')).triggered.connect(self._read_on)
                 menu.addAction(tr('在文档中查找')).triggered.connect(self.search_in_document)
             t_binding = self.host.shortcut_manager.label('reader.translate_selection')
             translate = menu.addAction(tr('翻译所选文字') + ('\t' + t_binding if t_binding else ''))

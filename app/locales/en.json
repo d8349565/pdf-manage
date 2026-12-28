@@ -1,4 +1,7 @@
 {
+  "从这里朗读": "Read aloud from here",
+  "从选区开头往下读": "Read on from start of selection",
+  "单击正文可跳到该处朗读": "Click the text to start reading from that point.",
   "\n修改仍保留在当前窗口，原件未改动。": "\nYour changes remain in this window. The original is unchanged.",
   "\n原文件、导出结果和当前 OCR 组件保留。": "\nThe original files, exported results and current OCR components are kept.",
   "\n已完成的输出已保留。": "\nCompleted output files have been kept.",

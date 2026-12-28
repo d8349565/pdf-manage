@@ -6,7 +6,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from app import readaloudui
-from app.readaloud import page_sentences
+from app.readaloud import page_sentences, speech_start
 from app.ui import MainWindow
 
 
@@ -238,6 +238,151 @@ def test_multicolumn_ocr_and_page_number():
         page.insert_text((290, 830), '1')
         sentences, _ = page_sentences(dict(raw=page.get_text('rawdict'), matrix=tuple(page.rotation_matrix)))
     assert [s.text for s in sentences] == [f'{k} line {i} costs 3.14.' for k in ('Left', 'Right') for i in range(8)]
+
+
+def wrapped_book(path):
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=530, height=600)
+        for x, y, text in [(88, 90, '前一句。稳'), (40, 144, '步向前。'),
+                           (88, 217, '二楼将采用新制定的图书管理制度'), (40, 271, '规范。'),
+                           (88, 344, '最后一句。')]:
+            page.insert_text((x, y), text, fontname='china-s', fontsize=19)
+        doc.new_page().insert_text((42, 90), '下一页。', fontname='china-s', fontsize=19)
+        doc.save(path)
+    return str(path)
+
+
+def test_double_spaced_indented_chinese_wraps_keep_one_highlight_per_line(tmp_path):
+    with pymupdf.open(wrapped_book(tmp_path / 'wrapped.pdf')) as doc:
+        items, _ = page_sentences(dict(raw=doc[0].get_text('rawdict'), matrix=(1, 0, 0, 1, 0, 0)))
+    assert [s.text for s in items] == ['前一句。', '稳步向前。', '二楼将采用新制定的图书管理制度规范。', '最后一句。']
+    assert [len(s.boxes) for s in items] == [1, 2, 2, 1]
+    assert speech_start(items, 49, 136, strict=True) == (1, 1)
+    assert speech_start(items, 410, 136, strict=True) is None
+    assert items[1].from_offset(1).boxes == items[1].boxes[1:]
+
+
+def test_wrapped_selection_clipped_to_last_glyph_never_adds_other_text(reader, tmp_path):
+    assert reader.open_files_in_tabs([wrapped_book(tmp_path / 'clipped.pdf')])
+    reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)
+    view = reader.preview_view
+    vp = view.viewport()
+    a, b = [view.mapFromScene(view.page_rects[0].topLeft() + point)
+            for point in (QPointF(164, 82), QPointF(78, 136))]
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=b)
+    QTest.mouseMove(vp, a)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=a)
+    p = start(reader)
+    assert p.selection and [s.text for s in p.sentences] == ['稳步向']
+    assert p.speaker.spoken[0][0] == '稳步向'
+    assert len(p.sentences[0].boxes) == 2
+
+
+def test_read_here_overrides_history_and_resumes_mid_sentence(reader, tmp_path):
+    assert reader.open_files_in_tabs([wrapped_book(tmp_path / 'start.pdf')])
+    player = start(reader)
+    finish_sentence(player)
+    player.stop()
+    player.read_from(0, QPointF(138, 210))
+    wait_ready(player)
+    expected = '将采用新制定的图书管理制度规范。'
+    assert player.speaker.spoken[0][0] == expected
+    assert player.view.spoken_line[1].boundingRect().top() > 185
+    player.stop()
+    player = start(reader)
+    assert player.speaker.spoken[0][0] == expected
+    finish_sentence(player)
+    assert player.speaker.spoken[-1][0] == '最后一句。'
+    finish_sentence(player)
+    assert player.speaker.spoken[-1][0] == '下一页。'
+    assert not reader.ws.dirty
+
+
+def test_context_menu_from_selection_continues_after_it(reader, tmp_path, monkeypatch):
+    from PyQt6.QtGui import QContextMenuEvent
+    from PyQt6.QtWidgets import QMenu
+
+    assert reader.open_files_in_tabs([wrapped_book(tmp_path / 'menu.pdf')])
+    reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)
+    reader.store.prepare_annotations(reader.ws.pages[0])
+    view = reader.preview_view
+    vp = view.viewport()
+    a, b = [view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, 210)) for x in (126, 183)]
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=b)
+    QTest.mouseMove(vp, a)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=a)
+    assert reader.text_selection.text == '将采用'
+
+    def invoke(label, point):
+        def choose(menu, where):
+            action = next(a for a in menu.actions() if a.text() == label)
+            assert action.isEnabled()
+            action.trigger()
+            return action
+
+        monkeypatch.setattr(QMenu, 'exec', choose)
+        QApplication.sendEvent(vp, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point,
+                                                      vp.mapToGlobal(point)))
+        wait_ready(reader._aloud)
+
+    invoke('从选区开头往下读', b - (b - a) / 4)
+    p = reader._aloud
+    assert not p.selection and p.speaker.spoken[-1][0] == '将采用新制定的图书管理制度规范。'
+    finish_sentence(p)
+    assert p.speaker.spoken[-1][0] == '最后一句。'
+    invoke('从这里朗读', view.mapFromScene(view.page_rects[0].topLeft() + QPointF(49, 136)))
+    assert p.speaker.spoken[-1][0] == '步向前。'
+    assert not reader.ws.dirty
+
+
+def test_rotated_read_here_does_not_bypass_copy_restriction(reader, monkeypatch):
+    from PyQt6.QtGui import QTransform
+
+    reader.rotate(90)
+    reader.refresh()
+    p = reader._ensure_aloud()
+    matrix = reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)['matrix']
+    point = QTransform(*matrix).map(QPointF(124, 85))
+    with monkeypatch.context() as patch:
+        patch.setattr(reader, '_allow_operation', lambda op: False)
+        p.read_from(0, point)
+        assert p.state == 'idle' and p.speaker is None
+    p.read_from(0, point)
+    wait_ready(p)
+    assert p.speaker.spoken[0][0] == 'Next sentence!'
+    assert p.view.spoken_line[1].contains(point)
+    p.stop()
+    reader.ws.undo_stack.undo()
+
+
+def test_playing_single_click_jumps_drag_double_click_and_whitespace_do_not(reader, monkeypatch):
+    monkeypatch.setattr(QApplication, 'doubleClickInterval', lambda: 50)
+    reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)
+    p = start(reader)
+    view = reader.preview_view
+    vp = view.viewport()
+
+    def at(x):
+        return view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, 85))
+
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at(350))
+    QTest.qWait(100)
+    assert len(p.speaker.spoken) == 1
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at(124))
+    QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=at(124))
+    QTest.qWait(100)
+    assert reader.text_selection.text and len(p.speaker.spoken) == 1
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at(40))
+    QTest.mouseMove(vp, at(110))
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=at(110))
+    QTest.qWait(100)
+    assert reader.text_selection.text and len(p.speaker.spoken) == 1
+    p.bar.play.click()
+    assert p.paused
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at(124))
+    QTest.qWait(100)
+    assert not p.paused and p.speaker.spoken[-1][0] == 'Next sentence!'
+    assert len(p.speaker.spoken) == 2
 
 
 def test_reject_protected_text_and_stop_for_document_edit(reader, monkeypatch):

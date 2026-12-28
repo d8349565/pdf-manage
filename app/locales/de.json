@@ -1,4 +1,7 @@
 {
+  "从这里朗读": "Ab hier vorlesen",
+  "从选区开头往下读": "Ab Auswahlbeginn weiterlesen",
+  "单击正文可跳到该处朗读": "Klicken Sie im Text auf die Stelle, ab der vorgelesen werden soll.",
   "\n修改仍保留在当前窗口，原件未改动。": "\nIhre Änderungen bleiben in diesem Fenster erhalten. Das Original ist unverändert.",
   "\n原文件、导出结果和当前 OCR 组件保留。": "\nOriginaldateien, exportierte Ergebnisse und aktuelle OCR-Komponenten bleiben erhalten.",
   "\n已完成的输出已保留。": "\nBereits fertiggestellte Ausgabedateien wurden beibehalten.",
