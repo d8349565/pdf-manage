@@ -15,7 +15,9 @@ from app.storage import TemporaryWorkspace
 
 
 def native_width_matches(width, target):
-    return math.isclose(width, target, rel_tol=.01, abs_tol=1)
+    # 预览按物理像素绘制，只容许取整误差。百分比容差会让相差数个像素的
+    # 缓存图跳过停稳重绘，最终仍需对正文做一次双线性缩放。
+    return abs(width - target) <= 1
 
 
 @dataclass(eq=False)

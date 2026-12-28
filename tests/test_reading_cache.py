@@ -212,7 +212,9 @@ def test_cache_matches_the_same_pixel_tolerance_as_the_reader(cache, qapp):
     image = QImage(1000, 100, QImage.Format.Format_RGB888)
     image.fill(QColor('#edeaff'))
     entry = cache.put_page(('generated', 0, 0), image)
-    assert cache.page(entry.page, 1005) is entry
+    assert cache.page(entry.page, 999) is entry
+    assert cache.page(entry.page, 1001) is entry
+    assert cache.page(entry.page, 1005) is None
     assert cache.page(entry.page, 1040) is None
 
 
