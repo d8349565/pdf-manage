@@ -1077,9 +1077,10 @@ class PageListView(QListView):
         self.setItemDelegate(PageThumbDelegate(self))
         self.setMovement(QListView.Movement.Static)
         self.setViewMode(QListView.ViewMode.IconMode)
+        # Sidebar starts single-column; _sync_sidebar_grid turns on wrapping when
+        # Ctrl+wheel zoom or a wider bar leaves room for more than one column (#132).
         self.setFlow(QListView.Flow.LeftToRight if arrange else QListView.Flow.TopToBottom)
         self.setWrapping(arrange)
-        # The single-column sidebar changes item sizes explicitly in _fit_thumbs.
         self.setResizeMode(QListView.ResizeMode.Adjust if arrange else QListView.ResizeMode.Fixed)
         self.setSpacing(12 if arrange else THUMB_LIST_SPACING)
         if not arrange:
@@ -1102,12 +1103,16 @@ class PageListView(QListView):
             return QModelIndex()
         return index
 
+    def _uses_grid(self) -> bool:
+        """Wrapped icon layout: used by both arrange view and the reading sidebar."""
+        return self.isWrapping()
+
     def _drop_target(self, pos) -> tuple[int, bool]:
         """返回目标页索引或插入位置，以及是否直接指向页间空隙。"""
         hit = self.indexAt(pos)
         if hit.isValid():
             return hit.row(), False
-        if self._arrange:
+        if self._uses_grid():
             # 只吸附同一行相邻两页之间的窄缝，其余空白仍表示文档末尾。
             offset = QPoint(self.spacing(), 0)
             left, right = self.indexAt(pos - offset), self.indexAt(pos + offset)
@@ -1153,7 +1158,7 @@ class PageListView(QListView):
             return max(rect.left()-point.x(),0,point.x()-rect.right())+max(rect.top()-point.y(),0,point.y()-rect.bottom())
         row=min(candidates,key=lambda value:distance(candidates[value]))
         rectangle=candidates[row]
-        if not self._arrange or point.y()<rectangle.top() or point.y()>rectangle.bottom():
+        if not self._uses_grid() or point.y()<rectangle.top() or point.y()>rectangle.bottom():
             return row if point.y()<rectangle.center().y() else row+1
         return row if point.x()<rectangle.center().x() else row+1
 
@@ -1232,7 +1237,7 @@ class PageListView(QListView):
             return
         index=min(position,count-1)
         rectangle=self.visualRect(self.model().index(index))
-        if self._arrange and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
+        if self._uses_grid() and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
             card = self.itemDelegate().card_rect(rectangle)
             start, end = self._arrange_insertion_line(QRectF(card), position == count)
         else:
@@ -1432,18 +1437,10 @@ class PageListView(QListView):
             QTimer.singleShot(0, lambda: self._show_landing(landing))
 
     def begin_sidebar_resize(self):
-        if not self.isVisible() or not self.model().rowCount():
-            return
-        first = self.indexAt(QPoint(self.spacing(), 0))
-        if not first.isValid():  # The top edge lies in the gap between pages.
-            first = self.indexAt(QPoint(self.spacing(), self.spacing()))
-        if not first.isValid():
-            return
-        self._host._thumb_timer.stop()
-        rect = self.visualRect(first)
-        bar = self.verticalScrollBar()
-        at_end = bar.maximum() > 0 and bar.value() == bar.maximum()
-        self._resize_anchor = (first.row(), rect, at_end)
+        # #132: thumbnail size no longer tracks sidebar width, so the old
+        # single-column live-resize paint that stretched thumbs with the bar
+        # would fight the grid layout. Let Qt reflow columns while dragging.
+        self._resize_anchor = None
 
     def _resize_rows(self):
         """Lay out only the visible rows, keeping the same part of the first page in view."""
@@ -1491,18 +1488,20 @@ class PageListView(QListView):
         return rows
 
     def finish_sidebar_resize(self):
-        if self._resize_anchor is None:
-            return
-        rows = self._resize_rows() if self.isVisible() else []
-        self._resize_anchor = None
-        if not rows:
-            return
-        self._host._fit_thumbs()
-        row, target = rows[0]
-        rect = self.visualRect(self.model().index(row))
-        bar = self.verticalScrollBar()
-        bar.setValue(bar.value() + rect.top() - target.top())
-        self.viewport().update()
+        if self._resize_anchor is not None:
+            rows = self._resize_rows() if self.isVisible() else []
+            self._resize_anchor = None
+            if rows:
+                self._host._fit_thumbs()
+                row, target = rows[0]
+                rect = self.visualRect(self.model().index(row))
+                bar = self.verticalScrollBar()
+                bar.setValue(bar.value() + rect.top() - target.top())
+                self.viewport().update()
+                return
+        if self._host is not None:
+            self._host._fit_thumbs()
+            self.viewport().update()
 
     def sidebar_width(self):
         return sidebar_thumb_width(self.width(), self.verticalScrollBar().sizeHint().width())
@@ -1549,7 +1548,7 @@ class PageListView(QListView):
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
         if self._drop_row is not None:
             painter.setPen(QPen(QColor(ui_color("#0D9488")), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            if self._arrange:
+            if self._uses_grid():
                 start, end = self._arrange_insertion_line(rect, self._drop_after)
             else:
                 y = rect.bottom() - 4 if self._drop_after else rect.top() + 4
@@ -1558,7 +1557,7 @@ class PageListView(QListView):
         painter.end()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if self._arrange and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._acc, steps = wheel_zoom_steps(self._acc, event.angleDelta().y())
             if steps:
                 self.zoom_steps.emit(steps)
@@ -2640,6 +2639,7 @@ class _DocumentTab:
     zoom_mode: str = "page"
     reading_layout: str = "single"
     arrange_zoom: float = 1.0
+    sidebar_zoom: float = 1.0
     scroll_position: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
@@ -3087,6 +3087,8 @@ class MainWindow(QMainWindow):
         self._zoom = 1.0
         self._reading_layout, self._zoom_mode = self._default_reading_view()
         self._arrange_zoom = 1.0
+        self._sidebar_zoom = 1.0
+        self._sidebar_thumb_base = 0
         self._sidebar_w = THUMB_W
         self._last_vp_w = 0
         self._preview_timer = QTimer(self)
@@ -3524,6 +3526,8 @@ class MainWindow(QMainWindow):
     def reset_ui_preferences(self):
         self.immersive.auto_action.setChecked(True)
         self.immersive.reset_width()
+        self._sidebar_zoom = 1.0
+        self._sidebar_thumb_base = 0
         self._window_settings.remove('reading/sidebarAutoHide')
         self.act_pages.setChecked(False)
         self.act_tools.setChecked(False)
@@ -4678,6 +4682,7 @@ class MainWindow(QMainWindow):
         cap = QLabel(tr('页面'))
         cap.setObjectName("caption")
         self.left_view = self._list_view(False)
+        self.left_view.zoom_steps.connect(self._on_sidebar_zoom_steps)
         from app.immersivereading import SidebarModeBar
         self.sidebar_mode = SidebarModeBar()
         self.sidebar_stack = QStackedWidget()
@@ -5824,22 +5829,54 @@ class MainWindow(QMainWindow):
         # 按控件宽度算，不按 viewport 宽度：滚动条一出现 viewport 就变窄，宽度跟着变会
         # 和「滚动条要不要出现」互相追，侧栏会一直抖。详见 sidebar_thumb_width。
         self._sidebar_w = view.sidebar_width()
+        # Capture the first usable width as the 100% sidebar thumb baseline so
+        # later bar resizes add columns instead of stretching every card (#132).
+        if self._sidebar_thumb_base <= 0 and self._sidebar_w >= THUMB_MIN_W:
+            self._sidebar_thumb_base = self._sidebar_w
         self._apply_thumb_size()
 
     def _arrange_width(self) -> int:
         return max(THUMB_MIN_W, int(self._sidebar_w * self._arrange_zoom))
 
+    def _sidebar_thumb_width(self) -> int:
+        """Reading-sidebar thumbnail width: zoomed from a frozen baseline, never wider than the bar."""
+        available = max(THUMB_MIN_W, int(self._sidebar_w))
+        base = self._sidebar_thumb_base if self._sidebar_thumb_base > 0 else available
+        width = max(THUMB_MIN_W, int(round(base * self._sidebar_zoom)))
+        return max(THUMB_MIN_W, min(width, available))
+
     def _active_width(self) -> int:
         """两个视图共用一份缩略图位图，渲染尺寸跟着当前看得见的那个视图走。"""
-        return self._arrange_width() if self._in_arrange() else self._sidebar_w
+        return self._arrange_width() if self._in_arrange() else self._sidebar_thumb_width()
+
+    def _sidebar_multi_column(self, thumb_w: int) -> bool:
+        """True when the reading sidebar can place at least two cards on one row."""
+        available = max(THUMB_MIN_W, int(self._sidebar_w))
+        # One card occupies thumb + item pad; a second needs another card plus the gap.
+        return (thumb_w + THUMB_ITEM_W_PAD) * 2 + THUMB_LIST_SPACING <= available + THUMB_ITEM_W_PAD
+
+    def _sync_sidebar_grid(self, thumb_w: int) -> None:
+        view = self.left_view
+        multi = self._sidebar_multi_column(thumb_w)
+        if multi:
+            if view.flow() != QListView.Flow.LeftToRight or not view.isWrapping():
+                view.setFlow(QListView.Flow.LeftToRight)
+                view.setWrapping(True)
+                view.setResizeMode(QListView.ResizeMode.Adjust)
+        elif view.isWrapping() or view.flow() != QListView.Flow.TopToBottom:
+            view.setFlow(QListView.Flow.TopToBottom)
+            view.setWrapping(False)
+            view.setResizeMode(QListView.ResizeMode.Fixed)
 
     def _apply_thumb_size(self) -> None:
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
-        # 侧栏等宽，整理等高；都使用各页 sizeHint，避免固定网格留出大片空白。
+        # 侧栏按独立缩放决定卡片宽度（栏变宽只增加列数）；整理页仍等高共用格子。
         max_ratio = self.model.max_ratio()
-        left_size = QSize(self._sidebar_w, int(round(self._sidebar_w * max_ratio)))
+        left_w = self._sidebar_thumb_width()
+        left_size = QSize(left_w, int(round(left_w * max_ratio)))
         if self.left_view.iconSize() != left_size:
             self.left_view.setIconSize(left_size)
+        self._sync_sidebar_grid(left_w)
         width = self._arrange_width()
         arrange_size = QSize(width, int(round(width * THUMB_RATIO_DEFAULT)))
         if self.arrange_view.iconSize() != arrange_size:
@@ -5984,6 +6021,16 @@ class MainWindow(QMainWindow):
             return
         self._arrange_zoom = zoom
         self.arrange_zoom_label.setText(f"{int(round(zoom * 100))}%")
+        self._apply_thumb_size()
+
+    def _on_sidebar_zoom_steps(self, steps: int) -> None:
+        self._set_sidebar_zoom(zoom_by_steps(self._sidebar_zoom, steps, ARRANGE_ZOOM_STEP))
+
+    def _set_sidebar_zoom(self, value: float) -> None:
+        zoom = max(ARRANGE_ZOOM_MIN, min(ARRANGE_ZOOM_MAX, round(value, 3)))
+        if abs(zoom - self._sidebar_zoom) < 0.001:
+            return
+        self._sidebar_zoom = zoom
         self._apply_thumb_size()
 
     def _preview_viewport_width(self) -> int:
@@ -7222,6 +7269,7 @@ class MainWindow(QMainWindow):
         cur.zoom_mode = self._zoom_mode
         cur.reading_layout = self._reading_layout
         cur.arrange_zoom = self._arrange_zoom
+        cur.sidebar_zoom = self._sidebar_zoom
         if hasattr(self, "preview_view"):
             view = self.preview_view
             cur.scroll_position = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
@@ -7275,6 +7323,7 @@ class MainWindow(QMainWindow):
             self.reading_layout_actions[target.reading_layout].setChecked(True)
         self._arrange_zoom = target.arrange_zoom
         self.arrange_zoom_label.setText(f"{int(round(self._arrange_zoom * 100))}%")
+        self._sidebar_zoom = target.sidebar_zoom
         self.refresh()
         if target.scroll_position is not None and target.ws.pages:
             x, y = target.scroll_position
@@ -7348,6 +7397,7 @@ class MainWindow(QMainWindow):
             tab.zoom_mode = "page"
             tab.reading_layout = "single"
             tab.arrange_zoom = 1.0
+            tab.sidebar_zoom = 1.0
             tab.scroll_position = None
             self.refresh()
             self.stack.setCurrentIndex(0)
