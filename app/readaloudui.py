@@ -8,6 +8,8 @@ from app.icons import toolbar_icon
 from app.readaloud import WindowsVoice, selection_sentences
 from app.rendering import RenderSignals
 from app.themes import CommandMenu, set_theme_style
+from app import voicepack
+from app.naturalvoice import NaturalVoice
 
 
 class SpeechBar(QFrame):
@@ -45,7 +47,9 @@ class SpeechBar(QFrame):
         self.options = self._group()
         self.speed = self._button(self.options, tr('语速'), 'chevron-down')
         self.voice = self._button(self.options, tr('音色'), 'chevron-down')
-        for button, populate in ((self.speed, reader.speed_menu), (self.voice, reader.voice_menu)):
+        self.sleep = self._button(self.options, tr('定时'), 'chevron-down')
+        for button, populate in ((self.speed, reader.speed_menu), (self.voice, reader.voice_menu),
+                                 (self.sleep, reader.sleep_menu)):
             menu = CommandMenu(button)
             menu.aboutToShow.connect(populate)
             button.setMenu(menu)
@@ -54,8 +58,9 @@ class SpeechBar(QFrame):
             button.setIconSize(QSize(15, 15))
         self.ocr = self._button(self.options, tr('识别文字'), '', reader.open_ocr, primary=True)
         self.skip = self._button(self.options, tr('下一页'), '', lambda: reader.step(1))
+        self.restart = self._button(self.options, tr('从头听'), '', reader.restart)
         self.stop = self._button(self.options, tr('停止'), 'speech-stop', reader.stop)
-        self.controls = (self.previous, self.play, self.next, self.speed, self.voice)
+        self.controls = (self.previous, self.play, self.next, self.speed, self.voice, self.sleep)
         self.view = reader.view
         self.view.view_changed.connect(self.place)
         self.parentWidget().installEventFilter(self)
@@ -92,6 +97,12 @@ class SpeechBar(QFrame):
         empty = reader.state == 'empty'
         for button in (*self.controls, self.line):
             button.setVisible(active)
+        self.voice.setVisible(active or reader.state == 'error')
+        self.restart.setVisible(active and reader.resumed)
+        label = tr('定时中') if reader.sleep_timer.isActive() or reader.end_page is not None else tr('定时')
+        self.sleep.setText(label)
+        self.sleep.setAccessibleName(label)
+        self.sleep.setToolTip(label)
         self.ocr.setVisible(empty)
         self.ocr.setEnabled(reader.host.ocr_action.isEnabled())
         self.skip.setVisible(empty and reader.page + 1 < len(reader.pages))
@@ -121,23 +132,28 @@ class SpeechBar(QFrame):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if button.icon().isNull()
                                       else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.message.setText('')
-        self.transport.invalidate()
-        self.options.invalidate()
-        self.row.invalidate()
-        for button in (self.previous, self.next, self.speed, self.voice, self.stop, self.play):
-            if self.row.sizeHint().width() <= available:
-                break
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if button.menu()
-                                      else Qt.ToolButtonStyle.ToolButtonIconOnly)
-            if button is self.play:
-                self.play.setFixedWidth(44)
+        def needed():
             self.transport.invalidate()
             self.options.invalidate()
             self.row.invalidate()
-        stacked = self.row.sizeHint().width() + (0 if self.message.isHidden() else 160) > available
+            return self.row.sizeHint().width()
+
+        # Give the two groups a row each before removing labels. On a small
+        # laptop the user must still be able to find Pause, Resume and Stop.
+        stacked = needed() + (0 if self.message.isHidden() else 160) > available
         if stacked:
             self.row.setDirection(QBoxLayout.Direction.TopToBottom)
             self.line.hide()
+            for button in (self.speed, self.voice, self.sleep, self.stop, self.previous, self.next):
+                if needed() <= available:
+                    break
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            for button in (self.previous, self.next, self.stop, self.play):
+                if needed() <= available:
+                    break
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                if button is self.play:
+                    self.play.setFixedWidth(44)
         if not self.message.isHidden():
             occupied = 18 if stacked else self.row.sizeHint().width()
             space = max(0, available - occupied - 18)
@@ -177,10 +193,22 @@ class ReadAloud(QObject):
         self.settings = host._window_settings
         self.bar = SpeechBar(self)
         self.timer = QTimer(self)
-        self.timer.setInterval(60)
+        self.timer.setInterval(40)
         self.timer.timeout.connect(self._poll)
+        self.sleep_timer = QTimer(self)
+        self.sleep_timer.setSingleShot(True)
+        self.sleep_timer.timeout.connect(self._sleep_done)
+        self.end_page = self.minutes = None
+        self.checkpoint = None
+        self.resumed = False
+        self.resume_pos = 0
+        self.fallback = False
         self.signals = RenderSignals(self)
         self.signals.done.connect(self._ready)
+        self.next_signals = RenderSignals(self)
+        self.next_signals.done.connect(self._next_ready)
+        self.ahead = None
+        self.margins = set()
         self.generation = 0
         self.speaker = None
         self.pages = None
@@ -212,7 +240,7 @@ class ReadAloud(QObject):
             tip = label
         else:
             label, icon = tr('朗读'), 'read-aloud'
-            tip = tr('朗读选中文字，未选中时从当前页开始')
+            tip = tr('点击朗读，右键下载或切换音色')
         button = self.host.aloud_button
         self.bar.label(button, label, icon)
         button.setToolTip(tip)
@@ -265,21 +293,65 @@ class ReadAloud(QObject):
             return
         selection.sync()
         self.pages = pages
+        self.fallback = False
         self.selection = bool(selection.text.strip() and selection.page_index is not None)
         if self.selection:
             self.page = selection.page_index
             self.sentences = selection_sentences(selection)
+            self.page_offset = 0
             self.matrix = selection.snapshot['matrix']
             selection.clear()
             self.pos = 0
             self._speak()
         else:
-            self._load(self.host.ws.preview_index() or 0)
+            self._load(self._start_page())
+
+    def _start_page(self):
+        from app.output import stamp
+        ws = self.host.ws
+        page = ws.preview_index() or 0
+        history = self.host.reading_history
+        if (not ws.path or ws.dirty or not history.enabled
+                or self.host.store.is_temporary_source(ws.path)):
+            return page
+        try:
+            fingerprint = stamp(ws.path)
+        except OSError:
+            return page
+        if not fingerprint:
+            return page
+        self.checkpoint = (ws.path, *fingerprint[-2:])
+        saved = (history.find(ws.path) or {}).get('speech')
+        if (saved and saved[2:] == list(fingerprint[-2:]) and saved[0] < len(self.pages)
+                and page in (0, saved[0])):
+            self.resumed = True
+            self.resume_pos = saved[1]
+            return saved[0]
+        return page
+
+    def _remember(self, *, clear=False):
+        if not self.checkpoint or (not clear and self.state != 'playing'):
+            return
+        path, size, modified = self.checkpoint
+        value = None if clear else (self.page, self.page_offset + self.pos, size, modified)
+        self.host.reading_history.remember_speech(path, value)
+
+    def restart(self):
+        self._silence()
+        self._remember(clear=True)
+        self.resumed = self.paused = False
+        self._set_sleep()
+        self._load(0)
 
     def _load(self, page, *, last=False):
         if not 0 <= page < len(self.pages):
             self._complete()
             return
+        cached, self.ahead = self.ahead, None
+        if not cached or cached[0] != page:
+            cached = None
+        if page != getattr(self, 'page', -1) + 1:
+            self.margins.clear()
         self.page = page
         self.pos = -1 if last else 0
         self.state = 'loading'
@@ -288,9 +360,12 @@ class ReadAloud(QObject):
         self._clear_highlight()
         if page != self.host.ws.preview_index():
             self.host.go_to_page(page + 1)
-        self._update()
         self.generation += 1
         key = ('read_aloud', self.generation)
+        if cached and cached[1] is not None:
+            self._ready(key, cached[1])
+            return
+        self._update()
         self.host.rendering.request(self.pages[page], None, key, self.signals,
                                     lambda: key[1] != self.generation or not self._current(),
                                     30, kind='read_aloud')
@@ -301,15 +376,52 @@ class ReadAloud(QObject):
         if result.error or result.cancelled or result.value is None:
             self._error(tr('当前页文字暂时无法读取，请重试。'))
             return
-        self.sentences, self.matrix = result.value
+        items, self.matrix = result.value
+        self.sentences = self._without_repeated_edges(items)
+        self.margins = {(s.margin, s.text) for s in items if s.margin}
         if not self.sentences:
             self.state = 'empty'
             self.notice = tr('本页没有可朗读的文字')
             self._update()
             return
-        if self.pos < 0:
+        self.page_offset = items.index(self.sentences[0])
+        if self.resume_pos:
+            self.pos = max(0, min(self.resume_pos - self.page_offset, len(self.sentences) - 1))
+            self.resume_pos = 0
+        elif self.pos < 0:
             self.pos = len(self.sentences) - 1
         self._speak()
+        if self.pos == 0:
+            self._remember()
+
+    def _without_repeated_edges(self, items):
+        return [s for s in items if (s.margin, s.text) not in self.margins] or items
+
+    def _prefetch(self):
+        following = self.sentences[self.pos + 1:self.pos + 3]
+        page = self.page + 1
+        if (len(following) < 2 and not self.selection and page < len(self.pages)
+                and (self.end_page is None or page <= self.end_page)):
+            if self.ahead is None:
+                self.ahead = (page, None)
+                key = ('speech_next', self.generation)
+                self.host.rendering.request(self.pages[page], None, key, self.next_signals,
+                                            lambda: key[1] != self.generation or not self._current(),
+                                            5, kind='read_aloud')
+            elif self.ahead[1] is not None:
+                following.extend(self._without_repeated_edges(self.ahead[1].value[0])[:2-len(following)])
+        self.speaker.prefetch(following, self.rate)
+
+    def _next_ready(self, key, result):
+        if (key[1] != self.generation or not self._current() or self.ahead is None
+                or result.cancelled or result.error or result.value is None):
+            return
+        self.ahead = (self.page + 1, result)
+        if not self.paused and isinstance(self.speaker, NaturalVoice):
+            try:
+                self._prefetch()
+            except Exception:
+                self._voice_error()
 
     def _clear_highlight(self):
         self.view.spoken_line = None
@@ -341,8 +453,18 @@ class ReadAloud(QObject):
         if not self.paused:
             try:
                 if self.speaker is None:
-                    self.speaker = WindowsVoice()
+                    if (not self.fallback and self.voice in ('', voicepack.NATURAL)
+                            and voicepack.installed()):
+                        try:
+                            self.speaker = NaturalVoice()
+                            self.host.statusBar().showMessage(tr('正在准备朗读…'), 2500)
+                        except Exception:
+                            self._fallback()
+                    if self.speaker is None:
+                        self.speaker = WindowsVoice()
                 self.speaker.speak(self.sentences[self.pos].text, self.voice, self.rate)
+                if isinstance(self.speaker, NaturalVoice):
+                    self._prefetch()
             except Exception:
                 self._voice_error()
                 return
@@ -359,6 +481,7 @@ class ReadAloud(QObject):
             self._voice_error()
             return
         self.paused = True
+        self._remember()
         self._update()
 
     def _poll(self):
@@ -375,6 +498,8 @@ class ReadAloud(QObject):
         if self.pos + 1 < len(self.sentences):
             self.pos += 1
             self._speak()
+        elif self.end_page is not None and self.page >= self.end_page:
+            self._sleep_done()
         elif self.selection or self.page + 1 == len(self.pages):
             self._complete()
         else:
@@ -398,12 +523,25 @@ class ReadAloud(QObject):
             try:
                 self.speaker.stop()
             except Exception:
-                self.speaker = None
+                self._release()
+
+    def _release(self):
+        speaker, self.speaker = self.speaker, None
+        if isinstance(speaker, NaturalVoice):
+            speaker.close()
 
     def stop(self):
         self.generation += 1
+        self.ahead = None
+        self.margins.clear()
+        self._remember()
+        self.checkpoint = None
+        self.resumed = False
+        self.resume_pos = 0
+        self.sleep_timer.stop()
+        self.end_page = self.minutes = None
         self._silence()
-        self.speaker = None
+        self._release()
         self.state = 'idle'
         self.pages = None
         self.sentences = []
@@ -412,6 +550,8 @@ class ReadAloud(QObject):
         self._update()
 
     def _complete(self):
+        self._remember(clear=True)
+        self.checkpoint = None
         self.stop()
         self.host.statusBar().showMessage(tr('朗读完成'), 4000)
 
@@ -423,8 +563,18 @@ class ReadAloud(QObject):
         self._update()
 
     def _voice_error(self):
+        if isinstance(self.speaker, NaturalVoice) and self._current() and not self.fallback:
+            self._silence()
+            self._release()
+            self._fallback()
+            self._speak()
+            return
         self._error(tr('无法朗读，请检查 Windows 语音包和音频设备。'))
-        self.speaker = None
+        self._release()
+
+    def _fallback(self):
+        self.fallback = True
+        self.host.statusBar().showMessage(tr('自然女声暂时不可用，已切换到 Windows 语音。'), 6000)
 
     def open_ocr(self):
         self.stop()
@@ -433,11 +583,100 @@ class ReadAloud(QObject):
     def speed_menu(self):
         self._menu(self.bar.speed.menu(), self.rates, self.rate, 'speechRate')
 
+    def sleep_menu(self):
+        menu = self.bar.sleep.menu()
+        menu.clear()
+        for minutes in (15, 30, 60):
+            action = menu.addAction(tr('{p0} 分钟后停止', p0=minutes))
+            action.setCheckable(True)
+            action.setChecked(self.minutes == minutes)
+            action.triggered.connect(lambda checked, m=minutes: self._set_sleep(m))
+        if not self.selection:
+            menu.addAction(tr('读完本页停止')).triggered.connect(lambda: self._set_sleep(end=self.page))
+            menu.addAction(tr('读完本章停止')).triggered.connect(self._until_chapter)
+        menu.addSeparator()
+        off = menu.addAction(tr('关闭定时'))
+        off.setEnabled(self.sleep_timer.isActive() or self.end_page is not None)
+        off.triggered.connect(lambda: self._set_sleep())
+
+    def _set_sleep(self, minutes=None, *, end=None):
+        self.sleep_timer.stop()
+        self.minutes, self.end_page = minutes, end
+        if minutes:
+            self.sleep_timer.start(minutes * 60000)
+        self._update()
+
+    def _until_chapter(self):
+        from app.progress import run_operation
+        pages = self.pages
+        outline = self.host.ws.outline
+        if outline is None:
+            try:
+                outline = run_operation(self.host, tr('读取大纲'),
+                                        lambda progress: self.host.store.outline_entries(pages))
+            except Exception:
+                outline = ()
+        if not self._current() or pages is not self.pages:
+            return
+        indices = {ref.page_id: i for i, ref in enumerate(pages)}
+        chapters = [indices[e.target_id] for e in outline if e.level == 1 and e.target_id in indices]
+        if not chapters:
+            self.host.statusBar().showMessage(tr('没有章节书签，可选择按时间或本页停止。'), 5000)
+            return
+        self._set_sleep(end=min((i for i in chapters if i > self.page), default=len(pages)) - 1)
+
+    def _sleep_done(self):
+        if self.end_page is not None and self.checkpoint and self.page == self.end_page:
+            path, size, modified = self.checkpoint
+            next_page = self.page + 1
+            value = (next_page, 0, size, modified) if next_page < len(self.pages) else None
+            self.host.reading_history.remember_speech(path, value)
+            self.checkpoint = None
+        self.stop()
+        self.host.statusBar().showMessage(tr('已按定时设置停止朗读'), 5000)
+
     def voice_menu(self):
-        choices = {'': tr('自动选择')}
-        if self.speaker:
-            choices.update(self.speaker.voices)
-        self._menu(self.bar.voice.menu(), choices, self.voice if self.voice in choices else '', 'speechVoice')
+        menu = self.bar.voice.menu()
+        installed = voicepack.installed()
+        choices = {voicepack.NATURAL: tr('自然女声（离线）')} if installed else {}
+        choices[voicepack.SYSTEM] = tr('Windows 自动选择')
+        try:
+            system = self.speaker if isinstance(self.speaker, WindowsVoice) else WindowsVoice()
+            for key, name in system.voices.items():
+                if 'Huihui Desktop' in name:
+                    name = tr('慧慧（普通话）')
+                elif 'Zira Desktop' in name:
+                    name = tr('Zira（英语）')
+                choices[key] = name
+        except Exception:
+            pass
+        current = self.voice or (voicepack.NATURAL if installed else voicepack.SYSTEM)
+        if current not in choices or self.fallback:
+            current = voicepack.SYSTEM
+        self._menu(menu, choices, current, 'speechVoice')
+        menu.addSeparator()
+        download = tr('重新下载自然女声') if installed else tr('下载自然女声')
+        menu.addAction(download + ' (151 MB)').triggered.connect(lambda: self._install_voice(False))
+        menu.addAction(tr('导入离线语音包…')).triggered.connect(lambda: self._install_voice(True))
+
+    def _install_voice(self, local):
+        from app.voicepackui import install_voice
+        running = self.state == 'playing' and not self.paused
+        if running:
+            self._pause()
+        if isinstance(self.speaker, NaturalVoice):
+            self._silence()
+            self._release()
+        ok = install_voice(self.host, local=local)
+        if ok:
+            self.host.statusBar().showMessage(tr('自然女声已安装'), 4000)
+            if running:
+                self.paused = False
+            self._change('speechVoice', voicepack.NATURAL)
+            if self.state == 'error' and self._current():
+                self.toggle()
+        elif running and self._current() and self.paused:
+            self.toggle()
 
     def _menu(self, menu, choices, current, key):
         menu.clear()
@@ -452,7 +691,10 @@ class ReadAloud(QObject):
             self.rate = value
         else:
             self.voice = value
+            self.fallback = False
         self.settings.setValue('reading/' + key, value)
         if self.state == 'playing' and self._current():
             self._silence()
+            if key == 'speechVoice':
+                self._release()
             self._speak()

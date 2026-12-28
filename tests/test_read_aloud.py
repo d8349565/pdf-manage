@@ -311,3 +311,146 @@ def test_read_aloud_has_label_and_stable_controls_with_large_font(reader, qapp):
         assert reader.preview_view.viewport().rect().contains(bar.geometry())
     finally:
         theme_manager().apply(theme, font_scale=scale)
+
+
+class MockNatural(SilentVoice):
+    closed = False
+
+    def prefetch(self, items, rate):
+        self.pending = [item.text for item in items]
+
+    def close(self):
+        self.closed = True
+
+
+def test_pack_default_single_click_prefetch_fallback_and_choice(reader, monkeypatch):
+    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: True)
+    monkeypatch.setattr(readaloudui, 'NaturalVoice', MockNatural)
+    player = start(reader)
+    natural = player.speaker
+    assert isinstance(natural, MockNatural)
+    assert natural.spoken[0][0] == 'First line.'
+    for _ in range(150):
+        if len(natural.pending) == 2:
+            break
+        QTest.qWait(10)
+    assert natural.pending == ['Next sentence!', 'Read page two.']
+    natural.finished = lambda: 1 / 0
+    player._poll()
+    assert natural.closed and player.fallback
+    assert type(player.speaker) is SilentVoice
+    assert player.speaker.spoken[0][0] == 'First line.'
+    player.voice_menu()
+    player.bar.voice.menu().actions()[0].trigger()
+    assert isinstance(player.speaker, MockNatural) and not player.fallback
+    player.voice_menu()
+    player.bar.voice.menu().actions()[1].trigger()
+    assert type(player.speaker) is SilentVoice
+    player.stop()
+    assert type(start(reader).speaker) is SilentVoice
+
+
+def test_natural_voice_startup_failure_is_automatic(reader, monkeypatch):
+    class Missing(MockNatural):
+        def __init__(self):
+            raise OSError('unavailable')
+
+    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: True)
+    monkeypatch.setattr(readaloudui, 'NaturalVoice', Missing)
+    p = start(reader)
+    assert p.fallback and type(p.speaker) is SilentVoice
+    finish_sentence(p)
+    assert p.speaker.spoken[-1][0] == 'Next sentence!'
+
+
+def test_missing_package_only_downloads_on_request(reader, monkeypatch):
+    from app import voicepackui
+    calls = []
+    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: bool(calls))
+    monkeypatch.setattr(readaloudui, 'NaturalVoice', MockNatural)
+    monkeypatch.setattr(voicepackui, 'install_voice', lambda parent, local: calls.append(local) or True)
+    p = start(reader)
+    assert type(p.speaker) is SilentVoice and not calls
+    p.voice_menu()
+    action = next(a for a in p.bar.voice.menu().actions() if '下载自然女声' in a.text())
+    assert not calls
+    action.trigger()
+    assert calls == [False] and isinstance(p.speaker, MockNatural)
+    assert not p.paused and p.speaker.spoken[0][0] == 'First line.'
+
+
+def test_listening_position_and_restart(reader, qapp):
+    path = reader.ws.path
+    player = start(reader)
+    finish_sentence(player)
+    player.stop()
+    assert reader.reading_history.find(path)['speech'][:2] == [0, 1]
+    reopened = MainWindow(resume_last=False)
+    try:
+        reopened.show()
+        assert reopened.open_files_in_tabs([path])
+        assert reopened._aloud is None
+        p = start(reopened)
+        assert p.speaker.spoken[0][0] == 'Next sentence!'
+        assert p.bar.restart.isVisible()
+        p.bar.restart.click()
+        wait_ready(p)
+        assert p.speaker.spoken[-1][0] == 'First line.'
+        assert not p.bar.restart.isVisible()
+        assert not reopened.ws.dirty
+    finally:
+        reopened.ws.reset()
+        reopened.close()
+        qapp.processEvents()
+
+
+def test_no_resume_after_history_cleared_or_disabled(reader):
+    p = start(reader)
+    finish_sentence(p)
+    reader.reading_history.clear()
+    p.stop()
+    assert not reader.reading_history.entries
+    reader._window_settings.setValue('reading/historyEnabled', False)
+    reader.reading_history.sync_enabled()
+    assert start(reader).speaker.spoken[0][0] == 'First line.'
+    p.stop()
+    assert not reader.reading_history.entries
+
+
+def test_sleep_timer_and_end_of_chapter(reader, monkeypatch):
+    from app.workspace import OutlineEntry
+
+    p = start(reader)
+    p.sleep_menu()
+    p.bar.sleep.menu().actions()[0].trigger()
+    assert p.sleep_timer.isActive() and p.minutes == 15
+    assert p.bar.sleep.text() == '定时中'
+    p.sleep_timer.timeout.emit()
+    assert p.state == 'idle' and not p.sleep_timer.isActive()
+    p = start(reader)
+    monkeypatch.setattr(reader.store, 'outline_entries', lambda pages: [
+        OutlineEntry(1, 'Start', pages[0].page_id), OutlineEntry(1, 'Second', pages[1].page_id)])
+    p._until_chapter()
+    assert p.end_page == 0
+    finish_sentence(p)
+    finish_sentence(p)
+    assert p.state == 'idle' and reader.ws.preview_index() == 0
+
+
+def test_repeat_header_is_skipped_but_body_remains(reader, tmp_path):
+    book = tmp_path / 'headers.pdf'
+    with pymupdf.open() as doc:
+        for i in range(2):
+            page = doc.new_page()
+            page.insert_text((35, 26), 'Daily report')
+            page.insert_text((35, 120), 'Keep this line.')
+            page.insert_text((35, 180), f'Amount {i}.')
+            page.insert_text((35, 820), 'Confidential')
+        doc.save(book)
+    assert reader.open_files_in_tabs([str(book)])
+    p = start(reader)
+    assert [s.text for s in p.sentences] == ['Daily report', 'Keep this line.', 'Amount 0.', 'Confidential']
+    for _ in range(4):
+        finish_sentence(p)
+    assert [s.text for s in p.sentences] == ['Keep this line.', 'Amount 1.']
+    assert not reader.ws.dirty

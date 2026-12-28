@@ -4123,9 +4123,11 @@ class MainWindow(QMainWindow):
         self._aloud = None
         self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud)
         self.aloud_button.setText(tr('朗读'))
-        self.aloud_button.setToolTip(tr('朗读选中文字，未选中时从当前页开始'))
+        self.aloud_button.setToolTip(tr('点击朗读，右键下载或切换音色'))
         self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.aloud_button.setIconSize(QSize(20, 20))
+        self.aloud_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.aloud_button.customContextMenuRequested.connect(self._aloud_voices)
         set_theme_style(self.aloud_button, '''
             QToolButton { background: #E6F7F4; border: 1px solid #C8DDD0; font-weight: 600; }
             QToolButton:hover { background: #CCFBF1; border-color: #99B2AC; }
@@ -4193,11 +4195,17 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._view_tools)
         return bar
 
-    def _toggle_read_aloud(self):
+    def _ensure_aloud(self):
         if self._aloud is None:
             from app.readaloudui import ReadAloud
             self._aloud = ReadAloud(self)
-        self._aloud.toggle()
+        return self._aloud
+
+    def _aloud_voices(self, point):
+        self._ensure_aloud().bar.voice.menu().popup(self.aloud_button.mapToGlobal(point))
+
+    def _toggle_read_aloud(self):
+        self._ensure_aloud().toggle()
 
     def _fit_workbench(self):
         if not hasattr(self, 'workbench_bar'):

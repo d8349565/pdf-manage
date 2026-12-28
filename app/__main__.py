@@ -73,6 +73,15 @@ def _start_pdf_warmup() -> None:
 
 
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--speech-worker":
+        try:
+            from app.speechworker import worker
+            worker(sys.argv[2])
+        except Exception:
+            # Let the reader resume with Windows speech without a second
+            # windowed PyInstaller error dialog from the background process.
+            raise SystemExit(1) from None
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--pdf-worker":
         from app.pdfworker import worker_main
         worker_main(sys.argv[2])

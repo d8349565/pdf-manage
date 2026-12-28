@@ -65,6 +65,10 @@ class ReadingHistory(QObject):
                 continue
             seen.add(path_key(path))
             state = self._state(entry)
+            speech = entry.get('speech')
+            if (isinstance(speech, list) and len(speech) == 4
+                    and all(type(n) is int and n >= 0 for n in speech)):
+                state['speech'] = speech
             if entry.get('pinned') is True and pinned < self.PIN_LIMIT:
                 state['pinned'] = True
                 pinned += 1
@@ -130,6 +134,23 @@ class ReadingHistory(QObject):
         self._edit_entries(lambda entries: [
             dict(entry, **state) if path_key(entry['path']) == key else entry for entry in entries
         ])
+
+    def remember_speech(self, path, position):
+        """Store only page, sentence, file size and modification time with the reading entry."""
+        key = path_key(path)
+
+        def update(entries):
+            entries = [dict(entry) for entry in entries]
+            for entry in entries:
+                if path_key(entry['path']) == key:
+                    if position is None:
+                        entry.pop('speech', None)
+                    else:
+                        entry['speech'] = list(position)
+                    break
+            return entries
+
+        self._edit_entries(update)
 
     def toggle_pin(self, path):
         key = path_key(path)

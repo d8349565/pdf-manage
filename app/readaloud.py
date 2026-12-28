@@ -9,6 +9,7 @@ import re
 class Sentence:
     text: str
     boxes: tuple[tuple[float, float, float, float], ...]
+    margin: str = ''
 
 
 _END = re.compile(r"""[。！？!?]+[”’」』）)"']*|\.(?=\s|$)|\n+""")
@@ -67,7 +68,16 @@ def _passages(entries, height=0):
                 text.append(letter)
                 positions.extend([(number, char['bbox'])] * len(letter))
         previous = line['bbox']
-    return list(_sentences(''.join(text), positions))
+    result = []
+    for item in _sentences(''.join(text), positions):
+        # Only short lines wholly inside a page edge qualify for comparison.
+        if height and len(item.boxes) == 1 and len(item.text) <= 60:
+            _, y, _, bottom = item.boxes[0]
+            edge = 'top' if bottom <= .08 * height else 'bottom' if y >= .92 * height else ''
+            if edge and not any(c.isdigit() for c in item.text):
+                item = Sentence(item.text, item.boxes, edge)
+        result.append(item)
+    return result
 
 
 def page_sentences(snapshot):
@@ -108,6 +118,10 @@ class WindowsVoice:
         self.languages = {}
         for i in range(tokens.Count):
             token = tokens.Item(i)
+            # A registered SAPI provider may be an online service. Only offer
+            # Microsoft's installed Windows voices as the offline fallback.
+            if not token.Id.rsplit('\\', 1)[-1].upper().startswith(('TTS_MS_', 'MSTTS_')):
+                continue
             self.tokens[token.Id] = token
             self.voices[token.Id] = token.GetDescription()
             try:
