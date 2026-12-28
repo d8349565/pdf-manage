@@ -327,7 +327,8 @@ def picture(parent,item,identity,index,available, *, positioned=False, in_paragr
 
 def write_table(body, table, available=None, available_height=None, *, positioned=False, cell_runs=None,
                 source_grid=False, inline_left=None, border_colour='606060', structured=False,
-                reflow=False, picture_writer=None, standard_scan=False, scan_styles=None, compact_rows=False):
+                reflow=False, picture_writer=None, standard_scan=False, scan_styles=None, compact_rows=False,
+                scan_font_scale=1):
     import pymupdf as p
     from app.pdf2excel.table_structure import table_structure
     styles_map = scan_styles or SCAN_STYLES
@@ -514,6 +515,7 @@ def write_table(body, table, available=None, available_height=None, *, positione
                                    positioned and runs and not scanned and not structured) else None,
                       reflow=reflow, keep_with_next=bool(keep_rows and row < table.row_count-1),
                       style=('ScanTableHeader' if header_row else 'ScanTableBody') if standard_scan else None,
+                      font_scale=scan_font_scale if standard_scan else 1,
                       scan_styles=styles_map if standard_scan else None,
                       line_multiple=(max(.9, cell_height / (size * SCAN_LINE_FACTOR * line_count))
                                      if standard_scan and compact_rows and cell_height < size * SCAN_LINE_FACTOR * line_count
@@ -671,11 +673,11 @@ def scaled_layout(layout, ratio):
     output=[]
     for item in layout:
         item=dict(item,bbox=scale_box(item['bbox']))
-        for key in ('size','first_line_indent','list_indent','wrap_right','scan_line_height'):
+        for key in ('size','first_line_indent','list_indent','wrap_right','scan_line_height','rule_gap'):
             if item.get(key) is not None:
                 item[key]*=ratio
-        for key in ('fill_bbox','tab_stops'):
-            if key in item:
+        for key in ('fill_bbox','tab_stops','last_line_box'):
+            if item.get(key) is not None:
                 item[key]=scale_box(item[key])
         if 'runs' in item:
             item['runs']=[scale_run(run) for run in item['runs']]

@@ -186,11 +186,7 @@ def test_reader_toolbar_fits_without_reloading_translation(qapp, tmp_path, monke
             assert window.width() == width and window.translation_button.isVisible() == configured
             for button in (window.previous_page, window.next_page):
                 assert button.size() == QSize(40, 28)
-            if width == 1400:
-                assert all(button.isVisible() for button in window.top_page_buttons)
-            elif window.top_page_buttons[0].isHidden() and window.page_total.sizeHint().width() <= 45:
-                extra = sum(b.width() + bar.layout().spacing() for b in window.top_page_buttons)
-                assert bar.layout().minimumSize().width() + extra > bar.width()
+            assert all(button.isVisible() for button in window.top_page_buttons)
             controls = [*bar.findChildren(QToolButton), window.page_number, window.page_total, window.zoom_label]
             bounds = [QRect(child.mapTo(bar, QPoint()), child.size()) for child in controls if child.isVisible()]
             bounds.sort(key=lambda box: box.left())

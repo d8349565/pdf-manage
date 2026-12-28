@@ -215,7 +215,7 @@ def _save_pdf_image(pix, target, expected, dpi, cancel, *, overwrite, verify_siz
 
 
 def pdf_to_images(store, pages, indices, folder, prefix, fmt, dpi, overwrite, progress, cancel):
-    store.require_operation(pages, "copy")
+    store.require_operation(pages, "raster_copy")
     require_saved_image_pages(pages)
     require_writable_directory(folder, cancel=cancel)
     completed, renamed, failed = [], [], []
@@ -245,7 +245,7 @@ def pdf_to_images(store, pages, indices, folder, prefix, fmt, dpi, overwrite, pr
 
 
 def pdf_to_long_image(store, pages, indices, folder, prefix, fmt, dpi, overwrite, progress, cancel):
-    store.require_operation(pages, "copy")
+    store.require_operation(pages, "raster_copy")
     target = str(Path(folder) / (prefix + tr('_长图') + '.' + fmt))
     try:
         check_cancel(cancel)

@@ -2952,7 +2952,7 @@ def test_review_button_and_toolbar_alignment_at_minimum_window(reader, qapp):
     assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
     assert not button.text() and button.toolTip()
     assert button.x() > reader.mode_switch.geometry().right()
-    assert button.x() < reader.split_tool_button.x()
+    assert button.x() < reader.split_tool_button.mapTo(reader.workbench_bar, QPoint()).x()
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     assert button.isChecked() and reader.annotation_tools.isVisible()
     tools = reader.annotation_tools

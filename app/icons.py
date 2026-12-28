@@ -255,7 +255,20 @@ _NOTE_DETAILS = '<path d="M15.25 21.25v-4a2 2 0 0 1 2-2h4M7 7.75h10M7 11.5h7"/>'
 
 
 # These glyphs include their stroke in the centered 20-unit bounds of the 24-unit slot.
+_PAGE_SIDEBAR = (
+    '<rect x="2.75" y="2.75" width="18.5" height="18.5" rx="2"/>'
+    '<path d="M9 2.75v18.5M5.5 7h1m-1 5h1m-1 5h1"/>'
+)
+
 _REFRESHED_PATHS: dict[str, str] = {
+    "read-aloud": (
+        '<path d="M3 8.5h4L12 4v16l-5-4.5H3z"/>'
+        '<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.25 9.25 0 0 1 0 13"/>'
+    ),
+    "speech-pause": '<path d="M8 5v14m8-14v14" stroke-width="3.5"/>',
+    "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+    "speech-play": '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+    "speech-stop": '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
     "document-open": (
         '<path d="M2.75 18.5V5a2.25 2.25 0 0 1 2.25-2.25h3.5l2.5 3H17a2 2 0 0 1 2 2v2.5M2.75 18.5l3.5-6.75'
         'a2.5 2.5 0 0 1 2.25-1.5H20a1.25 1.25 0 0 1 1.25 1.25c0 .2-.05.4-.14.6l-3.4 7.75a2.5 2.5 0 0 1-2.27 1.4H5A2.25 2.25 0 0 1 2.75 19z"/>'
@@ -296,10 +309,12 @@ _REFRESHED_PATHS: dict[str, str] = {
         'm0 9v2.75a2 2 0 0 1-2 2H16.5m-9 0H4.75a2 2 0 0 1-2-2V16.5"/>'
         '<rect x="7" y="6.25" width="10" height="11.5" rx="1.25"/>'
     ),
-    "page-sidebar": (
-        '<rect x="2.75" y="2.75" width="18.5" height="18.5" rx="2"/>'
-        '<path d="M9 2.75v18.5M5.5 7h1m-1 5h1m-1 5h1"/>'
+    "command-search": (
+        '<path d="M3 4.5h15M3 10h6M3 15.5h4"/>'
+        '<circle cx="15" cy="14" r="5"/><path d="m18.5 17.5 3.25 3.25"/>'
     ),
+    "page-sidebar": _PAGE_SIDEBAR,
+    "tools-sidebar": '<g transform="translate(24 0) scale(-1 1)">' + _PAGE_SIDEBAR + '</g>',
     "merge-files": (
         '<path d="M5 2.75h4l3 3h7A2.25 2.25 0 0 1 21.25 8v11A2.25 2.25 0 0 1 19 21.25H5'
         'A2.25 2.25 0 0 1 2.75 19V5A2.25 2.25 0 0 1 5 2.75z"/>'

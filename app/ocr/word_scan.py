@@ -17,6 +17,7 @@ from app.ocr.contracts import OCRError
 from app.ocr.engine import OCREngine, acquire_engine, write_raw_image
 from app.ocr.export_input import page_has_ocr_text
 from app.ocr.model_manager import validate_runtime
+from app.ocr.page_detector import has_large_image_area
 from app.ocr.pdf_export import add_text_layer
 from app.ocr.scan_layout import restore_scan
 from app.output import check_cancel
@@ -94,7 +95,7 @@ def _text_ink(image, scale):
     return ink
 
 
-def _uncovered_boxes(page, areas, existing):
+def _uncovered_boxes(page, areas, existing, *, vertical=False):
     scale = min(1.5, 1500 / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=p.Matrix(scale, scale), colorspace=p.csGRAY, alpha=False, annots=False)
     transform = p.Matrix(scale, 0, 0, scale, -pix.x, -pix.y)
@@ -115,8 +116,8 @@ def _uncovered_boxes(page, areas, existing):
             box = p.Rect(tight) + (region[0], region[1], region[0], region[1])
             # Isolated punctuation, rule fragments and large filled graphics do
             # not by themselves justify starting the recognition runtime.
-            if (7 * scale <= box.width and 4 * scale <= box.height <= 55 * scale
-                    and box.width >= box.height * .5):
+            width, height = (box.height, box.width) if vertical else (box.width, box.height)
+            if 7 * scale <= width and 4 * scale <= height <= 55 * scale and width >= height * .5:
                 missing |= box
         if not missing.is_empty:
             missing += (bounds.x0, bounds.y0, bounds.x0, bounds.y0)
@@ -263,7 +264,7 @@ class ScanWordEnhancer:
         if self.progress:
             self.progress(message(p0=page.number + 1, p1=page.parent.page_count))
 
-    def _recognize(self, page, area, existing, source_to_export):
+    def _ensure_engine(self):
         check_cancel(self.cancel)
         if self.engine is None:
             if self.progress:
@@ -276,6 +277,9 @@ class ScanWordEnhancer:
                 raise OCRError(tr('离线识别组件不可用。请点击“安装 OCR 包…”导入本地安装包。')) from exc
             scratch = Path(self.resources.enter_context(TemporaryWorkspace('wordscan')))
             self.image_path = scratch / ('region.zxraw' if getattr(self.engine, 'supports_raw', False) else 'region.png')
+
+    def _recognize(self, page, area, existing, source_to_export):
+        self._ensure_engine()
         image, pix, scale = _recognition_image(page, area, existing)
         transform = CropTransform((pix.x, pix.y), scale, source_to_export)
         if getattr(self.engine, 'supports_raw', False):
@@ -319,6 +323,16 @@ class ScanWordEnhancer:
         self.report(lambda **values: tr('正在检查图片文字 · 第 {p0}/{p1} 页', **values), page)
         existing = [dict(text=word[4], bbox=p.Rect(word[:4]), confidence=1) for word in page.get_text('words')]
         crops = _uncovered_boxes(page, areas, existing)
+        # Turn only a scan without a text layer. A mixed page's native text
+        # already determines its reading direction and the image coordinates.
+        if (not existing and has_large_image_area(page)
+                and (crops or _uncovered_boxes(page, areas, existing, vertical=True))):
+            from app.ocr.service import _auto_orient_page
+            self._ensure_engine()
+            if _auto_orient_page(page, self.engine, self.image_path.parent, self.cancel):
+                source_to_export *= prepare_export_page(page)
+                areas = _image_boxes(page)
+                crops = _uncovered_boxes(page, areas, existing)
         if (not crops and not page_has_ocr_text(page)
                 and not any(_fraction(page.rect, area) >= .65 for area in areas)):
             items, warnings = page_layout(page, include_images=True, preserve_positions=True, spatial=True)

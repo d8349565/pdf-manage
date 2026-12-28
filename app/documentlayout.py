@@ -772,13 +772,15 @@ def table_has_visible_grid(page, table):
 
 
 def page_layout(page, *, include_images=False, preserve_positions=False, spatial=False, infer_aligned_tables=False,
-                editable_text=False, reflow=False):
+                editable_text=False, reflow=False, scan_sheet=False):
     import pymupdf as p
     from app.pdf2excel.analyzer import extract_spans, extract_drawings
     from app.pdf2excel.detector import detect_tables, editable_table_grid
     warnings = []
     lines, fills = extract_drawings(page)
     table_options = {'infer_aligned_tables': True} if infer_aligned_tables else {}
+    if scan_sheet:
+        table_options['scan_sheet'] = True
     tables = canonical_tables(page, detect_tables(page, extract_spans(page), lines, fills, warnings, **table_options))
     raw = page.get_text('rawdict', flags=p.TEXTFLAGS_RAWDICT & ~p.TEXT_PRESERVE_IMAGES)
     verified=[]; unverified=[]
@@ -1008,7 +1010,7 @@ def _decorated_folios(pages):
             text = item['text'].strip()
             if y < height * .86 or r - x > width * .16:
                 continue
-            decorated = re.fullmatch(r'[-–—·]\s*(\d{1,4})\s*[-–—·]', text)
+            decorated = re.fullmatch(r'[-–—−－·]\s*(\d{1,4})\s*[-–—−－·]', text)
             bare = None if decorated else re.fullmatch(r'(\d{1,4})', text)
             if decorated:
                 num = int(decorated[1])
@@ -1081,7 +1083,7 @@ def _header_folios(pages):
     """Detect consecutive decorated page numbers embedded inside running headers (e.g. 'Title - 81 -' / '-82- Title')."""
     if len(pages) < 2 or any('folio_start' in pg for pg in pages):
         return
-    pattern = re.compile(r'(?:^|\s|\t)[-–—·]\s*(\d{1,4})\s*[-–—·](?=$|\s|\t)|^[-–—·]\s*(\d{1,4})\s*[-–—·]|[-–—·]\s*(\d{1,4})\s*[-–—·]$')
+    pattern = re.compile(r'(?:^|\s|\t)[-–—−－·]\s*(\d{1,4})\s*[-–—−－·](?=$|\s|\t)|^[-–—−－·]\s*(\d{1,4})\s*[-–—−－·]|[-–—−－·]\s*(\d{1,4})\s*[-–—−－·]$')
     per_page = []
     for index, page in enumerate(pages):
         headers = [it for it in page['items'] if it.get('role') == 'header' and it['kind'] == 'text']

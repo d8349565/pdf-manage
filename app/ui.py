@@ -87,7 +87,6 @@ from PyQt6.QtWidgets import (
     QStackedWidget,
     QStatusBar,
     QStyle,
-    QStyleOptionViewItem,
     QStyledItemDelegate,
     QSizePolicy,
     QToolButton,
@@ -977,7 +976,8 @@ class PageThumbDelegate(QStyledItemDelegate):
             max(1, rect.width() - 16),
             max(1, rect.height() - 16 - label_h),
         )
-        pix = index.data(Qt.ItemDataRole.DecorationRole)
+        resizing = self.parent()._resize_anchor is not None
+        pix = index.data(PageListModel.ResizePreviewRole if resizing else Qt.ItemDataRole.DecorationRole)
         if isinstance(pix, QPixmap) and not pix.isNull():
             dpr = pix.devicePixelRatioF() or 1.0
             pw = pix.width() / dpr
@@ -1036,7 +1036,7 @@ class PageThumbDelegate(QStyledItemDelegate):
             painter.drawPath(mark)
         # Clicking a gap leaves Qt's current index on the previous page.
         # Only the insertion line should mark the active paste location.
-        if focused and not (self.parent()._arrange and self.parent().paste_gap() is not None):
+        if focused and not (self.parent().isWrapping() and self.parent().paste_gap() is not None):
             painter.setPen(QPen(QColor(ui_color('accent')), 1.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(rect.adjusted(4, 4, -4, -4)), 8, 8)
@@ -1074,12 +1074,15 @@ class PageListView(QListView):
         self.setIconSize(QSize(THUMB_W, int(THUMB_W * THUMB_RATIO_DEFAULT)))
         self.setSelectionMode(QListView.SelectionMode.ExtendedSelection)
         self.setToolTip(tr('单击选择一页；Ctrl+单击加选或取消，Shift+单击连续选择。拖动调整顺序，Ctrl+拖动复制页面。'))
+        if not arrange:
+            self.setToolTip(self.toolTip() + '\n' + tr('Ctrl+滚轮缩放'))
         self.setItemDelegate(PageThumbDelegate(self))
         self.setMovement(QListView.Movement.Static)
         self.setViewMode(QListView.ViewMode.IconMode)
+        # 侧栏始终由 _fit_thumbs 统一更新列数和卡片大小，避免 Qt 先按旧宽度换行。
+        # 整理页面的卡片大小独立于窗口宽度，仍由 Qt 自动换行。
         self.setFlow(QListView.Flow.LeftToRight if arrange else QListView.Flow.TopToBottom)
         self.setWrapping(arrange)
-        # The single-column sidebar changes item sizes explicitly in _fit_thumbs.
         self.setResizeMode(QListView.ResizeMode.Adjust if arrange else QListView.ResizeMode.Fixed)
         self.setSpacing(12 if arrange else THUMB_LIST_SPACING)
         if not arrange:
@@ -1107,7 +1110,7 @@ class PageListView(QListView):
         hit = self.indexAt(pos)
         if hit.isValid():
             return hit.row(), False
-        if self._arrange:
+        if self.isWrapping():
             # 只吸附同一行相邻两页之间的窄缝，其余空白仍表示文档末尾。
             offset = QPoint(self.spacing(), 0)
             left, right = self.indexAt(pos - offset), self.indexAt(pos + offset)
@@ -1153,7 +1156,7 @@ class PageListView(QListView):
             return max(rect.left()-point.x(),0,point.x()-rect.right())+max(rect.top()-point.y(),0,point.y()-rect.bottom())
         row=min(candidates,key=lambda value:distance(candidates[value]))
         rectangle=candidates[row]
-        if not self._arrange or point.y()<rectangle.top() or point.y()>rectangle.bottom():
+        if not self.isWrapping() or point.y()<rectangle.top() or point.y()>rectangle.bottom():
             return row if point.y()<rectangle.center().y() else row+1
         return row if point.x()<rectangle.center().x() else row+1
 
@@ -1232,7 +1235,7 @@ class PageListView(QListView):
             return
         index=min(position,count-1)
         rectangle=self.visualRect(self.model().index(index))
-        if self._arrange and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
+        if self.isWrapping() and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
             card = self.itemDelegate().card_rect(rectangle)
             start, end = self._arrange_insertion_line(QRectF(card), position == count)
         else:
@@ -1258,7 +1261,7 @@ class PageListView(QListView):
 
     def _drag_rect(self, index):
         rect = self.visualRect(index)
-        return self.itemDelegate().card_rect(rect) if self._arrange else rect
+        return self.itemDelegate().card_rect(rect) if self.isWrapping() else rect
 
     def _update_highlight(self):
         if not self._highlight_rect.isEmpty() and self.isVisible():
@@ -1434,103 +1437,40 @@ class PageListView(QListView):
     def begin_sidebar_resize(self):
         if not self.isVisible() or not self.model().rowCount():
             return
-        first = self.indexAt(QPoint(self.spacing(), 0))
-        if not first.isValid():  # The top edge lies in the gap between pages.
-            first = self.indexAt(QPoint(self.spacing(), self.spacing()))
-        if not first.isValid():
-            return
         self._host._thumb_timer.stop()
-        rect = self.visualRect(first)
+        first = self.indexAt(QPoint(self.spacing(), 0))
+        if not first.isValid():
+            first = self.indexAt(QPoint(self.spacing(), self.spacing()))
         bar = self.verticalScrollBar()
         at_end = bar.maximum() > 0 and bar.value() == bar.maximum()
-        self._resize_anchor = (first.row(), rect, at_end)
-
-    def _resize_rows(self):
-        """Lay out only the visible rows, keeping the same part of the first page in view."""
-        first, original, at_end = self._resize_anchor
-        model = self.model()
-        if first >= model.rowCount():
-            return []
-        width = self.sidebar_width()
-        gap = self.spacing()
-        bottom = self.viewport().height()
-
-        def row_height(row):
-            return model.sidebar_height(model.ws.pages[row], width) + THUMB_ITEM_H_PAD
-
-        if at_end:
-            first = model.rowCount() - 1
-            y = bottom - row_height(first)
-        else:
-            y = original.top()
-            if y < 0:
-                y = round(y * row_height(first) / original.height())
-
-        rows = []
-        for row in range(first, model.rowCount()):
-            height = row_height(row)
-            rows.append((row, QRect(gap, y, width + THUMB_ITEM_W_PAD, height)))
-            y += height + gap
-            if y >= bottom:
-                break
-
-        # Shrinking near the end can expose earlier pages above the last row.
-        free_space = bottom - y + gap
-        if rows[-1][0] == model.rowCount() - 1 and free_space > 0 and first > 0:
-            for _, rect in rows:
-                rect.translate(0, free_space)
-        y = rows[0][1].top()
-        while first > 0 and y > gap:
-            first -= 1
-            height = row_height(first)
-            y -= height + gap
-            rows.insert(0, (first, QRect(gap, y, width + THUMB_ITEM_W_PAD, height)))
-        if first == 0 and y > gap:
-            for _, rect in rows:
-                rect.translate(0, gap - y)
-        return rows
+        self._resize_anchor = (first.row(), self.visualRect(first).top(), at_end)
 
     def finish_sidebar_resize(self):
-        if self._resize_anchor is None:
+        if self._host is None or not self.isVisible():
+            self._resize_anchor = None
             return
-        rows = self._resize_rows() if self.isVisible() else []
-        self._resize_anchor = None
-        if not rows:
-            return
+        self._host._thumb_timer.stop()
         self._host._fit_thumbs()
-        row, target = rows[0]
-        rect = self.visualRect(self.model().index(row))
-        bar = self.verticalScrollBar()
-        bar.setValue(bar.value() + rect.top() - target.top())
+        self._resize_anchor = None
         self.viewport().update()
+
+    def restore_sidebar_anchor(self):
+        first, top, at_end = self._resize_anchor
+        if at_end:
+            self.scrollToBottom()
+        elif 0 <= first < self.model().rowCount():
+            rect = self.visualRect(self.model().index(first))
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.value() + rect.top() - max(top, 1 - rect.height()))
 
     def sidebar_width(self):
         return sidebar_thumb_width(self.width(), self.verticalScrollBar().sizeHint().width())
-
-    def _paint_resizing_thumbs(self):
-        # Reuse the existing delegate and bitmaps for just the visible rows.
-        # The full list layout and higher resolution renders wait for release.
-        painter = QPainter(self.viewport())
-        option = QStyleOptionViewItem()
-        self.initViewItemOption(option)
-        for row, rect in self._resize_rows():
-            index = self.model().index(row)
-            option.rect = rect
-            if self.selectionModel().isSelected(index):
-                option.state |= QStyle.StateFlag.State_Selected
-            else:
-                option.state &= ~QStyle.StateFlag.State_Selected
-            self.itemDelegate().paint(painter, option, index)
-        painter.end()
 
     def reset(self):
         self._resize_anchor = None
         super().reset()
 
     def paintEvent(self, event) -> None:
-        if self._resize_anchor is not None:
-            self._paint_resizing_thumbs()
-            return
         super().paintEvent(event)
         self._paint_paste_gap()
         rect = self._highlight_rect
@@ -1549,7 +1489,7 @@ class PageListView(QListView):
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
         if self._drop_row is not None:
             painter.setPen(QPen(QColor(ui_color("#0D9488")), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            if self._arrange:
+            if self.isWrapping():
                 start, end = self._arrange_insertion_line(rect, self._drop_after)
             else:
                 y = rect.bottom() - 4 if self._drop_after else rect.top() + 4
@@ -1558,10 +1498,13 @@ class PageListView(QListView):
         painter.end()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if self._arrange and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._acc, steps = wheel_zoom_steps(self._acc, event.angleDelta().y())
             if steps:
+                anchor = self.indexAt(event.position().toPoint()) if not self._arrange else QModelIndex()
                 self.zoom_steps.emit(steps)
+                if anchor.isValid():
+                    self.scrollTo(anchor, self.ScrollHint.EnsureVisible)
             event.accept()
             return
         super().wheelEvent(event)
@@ -1593,6 +1536,7 @@ class PreviewView(QGraphicsView):
         self.active_page = 0
         self.neighbors = {}
         self.search_areas = {}
+        self.spoken_line = None
         self.note_markers = {}
         self.current_search = -1
         self.reading_colors = ReadingColors()
@@ -1905,6 +1849,8 @@ class PreviewView(QGraphicsView):
         scale = max(self.transform().m11(), .001)
         for page in self.visible_pages(rect):
             origin = self.page_rects[page].topLeft()
+            if self.spoken_line and self.spoken_line[0] == page:
+                painter.fillPath(self.spoken_line[1].translated(origin), QColor(255, 193, 7, 96))
             for index, points in self.search_areas.get(page, ()):
                 polygon = QPolygonF([origin + QPointF(x, y) for x, y in points])
                 active = index == self.current_search
@@ -2017,6 +1963,7 @@ class ConversionThread(QThread):
         expected_target=None,
         ocr_runtime=None,
         scan_indices=(),
+        recheck_existing=True,
     ) -> None:
         super().__init__(parent)
         self.pdf_path = pdf_path
@@ -2029,6 +1976,7 @@ class ConversionThread(QThread):
         self.expected_target = expected_target
         self.ocr_runtime = ocr_runtime
         self.scan_indices = tuple(scan_indices)
+        self.recheck_existing = recheck_existing
         self.result = None
         self.report = None
         self.error_message = None
@@ -2113,6 +2061,7 @@ class ConversionThread(QThread):
                 content_mode=self.content_mode,
                 expected_target=self.expected_target,
                 expected_source=expected_source, scan_indices=self.scan_indices, ocr_runtime=self.ocr_runtime,
+                recheck_existing=self.recheck_existing,
             )
         except (InterruptedError, OperationCancelled):
             self.error_message = tr('转换已被取消')
@@ -2128,6 +2077,7 @@ class ConversionThread(QThread):
 
 class PageListModel(QAbstractListModel):
     NoteMarkersRole = Qt.ItemDataRole.UserRole + 1
+    ResizePreviewRole = Qt.ItemDataRole.UserRole + 2
     reordered = pyqtSignal()
     busy = pyqtSignal()
 
@@ -2148,6 +2098,7 @@ class PageListModel(QAbstractListModel):
         self.signals = RenderSignals()
         self.signals.done.connect(self._on_thumb)
         self.icon_w = THUMB_W
+        self._sidebar_widths = ()
         self.arrange = False
         self.dpr = 1.0
         # 比例同样按 (源文件, 原页码, 旋转) 缓存：转过之后 key 变了，比例自然重算。
@@ -2170,6 +2121,10 @@ class PageListModel(QAbstractListModel):
             return f"{index.row() + 1}"
         if role == Qt.ItemDataRole.DecorationRole:
             return self._thumb(page)
+        if role == self.ResizePreviewRole:
+            # 拖动中由委托直接把缓存图画进新卡片，只有首次露出的页面需要取图。
+            cached = self.thumbs.get(self._thumb_key(page))
+            return cached[0] if cached is not None else self._thumb(page)
         if role == self.NoteMarkersRole:
             cached = self.thumbs.get(self._thumb_key(page))
             if cached is not None and cached[2]:
@@ -2184,7 +2139,9 @@ class PageListModel(QAbstractListModel):
             return tr('{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}', p0=f'{name}', p1=f'{page.source_page + 1}', p2=f'{page.rotation}', p3=f'{note}')
         if role == Qt.ItemDataRole.SizeHintRole:
             box = self._thumb_box(page)
-            return QSize(box.width() + THUMB_ITEM_W_PAD, box.height() + THUMB_ITEM_H_PAD)
+            width = (self._sidebar_widths[index.row() % len(self._sidebar_widths)]
+                     if self._sidebar_widths else box.width())
+            return QSize(width + THUMB_ITEM_W_PAD, box.height() + THUMB_ITEM_H_PAD)
         return None
 
     def flags(self, index: QModelIndex):
@@ -2251,13 +2208,14 @@ class PageListModel(QAbstractListModel):
             self._ratios = {k: v for k, v in self._ratios.items() if k in live}
         self.endResetModel()
 
-    def set_icon_width(self, width: int, arrange: bool | None = None) -> None:
+    def set_icon_width(self, width: int, arrange: bool | None = None, *, sidebar_widths=()) -> None:
         width = max(THUMB_MIN_W, int(width))
         arrange = self.arrange if arrange is None else arrange
-        if width == self.icon_w and arrange == self.arrange:
+        if width == self.icon_w and arrange == self.arrange and sidebar_widths == self._sidebar_widths:
             return
         self.icon_w = width
         self.arrange = arrange
+        self._sidebar_widths = sidebar_widths
         self.shown.clear()
         self._shown_bytes = 0
         self._placeholders.clear()
@@ -2637,6 +2595,7 @@ class _DocumentTab:
     zoom_mode: str = "page"
     reading_layout: str = "single"
     arrange_zoom: float = 1.0
+    sidebar_thumb_width: int = 0
     scroll_position: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
@@ -2651,7 +2610,7 @@ class _TabPill(QFrame):
         self._bar = bar
         self.setObjectName("docTabPill")
         self.setFixedHeight(31)
-        self.setMinimumWidth(96)
+        self.setMinimumWidth(56)
         self.setMaximumWidth(220)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAcceptDrops(True)
@@ -2665,7 +2624,8 @@ class _TabPill(QFrame):
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 0, 4, 0)
         row.setSpacing(4)
-        self.title_label = QLabel(self)
+        self.title_label = ElidedTitleLabel(parent=self)
+        self.title_label.setMinimumWidth(12)
         self.title_label.setObjectName("docTabTitle")
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.title_label.setProperty("active", False)
@@ -2682,6 +2642,11 @@ class _TabPill(QFrame):
         self.close_button.clicked.connect(lambda: self._bar._host.close_tab(self.tab_id))
         row.addWidget(self.close_button)
 
+    def sizeHint(self):
+        # 保留标签的常用宽度，右侧工具需要空间时允许缩短文件名。
+        text_width = self.title_label.fontMetrics().horizontalAdvance(self.title_label.fullText())
+        return QSize(max(96, min(text_width, 152) + 46), 31)
+
     def _set_drop_target(self, on: bool) -> None:
         if bool(self.property("dropTarget")) == on:
             return
@@ -2697,9 +2662,9 @@ class _TabPill(QFrame):
     def update_content(self, ws: Workspace, active: bool) -> None:
         raw_name = os.path.basename(ws.path) if ws.path else (tr('未命名文档') if ws.pages or ws.dirty else tr('新标签页'))
         text = f"● {raw_name}" if ws.dirty else raw_name
-        elided = self.title_label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, 152)
         if not self.property("dropTarget"):
-            self.title_label.setText(elided)
+            self.title_label.setFullText(text)
+            self.updateGeometry()
         tip = ws.path or raw_name
         if ws.dirty:
             tip = tr('{p0}（有未保存修改）', p0=f'{tip}')
@@ -2761,7 +2726,9 @@ class _TabPill(QFrame):
                 count = len([row for row in bytes(mime.data(MIME)).decode("utf-8").split(",") if row])
             except (ValueError, UnicodeDecodeError):
                 count = 1
-            self.title_label.setText(tr('+{p0}页到此文件', p0=f'{max(1, count)}'))
+            self.title_label.setFullText(tr('+{p0}页到此文件', p0=f'{max(1, count)}'))
+            self.updateGeometry()
+            self._bar.layout().activate()
             if self._bar._host._active_tab_id != self.tab_id:
                 self._hover_timer.start()
             event.acceptProposedAction()
@@ -3084,6 +3051,7 @@ class MainWindow(QMainWindow):
         self._zoom = 1.0
         self._reading_layout, self._zoom_mode = self._default_reading_view()
         self._arrange_zoom = 1.0
+        self._sidebar_thumb_w = self._saved_sidebar_thumb_width()
         self._sidebar_w = THUMB_W
         self._last_vp_w = 0
         self._preview_timer = QTimer(self)
@@ -3278,7 +3246,7 @@ class MainWindow(QMainWindow):
         self.act_tools = QAction(tr('工具面板'), self)
         self.act_tools.setCheckable(True)
         self.act_tools.setChecked(False)
-        self.act_tools.setIcon(toolbar_icon("panel-right"))
+        self.act_tools.setIcon(toolbar_icon("tools-sidebar", size=ICON_PX))
         self.act_tools.setToolTip(tr('工具面板'))
         self.act_tools.setStatusTip(tr('显示或隐藏右侧工具面板'))
         self.act_tools.toggled.connect(self._set_tools_visible)
@@ -3502,6 +3470,13 @@ class MainWindow(QMainWindow):
             self._window_settings.value('reading/sidebarAutoHide', True, type=bool))
         self.act_pages.setChecked(self._window_settings.value('mainWindow/pagesVisible', False, type=bool))
 
+    def _saved_sidebar_thumb_width(self) -> int:
+        try:
+            width = self._window_settings.value('reading/sidebarThumbWidth', 0, type=int)
+        except (TypeError, ValueError):
+            return 0
+        return width if width >= THUMB_MIN_W else 0
+
     def _default_reading_view(self):
         layout = self._window_settings.value('reading/defaultLayout', 'single')
         zoom = self._window_settings.value('reading/defaultZoomMode', 'page')
@@ -3521,6 +3496,10 @@ class MainWindow(QMainWindow):
     def reset_ui_preferences(self):
         self.immersive.auto_action.setChecked(True)
         self.immersive.reset_width()
+        self._window_settings.remove('reading/sidebarThumbWidth')
+        self._sidebar_thumb_w = 0
+        for tab in self._tabs:
+            tab.sidebar_thumb_width = 0
         self._window_settings.remove('reading/sidebarAutoHide')
         self.act_pages.setChecked(False)
         self.act_tools.setChecked(False)
@@ -3588,7 +3567,7 @@ class MainWindow(QMainWindow):
         self.update_notice_button.setObjectName("updateNotice")
         set_theme_style(self.update_notice_button, '''
             QToolButton#updateNotice { color: #0F766E; background: #E9F3ED;
-                border: 1px solid #C8DDD0; border-radius: 6px; padding: 3px 10px; }
+                border: 1px solid #C8DDD0; border-radius: 6px; min-height: 20px; padding: 1px 10px; }
             QToolButton#updateNotice:hover { background: #DCEDE2; }
             QToolButton#updateNotice:focus { border: 2px solid #0F766E; }
             QToolButton#updateNotice[onHome="true"] { min-height: 0; padding: 0; border: none; }
@@ -3812,7 +3791,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.find_command_action = self._act(tr('查找功能'), self.show_command_search)
-        self.find_command_action.setIcon(toolbar_icon('more-horizontal'))
+        self.find_command_action.setIcon(toolbar_icon('command-search', size=ICON_PX))
         self.workbench_bar = self._workbench_bar()
         layout.addWidget(self.workbench_bar)
         self.tab_bar = DocumentTabBar(self)
@@ -4078,6 +4057,20 @@ class MainWindow(QMainWindow):
     def manage_context_menus(self) -> None:
         self.open_settings('system')
 
+    @staticmethod
+    def _workbench_group(bar):
+        group = QFrame(bar)
+        group.setObjectName("workbenchGroup")
+        group.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        set_theme_style(group, '''
+            QFrame#workbenchGroup { background: transparent; }
+            QFrame#workbenchGroup QToolButton { padding: 0; min-width: 26px; min-height: 26px; }
+        ''')
+        row = QHBoxLayout(group)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        return group
+
     def _workbench_bar(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("workbench")
@@ -4112,7 +4105,7 @@ class MainWindow(QMainWindow):
         modes = QHBoxLayout(self.mode_switch)
         modes.setContentsMargins(2, 1, 2, 1)
         modes.setSpacing(2)
-        document = QHBoxLayout()
+        self._document_actions = document = QHBoxLayout()
         document.setSpacing(2)
         self.mode_group = QButtonGroup(self)
         self.mode_buttons = []
@@ -4137,6 +4130,18 @@ class MainWindow(QMainWindow):
         self.search_button = self._action_btn(self.find_action)
         self.search_button.setFixedSize(28, 28)
         document.addWidget(self.search_button)
+        self._aloud = None
+        self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud)
+        self.aloud_button.setText(tr('朗读'))
+        self.aloud_button.setToolTip(tr('朗读选中文字，未选中时从当前页开始'))
+        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.aloud_button.setIconSize(QSize(20, 20))
+        set_theme_style(self.aloud_button, '''
+            QToolButton { background: #E6F7F4; border: 1px solid #C8DDD0; font-weight: 600; }
+            QToolButton:hover { background: #CCFBF1; border-color: #99B2AC; }
+            QToolButton:focus { border: 2px solid #0D9488; }
+        ''')
+        document.addWidget(self.aloud_button)
         self.translation_button = self._action_btn(self.act_translation)
         self.translation_button.setFixedSize(28, 28)
         document.addWidget(self.translation_button)
@@ -4161,20 +4166,24 @@ class MainWindow(QMainWindow):
             if icon == "delete-page":
                 self._delete_buttons.append(button)
             layout.addWidget(button)
+        self._file_tools = self._workbench_group(bar)
         self.split_tool_button = self._icon_btn("split-file", tr('拆分文件'), self.open_split_popup, source_size=ICON_PX)
         self.split_tool_button.setFixedSize(28, 28)
-        layout.addWidget(self.split_tool_button)
+        self._file_tools.layout().addWidget(self.split_tool_button)
         self.merge_open_button = self._action_btn(self.merge_open_action)
         self.merge_open_button.setFixedSize(28, 28)
         self.merge_open_button.hide()
-        layout.addWidget(self.merge_open_button)
+        self._file_tools.layout().addWidget(self.merge_open_button)
+        layout.addWidget(self._file_tools)
         layout.addStretch()
         layout.addWidget(self.navigation_bar)
+        self._view_tools = self._workbench_group(bar)
+        views = self._view_tools.layout()
         for action in (self.find_command_action, self.act_pages, self.act_tools):
             button = self._action_btn(action)
             button.setFixedSize(28, 28)
-            layout.addWidget(button)
-        self.theme_button = QToolButton(bar)
+            views.addWidget(button)
+        self.theme_button = QToolButton(self._view_tools)
         self.theme_button.setObjectName("themeSwitch")
         self.theme_button.setText(tr('主题'))
         self.theme_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -4190,13 +4199,41 @@ class MainWindow(QMainWindow):
             QToolButton#themeSwitch:focus { border-color: #0F766E; }
             QToolButton#themeSwitch::menu-indicator { image: none; }
         """)
-        layout.addWidget(self.theme_button)
+        views.addWidget(self.theme_button)
+        layout.addWidget(self._view_tools)
         return bar
+
+    def _toggle_read_aloud(self):
+        if self._aloud is None:
+            from app.readaloudui import ReadAloud
+            self._aloud = ReadAloud(self)
+        self._aloud.toggle()
 
     def _fit_workbench(self):
         if not hasattr(self, 'workbench_bar'):
             return
         arrange = self._in_arrange()
+        bar = self.workbench_bar
+        views, files = self._view_tools, self._file_tools
+
+        def row_width():
+            # 即使视图按钮已移到标签栏，也按完整工具栏测量，避免反复移入移出。
+            width = bar.layout().minimumSize().width()
+            for group in (views, files):
+                if group.parentWidget() is not bar:
+                    width += group.sizeHint().width() + bar.layout().spacing()
+            return width
+
+        def place(group, target, index):
+            if group.parentWidget() is target:
+                return
+            focused = group.focusWidget()
+            restore_focus = focused is not None and focused.hasFocus()
+            target.layout().insertWidget(index, group)
+            group.show()
+            if restore_focus:
+                focused.setFocus()
+
         self.first_page.setVisible(self.width() >= 1050)
         self.last_page.setVisible(self.width() >= 1050)
         # Invalidate the nested width hints before measuring this resize, not the previous one.
@@ -4204,12 +4241,24 @@ class MainWindow(QMainWindow):
         self.navigation_bar.updateGeometry()
         if self._arrange_ready and hasattr(self, '_arrange_commands'):
             self._fit_arrange_commands()
-        editing_pages = not arrange and not self.act_tools.isChecked()
         for button in self.top_page_buttons:
-            button.setVisible(editing_pages)
+            button.setVisible(not arrange)
         for button in (self.review_button, self.search_button):
             button.setVisible(not arrange)
+        show_speech = not arrange and bool(self.ws.pages)
+        self.aloud_button.setVisible(show_speech)
+        compact = show_speech and self.width() < 1200
+        bar.layout().setSpacing(0 if compact else 2)
+        files.layout().setSpacing(bar.layout().spacing())
+        self.navigation_bar.layout().setSpacing(4 if compact else 8)
+        self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
+        speech_width = max(self.aloud_button.fontMetrics().horizontalAdvance(text)
+                           for text in (tr('朗读'), tr('暂停'), tr('继续')))
+        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if compact
+                                             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.aloud_button.setFixedSize(speech_width + (10 if compact else 40), 28)
         self.translation_button.setVisible(not arrange and bool(self._translation_ready))
+        self._document_actions.invalidate()
         expanded = self.isMaximized() and not arrange and self.width() >= 1100
         self.reading_layout_strip.setVisible(expanded)
         self.reading_layout_button.setVisible(not expanded)
@@ -4218,7 +4267,7 @@ class MainWindow(QMainWindow):
         show_text = arrange or self.width() >= 1100
         if show_text:
             mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
-            available = self.width() - self.workbench_bar.layout().minimumSize().width()
+            available = self.width() - row_width()
             show_text = sum(mode_widths) <= available + sum(b.minimumWidth() for b in self.mode_buttons) - 6
         else:
             mode_widths = [28] * len(self.mode_buttons)
@@ -4228,17 +4277,26 @@ class MainWindow(QMainWindow):
                                       else Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setFixedSize(width if show_text else 28, 28)
         self.mode_switch.updateGeometry()
-        if expanded and self.workbench_bar.layout().minimumSize().width() > self.width():
+        if expanded and row_width() > self.width():
             self.reading_layout_strip.hide()
             self.reading_layout_button.show()
             self._reader_zoom_controls.updateGeometry()
             self.navigation_bar.updateGeometry()
-        reserve_page_space = self.width() < 1100 and (
-            self.page_total.sizeHint().width() > 45 or not self.merge_open_button.isHidden())
-        if editing_pages and (reserve_page_space or self.workbench_bar.layout().minimumSize().width() > self.width()):
-            # Keep the page controls intact. Commands stay in the Page menu.
-            for button in self.top_page_buttons:
-                button.hide()
+        # 窄窗口借用标签栏已有的空位，旋转、删除、提取和朗读仍可直接点击。
+        required = row_width()
+        if show_speech and required > self.width():
+            place(views, self.tab_bar, -1)
+            required -= views.sizeHint().width() + bar.layout().spacing()
+        else:
+            place(views, bar, -1)
+        if show_speech and required > self.width():
+            place(files, self.tab_bar, self.tab_bar.layout().indexOf(views))
+        else:
+            place(files, bar, bar.layout().indexOf(self.top_page_buttons[-1]) + 1)
+        if show_speech and bar.layout().minimumSize().width() > self.width():
+            self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self.aloud_button.setFixedSize(28, 28)
+            self._document_actions.invalidate()
 
     def open_export_tool(self, index: int) -> None:
         self._ensure_tools()
@@ -4285,6 +4343,8 @@ class MainWindow(QMainWindow):
         self.split()
 
     def _sync_mode(self, index: int) -> None:
+        if getattr(self, '_aloud', None):
+            self._aloud.sync()
         if index == 1 and hasattr(self, 'immersive') and self.immersive.fullscreen:
             self.stack.setCurrentIndex(0)
             return
@@ -4379,7 +4439,9 @@ class MainWindow(QMainWindow):
         can_edit_content = bool(count) and not self.store.operation_reason(self.ws.pages, 'content_edit')
         self.ocr_action.setEnabled(can_edit_content and not copy_reason)
         self.watermark_action.setEnabled(bool(count) and not self.store.operation_reason(self.ws.pages, "annotate"))
-        self.image_export_action.setEnabled(bool(count) and not copy_reason)
+        # 检查中仍可点击，_allow_operation 会等检查完成。签名结构不明时只允许导出页面外观。
+        image_reason = raster_reason if unknown_signature else copy_reason
+        self.image_export_action.setEnabled(bool(count) and not image_reason)
         self.text_export_action.setEnabled(bool(count) and not copy_reason)
         can_capture = bool(count) and not copy_reason
         for action in (self.capture_menu.menuAction(), self.capture_action, self.capture_copy_action):
@@ -4535,7 +4597,12 @@ class MainWindow(QMainWindow):
         self.page_number.blockSignals(False)
         self.page_number.setEnabled(bool(count))
         paired = first is not None and last != first
-        self.page_total.setText(f'–{last + 1} / {count}' if paired else f'/ {count}')
+        total_text = f'–{last + 1} / {count}' if paired else f'/ {count}'
+        if self.page_total.text() != total_text:
+            previous_width = self.page_total.sizeHint().width()
+            self.page_total.setText(total_text)
+            if self.page_total.sizeHint().width() != previous_width:
+                self._fit_workbench()
         self.previous_page.setEnabled(first is not None and first > 0)
         self.next_page.setEnabled(last is not None and last < count - 1)
         self.first_page.setEnabled(first is not None and first > 0)
@@ -4683,6 +4750,7 @@ class MainWindow(QMainWindow):
         cap = QLabel(tr('页面'))
         cap.setObjectName("caption")
         self.left_view = self._list_view(False)
+        self.left_view.zoom_steps.connect(self._on_sidebar_zoom_steps)
         from app.immersivereading import SidebarModeBar
         self.sidebar_mode = SidebarModeBar()
         self.sidebar_stack = QStackedWidget()
@@ -4825,7 +4893,7 @@ class MainWindow(QMainWindow):
         for mode, label, icon in (('page', tr('适合页面'), 'reader-fit-page'),
                                    ('width', tr('适合宽度'), 'reader-fit-width'),
                                    ('custom', tr('手动缩放'), 'zoom-in')):
-            action = self._act(label, lambda checked=False, m=mode: self._set_zoom_mode(m, animate=True))
+            action = self._act(label, lambda checked=False, m=mode: self._choose_reading_zoom(m))
             action.setIcon(toolbar_icon(icon, '#526B63', 18))
             action.setCheckable(True)
             action.setChecked(mode == self._zoom_mode)
@@ -5537,7 +5605,9 @@ class MainWindow(QMainWindow):
         left_vp = getattr(self, "left_view", None)
         if left_vp is not None and obj is left_vp.viewport() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             if left_vp._resize_anchor is not None:
-                left_vp.viewport().update()
+                # 合并同一帧内的移动，不把重排推迟到鼠标松开。
+                if not self._thumb_timer.isActive():
+                    self._thumb_timer.start(16)
             else:
                 self._thumb_timer.start(0 if event.type() == QEvent.Type.Show else 120)
         preview = getattr(self, "preview_view", None)
@@ -5820,7 +5890,7 @@ class MainWindow(QMainWindow):
         if view is None:
             return
         if not view.isVisible():
-            # 收起的控件尺寸尚未参与布局，不能用于计算整理视图的缩略图大小。
+            # 侧栏收起时保留上次的可用宽度，只更新当前视图的缩略图。
             self._apply_thumb_size()
             return
         view_w = view.width()
@@ -5829,29 +5899,58 @@ class MainWindow(QMainWindow):
         # 按控件宽度算，不按 viewport 宽度：滚动条一出现 viewport 就变窄，宽度跟着变会
         # 和「滚动条要不要出现」互相追，侧栏会一直抖。详见 sidebar_thumb_width。
         self._sidebar_w = view.sidebar_width()
+        # 首次展开以单列为准。栏宽变化只调整排版，不覆盖用户选择的大小。
+        if not self._sidebar_thumb_w:
+            self._sidebar_thumb_w = self._sidebar_w
         self._apply_thumb_size()
+        if view._resize_anchor is not None:
+            view.restore_sidebar_anchor()
 
     def _arrange_width(self) -> int:
-        return max(THUMB_MIN_W, int(self._sidebar_w * self._arrange_zoom))
+        return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
 
-    def _active_width(self) -> int:
-        """两个视图共用一份缩略图位图，渲染尺寸跟着当前看得见的那个视图走。"""
-        return self._arrange_width() if self._in_arrange() else self._sidebar_w
+    def _sidebar_column_widths(self, steps: int = 0) -> tuple[int, ...]:
+        # _sidebar_w 是单列净宽。加回一份内边距和间距，按每列实际占宽均分。
+        pad = THUMB_ITEM_W_PAD + THUMB_LIST_SPACING
+        # QListView 换行时会把恰好贴住右边界的末项移到下一行。
+        space = self._sidebar_w + pad - 1
+        preferred = (self._sidebar_thumb_w or self._sidebar_w) + pad
+        limit = max(1, min(self.model.rowCount(), space // (THUMB_MIN_W + pad)))
+        columns = max(1, min(limit, (space + preferred // 2) // preferred))
+        # 滚轮每格增减一列，避免缩放后仍被吸附回同一列数。
+        columns = max(1, min(limit, columns - steps))
+        if columns == 1:
+            return (self._sidebar_w,)
+        pitch, extra = divmod(space, columns)
+        width = pitch - pad
+        # 余下的像素分给最后几列，每行使用同一组列宽，末行不单独拉伸。
+        return (width,) * (columns - extra) + (width + 1,) * extra
+
+    def _sync_sidebar_grid(self, multi: bool) -> None:
+        view = self.left_view
+        if multi == view.isWrapping():
+            return
+        view.setFlow(QListView.Flow.LeftToRight if multi else QListView.Flow.TopToBottom)
+        view.setWrapping(multi)
 
     def _apply_thumb_size(self) -> None:
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
-        # 侧栏等宽，整理等高；都使用各页 sizeHint，避免固定网格留出大片空白。
+        # 阅读侧栏按列铺满，整理页面保持独立缩放。
         max_ratio = self.model.max_ratio()
-        left_size = QSize(self._sidebar_w, int(round(self._sidebar_w * max_ratio)))
+        columns = self._sidebar_column_widths()
+        left_w = columns[0]
+        left_size = QSize(left_w, int(round(left_w * max_ratio)))
         if self.left_view.iconSize() != left_size:
             self.left_view.setIconSize(left_size)
+        self._sync_sidebar_grid(len(columns) > 1)
         width = self._arrange_width()
         arrange_size = QSize(width, int(round(width * THUMB_RATIO_DEFAULT)))
         if self.arrange_view.iconSize() != arrange_size:
             self.arrange_view.setIconSize(arrange_size)
-        render_w = self._active_width()
-        if render_w != self.model.icon_w or self.model.arrange != self._in_arrange():
-            self.model.set_icon_width(render_w, self._in_arrange())
+        if self._in_arrange():
+            self.model.set_icon_width(width, True)
+        else:
+            self.model.set_icon_width(left_w, False, sidebar_widths=columns)
         self._update_render_progress()
 
     def _in_arrange(self) -> bool:
@@ -5873,13 +5972,20 @@ class MainWindow(QMainWindow):
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('width', animate=True)
+        self._choose_reading_zoom('width')
 
     def toggle_zoom_fit(self) -> None:
         if self._in_arrange():
             self.arrange_zoom_fit()
             return
-        self._set_zoom_mode('page' if self._zoom_mode == 'width' else 'width', animate=True)
+        self._choose_reading_zoom('page' if self._zoom_mode == 'width' else 'width')
+
+    def _choose_reading_zoom(self, mode: str) -> None:
+        # 只记主动选择的适配方式。布局切换、全屏和无边框阅读会临时调整缩放。
+        if (mode in ('width', 'page') and self.ws.pages and not self._in_arrange()
+                and not self.immersive.fullscreen and not self.immersive.borderless):
+            self._window_settings.setValue('reading/defaultZoomMode', mode)
+        self._set_zoom_mode(mode, animate=True)
 
     def _make_reading_layout_strip(self, parent):
         strip = QFrame(parent)
@@ -5991,6 +6097,14 @@ class MainWindow(QMainWindow):
         self.arrange_zoom_label.setText(f"{int(round(zoom * 100))}%")
         self._apply_thumb_size()
 
+    def _on_sidebar_zoom_steps(self, steps: int) -> None:
+        width = self._sidebar_column_widths(steps)[0]
+        if width == self.left_view.iconSize().width():
+            return
+        self._sidebar_thumb_w = width
+        self._window_settings.setValue('reading/sidebarThumbWidth', width)
+        self._apply_thumb_size()
+
     def _preview_viewport_width(self) -> int:
         view = getattr(self, "preview_view", None)
         if view is None:
@@ -6036,6 +6150,8 @@ class MainWindow(QMainWindow):
             self._reader_updating = updating
 
     def _update_preview_content(self, *, lightweight=False) -> None:
+        if getattr(self, '_aloud', None):
+            self._aloud.sync()
         if not lightweight:
             self._sync_controls()
         else:
@@ -7212,8 +7328,12 @@ class MainWindow(QMainWindow):
         if tab is not None and hasattr(self, "tab_bar"):
             self.tab_bar.sync_tabs(self._tabs, self._active_tab_id)
             can_merge = sum(is_pdf_workspace(tab.ws) for tab in self._tabs) >= 2
+            changed = self.merge_open_button.isHidden() == can_merge
             self.merge_open_button.setVisible(can_merge)
             self.merge_open_action.setEnabled(can_merge)
+            if changed:
+                self._file_tools.updateGeometry()
+                self._fit_workbench()
             if hasattr(self, 'immersive') and (self.immersive.fullscreen or self.immersive.borderless):
                 self.tab_bar.hide()
 
@@ -7227,6 +7347,7 @@ class MainWindow(QMainWindow):
         cur.zoom_mode = self._zoom_mode
         cur.reading_layout = self._reading_layout
         cur.arrange_zoom = self._arrange_zoom
+        cur.sidebar_thumb_width = self._sidebar_thumb_w
         if hasattr(self, "preview_view"):
             view = self.preview_view
             cur.scroll_position = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
@@ -7282,6 +7403,7 @@ class MainWindow(QMainWindow):
             self.reading_layout_actions[target.reading_layout].setChecked(True)
         self._arrange_zoom = target.arrange_zoom
         self.arrange_zoom_label.setText(f"{int(round(self._arrange_zoom * 100))}%")
+        self._sidebar_thumb_w = target.sidebar_thumb_width or self._saved_sidebar_thumb_width()
         self.refresh()
         if target.scroll_position is not None and target.ws.pages:
             x, y = target.scroll_position
@@ -7355,6 +7477,8 @@ class MainWindow(QMainWindow):
             tab.zoom_mode = "page"
             tab.reading_layout = "single"
             tab.arrange_zoom = 1.0
+            tab.sidebar_thumb_width = 0
+            self._sidebar_thumb_w = self._saved_sidebar_thumb_width()
             tab.scroll_position = None
             self.refresh()
             self.stack.setCurrentIndex(0)
@@ -8178,7 +8302,7 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def pdf_to_images(self):
-        if not self.ws.pages or getattr(self, "_task_dialog", None) or not self._allow_operation("copy"):
+        if not self.ws.pages or getattr(self, "_task_dialog", None) or not self._allow_operation("raster_copy"):
             return
         tools = getattr(self, "annotation_tools", None)
         if tools is not None and not tools.finish_text_box():
@@ -9031,7 +9155,9 @@ class MainWindow(QMainWindow):
         thread = ConversionThread(source_pdf, out_path, None, self,
                                   store=store, pages=target_pages, content_mode=content_mode,
                                   expected_target=expected_target, ocr_runtime=ocr_runtime,
-                                  scan_indices=scanned if ocr_runtime is not None else ())
+                                  scan_indices=scanned if ocr_runtime is not None else (),
+                                  recheck_existing=(not scanned or ocr_runtime is not None)
+                                  and not store.operation_reason(target_pages, 'content_edit'))
         self._conv_thread = thread
         self._conv_prog = prog
 
@@ -9163,6 +9289,8 @@ class MainWindow(QMainWindow):
             self._history_timer.stop()
             self._clipboard_cleanup_timer.stop()
             self._closing = True
+            if self._aloud is not None:
+                self._aloud.stop()
             if hasattr(self, 'attachments_panel'):
                 self.attachments_panel.stop_loading()
             if hasattr(self, 'annotations_panel'):

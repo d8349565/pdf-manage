@@ -1,0 +1,313 @@
+"""Reader speech behavior with generated pages, isolated preferences and a silent audio device."""
+import pytest
+import pymupdf
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from app import readaloudui
+from app.readaloud import page_sentences
+from app.ui import MainWindow
+
+
+class SilentVoice:
+    voices = {'cn': 'Chinese', 'en': 'English'}
+
+    def __init__(self):
+        self.spoken = []
+        self.active = self.paused = self.done = False
+
+    def speak(self, text, voice, rate):
+        self.spoken.append((text, voice, rate))
+        self.active = True
+        self.done = False
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def stop(self):
+        self.active = self.paused = False
+
+    def finished(self):
+        return self.done
+
+
+@pytest.fixture(scope='session')
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def make_book(path):
+    with pymupdf.open() as doc:
+        for line in ('First line. Next sentence!', 'Read page two.'):
+            page = doc.new_page(width=430, height=600)
+            page.insert_text((40, 90), line, fontsize=18)
+        image = doc[0].get_pixmap()
+        page = doc.new_page(width=430, height=600)
+        page.insert_image(page.rect, stream=image.tobytes('png'))
+        page = doc.new_page(width=430, height=600)
+        page.insert_text((40, 90), 'Last page.', fontsize=18)
+        doc.save(path)
+    return str(path)
+
+
+@pytest.fixture
+def reader(tmp_path, qapp, monkeypatch):
+    monkeypatch.setattr(readaloudui, 'WindowsVoice', SilentVoice)
+    window = MainWindow(resume_last=False)
+    window.resize(1280, 850)
+    window.show()
+    assert window.open_files_in_tabs([make_book(tmp_path / 'book.pdf')])
+    window._set_zoom(1)
+    QTest.qWait(100)
+    yield window
+    for tab in window._tabs:
+        tab.ws.reset()
+    window.close()
+    qapp.processEvents()
+
+
+def wait_ready(player):
+    for _ in range(200):
+        if player.state != 'loading':
+            return
+        QTest.qWait(10)
+    pytest.fail('No response to read-aloud request')
+
+
+def start(window):
+    button = window.aloud_button
+    assert button.isVisible() and button.accessibleName() == '朗读'
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    player = window._aloud
+    wait_ready(player)
+    return player
+
+
+def finish_sentence(player):
+    player.speaker.done = True
+    player._poll()
+    wait_ready(player)
+
+
+def test_single_click_starts_here_then_follows_pages_and_stops_at_image(reader):
+    pages = reader.ws.pages
+    player = start(reader)
+    assert player.speaker.spoken == [('First line.', '', 0)]
+    assert player.bar.isVisible() and player.bar.play.text() == '暂停'
+    assert not player.bar.previous.isEnabled()
+    first = reader.preview_view.spoken_line[1].boundingRect()
+    assert first.left() == pytest.approx(40, abs=1)
+    finish_sentence(player)
+    assert player.speaker.spoken[-1][0] == 'Next sentence!'
+    assert reader.preview_view.spoken_line[1].boundingRect().left() > first.right()
+    finish_sentence(player)
+    assert player.speaker.spoken[-1][0] == 'Read page two.'
+    assert reader.ws.preview_index() == 1
+    finish_sentence(player)
+    assert player.state == 'empty' and player.bar.ocr.isVisible() and player.bar.skip.isVisible()
+    assert reader.preview_view.spoken_line is None
+    player.bar.skip.click()
+    wait_ready(player)
+    assert player.speaker.spoken[-1][0] == 'Last page.'
+    finish_sentence(player)
+    assert player.state == 'idle' and not player.bar.isVisible()
+    assert reader.ws.pages is pages and not reader.ws.dirty
+
+
+def test_current_page_pause_resume_step_back_and_stop(reader):
+    reader.go_to_page(2)
+    player = start(reader)
+    assert player.speaker.spoken[0][0] == 'Read page two.'
+    reader.aloud_button.click()
+    assert player.paused and player.speaker.paused and not player.timer.isActive()
+    assert player.bar.play.text() == '继续'
+    player.bar.play.click()
+    assert not player.paused and len(player.speaker.spoken) == 1
+    player.bar.previous.click()
+    wait_ready(player)
+    assert reader.ws.preview_index() == 0 and player.speaker.spoken[-1][0] == 'Next sentence!'
+    player.bar.play.click()
+    player.bar.previous.click()
+    assert not player.speaker.active and player.paused
+    player.bar.play.click()
+    assert player.speaker.spoken[-1][0] == 'First line.'
+    speaker = player.speaker
+    player.bar.stop.click()
+    assert not player.timer.isActive() and not speaker.active
+    assert reader.aloud_button.text() == '朗读' and reader.preview_view.spoken_line is None
+
+
+def test_selected_text_never_leaks_into_surrounding_document(reader):
+    view = reader.preview_view
+    reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)
+    vp = view.viewport()
+    start_pt, end_pt = [view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, 85))
+                        for x in (39, 110)]
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=start_pt)
+    QTest.mouseMove(vp, end_pt)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=end_pt)
+    selected = reader.text_selection.text
+    assert selected and 'Next' not in selected
+    player = start(reader)
+    assert player.selection and player.speaker.spoken[0][0] == selected.strip()
+    assert not player.bar.next.isEnabled()
+    speaker = player.speaker
+    finish_sentence(player)
+    assert len(speaker.spoken) == 1 and not player.bar.isVisible()
+    assert reader.ws.preview_index() == 0 and not reader.ws.dirty
+
+
+def test_voice_rate_remembered_and_switches_never_autoplay(reader, tmp_path):
+    player = start(reader)
+    player.speed_menu()
+    player.bar.speed.menu().actions()[-1].trigger()
+    player.voice_menu()
+    player.bar.voice.menu().actions()[1].trigger()
+    assert player.speaker.spoken[-1] == ('First line.', 'cn', 5)
+    reader.set_work_mode(1)
+    assert player.speaker.paused and player.bar.isHidden()
+    reader.set_work_mode(0)
+    assert player.bar.isVisible() and player.paused
+    reader.aloud_button.click()
+    assert reader.open_files_in_tabs([make_book(tmp_path / 'second.pdf')])
+    assert player.bar.isHidden() and player.speaker.paused
+    assert reader.preview_view.spoken_line is None
+    reader.step_tab(-1)
+    assert player.paused and reader.aloud_button.text() == '继续'
+    reader._window_settings.sync()
+    reopened = MainWindow(resume_last=False)
+    try:
+        reopened.show()
+        assert reopened.open_files_in_tabs([make_book(tmp_path / 'third.pdf')])
+        new = start(reopened)
+        assert new.speaker.spoken == [('First line.', 'cn', 5)]
+    finally:
+        reopened.ws.reset()
+        reopened.close()
+
+
+def test_image_page_offers_ocr_without_automatically_changing_file(reader, monkeypatch):
+    calls = []
+    reader.go_to_page(3)
+    monkeypatch.setattr(reader, 'open_ocr', lambda: calls.append(reader.ws.preview_index()))
+    player = start(reader)
+    assert player.speaker is None and not calls
+    player.bar.ocr.click()
+    assert calls == [2] and player.state == 'idle' and not reader.ws.dirty
+
+
+def test_failed_voice_can_retry_and_closing_cancels(reader, monkeypatch):
+    def unavailable():
+        raise OSError('unavailable')
+
+    monkeypatch.setattr(readaloudui, 'WindowsVoice', unavailable)
+    player = start(reader)
+    assert player.state == 'error' and 'Windows' in player.bar.message.toolTip()
+    assert reader.preview_view.spoken_line is None
+    monkeypatch.setattr(readaloudui, 'WindowsVoice', SilentVoice)
+    start(reader)
+    speaker = player.speaker
+    reader.close_current_file()
+    assert not speaker.active and player.state == 'idle'
+
+
+def test_stop_while_loading_discards_late_text(reader, monkeypatch):
+    from app.rendering import RenderResult
+
+    requests = []
+    monkeypatch.setattr(reader.rendering, 'request', lambda *a, **kw: requests.append(a))
+    reader.aloud_button.click()
+    player = reader._aloud
+    assert player.state == 'loading'
+    key = requests[-1][2]
+    player.stop()
+    player._ready(key, RenderResult(reader.rendering.generation, value=([], None)))
+    assert player.state == 'idle' and player.speaker is None
+
+
+def test_multicolumn_ocr_and_page_number():
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for row in range(8):
+            for x, label in [(36, 'Left'), (336, 'Right')]:
+                page.insert_text((x, 95 + row * 20), f'{label} line {row} costs 3.14.', render_mode=3)
+        page.insert_text((290, 830), '1')
+        sentences, _ = page_sentences(dict(raw=page.get_text('rawdict'), matrix=tuple(page.rotation_matrix)))
+    assert [s.text for s in sentences] == [f'{k} line {i} costs 3.14.' for k in ('Left', 'Right') for i in range(8)]
+
+
+def test_reject_protected_text_and_stop_for_document_edit(reader, monkeypatch):
+    calls = []
+    with monkeypatch.context() as patch:
+        patch.setattr(reader, '_allow_operation', lambda operation: calls.append(operation) or False)
+        reader.aloud_button.click()
+        assert calls == ['copy'] and reader._aloud.speaker is None
+    player = start(reader)
+    speaker = player.speaker
+    reader.rotate(90)
+    reader.refresh()
+    assert player.state == 'idle' and not speaker.active
+    assert reader.preview_view.spoken_line is None
+    reader.ws.undo_stack.undo()
+
+
+def test_bar_avoids_last_line_and_rotated_pages_use_display_coordinates(reader, tmp_path):
+    path = tmp_path / 'bottom.pdf'
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=420, height=600)
+        page.insert_text((132, 583), 'At the bottom.', fontsize=18)
+        doc.save(path)
+    assert reader.open_files_in_tabs([str(path)])
+    reader._set_zoom_mode('page')
+    QTest.qWait(100)
+    player = start(reader)
+    view = reader.preview_view
+    line = view.spoken_line[1].boundingRect().translated(view.page_rects[0].topLeft())
+    assert not player.bar.geometry().intersects(view.mapFromScene(line).boundingRect())
+    player.stop()
+    reader.rotate(90)
+    reader.refresh()
+    QTest.qWait(100)
+    player = start(reader)
+    box = view.spoken_line[1].boundingRect()
+    assert box.height() > box.width() and box.center().x() < 60
+    assert player.speaker.spoken[0][0] == 'At the bottom.'
+    player.stop()
+    reader.ws.undo_stack.undo()
+
+
+def test_read_aloud_has_label_and_stable_controls_with_large_font(reader, qapp):
+    from app.themes import current_theme, current_font_scale, theme_manager
+    from PyQt6.QtCore import QPoint, QRect
+
+    theme, scale = current_theme().key, current_font_scale()
+    try:
+        theme_manager().apply('night', font_scale=120)
+        reader.resize(980, 680)
+        qapp.processEvents()
+        player = start(reader)
+        assert reader.aloud_button.toolButtonStyle().name != 'ToolButtonIconOnly'
+        assert reader.aloud_button.height() == reader.search_button.height()
+        assert player.bar.play.height() >= 36
+        before = player.bar.play.mapTo(reader, QPoint())
+        player.bar.play.click()
+        qapp.processEvents()
+        assert player.bar.play.mapTo(reader, QPoint()) == before
+        reader.immersive.auto_action.setChecked(False)
+        reader.act_pages.setChecked(True)
+        reader.act_tools.setChecked(True)
+        QTest.qWait(100)
+        bar = player.bar
+        rects = []
+        for button in (*bar.controls, bar.stop):
+            assert button.isVisible() and button.accessibleName()
+            rect = QRect(button.mapTo(bar, QPoint()), button.size())
+            assert bar.rect().contains(rect) and not any(r.intersects(rect) for r in rects)
+            rects.append(rect)
+        assert reader.preview_view.viewport().rect().contains(bar.geometry())
+    finally:
+        theme_manager().apply(theme, font_scale=scale)

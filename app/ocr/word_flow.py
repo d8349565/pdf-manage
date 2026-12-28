@@ -25,15 +25,15 @@ def _footer_runs(text, index, page_start=1):
     value = text.strip()
     if value.isdecimal() and int(value) == page_num:
         return (('PAGE', value),)
-    decorated = re.match(r'^(\s*[-—–·(\[（【]\s*)(\d+)(\s*[-—–·)\]）】]\s*)$', text)
+    decorated = re.match(r'^(\s*[-—–−－·(\[（【]\s*)(\d+)(\s*[-—–−－·)\]）】]\s*)$', text)
     if decorated and int(decorated[2]) == page_num:
         return ((None, decorated[1]), ('PAGE', decorated[2]), (None, decorated[3]))
     # Running header/footer with decorated folio attached to the start or end (e.g. '能源统计报表制度\t- 81 -' or '-82-\t能源统计报表制度')
-    edge_deco = (re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·][\s\t]+)(.+)$', text)
-                 or re.match(r'^(\s*[-—–·]\s*)(\d{1,4})(\s*[-—–·])(\S.*)$', text))
+    edge_deco = (re.match(r'^(\s*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·][\s\t]+)(.+)$', text)
+                 or re.match(r'^(\s*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·])(\S.*)$', text))
     if edge_deco and int(edge_deco[2]) == page_num:
         return ((None, edge_deco[1]), ('PAGE', edge_deco[2]), (None, edge_deco[3]), (None, edge_deco[4]))
-    tail_deco = re.match(r'^(.+?)([\s\t]*[-—–·]\s*)(\d{1,4})(\s*[-—–·]\s*)$', text)
+    tail_deco = re.match(r'^(.+?)([\s\t]*[-—–−－·]\s*)(\d{1,4})(\s*[-—–−－·]\s*)$', text)
     if tail_deco and int(tail_deco[3]) == page_num:
         return ((None, tail_deco[1]), (None, tail_deco[2]), ('PAGE', tail_deco[3]), (None, tail_deco[4]))
     # 共 N 页 第 X 页 / 共N页，第X页
@@ -416,15 +416,15 @@ def _table_extent(item, styles):
     return sum(heights)
 
 
-def _scan_spacing(layout, styles, height, width):
-    """Budget one source page. Tables and inline artwork consume space before paragraphs."""
+def _scan_extent(layout, styles, width, previous_bottom):
     fixed = 0
     text_height = 0
     gaps = 0
-    for i, item in enumerate(layout):
+    for item in layout:
         _, top, _, bottom = item['bbox']
         if item['kind'] != 'text':
             fixed += (_table_extent(item, styles) if item['kind'] == 'table' else bottom - top) + 5
+            previous_bottom = bottom
             continue
         style = styles[item.get('scan_style', 'ScanBody')]
         lines = max(1, item['line_count'])
@@ -432,8 +432,33 @@ def _scan_spacing(layout, styles, height, width):
             units = sum(1 if ord(c) > 127 else .52 for c in item['text'])
             lines = max(lines, ceil((units * style.size + item.get('first_line_indent', 0)) / width))
         text_height += style.size * SCAN_LINE_FACTOR * lines
-        if i:
-            gaps += max(0, top - layout[i-1]['bbox'][3] - style.size * .5)
+        if previous_bottom is not None:
+            gaps += max(0, top - previous_bottom - style.size * .5)
+        previous_bottom = bottom
+    return fixed, text_height, gaps
+
+
+def _scan_spacing(layout, styles, height, width, left_margin=0):
+    """Each consecutive group of parallel columns occupies only its tallest column."""
+    fixed = text_height = gaps = 0
+    previous_bottom = None
+    for columns, group in groupby(layout, key=lambda item: _columns(item, width, left_margin)):
+        items = list(group)
+        if columns:
+            lanes = defaultdict(list)
+            for item in items:
+                lanes[item['column']].append(item)
+            costs = [_scan_extent(lane, styles, columns[i][0], previous_bottom)
+                     for i, lane in lanes.items()]
+            # The column with the most whitespace need not have the most text.
+            f, t, _ = max(costs, key=lambda c: c[0] + 1.06*c[1])
+            g = max(a + 1.06*b + c for a, b, c in costs) - (f + 1.06*t)
+        else:
+            f, t, g = _scan_extent(items, styles, width, previous_bottom)
+        fixed += f
+        text_height += t
+        gaps += g
+        previous_bottom = max(item['bbox'][3] for item in items) if columns else items[-1]['bbox'][3]
     usable = max(1, height - fixed - 8)
     gap_scale = min(1, max(0, usable - text_height * 1.06) / max(1, gaps))
     pitch_limit = (usable - gaps * gap_scale) / max(1, text_height)
@@ -448,7 +473,9 @@ def _write_section(body, layout, width, height, margins, references, break_type,
     columns, column, previous = (), 0, None
     layout, attached = _side_figures(layout)
     if scanned_page:
-        pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available)
+        pitch_limit, gap_scale, font_scale = _scan_spacing(layout, styles_map, content_height, available, margins[0])
+        from app.ocr.scan_typography import body_pitch, format_scan_paragraph
+        pitch_target = body_pitch(layout, styles_map['ScanBody'].size) if font_scale == 1 and not attached else None
     keep_paired = _keep_paired_columns(layout, content_height)
     compact_lines = defaultdict(int)
     body_style = styles_map['ScanBody']
@@ -493,11 +520,19 @@ def _write_section(body, layout, width, height, margins, references, break_type,
             if previous and previous['kind'] == 'table':
                 paragraph(body, size=1, after=0, line_height=max(1.3, before))
             offset = min(max(0, left-column_left), max(0, room-sum(item['table'].col_widths)))
+            cell_scale = 1
+            if scanned_page and pitch_limit < 1 and bottom-top > content_height * .55:
+                # A long, wrapped note can expand an at-least row beyond
+                # its scan box. Reserve space for remaining text and figures.
+                needed = _table_extent(item, styles_map)
+                if needed > bottom-top:
+                    cell_scale = max(.86, ((bottom-top) / needed) ** .5)
             node = write_table(body, item['table'], room-offset, content_height, cell_runs=item['cell_runs'],
                                inline_left=offset, structured=True, reflow=True,
                                border_colour=item.get('border_colour', '606060'),
                                picture_writer=partial(add_picture, available_height=content_height-8),
                                compact_rows=scanned_page and pitch_limit < 1.05,
+                               scan_font_scale=cell_scale,
                                standard_scan=item.get('scanned', False), scan_styles=styles_map)
             _check_table(node, item)
         elif item['kind'] == 'image':
@@ -568,7 +603,20 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                 before = 0
                 if previous:
                     before = max(0, top - previous['bbox'][3] - style_spec.size * .5) * gap_scale
+                    if previous.get('rule_gap') and pitch_target and line_multiple > 1:
+                        # The border consumes extra leading. Keep the original
+                        # gap on headings already packed to single spacing.
+                        distance = top - previous['bbox'][3]
+                        advance = min(pitch_target, style_spec.size * SCAN_LINE_FACTOR * line_multiple)
+                        before = min(before, max(0, distance - previous['rule_gap'] - advance + style_spec.size*1.4))
                 after = 0
+                if (pitch_target and style == 'ScanBody' and item['line_count'] >= 2
+                        and not raw_stops and not item.get('list_indent') and not item.get('fill_bbox')):
+                    units = sum(1 if ord(c) > 127 else .55 for c in item['text'])
+                    floor = (units * style_spec.size + indent) / item['line_count']
+                    if floor + style_spec.size <= right - left and right - left >= room * .65:
+                        left_indent = left_gap
+                        right_indent = right_gap
             node = paragraph(body, item['text'], size=item['size'], bold=item['bold'], runs=item.get('runs'),
                              heading_level=item.get('heading_level'), colour=item.get('colour'),
                              fill_colour=item.get('fill_colour'), alignment=align, before=before, after=after,
@@ -581,6 +629,8 @@ def _write_section(body, layout, width, height, margins, references, break_type,
                              shading_padding=shading_padding,
                              scan_styles=styles_map if style else None,
                              tab_stops=raw_stops)
+            if scanned_page and style:
+                format_scan_paragraph(node, item, style, style_spec.size, pitch_target, line_multiple, room)
             if not _same_text(_ordered_text(node), item['text']):
                 raise ValueError(f'原 PDF 第 {item["page"]+1} 页正文顺序校验失败，未保存 Word。')
             for figure in attached[id(item)]:
@@ -628,6 +678,8 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
             if scanned:
                 from app.ocr.word_columns import restore_open_columns
                 items = restore_open_columns(doc[index], items)
+                from app.ocr.scan_typography import mark_letterhead
+                mark_letterhead(doc[index], [item for item in items if not item.get('role')])
             warnings.extend(record['warnings'])
             _check_page_text(doc[index], items)
             if ratio < 1:
@@ -643,10 +695,16 @@ def write_reflow_document(doc, pages, body, parts, links, warnings, progress, ca
                 previous['line_count'] += current['line_count']
             layout.extend(content)
         margins = tuple(value*ratio for value in map(min, zip(*margins_by_page))) if margins_by_page else (36,36,36,36)
+        index, record = indices[0]
         if scanned and layout:
             top = min(item['bbox'][1] for item in layout)
             margins = (margins[0], max(margins[1], min(top - 4, height * .35)), *margins[2:])
-        index, record = indices[0]
+            # Word positions the actual footer above the bottom margin. Small
+            # trailing scan marks must not push the final paragraph to a new page.
+            footer_lines = sum(role[0] == 'footer' for role in _roles(record, index))
+            if footer_lines:
+                reserve = 9 + footer_lines * scan_styles['ScanMargin'].size * SCAN_LINE_FACTOR
+                margins = (*margins[:3], max(margins[3], reserve))
         # A separate page need not duplicate the same running header/footer.
         if key != last_key:
             references = _references(_roles(record, index), available_roles, parts, links, ratio, index, width, margins,

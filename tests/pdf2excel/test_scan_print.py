@@ -99,6 +99,63 @@ def test_tilted_scan_labels_rotate_without_clipping():
     rotated = [c for row in ws for c in row if c.value == 'Category One'][0]
     assert rotated.alignment.textRotation == 45
     assert not rotated.alignment.shrink_to_fit
+    assert ws.page_setup.fitToHeight == ws.page_setup.fitToWidth == 1
+    assert not ws.print_title_rows and '$A$2:' in ws.print_area
+
+
+def test_one_source_page_prints_its_table_and_notes_together_without_forcing_native_pdfs():
+    table = native_table(38, 18)
+    note = dict(kind='text', bbox=(0, 712, 290, 730), text='Last line', size=10, bold=False)
+    page = dict(page_no=1, width=595, height=842, structured=True,
+                items=[dict(kind='table', table=table, bbox=table.bbox), note])
+    for scanned in (True, False):
+        sheet = reopen(build_workbook([], pages=[page], scan_sizes={1: (595, 842)} if scanned else {}))
+        assert sheet.page_setup.fitToWidth == 1
+        assert sheet.page_setup.fitToHeight == (1 if scanned else 0)
+        assert sheet.cell(sheet.max_row, 1).value == 'Last line'
+        assert sheet.print_area.endswith(f'${sheet.max_row}') and not sheet.row_breaks.brk
+        assert not sheet.print_title_rows
+
+
+def test_combined_multi_page_table_does_not_inherit_single_page_scaling():
+    table = native_table(65)
+    table.continuation_of = 0
+    ws = reopen(build_workbook([table], scan_sizes={1: (595, 842)}, source_tables=True))
+    assert ws.page_setup.fitToHeight in (0, None)
+    assert ws.print_title_rows == '$1:$1'
+
+
+def test_period_label_keeps_year_numeric_and_never_merges_over_a_value():
+    from app.pdf2excel.scan_print import _align_period_rows
+    table = native_table(8)
+    table.detection_strategy = 'record_bands'
+    ws = openpyxl.Workbook().active
+    table.cells = []
+    for i in range(4):
+        ws.append(['年度\nYear', 144 + i, 220 + i])
+        ws.append([2018 + i, None, 0 if i == 3 else None])
+    for row in ws.rows:
+        for c in row:
+            table.cells.append(CellModel(c.row-1, c.column-1, '' if c.value is None else str(c.value), c.value))
+    _align_period_rows(ws, 1, table)
+    assert 'B1:B2' in ws.merged_cells and 'C5:C6' in ws.merged_cells
+    assert 'B7:B8' not in ws.merged_cells and ws['C8'].value == 0
+    assert ws['A2'].data_type == 'n' and ws['A2'].value == 2018
+
+
+def test_dense_wrapped_rows_use_available_width_without_changing_values():
+    table = native_table(35)
+    page = dict(page_no=1, width=595, height=842, structured=True,
+                items=[dict(kind='table', table=table, bbox=table.bbox)])
+    from dataclasses import replace
+    text = 'Long bilingual record label'
+    table.cells = [replace(c, text=text, value=text) if c.col == 1 and c.row > 0 else c
+                   for c in table.cells]
+    base = reopen(build_workbook([], pages=[page]))
+    after = reopen(build_workbook([], pages=[page], scan_sizes={1: (595, 842)}))
+    assert list(base.values) == list(after.values)
+    assert after.column_dimensions['B'].width > base.column_dimensions['B'].width
+    assert sum(heights(after)) < sum(heights(base))
 
 
 @pytest.mark.parametrize('mode', ['layout', 'editable', 'tables'])
@@ -126,6 +183,8 @@ def test_actual_pdf_scan_only_print_path(tmp_path, mode, scanned):
     try:
         ws = book.active
         assert ws.page_setup.paperSize == (int(ws.PAPERSIZE_A4) if scanned else None)
+        if scanned:
+            assert ws.page_setup.fitToHeight == ws.page_setup.fitToWidth == 1
         assert [x.value for row in ws for x in row if x.data_type == 'n' and x.value is not None] == [
             10, 11, 12, 20, 21, 22, 30, 31, 32]
         assert not ws.row_breaks.brk

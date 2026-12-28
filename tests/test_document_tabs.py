@@ -352,6 +352,9 @@ def test_tabs_keep_document_state_and_share_window_controls(window, tmp_path, qa
     qapp.processEvents()
 
     assert window.open_files_in_tabs([str(doc_b)])
+    # 新标签会沿用上次主动选择的适配方式，再切换成不同模式检查两个标签的独立状态。
+    assert window.reading_zoom_actions["width"].isChecked()
+    window.reading_zoom_actions["page"].trigger()
     window.go_to_page(2)
     window.rotate(90)
     window.step_tab(-1)

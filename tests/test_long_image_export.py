@@ -8,11 +8,13 @@ import pytest
 from PIL import Image, ImageChops
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QFileDialog, QLabel, QMessageBox
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox
 
 from app import imaging, ui
 from app.exportdialogs import ImageExportDialog
 from app.mosaic import mosaic_edit
+from test_issues_9_11 import make_pdf
+from test_signature_sparse import sparse_pdf
 
 
 @pytest.fixture(scope="session")
@@ -154,6 +156,72 @@ def test_default_per_page_and_single_page_png_pixels(exporter, mixed_pdf):
     assert not summaries and window.findChild(QAbstractButton, "exportOpenFolder").isVisible()
     assert not any(label.toolTip() for label in window.statusBar().findChildren(QLabel))
     assert not warnings and not list(folder.glob(".pageark-image-*"))
+
+
+def test_uncertain_signature_allows_images_after_open_password(exporter, tmp_path, monkeypatch):
+    window, folder, summaries, warnings = exporter
+    source = tmp_path / "protected.pdf"
+    make_pdf(source, signature="unknown", password="reader", permissions=pymupdf.PDF_PERM_COPY)
+    original = source.read_bytes()
+    prompts = []
+
+    def password(*args):
+        prompts.append(args[1])
+        return "reader", len(prompts) == 1
+
+    monkeypatch.setattr(QInputDialog, "getText", password)
+    monkeypatch.setattr(QMessageBox, "information", QMessageBox.warning)
+    assert window.open_files_in_tabs([str(source)])
+    window._finish_document_checks(window.ws.pages)
+    window._ensure_tools()
+    assert window.image_export_action.isEnabled() and window.image_export_button.isEnabled()
+    assert not window.save_action.isEnabled() and not window.text_export_action.isEnabled()
+
+    _export(window, lambda dialog: dialog.all_mode.click())
+    _export(window, lambda dialog: _long_settings(dialog, page_range="1-2"))
+    assert len(prompts) == 1 and not summaries and not warnings
+    with pymupdf.open(source) as doc, Image.open(folder / "protected_长图.png") as combined:
+        assert doc.authenticate("reader")
+        pages = [page.get_pixmap(dpi=150) for page in doc]
+        for i, pix in enumerate(pages, 1):
+            with Image.open(folder / f"protected_{i:04d}.png") as single:
+                assert single.size == (pix.width, pix.height)
+                assert single.tobytes() == pix.samples
+        assert combined.size == (pages[0].width, sum(pix.height for pix in pages))
+        assert combined.tobytes() == b"".join(pix.samples for pix in pages)
+    assert source.read_bytes() == original
+
+
+def test_uncertain_signature_still_requires_copy_permission(exporter, tmp_path, monkeypatch):
+    window, folder, _, _ = exporter
+    source = tmp_path / "restricted.pdf"
+    make_pdf(source, signature="unknown", password="reader", permissions=pymupdf.PDF_PERM_PRINT)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("reader", True))
+    assert window.open_files_in_tabs([str(source)])
+    window._finish_document_checks(window.ws.pages)
+    window._ensure_tools()
+    assert not window.image_export_action.isEnabled() and not window.image_export_button.isEnabled()
+    for export in (imaging.pdf_to_images, imaging.pdf_to_long_image):
+        with pytest.raises(imaging.PdfError, match="不允许导出"):
+            export(window.store, window.ws.pages, (0, 1), folder, "restricted", "png", 150,
+                   False, lambda *_: None, lambda: False)
+    assert not list(folder.iterdir())
+
+
+@pytest.mark.parametrize("signature", ["none", "unknown"])
+def test_image_export_finishes_pending_signature_check(exporter, tmp_path, monkeypatch, signature):
+    window, folder, summaries, warnings = exporter
+    source = sparse_pdf(tmp_path / "pending.pdf", signature)
+    monkeypatch.setattr(QMessageBox, "information", QMessageBox.warning)
+    monkeypatch.setattr(ImageExportDialog, "exec", lambda dialog: QDialog.DialogCode.Accepted)
+    assert window.open_files_in_tabs([str(source)])
+    doc = window.store._source(window.ws.pages[0].source_id)
+    assert doc.safety.signature == "pending"
+    assert window.image_export_action.isEnabled()
+    window.image_export_action.trigger()
+    assert doc.safety.signature == signature
+    assert not summaries and not warnings
+    assert (folder / "pending_0001.png").is_file()
 
 
 def test_per_page_export_keeps_existing_names_and_handles_a_late_collision(exporter, mixed_pdf, monkeypatch):

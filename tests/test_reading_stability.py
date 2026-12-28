@@ -338,3 +338,18 @@ def test_selection_repaint_matches_full_frame_at_fractional_zoom(qapp):
         assert displayed_frame() == original
     finally:
         view.close()
+
+
+@pytest.mark.parametrize('reader', [[(595, 842)]], indirect=True)
+@pytest.mark.parametrize('zoom', [.5, .75, 1.0])
+def test_small_zoom_change_replaces_rescaled_cached_text_on_settle(reader, qapp, zoom):
+    reader._set_zoom(round(zoom * 1.008, 3))
+    settle(reader, qapp)
+    old_width = reader._preview_image.width()
+    reader._set_zoom(zoom)
+    settle(reader, qapp)
+    target = reader._preview_render_width()
+    assert 1 < old_width - target <= old_width * .01
+    assert abs(reader._preview_image.width() - target) <= 1
+    assert abs(reader.preview_view.photo().width() - target) <= 1
+    assert not reader.ws.dirty

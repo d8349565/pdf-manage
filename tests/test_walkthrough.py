@@ -34,6 +34,7 @@ from app.ui import (
     THUMB_RATIO_DEFAULT,
     THUMB_RATIO_MAX,
     THUMB_RATIO_MIN,
+    THUMB_W,
     ZOOM_MAX,
     ZOOM_STEP,
     sidebar_thumb_width,
@@ -710,27 +711,75 @@ def _enter_arrange(window, tmp_path, name="合同.pdf"):
 
 def test_arrange_zoom_scales_only_the_arrange_view(window, tmp_path):
     _enter_arrange(window, tmp_path)
-    sidebar = window._sidebar_w
-    assert window.model.icon_w == sidebar
+    sidebar = window.left_view.iconSize()
+    assert window.model.icon_w == THUMB_W
 
     window.arrange_zoom_in()
     assert window._arrange_zoom > 1.0
-    assert window.model.icon_w > sidebar
+    assert window.model.icon_w > THUMB_W
     assert window.arrange_view.iconSize().width() == window.model.icon_w
-    assert window.left_view.iconSize().width() == sidebar
+    assert window.left_view.iconSize() == sidebar
 
 
-def test_sidebar_resize_does_not_overwrite_arrange_zoom(window, tmp_path):
-    """左栏按窗口宽度算自己的尺寸，不能顺手把编排视图的缩放结果改回去。"""
+def test_sidebar_resize_does_not_overwrite_arrange_zoom(window, tmp_path, qapp):
+    """阅读侧栏变宽或收起后，F6 返回整理页面时卡片尺寸和缩放读数都保持不变。"""
+    _enter_arrange(window, tmp_path)
+    window.activateWindow()
+    qapp.processEvents()
+    view = window.arrange_view
+    window.arrange_zoom_in()
+    zoomed = view.iconSize()
+    card = view.visualRect(window.model.index(0)).size()
+    for width in (260, 560, 0):
+        QTest.keyClick(window, Qt.Key.Key_F6)
+        window.immersive.auto_action.setChecked(False)
+        window.act_pages.setChecked(bool(width))
+        qapp.processEvents()
+        if width:
+            split = window.reader_split
+            split.setSizes([width, sum(split.sizes()) - width])
+            qapp.processEvents()
+            window._fit_thumbs()
+            assert split.sizes()[0] == width
+        assert window.left_view.isVisible() == bool(width)
+        QTest.keyClick(window, Qt.Key.Key_F6)
+        qapp.processEvents()
+        assert view.isVisible() and window.arrange_zoom_label.text() == "125%"
+        assert view.iconSize() == zoomed
+        assert window.model.icon_w == zoomed.width()
+        assert view.visualRect(window.model.index(0)).size() == card
+
+    QTest.keyClick(window, Qt.Key.Key_0, Qt.KeyboardModifier.ControlModifier)
+    assert window.arrange_zoom_label.text() == "100%"
+    assert window.model.icon_w == view.iconSize().width() == THUMB_W
+    assert not window.ws.dirty
+
+
+def test_arrange_zoom_follows_the_tab_after_widening_reader_sidebar(window, tmp_path, qapp):
     _enter_arrange(window, tmp_path)
     window.arrange_zoom_in()
-    window.arrange_zoom_in()
-    zoomed = window.model.icon_w
-    assert zoomed > window._sidebar_w
-
+    first = window.arrange_view.iconSize()
+    window.set_work_mode(0)
+    other = tmp_path / "second.pdf"
+    _make_pdf(other, 4, "B")
+    assert window.open_files_in_tabs([str(other)])
+    window.immersive.auto_action.setChecked(False)
+    window.act_pages.setChecked(True)
+    qapp.processEvents()
+    split = window.reader_split
+    split.setSizes([560, sum(split.sizes()) - 560])
     window._fit_thumbs()
-    assert window.model.icon_w == zoomed
-    assert window.arrange_view.iconSize().width() == zoomed
+    window.set_work_mode(1)
+    assert window.model.icon_w == THUMB_W
+    window.arrange_zoom_out()
+    second = window.arrange_view.iconSize()
+    assert second.width() < THUMB_W < first.width()
+    for step, expected in ((-1, first), (1, second)):
+        window.step_tab(step)
+        qapp.processEvents()
+        assert window.arrange_view.iconSize() == expected
+        assert window.model.icon_w == expected.width()
+        assert not window.ws.dirty
 
 
 def test_rotating_one_thumbnail_preserves_other_portrait_card_sizes(window, tmp_path, qapp):
@@ -762,7 +811,7 @@ def test_arrange_zoom_clamps_and_resets(window, tmp_path):
     window.arrange_zoom_fit()
     assert window._arrange_zoom == 1.0
     assert window.arrange_zoom_label.text() == "100%"
-    assert window.model.icon_w == window._sidebar_w
+    assert window.model.icon_w == THUMB_W
 
 
 def test_arrange_wheel_zoom_uses_the_same_steps(window, tmp_path):
@@ -795,7 +844,7 @@ def test_switching_views_renders_at_that_view_size(window, tmp_path):
     assert window.model.icon_w == zoomed
 
     window.stack.setCurrentIndex(0)
-    assert window.model.icon_w == window._sidebar_w
+    assert window.model.icon_w == window.left_view.iconSize().width()
 
 
 def test_wheel_zoom_steps_accumulate_small_deltas():

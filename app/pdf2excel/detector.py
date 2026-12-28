@@ -142,6 +142,7 @@ def detect_tables(
     warnings: list[str] | None = None,
     *,
     infer_aligned_tables: bool = False,
+    scan_sheet: bool = False,
 ) -> list[TableModel]:
     """使用级联策略检测页面上的表格，并构建高质量 TableModel。"""
     if lines is None:
@@ -160,6 +161,7 @@ def detect_tables(
     raster_lines = []
     horizontal_rules = []
     incomplete_grids = []
+    scan_frames = [] if scan_sheet else None
     has_images = bool(page.get_images())
     hidden = any(span.get('alpha', 255) == 0 for span in spans)
     is_scan = has_images and (hidden or any(
@@ -174,13 +176,18 @@ def detect_tables(
     for name, strategy in strategies:
         if name == 'text' and is_scan:
             from app.pdf2excel.raster_grid import raster_grid_lines
-            raster_lines = raster_grid_lines(page, incomplete=incomplete_grids, horizontal_support=horizontal_rules)
+            raster_lines = raster_grid_lines(page, incomplete=incomplete_grids, horizontal_support=horizontal_rules,
+                                             scan_frames=scan_frames)
             if raster_lines:
                 detected = page.find_tables(use_layout=False, vertical_strategy='lines_strict', horizontal_strategy='lines_strict',
                                             add_lines=raster_lines)
                 best_tables = [table for table in detected.tables if table.row_count >= 2 and table.col_count >= 2]
                 if best_tables:
                     best_strategy_name = 'raster_grid'
+                    if scan_frames and all(any(all(abs(u-v) <= EPSILON for u, v in zip(table.bbox, frame))
+                                               for frame in scan_frames) for table in best_tables):
+                        # An intact ruled body must not be split again at every line of a label.
+                        best_strategy_name = 'measured_grid'
                     lines = [*lines, *[{'bbox': (*start, *end), 'width': .6, 'color': '#606060'}
                                      for start, end in raster_lines]]
                     break
@@ -241,7 +248,7 @@ def detect_tables(
 
     # An incomplete scan can have a closed outer frame but only a few inner rules.
     # Refine that frame only when the text grid respects the measured dividers.
-    if best_tables and best_strategy_name!='alignment_grid' and has_images and hidden:
+    if best_tables and best_strategy_name not in ('alignment_grid', 'measured_grid') and has_images and hidden:
         from app.pdf2excel.alignment_grid import alignment_grid_lines
         scan_grid = best_strategy_name == 'raster_grid' and not page.rotation
         aligned_lines,header_fills=alignment_grid_lines(
@@ -351,6 +358,79 @@ def _number_between_rules(text, spans, rect, dividers):
     return (value, fmt) if isinstance(value, (float, int)) else None
 
 
+def _close_scan_markers(rectangles, fields):
+    """Keep an OCR closing bracket on a divider with the adjacent footnote."""
+    left_cells = {(right, top, bottom): idx for idx, (_, top, right, bottom) in enumerate(rectangles)}
+    for idx, (x, top, _, bottom) in enumerate(rectangles):
+        left = left_cells.get((x, top, bottom))
+        if left is None or not fields[left] or not fields[idx]:
+            continue
+        mark = min(fields[idx], key=lambda s: s['bbox'][0])
+        if (mark['text'].strip() != ']' or mark.get('alpha') != 0
+                or abs(sum(mark['bbox'][::2]) / 2 - x) > EPSILON):
+            continue
+        prior = sorted(fields[left], key=lambda s: s['bbox'][0])
+        if not re.fullmatch(r'\[\*?\d{1,3}', ''.join(s['text'].strip() for s in prior)):
+            continue
+        last = prior[-1]['bbox']
+        if (abs(last[2] - mark['bbox'][0]) <= EPSILON
+                and abs(sum(mark['bbox'][1::2]) - sum(last[1::2])) <= (last[3]-last[1])*.5):
+            fields[idx].remove(mark)
+            fields[left].append(mark)
+
+
+def _restore_decimal_tail(rectangles, fields):
+    """Return a stranded fractional digit only if both amount columns confirm the split."""
+    amounts = re.compile(r'-?(?:0|[1-9]\d{0,2}(?:,\d{3})*)\.\d{2}')
+    left_cells = {(right, top, bottom): i for i, (_, top, right, bottom) in enumerate(rectangles)}
+    rows = {}
+    support = Counter()
+    for i, (x, top, right, bottom) in enumerate(rectangles):
+        spans = fields[i]
+        if not spans or any(s.get('alpha') != 0 for s in spans):
+            continue
+        text = ''.join(s['text'].strip() for s in sorted(spans, key=lambda s: s['bbox'][0]))
+        rows[i] = text
+        if amounts.fullmatch(text):
+            support[x, right] += 1
+    for i, text in rows.items():
+        x, top, right, bottom = rectangles[i]
+        prev = left_cells.get((x, top, bottom))
+        if (prev not in rows or support[x, right] < 3 or support[rectangles[prev][0], x] < 3
+                or len(text) < 2 or not text[0].isdigit() or amounts.fullmatch(text)
+                or not amounts.fullmatch(text[1:]) or not amounts.fullmatch(rows[prev] + text[0])):
+            continue
+        mark = min(fields[i], key=lambda s: s['bbox'][0])
+        last = max(fields[prev], key=lambda s: s['bbox'][2])
+        a, b = mark['bbox'], last['bbox']
+        if (mark['text'] == text[0] and (a[0] + a[2]) / 2 - x <= (a[2] - a[0]) / 2
+                and a[0] - b[2] <= (a[2] - a[0]) and abs(a[1] - b[1]) < (b[3] - b[1]) / 2):
+            fields[i].remove(mark)
+            fields[prev].append(mark)
+
+
+def _scan_date_columns(cells):
+    """Preserve slash order. Ambiguous day/month pairs need evidence in their own column."""
+    from datetime import datetime
+    columns = {}
+    for i, cell in enumerate(cells):
+        if cell.col_span == 1 and isinstance(cell.value, datetime):
+            match = re.fullmatch(r'(\d\d)/(\d\d)/(\d{4})', cell.text.strip())
+            if match:
+                columns.setdefault(cell.col, []).append((i, *map(int, match.groups())))
+    for dates in columns.values():
+        first = sum(a > 12 for _, a, _, _ in dates)
+        second = sum(b > 12 for _, _, b, _ in dates)
+        for i, a, b, year in dates:
+            cell = cells[i]
+            if first >= 2 and second == 0:
+                cells[i] = replace(cell, value=datetime(year, b, a), number_format='dd/mm/yyyy')
+            elif second >= 2 and first == 0:
+                cells[i] = replace(cell, value=datetime(year, a, b), number_format='mm/dd/yyyy')
+            else:
+                cells[i] = replace(cell, value=cell.text, number_format=None)
+
+
 def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnings=None):
     """Build the shared table models from measured cell rectangles and PDF glyphs."""
     result_models = []
@@ -418,6 +498,10 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
                         max(c['bbox'][2] for c in chars), max(c['bbox'][3] for c in chars))
                 cell_spans_map[idx].append(dict(span, text=text, bbox=bbox, chars=chars))
 
+        if detected_by == 'measured_grid':
+            _close_scan_markers(raw_cell_rects, cell_spans_map)
+        elif detected_by == 'raster_grid':
+            _restore_decimal_tail(raw_cell_rects, cell_spans_map)
         cells: list[CellModel] = []
         rule_numbers = {}
         for idx, cell_rect in enumerate(raw_cell_rects):
@@ -461,6 +545,8 @@ def table_models(page_no, detected_tables, strategy, spans, lines, fills, warnin
             )
 
         _parse_column_spaced_numbers(cells, len(col_bounds) - 1)
+        if detected_by == 'measured_grid':
+            _scan_date_columns(cells)
         if rule_numbers:
             support = Counter(c.col for c in cells if c.col_span == 1 and isinstance(c.value, (float, int)))
             for idx, (value, fmt) in rule_numbers.items():

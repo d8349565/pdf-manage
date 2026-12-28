@@ -64,6 +64,7 @@ def convert_pdf_to_excel(
     expected_source=None,
     scan_indices=(),
     ocr_runtime=None,
+    recheck_existing=True,
 ) -> tuple[ConversionResult, QualityReport]:
     """
     转换电子版 PDF 为 Excel (XLSX) 格式的主入口。
@@ -106,10 +107,28 @@ def convert_pdf_to_excel(
     content_pages: list[dict] = []
     scan_sizes: dict[int, tuple[float, float]] = {}
 
-    def recheck_digits(page, tables):
-        if tables and scan_indices and page.number in scan_indices and page.number + 1 in scan_sizes:
-            from app.ocr.scan_digits import fill_missing_digits
-            fill_missing_digits(page, tables, ocr_runtime, cancel_check)
+    def recheck_scan_cells(page, tables):
+        if not tables or page.number + 1 not in scan_sizes:
+            return
+        from app.ocr.scan_digits import (fill_bilingual_labels, fill_missing_digits, recheck_wrapped_labels,
+                                         restore_slashes)
+        # Same-table ink evidence needs no OCR worker, even on a saved searchable PDF.
+        restore_slashes(page, tables, cancel_check)
+        if not recheck_existing and page.number not in (scan_indices or ()):
+            return
+        runtime = ocr_runtime
+        if runtime is None:
+            from app.ocr.contracts import OCRError
+            from app.ocr.model_manager import default_runtime_dir
+            try:
+                runtime = default_runtime_dir()
+                if not (runtime / 'manifest.json').is_file():
+                    return
+            except (OSError, OCRError):
+                return
+        fill_missing_digits(page, tables, runtime, cancel_check)
+        fill_bilingual_labels(page, tables, runtime, cancel_check)
+        recheck_wrapped_labels(page, tables, runtime, cancel_check)
     
     try:
         annotated_scans = set()
@@ -150,6 +169,7 @@ def convert_pdf_to_excel(
                 scan_sizes[page_idx + 1] = (page.cropbox.width, page.cropbox.height)
             if include_all_content:
                 from app.documentlayout import page_layout
+                scan_sheet = page_idx + 1 in scan_sizes
                 raster_without_text = not page_analysis.text_length and page_analysis.image_count
                 if editable_content and raster_without_text and page_idx not in annotated_scans and is_blank_raster(page):
                     layout, page_warnings = [], []
@@ -167,14 +187,18 @@ def convert_pdf_to_excel(
                     if scale < 1.25:
                         page_warnings.append(f"第 {page_idx + 1} 页尺寸较大，图片已按像素预算降低分辨率，页面范围完整保留。")
                 elif editable_content:
-                    layout, page_warnings = page_layout(page, editable_text=True)
+                    layout, page_warnings = page_layout(page, editable_text=True, scan_sheet=scan_sheet)
                 else:
-                    layout, page_warnings = page_layout(page, include_images=True, spatial=True, editable_text=True)
+                    layout, page_warnings = page_layout(page, include_images=True, spatial=True, editable_text=True,
+                                                        scan_sheet=scan_sheet)
                     layout = [item for item in layout if not item.get('image_text')]
                 check_cancelled()
                 warnings.extend(page_warnings)
+                if scan_sheet:
+                    from app.pdf2excel.scan_records import recover_records
+                    layout = recover_records(page, layout)
                 tables = [item['table'] for item in layout if item['kind'] == 'table']
-                recheck_digits(page, tables)
+                recheck_scan_cells(page, tables)
                 if tables:
                     pages_with_tables += 1
                     all_tables.extend(tables)
@@ -192,8 +216,8 @@ def convert_pdf_to_excel(
             lines, fills = extract_drawings(page)
             
             # 3. 检测表格
-            tables = detect_tables(page, spans, lines, fills, warnings=warnings)
-            recheck_digits(page, tables)
+            tables = detect_tables(page, spans, lines, fills, warnings=warnings, scan_sheet=page_idx + 1 in scan_sizes)
+            recheck_scan_cells(page, tables)
             check_cancelled()
             if tables:
                 pages_with_tables += 1
@@ -231,7 +255,8 @@ def convert_pdf_to_excel(
                 progress_callback(0, 0, "正在生成 Excel 文件...")
             check_cancelled()
             wb = build_workbook(merged_tables, pages=content_pages if include_all_content else None,
-                                editable_content=editable_content, scan_sizes=scan_sizes, cancel=cancel_check)
+                                editable_content=editable_content, scan_sizes=scan_sizes,
+                                source_tables=not include_all_content, cancel=cancel_check)
             temp_path = None
             try:
                 check_cancelled()
