@@ -362,7 +362,7 @@ class InstanceRouter(QObject):
         from PyQt6.QtWidgets import QApplication
         from app.windowactivation import show_requested_window
         if (getattr(window, '_closing', False) or getattr(window, '_saving', False) or window._opening_paths
-                or getattr(window, '_task_dialog', None) is not None
+                or getattr(window, '_workflow_waiting', False) or getattr(window, '_task_dialog', None) is not None
                 or QApplication.activeModalWidget() is not None):
             self.timer.start(100)
             return

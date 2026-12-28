@@ -3570,6 +3570,7 @@ class MainWindow(QMainWindow):
                 border: 1px solid #C8DDD0; border-radius: 6px; min-height: 20px; padding: 1px 10px; }
             QToolButton#updateNotice:hover { background: #DCEDE2; }
             QToolButton#updateNotice:focus { border: 2px solid #0F766E; }
+            QToolButton#updateNotice[onHome="true"] { min-height: 0; padding: 0; border: none; }
         ''')
         self.update_notice_button.setAccessibleName(tr('查看新版本的更新内容'))
         self.update_notice_button.setToolTip(tr('在软件内查看本次更新内容与下载入口'))
@@ -3687,9 +3688,10 @@ class MainWindow(QMainWindow):
         self.color_cleanup_action = self._act(tr('去除彩色笔迹…'), self.open_color_cleanup)
         self.ocr_action = self._act(tr('文字识别（OCR）…'), self.open_ocr)
         self.named_split_action = self._act(tr('识别命名并拆分…'), self.open_naming_studio)
+        self.workflow_action = self._act(tr('我的工作流…'), self.open_workflow)
         self.ocr_action.enabledChanged.connect(self.search_bar.update_feedback)
         tools.addActions([self.whiten_action, self.deskew_action, self.color_cleanup_action,
-                          self.ocr_action, self.named_split_action])
+                          self.ocr_action, self.named_split_action, self.workflow_action])
         tools.addSection(tr('印记与核对'))
         self.watermark_action = self._act(tr('水印…'), self.open_watermarks)
         self.seam_stamp_action = self._act(tr('盖章…'), self.open_seam_stamps)
@@ -4025,11 +4027,19 @@ class MainWindow(QMainWindow):
         from app.updateui import show_update_dialog
         show_update_dialog(self, self.updates)
 
+    def _place_update_notice(self, available: bool) -> None:
+        # Home has a persistent footer. The reader keeps the status-bar action.
+        self._update_notice_available = available
+        if self.preview_empty is not None and self.preview_empty.isVisible():
+            self.preview_empty._set_home_notice(True)
+        else:
+            self.update_notice_button.setVisible(available)
+
     def _update_release_notice(self) -> None:
         show_notice = self.updates.reminders_enabled and self.updates.update_available
         tag = self.updates.latest_tag
         self.update_notice_button.setText(tr('查看更新 {p0}', p0=f'{tag}'))
-        self.update_notice_button.setVisible(show_notice)
+        self._place_update_notice(show_notice)
 
         message = tr('发现新版本 {p0}，点击“查看更新”了解更新内容。', p0=f'{tag}') if show_notice else ""
         if message == self._notified_update_message:
@@ -7341,6 +7351,8 @@ class MainWindow(QMainWindow):
         self._remember_reading_state()
 
     def _allow_document_switch(self) -> bool:
+        if getattr(self, '_workflow_waiting', False):
+            return False
         if self._saving:
             self.statusBar().showMessage(tr('正在保存，请在保存结束后切换或打开文档。'), 5000)
             return False
@@ -8207,6 +8219,10 @@ class MainWindow(QMainWindow):
     def open_ocr(self):
         from app.ocrui import open_ocr
         open_ocr(self)
+
+    def open_workflow(self, paths=None, *, shortcut=None):
+        from app.workflowhost import launch
+        launch(self, paths or (), shortcut)
 
     def open_naming_studio(self):
         if not self.ws.pages:
@@ -9232,13 +9248,14 @@ class MainWindow(QMainWindow):
         try:
             if self.close():
                 QApplication.instance().quit()
-            else:
+            elif not getattr(self, '_workflow_waiting', False):
                 self.statusBar().showMessage(tr('更新尚未安装，可稍后从更新窗口继续。'), 6500)
         finally:
             self._pending_installer = None
 
     def closeEvent(self, event) -> None:
-        if self._saving or self._confirming_leave or self.updates.downloading or getattr(self, "_task_dialog", None) is not None:
+        if (self._saving or self._confirming_leave or self.updates.downloading
+                or getattr(self, '_workflow_waiting', False) or getattr(self, "_task_dialog", None) is not None):
             event.ignore()
             return
         if getattr(self, "_conv_thread", None) is not None:
@@ -9248,7 +9265,13 @@ class MainWindow(QMainWindow):
             return
         reading_tab = self._active_tab()
         self._save_current_tab_state()
-        if self._confirm_leave_all_tabs():
+        if getattr(self, '_workflow_resume_close', False) or self._confirm_leave_all_tabs():
+            # Workflow edits can veto closing. Keep this reader alive while its
+            # child unwinds and do not ask twice about the same document edits.
+            session = getattr(self, '_workflow_session', None)
+            if session is not None and session.request_close():
+                event.ignore()
+                return
             package = getattr(self, '_pending_installer', None)
             if package is not None:
                 try:

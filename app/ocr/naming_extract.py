@@ -167,6 +167,18 @@ def _entity_text(text, stop_labels):
     return text[:min(positions)].strip() if positions else text
 
 
+def _region_row(row, boxes):
+    for line in row:
+        if not line.clips or any(x <= line.left and line.right <= right and y <= line.y <= bottom
+                                 for _, x, y, right, bottom in boxes):
+            yield line
+        else:
+            for box in boxes:
+                fragment = line.clips.get(box)
+                if fragment:
+                    yield fragment
+
+
 def candidates(profile, field, table, trace=None):
     """Explicit modes never fall through to a different source of values."""
     anchors = tuple(a.rstrip(' :') for a in field.anchors if a.rstrip(' :'))
@@ -201,6 +213,8 @@ def candidates(profile, field, table, trace=None):
                 column = None
                 active = not field.start
             page = number
+        if mode == 'region' and field.isolate:
+            row = list(_region_row(row, field.boxes(number)))
         scoped = [v for v in row if field.overlaps(v)]
         if field.start and any(m in v.text for v in scoped for m in field.start):
             active, column, below = True, None, None

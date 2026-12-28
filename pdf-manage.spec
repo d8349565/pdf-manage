@@ -20,6 +20,7 @@ from app.projecthistory import SNAPSHOT_FILE, commit_snapshot
 sys.path.insert(0, str(ROOT / "packaging"))
 from license_bundle import collect_license_data
 from build_assets import compact_catalogue, packed_png
+from build_workflow import ASSETS as WORKFLOW_ASSETS, WEB_DIR, build_bridge
 
 QT_TRANSLATIONS = {
     f"qtbase_{language.replace('-', '_')}.qm" for language in LANGUAGES if language not in ('auto', 'en')
@@ -167,11 +168,12 @@ def bundled_png(name):
 
 
 QT_LANGUAGES = sorted(set(LANGUAGES) - {"auto", "zh-CN"})
+workflow_binaries = build_bridge(ROOT / "build" / "workflow-webview-packaged")
 
 a = Analysis(
     [str(ROOT / "packaging" / "run.py")],
     pathex=[str(ROOT)],
-    binaries=[],
+    binaries=[(str(path), WEB_DIR) for path in workflow_binaries],
     # PyMuPDF 的 Python 模块和运行 DLL 会由 Analysis 收集。不要使用
     # collect_all()，否则会重复打包 25 MB DLL，并带入仅供开发的头文件和 .lib。
     datas=[(str(ROOT / "packaging" / "app.ico"), "."),
@@ -186,6 +188,9 @@ a = Analysis(
              for name in ("home.png", "zoom.png", "reading.png", "arrange.png", "sidebar.png", "ocr-install.png", "ocr-run.png",
                           "crop-select.png", "crop-place.png")]
           + list(bundled_catalogues())
+          + [(str(ROOT / WEB_DIR / name), WEB_DIR) for name in WORKFLOW_ASSETS]
+          + [(str(file), "app/workflow_templates")
+             for file in sorted((ROOT / 'app/workflow_templates').glob('*.workflow.json'))]
           + bundled_history()
           + [(str(Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name), 'PyQt6/Qt6/translations')
              for name in sorted(QT_TRANSLATIONS)

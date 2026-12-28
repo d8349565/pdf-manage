@@ -2,13 +2,34 @@
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import set_theme_style
+from html import escape
+from typing import NamedTuple
 from time import monotonic
 from threading import Event
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar,
+                             QPushButton, QVBoxLayout)
 
 from app import APP_NAME
+from app.filenameview import FileNameView
+
+
+class FileProgress(NamedTuple):
+    """Keep a file's display name separate from the changing progress message."""
+    stage: str
+    filename: str
+
+
+def file_report(progress, name):
+    if progress is None:
+        return None
+
+    def report(current, total, message):
+        # PdfStore reports both stand-alone stages and stages with a filename.
+        progress(current, total, FileProgress(message.removesuffix(' · '+name), name))
+
+    return report
 
 
 class TaskProgressDialog(QDialog):
@@ -20,6 +41,10 @@ class TaskProgressDialog(QDialog):
         self._cancelling = False
         self._cancellable = cancellable
         self.setObjectName('taskProgress')
+        self.file_label = None
+        initial_file = title.filename if isinstance(title, FileProgress) else ''
+        if isinstance(title, FileProgress):
+            title = title.stage
         self.setWindowTitle(title)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.CustomizeWindowHint | Qt.WindowType.WindowTitleHint)
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -30,6 +55,8 @@ class TaskProgressDialog(QDialog):
                 color: #536762; font-family: "Microsoft YaHei UI"; font-size: 12px; }
             QDialog#taskProgress QLabel#taskTitle { color: #173C36; font-size: 20px; font-weight: 600; }
             QDialog#taskProgress QLabel#taskBadge { color: #0F766E; font-size: 11px; font-weight: 600; }
+            QDialog#taskProgress QPlainTextEdit#progressFile { background: transparent; border: none;
+                color: #254C45; font-family: "Microsoft YaHei UI"; font-size: 13px; padding: 0; }
             QDialog#taskProgress QLabel#taskStage { color: #254C45; font-size: 14px; }
             QDialog#taskProgress QLabel#taskPercent { color: #0F766E; font-size: 14px; font-weight: 600; }
             QDialog#taskProgress QProgressBar { border: none; background: #E8F0ED;
@@ -52,6 +79,9 @@ class TaskProgressDialog(QDialog):
         heading = QLabel(title)
         heading.setObjectName('taskTitle')
         layout.addWidget(heading)
+        self.file_slot = QVBoxLayout()
+        self.file_slot.setSpacing(0)
+        layout.addLayout(self.file_slot)
         layout.addSpacing(24)
         row = QHBoxLayout()
         self.stage = QLabel(tr('正在准备…'))
@@ -86,10 +116,31 @@ class TaskProgressDialog(QDialog):
         self.cancel_button.clicked.connect(self.request_cancel)
         footer.addWidget(self.cancel_button)
         layout.addLayout(footer)
+        if initial_file:
+            self._display_file(initial_file)
+
+    def _display_file(self, name):
+        if self.file_label is None:
+            self.file_label = FileNameView(reserve=3, stable=True)
+            self.file_label.setObjectName('progressFile')
+            self.file_slot.addSpacing(10)
+            self.file_slot.addWidget(self.file_label)
+            self.file_label.ensurePolished()
+            self.stage.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            self.hint.setWordWrap(True)
+            self.layout().activate()
+        self.file_label.setFullText(name)
+        self._fit_message()
 
     def update_progress(self, current, total, message):
         if self._finished or self._cancelling:
             return
+        if isinstance(message, FileProgress):
+            self._display_file(message.filename)
+            message = message.stage
+        if self.file_label is not None:
+            self.stage.setTextFormat(Qt.TextFormat.PlainText)
+            self.stage.setToolTip('<qt>' + escape(message) + '</qt>')
         self.stage.setText(message)
         if total > 0:
             self.bar.setRange(0, total)
@@ -101,6 +152,18 @@ class TaskProgressDialog(QDialog):
             self.percent.setText(tr('处理中'))
             self.detail.setText(tr('此步骤耗时取决于文件大小，请稍候'))
 
+        self._fit_message()
+
+    def _fit_message(self):
+        if self.file_label is None:
+            return
+        self.layout().activate()
+        for label in (self.stage, self.detail, self.hint):
+            needed = label.heightForWidth(max(1, label.width()))
+            if needed > label.minimumHeight():
+                label.setMinimumHeight(needed)
+        self.adjustSize()
+
     def request_cancel(self):
         if self._finished or self._cancelling or not self._cancellable:
             return
@@ -111,6 +174,7 @@ class TaskProgressDialog(QDialog):
         self.detail.setText(tr('结束后自动关闭，请勿重复操作'))
         self.percent.setText(tr('取消中'))
         self.bar.setRange(0, 0)
+        self._fit_message()
         self.canceled.emit()
 
     def reject(self):
@@ -131,7 +195,7 @@ class TaskProgressDialog(QDialog):
 
 
 class OperationThread(QThread):
-    progress = pyqtSignal(int, int, str)
+    progress = pyqtSignal(int, int, object)
 
     def __init__(self, work, parent=None, *, cancellable=False):
         super().__init__(parent)

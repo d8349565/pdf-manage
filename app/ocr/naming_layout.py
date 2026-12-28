@@ -142,6 +142,9 @@ class Line:
     dividers: tuple = ()
     grid: Grid | None = field(default=None, compare=False, repr=False)
     source: str = 'text'
+    # Native PDF words can contain both a label and its value. Only region
+    # rules consume the clipped fragments. Other rules see the intact line.
+    clips: dict | None = field(default=None, compare=False, repr=False)
 
     @property
     def x(self):

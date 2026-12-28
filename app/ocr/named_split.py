@@ -24,7 +24,10 @@ def _native(store, ref, number, cancel, profiles=()):
         extra = pdf.Matrix(1, 1).prerotate(ref.rotation)
         rect = page.rect * extra
         matrix = page.rotation_matrix * extra
-        words = page.get_text('words')
+        regions = {box for p in profiles if p.reads(number) for f in p.fields
+                   if f.isolate for box in f.boxes(number)}
+        textpage = store._textpage_for_page(ref, page, pdf.TEXTFLAGS_WORDS) if regions else None
+        words = textpage.extractWORDS() if textpage is not None else page.get_text('words')
         grid = None
         if words and any(f.needs_grid for p in profiles for f in p.fields):
             try:
@@ -39,6 +42,31 @@ def _native(store, ref, number, cancel, profiles=()):
                 continue
             lines.append(Line(_clean(text), (box.x0-rect.x0)/rect.width, (box.y0-rect.y0)/rect.height,
                               (box.x1-rect.x0)/rect.width, (box.y1-rect.y0)/rect.height, page=number, grid=grid))
+        result = _merge_words(lines, grid, rect)
+        if regions and result:
+            inverse = ~matrix
+            for i, line in enumerate(result):
+                check_cancel(cancel)
+                clips = {}
+                for box in regions:
+                    _, left, top, right, bottom = box
+                    if not top <= line.y <= bottom or left <= line.left and line.right <= right:
+                        continue
+                    x, end = max(left, line.left), min(right, line.right)
+                    if end <= x:
+                        continue
+                    # TextPage is in the unrotated coordinate system. Use the
+                    # original baseline to exclude adjacent rows in a tall box.
+                    area = pdf.Rect(rect.x0+x*rect.width, rect.y0+max(top, line.top)*rect.height,
+                                    rect.x0+end*rect.width, rect.y0+min(bottom, line.bottom)*rect.height)
+                    value = _clean(textpage.extractTextbox(area * inverse))
+                    clips[box] = replace(line, text=value, left=x, right=end) if value else None
+                if clips:
+                    result[i] = replace(line, clips=clips)
+        return result, has_images
+
+
+def _merge_words(lines, grid, rect):
     # Join neighbouring glyphs in existing OCR layers, never a whole table row.
     result = []
     for row in rows(lines):
@@ -55,7 +83,7 @@ def _native(store, ref, number, cancel, profiles=()):
                 result.append(prev)
                 prev = line
         result.append(prev)
-    return result, has_images
+    return result
 
 
 def _pixels(store, ref, dpi, cancel):
@@ -506,6 +534,7 @@ class _Reader:
         original = Path(pages[group[0]].source_path).stem
         profile = None
         evidence = []
+        box_reads = {}
         scans = {}
         turns = {}
         uncertain_cover = False
@@ -559,6 +588,14 @@ class _Reader:
             if profile and profile.reads(number):
                 evidence.extend(lines)
                 if isinstance(prepared, _Scan):
+                    # Anchor-based rules require a wider scan. Keep it for layout
+                    # matching but never pass its label+value lines to a new
+                    # workflow box. Batch all such boxes in one masked read.
+                    boxes = tuple(f for f in profile.fields if f.isolate and f.boxes(number))
+                    if boxes and any(not f.regions for p in candidates for f in p.fields if p.reads(number)):
+                        sheet = first if number == 1 else prepared
+                        mask = replace(profile, keywords=(), fields=boxes)
+                        _, box_reads[number] = self.read(_Scan(sheet.original), number, (mask,), original)
                     scans[number] = (ref, angle or 0, first if number == 1 else None)
         if not profile:
             item = Suggestion('', '', tr('未匹配到唯一规则'))
@@ -570,7 +607,7 @@ class _Reader:
                 recheck = self._rechecks(first, profiles, profile)
             elif scans:
                 recheck = self._group_rechecks(scans, evidence, profiles, profile)
-            item = suggest(profile, evidence, original, recheck=recheck, diagnose=self.diagnose)
+            item = suggest(profile, evidence, original, recheck=recheck, diagnose=self.diagnose, box_reads=box_reads)
         if profile is not None:
             # Imported profiles may share a display name. Keep the actual winner.
             item = replace(item, profile_index=next(i for i, p in enumerate(profiles) if p is profile))
@@ -616,6 +653,14 @@ def preview_reader(store, pages, cancel):
             store.require_operation(selected, 'modify')
             reader.auto_rotate = auto_rotate
             reader.manual_turns = manual_turns or {}
+            if profiles is None:
+                # An empty layout only needs its visible sheet turned upright.
+                # No text extraction, attachment scan or filename suggestion yet.
+                row, = group
+                angle = reader.manual_turns.get(row)
+                if angle is None and auto_rotate and not pages[row].rotation:
+                    angle = reader._continuation_turn(pages[row])
+                return Suggestion('', '', profile_index=0, turns=((row, angle),))
             first = reader.cover(pages, group, profiles)
             return reader.group(pages, group, profiles, lambda _: None, first)
 

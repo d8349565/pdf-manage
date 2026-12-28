@@ -64,6 +64,8 @@ The current source shows a tab close button even for a single PDF and returns to
 
 ## Common Workflows
 
+- **My workflows** (current source). Each saved workflow has a named button on the right side of Home. Six workflows fit at once even at the minimum window size. Drop PDFs on the named button to run it and save copies immediately. Use Tools → My workflows to choose a workflow or OCR configuration for the current file. The separate editor lets you arrange steps and preview samples without saving copies. The local editor requires Microsoft Edge WebView2 Runtime. Scanned documents require the offline OCR component. See the [workflow guide in Chinese](docs/USAGE.md#我的工作流).
+
 - **Merge open PDFs:** Use the merge-open-files command in the **Page** menu, select documents, arrange their order, and save the merged result. Unsaved page and annotation edits in the selected tabs are included; the original files and tabs are retained. The current source also offers a toolbar shortcut.
 - **Interleave two PDFs** from the **Page** menu to combine pages in A1, B1, A2, B2 order. Move B to the top to start with B. Any remaining pages follow at the end.
 - **Compare document revisions:** Choose **Tools → Compare Two PDFs (Experimental)…**, select or drop the old and new files, and inspect each difference against the original page. Save tab edits first for them to participate in the comparison. [Comparison guide (中文)](docs/PDFCOMPARE.md)

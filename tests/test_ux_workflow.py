@@ -168,8 +168,11 @@ def test_required_copy_rejects_reselecting_source(arranged, source, monkeypatch)
 
 
 def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
-    tasks = {b.task: b for b in window.findChildren(HomeTask)}
-    assert set(tasks) == {'merge', 'split', 'images', 'print', 'compress', 'ocr', 'more', 'named_split'}
+    buttons = window.findChildren(HomeTask)
+    tasks = {b.task: b for b in buttons if b.task != 'saved_workflow'}
+    assert any(b.isVisible() and getattr(b.item, 'featured', False)
+               for b in buttons if b.task == 'saved_workflow')
+    assert set(tasks) == {'merge', 'split', 'images', 'print', 'compress', 'ocr', 'more', 'named_split', 'workflow'}
     assert not window.workbench_bar.isVisible()
     calls = []
     monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: calls.append(a[1]) or ('', ''))
@@ -188,12 +191,14 @@ def test_home_actions_and_keyboard_search(window, qapp, monkeypatch):
     bindings = window.shortcut_manager.values()
     bindings['app.find_command'] = ['F7']
     assert not window.shortcut_manager.apply(bindings)
-    assert 'F7' in tasks['more'].text() and 'F7' in tasks['more'].toolTip()
+    assert tasks['more'].key_label.isVisible() and tasks['more'].key_label.text() == 'F7'
+    assert 'F7' in tasks['more'].toolTip()
     tasks['more'].click()
     assert palette.isVisible()
     palette.reject()
     bindings['app.find_command'] = []
     assert not window.shortcut_manager.apply(bindings)
+    assert tasks['more'].key_label.isHidden()
     assert tasks['more'].text() == tasks['more'].accessibleName()
 
 

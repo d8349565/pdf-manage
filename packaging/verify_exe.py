@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from app import APP_IS_PRERELEASE, APP_NAME, APP_EXE_NAME, APP_SLUG, APP_VERSION_PARTS, __version__
 from license_bundle import verify_license_bundle
 from build_assets import compact_catalogue, packed_png
+from build_workflow import verify_workflow
 
 
 def main() -> None:
@@ -75,6 +76,7 @@ def main() -> None:
     internal = exe.parent / "_internal"
     assert internal.is_dir(), "Missing _internal dependency directory"
     license_files = verify_license_bundle(internal)
+    verify_workflow(internal)
     names = set(archive.toc) | {p.relative_to(internal).as_posix()
                                 for p in internal.rglob("*") if p.is_file()}
     assert any("qwindows.dll" in n for n in names)
@@ -93,6 +95,12 @@ def main() -> None:
                      "app.themes", "app.updateui", "app.immersivereading", "app.signatureinfo", "app.signatureui",
                      "app.quickstartui", "app.contributionui", "app.filesplitui",
                      "app.namedsplitui", "app.namingstudio", "app.ocr.named_split", "app.ocr.naming",
+                     "app.workflow", "app.workflowui", "app.workfloweditor", "app.workflowweb",
+                     "app.workflowjobs", "app.workflowreview", "app.workflowlibrary", "app.workflowcommit",
+                     "app.workflowrun", "app.workflowmodules", "app.workflowocr", "app.workflowhost",
+                     "app.workflowcompute", "app.workflowtemplates", "app.workflowtransfer",
+                     "app.workflowoutput", "app.workflowprint", "app.printing",
+                     "multiprocessing.spawn", "multiprocessing.connection",
                      "app.readingcache", "app.annotcrop", "app.annotcropui",
                      "app.colorcleanup", "app.colorcleanupui", "app.replacementui",
                      "app.translation.config", "app.translation.client", "app.translation.extractor",
@@ -130,7 +138,8 @@ def main() -> None:
         assert not any(unwanted.lower() in n.lower() for n in names), unwanted
 
     (ROOT / "build").mkdir(exist_ok=True)
-    report = {"ok": True, "checks": ["x64 PE resources, version, icons, packaged dependencies and license notices"],
+    report = {"ok": True, "checks": ["x64 PE resources, version, icons, packaged dependencies and license notices",
+                                    "workflow editor assets, native x64 bridge and its DLL dependencies"],
               "license_files": len(license_files),
               "runtime_tests": "not_run", "functional_tests": "not_run"}
     if args.skip_runtime or not args.run_runtime:

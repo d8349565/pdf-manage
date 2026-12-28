@@ -11,6 +11,11 @@ from app.themes import ui_color
 
 # Legacy 24×24 outline glyphs keep their original rendering inset.
 _PATHS: dict[str, str] = {
+    'field-date': ('<rect x="3" y="5" width="18" height="16" rx="2"/>'
+                   '<path d="M7.5 3v4m9-4v4M3 10h18M7.5 14h2m3 0h2m-7 3h2"/>'),
+    'field-entity': ('<path d="M3 21h18M5 21V4l10-1v18m0-12h4v12M9 21v-4h2v4"/>'
+                     '<path d="M8.5 8h.2m3-.3h.2m-3.4 4.8h.2m3-.3h.2" stroke-width="2.3"/>'),
+    'field-id': '<path d="M10 3 6 21m12-18-4 18M4 9h17M3 15h17"/>',
     'help': (
         '<circle cx="12" cy="12" r="6.5"/>'
         '<path d="M9.85 10.25a2.2 2.2 0 1 1 3.55 1.78c-.83.62-1.4.85-1.4 1.47"/>'
@@ -35,6 +40,7 @@ _PATHS: dict[str, str] = {
         '<rect width="13" height="13" x="8" y="8" rx="2"/>'
         '<path d="M4 16V6a2 2 0 0 1 2-2h10"/>'
     ),
+    "workflow-run": '<path d="M6 5.5a1.5 1.5 0 0 1 2.3-1.27l11 6.5a1.5 1.5 0 0 1 0 2.54l-11 6.5A1.5 1.5 0 0 1 6 18.5z"/>',
     "layout-grid": (
         '<rect width="7" height="7" x="4" y="4" rx="1.5"/>'
         '<rect width="7" height="7" x="13" y="4" rx="1.5"/>'

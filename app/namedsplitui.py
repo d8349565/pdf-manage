@@ -116,7 +116,7 @@ class NamingSettings(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
-        hint(layout, tr('按规则命名，默认保存到原文件旁的新文件夹'))
+        self.intro = hint(layout, tr('按规则命名，默认保存到原文件旁的新文件夹'))
         row = QHBoxLayout()
         self.path = ConfigPicker()
         self.path.activated.connect(lambda: self.set_path(self.path.currentData()))

@@ -83,6 +83,17 @@ def messages():
                     and node.func.id in ('tr', 'mark_text') and node.args
                     and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
                 result.setdefault(node.args[0].value, []).append(f'{path.relative_to(ROOT).as_posix()}:{node.lineno}')
+    # The WebView only receives the literal labels used by the bundled page.
+    from app.workflowweb import interface_messages
+    web = ROOT / 'app' / 'workflow_web' / 'editor.js'
+    for text, lineno in interface_messages(web.read_text(encoding='utf-8')).items():
+        result.setdefault(text, []).append(f'app/workflow_web/editor.js:{lineno}')
+    for path in sorted((ROOT / 'app/workflow_templates').glob('*.workflow.json')):
+        recipe = json.loads(path.read_text('utf-8'))
+        labels = [recipe['name'], *(s['pattern'] for s in recipe['steps']
+                                    if s['kind'] == 'folder' and '{' not in s['pattern'])]
+        for text in labels:
+            result.setdefault(text, []).append(path.relative_to(ROOT).as_posix())
     # Metadata remains untranslated so persisted IDs and selectors stay stable.
     from app.shortcutcommands import COMMANDS, SCOPE_LABELS, scope_label
     for command in COMMANDS.values():

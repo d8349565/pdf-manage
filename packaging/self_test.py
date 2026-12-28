@@ -336,11 +336,14 @@ def self_test(report_path: Path, ocr_runtime: Path | None = None) -> int:
                     recovery_store.close_all()
                 report['checks'].append('unknown-signature recovery into an editable image document without touching the original')
                 from PyQt6.QtWidgets import QToolButton
-                toolbar = window.navigation_bar.parentWidget()
-                tools = {b.accessibleName(): b for b in toolbar.findChildren(QToolButton)}
-                assert all(name in tools for name in ("左转所选页", "右转所选页", "删除所选页",
-                                                       "提取所选页", "拆分文件", "PDF 转 Excel"))
-                report["checks"].append("common page tools in the top toolbar")
+                # The narrow reader moves the file tools to the tab row.
+                tools = {b.accessibleName() for row in (window.workbench_bar, window.tab_bar)
+                         for b in row.findChildren(QToolButton) if b.isVisibleTo(window)}
+                assert {"左转所选页", "右转所选页", "删除所选页", "提取所选页", "拆分文件", "朗读"} <= tools, tools
+                assert "PDF 转 Excel" not in tools and window.convert_action.isEnabled()
+                assert any(action.menu() and window.convert_action in action.menu().actions()
+                           for action in window._menubar.actions())
+                report["checks"].append("reader toolbar, read aloud and Excel conversion menu")
                 from app.compression import CompressionDialog
                 compression = CompressionDialog(window)
                 try:
