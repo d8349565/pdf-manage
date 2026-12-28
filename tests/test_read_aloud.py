@@ -81,6 +81,8 @@ def wait_ready(player):
 def start(window):
     button = window.aloud_button
     assert button.isVisible() and button.accessibleName() == '朗读'
+    assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+    assert not button.text() and not button.icon().isNull()
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     player = window._aloud
     wait_ready(player)
@@ -138,7 +140,8 @@ def test_current_page_pause_resume_step_back_and_stop(reader):
     speaker = player.speaker
     player.bar.stop.click()
     assert not player.timer.isActive() and not speaker.active
-    assert reader.aloud_button.text() == '朗读' and reader.preview_view.spoken_line is None
+    assert reader.aloud_button.accessibleName() == '朗读' and reader.preview_view.spoken_line is None
+    assert not reader.aloud_button.text() and reader._active_aloud() is None
 
 
 def test_selected_text_never_leaks_into_surrounding_document(reader):
@@ -175,9 +178,11 @@ def test_voice_rate_remembered_and_switches_never_autoplay(reader, tmp_path):
     reader.aloud_button.click()
     assert reader.open_files_in_tabs([make_book(tmp_path / 'second.pdf')])
     assert player.bar.isHidden() and player.speaker.paused
+    assert reader._active_aloud() is None
     assert reader.preview_view.spoken_line is None
     reader.step_tab(-1)
-    assert player.paused and reader.aloud_button.text() == '继续'
+    assert player.paused and reader.aloud_button.accessibleName() == '继续'
+    assert reader._active_aloud() is player
     reader._window_settings.sync()
     reopened = MainWindow(resume_last=False)
     try:
@@ -305,6 +310,9 @@ def test_context_menu_from_selection_continues_after_it(reader, tmp_path, monkey
     assert reader.open_files_in_tabs([wrapped_book(tmp_path / 'menu.pdf')])
     reader.store.text_snapshot(reader.ws.pages[0], include_tables=False)
     reader.store.prepare_annotations(reader.ws.pages[0])
+    player = start(reader)
+    player.bar.play.click()
+    assert player.paused
     view = reader.preview_view
     vp = view.viewport()
     a, b = [view.mapFromScene(view.page_rects[0].topLeft() + QPointF(x, 210)) for x in (126, 183)]
@@ -327,6 +335,7 @@ def test_context_menu_from_selection_continues_after_it(reader, tmp_path, monkey
 
     invoke('从选区开头往下读', b - (b - a) / 4)
     p = reader._aloud
+    assert not p.paused
     assert not p.selection and p.speaker.spoken[-1][0] == '将采用新制定的图书管理制度规范。'
     finish_sentence(p)
     assert p.speaker.spoken[-1][0] == '最后一句。'
@@ -425,7 +434,7 @@ def test_bar_avoids_last_line_and_rotated_pages_use_display_coordinates(reader, 
     reader.ws.undo_stack.undo()
 
 
-def test_read_aloud_has_label_and_stable_controls_with_large_font(reader, qapp):
+def test_read_aloud_uses_stable_icons_and_accessible_names_with_large_font(reader, qapp):
     from app.themes import current_theme, current_font_scale, theme_manager
     from PyQt6.QtCore import QPoint, QRect
 
@@ -435,12 +444,16 @@ def test_read_aloud_has_label_and_stable_controls_with_large_font(reader, qapp):
         reader.resize(980, 680)
         qapp.processEvents()
         player = start(reader)
-        assert reader.aloud_button.toolButtonStyle().name != 'ToolButtonIconOnly'
-        assert reader.aloud_button.height() == reader.search_button.height()
+        button = reader.aloud_button
+        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert not button.text() and button.accessibleName() == '暂停' and '暂停' in button.toolTip()
+        assert button.size() == reader.search_button.size()
+        playing = button.geometry()
         assert player.bar.play.height() >= 36
         before = player.bar.play.mapTo(reader, QPoint())
         player.bar.play.click()
         qapp.processEvents()
+        assert button.geometry() == playing and not button.text() and button.accessibleName() == '继续'
         assert player.bar.play.mapTo(reader, QPoint()) == before
         reader.immersive.auto_action.setChecked(False)
         reader.act_pages.setChecked(True)

@@ -243,9 +243,10 @@ class ReadAloud(QObject):
             label, icon = tr('朗读'), 'read-aloud'
             tip = tr('点击朗读，右键下载或切换音色')
         button = self.host.aloud_button
-        self.bar.label(button, label, icon)
+        button.setAccessibleName(label)
+        button.setIcon(toolbar_icon(icon, '#0F766E', button.iconSize().width()))
         button.setToolTip(tip)
-        button.setStatusTip(tip)
+        button.setStatusTip(tip.replace('\n', ' · '))
 
     def sync(self):
         if self.state == 'idle':

@@ -209,6 +209,17 @@ def test_page_menu_opens_full_text_search(reader, monkeypatch):
     assert not reader.ws.dirty
 
 
+def test_idle_and_voice_picker_hide_reading_actions(reader, monkeypatch):
+    for initialized in (False, True):
+        if initialized:
+            reader._ensure_aloud()
+        assert '从这里朗读' not in menu_at(reader, monkeypatch, 92, 102)
+        select(reader)
+        assert '从选区开头往下读' not in menu_at(reader, monkeypatch, 92, 102)
+        reader.text_selection.clear()
+        assert (reader._aloud is not None) == initialized
+
+
 @pytest.mark.parametrize('label,value', [('金黄', '#eab308'), ('亮黄', '#ffff00'),
                                          ('绿色', '#60e685'), ('红色', '#ff6969')])
 def test_highlight_palette_writes_selected_color_and_keeps_it_after_undo(reader, monkeypatch, tmp_path, label, value):

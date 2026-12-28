@@ -236,9 +236,9 @@ class TextSelection(QObject):
         point, self.start = self.start, None
         self._layout = None
         if not self.text:
-            reader = getattr(self.host, '_aloud', None)
+            reader = self.host._active_aloud()
             jump = (point is not None and not self._dragging and not self.selecting_translation
-                    and reader and reader.state == 'playing' and not reader.selection and reader._current())
+                    and reader is not None and not reader.selection)
             if jump:
                 index = self.page_index
                 local = point - self.view.page_rects[index].topLeft()
@@ -421,7 +421,8 @@ class TextSelection(QObject):
 
     def _read_on(self):
         self.sync()
-        if not self.quads or self.selecting_translation or self.page_index is None:
+        reader = self.host._active_aloud()
+        if reader is None or not self.quads or self.selecting_translation or self.page_index is None:
             return
         # Anchor at the start of the first painted band, including reversed selections.
         a, b, c, d = (QPointF(*p) for p in self.quads[0])
@@ -429,7 +430,7 @@ class TextSelection(QObject):
         along = (b + d) / 2 - start
         point = start + along / max(2., abs(along.x()) + abs(along.y()))
         local = QTransform(*self.snapshot['matrix']).map(point)
-        self.host._ensure_aloud().read_from(self.page_index, local)
+        reader.read_from(self.page_index, local)
 
     def menu(self, position):
         self.sync()
@@ -447,7 +448,7 @@ class TextSelection(QObject):
             menu.addAction(tr('复制为单段文字')).triggered.connect(lambda: self.copy(as_paragraph=True))
             menu.addSeparator()
             if self.text.strip():
-                if self.quads:
+                if self.quads and self.host._active_aloud() is not None:
                     menu.addAction(tr('从选区开头往下读')).triggered.connect(self._read_on)
                 menu.addAction(tr('在文档中查找')).triggered.connect(self.search_in_document)
             t_binding = self.host.shortcut_manager.label('reader.translate_selection')

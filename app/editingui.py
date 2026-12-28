@@ -2223,9 +2223,11 @@ class AnnotationTools(QWidget):
         ref = pages[index]
         local = point - self.view.page_rects[index].topLeft()
         menu = CommandMenu(self.view)
-        read = menu.addAction(tr('从这里朗读'))
-        read.setEnabled(not self.host.store.operation_reason(pages, 'copy'))
-        menu.addSeparator()
+        read = None
+        if self.host._active_aloud() is not None:
+            read = menu.addAction(tr('从这里朗读'))
+            read.setEnabled(not self.host.store.operation_reason(pages, 'copy'))
+            menu.addSeparator()
         previous = menu.addAction(tr('上一组页面') if self.view.spread else tr('上一页'))
         following = menu.addAction(tr('下一组页面') if self.view.spread else tr('下一页'))
         previous.setEnabled(group.start > 0)
@@ -2244,8 +2246,10 @@ class AnnotationTools(QWidget):
             menu.deleteLater()
         if self.host.ws.pages is not pages or index >= len(pages) or pages[index] is not ref:
             return True
-        if chosen is read:
-            self.host._ensure_aloud().read_from(index, local)
+        if read is not None and chosen is read:
+            reader = self.host._active_aloud()
+            if reader is not None:
+                reader.read_from(index, local)
         elif chosen is previous:
             self.host.go_to_page(self.view.pages_in_spread(group.start - 1).start + 1)
         elif chosen is following:

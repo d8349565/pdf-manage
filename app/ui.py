@@ -4121,18 +4121,11 @@ class MainWindow(QMainWindow):
         self.search_button.setFixedSize(28, 28)
         document.addWidget(self.search_button)
         self._aloud = None
-        self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud)
-        self.aloud_button.setText(tr('朗读'))
+        self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud, source_size=ICON_PX)
+        self.aloud_button.setFixedSize(28, 28)
         self.aloud_button.setToolTip(tr('点击朗读，右键下载或切换音色'))
-        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.aloud_button.setIconSize(QSize(20, 20))
         self.aloud_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.aloud_button.customContextMenuRequested.connect(self._aloud_voices)
-        set_theme_style(self.aloud_button, '''
-            QToolButton { background: #E6F7F4; border: 1px solid #C8DDD0; font-weight: 600; }
-            QToolButton:hover { background: #CCFBF1; border-color: #99B2AC; }
-            QToolButton:focus { border: 2px solid #0D9488; }
-        ''')
         document.addWidget(self.aloud_button)
         self.translation_button = self._action_btn(self.act_translation)
         self.translation_button.setFixedSize(28, 28)
@@ -4201,6 +4194,11 @@ class MainWindow(QMainWindow):
             self._aloud = ReadAloud(self)
         return self._aloud
 
+    def _active_aloud(self):
+        # Opening the voice picker creates a reader but does not start playback.
+        reader = self._aloud
+        return reader if reader is not None and reader.state == 'playing' and reader._current() else None
+
     def _aloud_voices(self, point):
         self._ensure_aloud().bar.voice.menu().popup(self.aloud_button.mapToGlobal(point))
 
@@ -4250,11 +4248,6 @@ class MainWindow(QMainWindow):
         files.layout().setSpacing(bar.layout().spacing())
         self.navigation_bar.layout().setSpacing(4 if compact else 8)
         self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
-        speech_width = max(self.aloud_button.fontMetrics().horizontalAdvance(text)
-                           for text in (tr('朗读'), tr('暂停'), tr('继续')))
-        self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if compact
-                                             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.aloud_button.setFixedSize(speech_width + (10 if compact else 40), 28)
         self.translation_button.setVisible(not arrange and bool(self._translation_ready))
         self._document_actions.invalidate()
         expanded = self.isMaximized() and not arrange and self.width() >= 1100
@@ -4291,10 +4284,6 @@ class MainWindow(QMainWindow):
             place(files, self.tab_bar, self.tab_bar.layout().indexOf(views))
         else:
             place(files, bar, bar.layout().indexOf(self.top_page_buttons[-1]) + 1)
-        if show_speech and bar.layout().minimumSize().width() > self.width():
-            self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-            self.aloud_button.setFixedSize(28, 28)
-            self._document_actions.invalidate()
 
     def open_export_tool(self, index: int) -> None:
         self._ensure_tools()
