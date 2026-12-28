@@ -27,10 +27,10 @@ def window(qapp):
     qapp.processEvents()
 
 
-def _make_pdf(path, pages=8):
+def _make_pdf(path, pages=8, size=(300, 400)):
     with pymupdf.open() as doc:
         for i in range(pages):
-            page = doc.new_page(width=300, height=400)
+            page = doc.new_page(width=size[0], height=size[1])
             page.insert_text((40, 80), f"Page {i + 1}")
         doc.save(path)
 
@@ -63,9 +63,9 @@ def _plain_wheel(view, delta=120):
     view.wheelEvent(event)
 
 
-def _prepare_sidebar(window, qapp, tmp_path, *, width=520):
+def _prepare_sidebar(window, qapp, tmp_path, *, width=520, pages=8, size=(300, 400)):
     src = tmp_path / "sidebar-grid.pdf"
-    _make_pdf(src)
+    _make_pdf(src, pages, size)
     assert window._load_one(str(src))
     window.immersive.auto_action.setChecked(False)
     window.act_pages.setChecked(True)
@@ -81,6 +81,20 @@ def _prepare_sidebar(window, qapp, tmp_path, *, width=520):
     return window.left_view
 
 
+def _first_row(view):
+    rects = [view.visualRect(view.model().index(i)) for i in range(view.model().rowCount())]
+    return [rect for rect in rects if rect.top() == rects[0].top()]
+
+
+def _assert_filled_row(view):
+    row = _first_row(view)
+    right = view.viewport().width() - row[-1].right() - 1
+    assert abs(row[0].left() - right) <= 1
+    assert max(rect.width() for rect in row) - min(rect.width() for rect in row) <= 1
+    assert view.horizontalScrollBar().maximum() == 0
+    return len(row)
+
+
 def test_sidebar_list_starts_single_column_while_arrange_wraps(qapp):
     side = PageListView(False)
     arrange = PageListView(True)
@@ -93,6 +107,7 @@ def test_sidebar_list_starts_single_column_while_arrange_wraps(qapp):
 def test_ctrl_wheel_zooms_sidebar_thumbs_plain_wheel_does_not(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=520)
     before = view.iconSize().width()
+    columns = _assert_filled_row(view)
     arrange_before = window._arrange_zoom
 
     _plain_wheel(view, delta=-480)
@@ -102,17 +117,17 @@ def test_ctrl_wheel_zooms_sidebar_thumbs_plain_wheel_does_not(window, qapp, tmp_
 
     _ctrl_wheel(view, delta=-120)
     qapp.processEvents()
-    assert view.iconSize().width() == round(before / ARRANGE_ZOOM_STEP)
+    assert _assert_filled_row(view) == columns + 1
     assert view.iconSize().width() < before
     assert window._arrange_zoom == arrange_before
 
 
-def test_widening_sidebar_keeps_thumb_size_and_adds_columns(window, qapp, tmp_path):
+def test_widening_sidebar_fills_rows_without_overwriting_preference(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=280)
     _ctrl_wheel(view, -480)
     qapp.processEvents()
-    thumb = view.iconSize().width()
-    assert thumb < window._sidebar_w
+    columns = _assert_filled_row(view)
+    preferred = window._sidebar_thumb_w
 
     split = window.reader_split
     total = sum(split.sizes()) or 1000
@@ -121,14 +136,27 @@ def test_widening_sidebar_keeps_thumb_size_and_adds_columns(window, qapp, tmp_pa
     window._fit_thumbs()
     qapp.processEvents()
 
-    assert view.iconSize().width() == thumb
+    assert window._sidebar_thumb_w == preferred
     assert view.isWrapping()
     assert view.flow() == QListView.Flow.LeftToRight
-    first = view.visualRect(window.model.index(0))
-    second = view.visualRect(window.model.index(1))
-    assert first.top() == second.top(), "zoomed-out wide sidebar should place page 2 on the same row"
-    wide_cols = max(1, view.viewport().width() // max(1, first.width()))
-    assert wide_cols >= 2
+    assert _assert_filled_row(view) > columns
+
+
+def test_five_landscape_pages_fill_three_columns_and_align_last_row(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=361, pages=5, size=(620, 400))
+    _ctrl_wheel(view, -1440)
+    qapp.processEvents()
+    assert _assert_filled_row(view) == 3
+    for i in (0, 1):
+        first = view.visualRect(window.model.index(i))
+        last = view.visualRect(window.model.index(i + 3))
+        assert (last.left(), last.right()) == (first.left(), first.right())
+        assert last.top() > first.bottom()
+    for delta, count in ((120, 2), (120, 1), (-120, 2), (-120, 3)):
+        _ctrl_wheel(view, delta)
+        qapp.processEvents()
+        assert _assert_filled_row(view) == count
+    assert not window.ws.dirty
 
 
 def test_arrange_ctrl_wheel_zoom_still_independent(window, qapp, tmp_path):
@@ -153,15 +181,21 @@ def test_default_sidebar_reaches_two_columns_and_reverses_at_limits(window, qapp
     for _ in range(15):
         _ctrl_wheel(view, -120)
     qapp.processEvents()
-    assert view.iconSize().width() == THUMB_MIN_W
-    assert view.visualRect(window.model.index(0)).top() == view.visualRect(window.model.index(1)).top()
+    smallest = view.iconSize().width()
+    assert smallest >= THUMB_MIN_W
+    columns = _assert_filled_row(view)
+    assert columns >= 2
     _ctrl_wheel(view, 120)
-    assert view.iconSize().width() > THUMB_MIN_W
+    qapp.processEvents()
+    assert view.iconSize().width() > smallest
+    assert _assert_filled_row(view) == columns - 1
     for _ in range(15):
         _ctrl_wheel(view, 120)
     assert view.iconSize().width() == window._sidebar_w
     assert not view.isWrapping()
     _ctrl_wheel(view, -120)
+    qapp.processEvents()
+    assert _assert_filled_row(view) == 2
     assert view.iconSize().width() < window._sidebar_w
     assert not window.ws.dirty
 

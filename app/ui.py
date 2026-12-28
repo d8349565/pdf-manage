@@ -2090,6 +2090,7 @@ class PageListModel(QAbstractListModel):
         self.signals = RenderSignals()
         self.signals.done.connect(self._on_thumb)
         self.icon_w = THUMB_W
+        self._sidebar_widths = ()
         self.arrange = False
         self.dpr = 1.0
         # 比例同样按 (源文件, 原页码, 旋转) 缓存：转过之后 key 变了，比例自然重算。
@@ -2126,7 +2127,9 @@ class PageListModel(QAbstractListModel):
             return tr('{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}', p0=f'{name}', p1=f'{page.source_page + 1}', p2=f'{page.rotation}', p3=f'{note}')
         if role == Qt.ItemDataRole.SizeHintRole:
             box = self._thumb_box(page)
-            return QSize(box.width() + THUMB_ITEM_W_PAD, box.height() + THUMB_ITEM_H_PAD)
+            width = (self._sidebar_widths[index.row() % len(self._sidebar_widths)]
+                     if self._sidebar_widths else box.width())
+            return QSize(width + THUMB_ITEM_W_PAD, box.height() + THUMB_ITEM_H_PAD)
         return None
 
     def flags(self, index: QModelIndex):
@@ -2193,13 +2196,14 @@ class PageListModel(QAbstractListModel):
             self._ratios = {k: v for k, v in self._ratios.items() if k in live}
         self.endResetModel()
 
-    def set_icon_width(self, width: int, arrange: bool | None = None) -> None:
+    def set_icon_width(self, width: int, arrange: bool | None = None, *, sidebar_widths=()) -> None:
         width = max(THUMB_MIN_W, int(width))
         arrange = self.arrange if arrange is None else arrange
-        if width == self.icon_w and arrange == self.arrange:
+        if width == self.icon_w and arrange == self.arrange and sidebar_widths == self._sidebar_widths:
             return
         self.icon_w = width
         self.arrange = arrange
+        self._sidebar_widths = sidebar_widths
         self.shown.clear()
         self._shown_bytes = 0
         self._placeholders.clear()
@@ -5777,7 +5781,7 @@ class MainWindow(QMainWindow):
         # 按控件宽度算，不按 viewport 宽度：滚动条一出现 viewport 就变窄，宽度跟着变会
         # 和「滚动条要不要出现」互相追，侧栏会一直抖。详见 sidebar_thumb_width。
         self._sidebar_w = view.sidebar_width()
-        # 首次展开时填满单列。之后只改变可用宽度，窄栏临时限宽，拉宽时恢复。
+        # 首次展开以单列为准。栏宽变化只调整排版，不覆盖用户选择的大小。
         if not self._sidebar_thumb_w:
             self._sidebar_thumb_w = self._sidebar_w
         self._apply_thumb_size()
@@ -5785,17 +5789,25 @@ class MainWindow(QMainWindow):
     def _arrange_width(self) -> int:
         return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
 
-    def _sidebar_thumb_width(self) -> int:
-        return min(self._sidebar_thumb_w or self._sidebar_w, self._sidebar_w)
+    def _sidebar_column_widths(self, steps: int = 0) -> tuple[int, ...]:
+        # _sidebar_w 是单列净宽。加回一份内边距和间距，按每列实际占宽均分。
+        pad = THUMB_ITEM_W_PAD + THUMB_LIST_SPACING
+        # QListView 换行时会把恰好贴住右边界的末项移到下一行。
+        space = self._sidebar_w + pad - 1
+        preferred = (self._sidebar_thumb_w or self._sidebar_w) + pad
+        limit = max(1, min(self.model.rowCount(), space // (THUMB_MIN_W + pad)))
+        columns = max(1, min(limit, (space + preferred // 2) // preferred))
+        # 滚轮每格增减一列，避免缩放后仍被吸附回同一列数。
+        columns = max(1, min(limit, columns - steps))
+        if columns == 1:
+            return (self._sidebar_w,)
+        pitch, extra = divmod(space, columns)
+        width = pitch - pad
+        # 余下的像素分给最后几列，每行使用同一组列宽，末行不单独拉伸。
+        return (width,) * (columns - extra) + (width + 1,) * extra
 
-    def _active_width(self) -> int:
-        """两个视图共用一份缩略图位图，渲染尺寸跟着当前看得见的那个视图走。"""
-        return self._arrange_width() if self._in_arrange() else self._sidebar_thumb_width()
-
-    def _sync_sidebar_grid(self, thumb_w: int) -> None:
+    def _sync_sidebar_grid(self, multi: bool) -> None:
         view = self.left_view
-        # _sidebar_w 已扣除一个卡片的内边距，第二张还需要自身内边距和列间距。
-        multi = 2 * thumb_w + THUMB_ITEM_W_PAD + THUMB_LIST_SPACING <= self._sidebar_w
         if multi == view.isWrapping():
             return
         view.setFlow(QListView.Flow.LeftToRight if multi else QListView.Flow.TopToBottom)
@@ -5804,20 +5816,22 @@ class MainWindow(QMainWindow):
 
     def _apply_thumb_size(self) -> None:
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
-        # 侧栏按独立缩放决定卡片宽度（栏变宽只增加列数）；整理页仍等高共用格子。
+        # 阅读侧栏按列铺满，整理页面保持独立缩放。
         max_ratio = self.model.max_ratio()
-        left_w = self._sidebar_thumb_width()
+        columns = self._sidebar_column_widths()
+        left_w = columns[0]
         left_size = QSize(left_w, int(round(left_w * max_ratio)))
         if self.left_view.iconSize() != left_size:
             self.left_view.setIconSize(left_size)
-        self._sync_sidebar_grid(left_w)
+        self._sync_sidebar_grid(len(columns) > 1)
         width = self._arrange_width()
         arrange_size = QSize(width, int(round(width * THUMB_RATIO_DEFAULT)))
         if self.arrange_view.iconSize() != arrange_size:
             self.arrange_view.setIconSize(arrange_size)
-        render_w = self._active_width()
-        if render_w != self.model.icon_w or self.model.arrange != self._in_arrange():
-            self.model.set_icon_width(render_w, self._in_arrange())
+        if self._in_arrange():
+            self.model.set_icon_width(width, True)
+        else:
+            self.model.set_icon_width(left_w, False, sidebar_widths=columns)
         self._update_render_progress()
 
     def _in_arrange(self) -> bool:
@@ -5965,11 +5979,8 @@ class MainWindow(QMainWindow):
         self._apply_thumb_size()
 
     def _on_sidebar_zoom_steps(self, steps: int) -> None:
-        # 始终从可见尺寸起算，触及边界后反向滚一格即可恢复缩放。
-        current = self._sidebar_thumb_width()
-        width = round(zoom_by_steps(current, steps, ARRANGE_ZOOM_STEP))
-        width = max(THUMB_MIN_W, min(width, self._sidebar_w))
-        if width == current:
+        width = self._sidebar_column_widths(steps)[0]
+        if width == self.left_view.iconSize().width():
             return
         self._sidebar_thumb_w = width
         self._window_settings.setValue('reading/sidebarThumbWidth', width)
