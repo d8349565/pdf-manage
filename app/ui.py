@@ -5768,7 +5768,7 @@ class MainWindow(QMainWindow):
         if view is None:
             return
         if not view.isVisible():
-            # 收起的控件尺寸尚未参与布局，不能用于计算整理视图的缩略图大小。
+            # 侧栏收起时保留上次的可用宽度，只更新当前视图的缩略图。
             self._apply_thumb_size()
             return
         view_w = view.width()
@@ -5783,7 +5783,7 @@ class MainWindow(QMainWindow):
         self._apply_thumb_size()
 
     def _arrange_width(self) -> int:
-        return max(THUMB_MIN_W, int(self._sidebar_w * self._arrange_zoom))
+        return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
 
     def _sidebar_thumb_width(self) -> int:
         return min(self._sidebar_thumb_w or self._sidebar_w, self._sidebar_w)
