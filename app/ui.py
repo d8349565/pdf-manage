@@ -2610,7 +2610,7 @@ class _TabPill(QFrame):
         self._bar = bar
         self.setObjectName("docTabPill")
         self.setFixedHeight(31)
-        self.setMinimumWidth(96)
+        self.setMinimumWidth(56)
         self.setMaximumWidth(220)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAcceptDrops(True)
@@ -2624,7 +2624,8 @@ class _TabPill(QFrame):
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 0, 4, 0)
         row.setSpacing(4)
-        self.title_label = QLabel(self)
+        self.title_label = ElidedTitleLabel(parent=self)
+        self.title_label.setMinimumWidth(12)
         self.title_label.setObjectName("docTabTitle")
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.title_label.setProperty("active", False)
@@ -2641,6 +2642,11 @@ class _TabPill(QFrame):
         self.close_button.clicked.connect(lambda: self._bar._host.close_tab(self.tab_id))
         row.addWidget(self.close_button)
 
+    def sizeHint(self):
+        # 保留标签的常用宽度，右侧工具需要空间时允许缩短文件名。
+        text_width = self.title_label.fontMetrics().horizontalAdvance(self.title_label.fullText())
+        return QSize(max(96, min(text_width, 152) + 46), 31)
+
     def _set_drop_target(self, on: bool) -> None:
         if bool(self.property("dropTarget")) == on:
             return
@@ -2656,9 +2662,9 @@ class _TabPill(QFrame):
     def update_content(self, ws: Workspace, active: bool) -> None:
         raw_name = os.path.basename(ws.path) if ws.path else (tr('未命名文档') if ws.pages or ws.dirty else tr('新标签页'))
         text = f"● {raw_name}" if ws.dirty else raw_name
-        elided = self.title_label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, 152)
         if not self.property("dropTarget"):
-            self.title_label.setText(elided)
+            self.title_label.setFullText(text)
+            self.updateGeometry()
         tip = ws.path or raw_name
         if ws.dirty:
             tip = tr('{p0}（有未保存修改）', p0=f'{tip}')
@@ -2720,7 +2726,9 @@ class _TabPill(QFrame):
                 count = len([row for row in bytes(mime.data(MIME)).decode("utf-8").split(",") if row])
             except (ValueError, UnicodeDecodeError):
                 count = 1
-            self.title_label.setText(tr('+{p0}页到此文件', p0=f'{max(1, count)}'))
+            self.title_label.setFullText(tr('+{p0}页到此文件', p0=f'{max(1, count)}'))
+            self.updateGeometry()
+            self._bar.layout().activate()
             if self._bar._host._active_tab_id != self.tab_id:
                 self._hover_timer.start()
             event.acceptProposedAction()
@@ -4039,6 +4047,20 @@ class MainWindow(QMainWindow):
     def manage_context_menus(self) -> None:
         self.open_settings('system')
 
+    @staticmethod
+    def _workbench_group(bar):
+        group = QFrame(bar)
+        group.setObjectName("workbenchGroup")
+        group.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        set_theme_style(group, '''
+            QFrame#workbenchGroup { background: transparent; }
+            QFrame#workbenchGroup QToolButton { padding: 0; min-width: 26px; min-height: 26px; }
+        ''')
+        row = QHBoxLayout(group)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        return group
+
     def _workbench_bar(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("workbench")
@@ -4134,20 +4156,24 @@ class MainWindow(QMainWindow):
             if icon == "delete-page":
                 self._delete_buttons.append(button)
             layout.addWidget(button)
+        self._file_tools = self._workbench_group(bar)
         self.split_tool_button = self._icon_btn("split-file", tr('拆分文件'), self.open_split_popup, source_size=ICON_PX)
         self.split_tool_button.setFixedSize(28, 28)
-        layout.addWidget(self.split_tool_button)
+        self._file_tools.layout().addWidget(self.split_tool_button)
         self.merge_open_button = self._action_btn(self.merge_open_action)
         self.merge_open_button.setFixedSize(28, 28)
         self.merge_open_button.hide()
-        layout.addWidget(self.merge_open_button)
+        self._file_tools.layout().addWidget(self.merge_open_button)
+        layout.addWidget(self._file_tools)
         layout.addStretch()
         layout.addWidget(self.navigation_bar)
+        self._view_tools = self._workbench_group(bar)
+        views = self._view_tools.layout()
         for action in (self.find_command_action, self.act_pages, self.act_tools):
             button = self._action_btn(action)
             button.setFixedSize(28, 28)
-            layout.addWidget(button)
-        self.theme_button = QToolButton(bar)
+            views.addWidget(button)
+        self.theme_button = QToolButton(self._view_tools)
         self.theme_button.setObjectName("themeSwitch")
         self.theme_button.setText(tr('主题'))
         self.theme_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -4163,7 +4189,8 @@ class MainWindow(QMainWindow):
             QToolButton#themeSwitch:focus { border-color: #0F766E; }
             QToolButton#themeSwitch::menu-indicator { image: none; }
         """)
-        layout.addWidget(self.theme_button)
+        views.addWidget(self.theme_button)
+        layout.addWidget(self._view_tools)
         return bar
 
     def _toggle_read_aloud(self):
@@ -4176,6 +4203,27 @@ class MainWindow(QMainWindow):
         if not hasattr(self, 'workbench_bar'):
             return
         arrange = self._in_arrange()
+        bar = self.workbench_bar
+        views, files = self._view_tools, self._file_tools
+
+        def row_width():
+            # 即使视图按钮已移到标签栏，也按完整工具栏测量，避免反复移入移出。
+            width = bar.layout().minimumSize().width()
+            for group in (views, files):
+                if group.parentWidget() is not bar:
+                    width += group.sizeHint().width() + bar.layout().spacing()
+            return width
+
+        def place(group, target, index):
+            if group.parentWidget() is target:
+                return
+            focused = group.focusWidget()
+            restore_focus = focused is not None and focused.hasFocus()
+            target.layout().insertWidget(index, group)
+            group.show()
+            if restore_focus:
+                focused.setFocus()
+
         self.first_page.setVisible(self.width() >= 1050)
         self.last_page.setVisible(self.width() >= 1050)
         # Invalidate the nested width hints before measuring this resize, not the previous one.
@@ -4183,15 +4231,15 @@ class MainWindow(QMainWindow):
         self.navigation_bar.updateGeometry()
         if self._arrange_ready and hasattr(self, '_arrange_commands'):
             self._fit_arrange_commands()
-        editing_pages = not arrange and not self.act_tools.isChecked()
         for button in self.top_page_buttons:
-            button.setVisible(editing_pages)
+            button.setVisible(not arrange)
         for button in (self.review_button, self.search_button):
             button.setVisible(not arrange)
         show_speech = not arrange and bool(self.ws.pages)
         self.aloud_button.setVisible(show_speech)
-        compact = show_speech and self.width() < 1150
-        self.workbench_bar.layout().setSpacing(0 if compact else 2)
+        compact = show_speech and self.width() < 1200
+        bar.layout().setSpacing(0 if compact else 2)
+        files.layout().setSpacing(bar.layout().spacing())
         self.navigation_bar.layout().setSpacing(4 if compact else 8)
         self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
         speech_width = max(self.aloud_button.fontMetrics().horizontalAdvance(text)
@@ -4209,7 +4257,7 @@ class MainWindow(QMainWindow):
         show_text = arrange or self.width() >= 1100
         if show_text:
             mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
-            available = self.width() - self.workbench_bar.layout().minimumSize().width()
+            available = self.width() - row_width()
             show_text = sum(mode_widths) <= available + sum(b.minimumWidth() for b in self.mode_buttons) - 6
         else:
             mode_widths = [28] * len(self.mode_buttons)
@@ -4219,18 +4267,23 @@ class MainWindow(QMainWindow):
                                       else Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setFixedSize(width if show_text else 28, 28)
         self.mode_switch.updateGeometry()
-        if expanded and self.workbench_bar.layout().minimumSize().width() > self.width():
+        if expanded and row_width() > self.width():
             self.reading_layout_strip.hide()
             self.reading_layout_button.show()
             self._reader_zoom_controls.updateGeometry()
             self.navigation_bar.updateGeometry()
-        reserve_page_space = self.width() < 1100 and (
-            self.page_total.sizeHint().width() > 45 or not self.merge_open_button.isHidden())
-        if editing_pages and (reserve_page_space or self.workbench_bar.layout().minimumSize().width() > self.width()):
-            # Keep the page controls intact. Commands stay in the Page menu.
-            for button in self.top_page_buttons:
-                button.hide()
-        if show_speech and self.workbench_bar.layout().minimumSize().width() > self.width():
+        # 窄窗口借用标签栏已有的空位，旋转、删除、提取和朗读仍可直接点击。
+        required = row_width()
+        if show_speech and required > self.width():
+            place(views, self.tab_bar, -1)
+            required -= views.sizeHint().width() + bar.layout().spacing()
+        else:
+            place(views, bar, -1)
+        if show_speech and required > self.width():
+            place(files, self.tab_bar, self.tab_bar.layout().indexOf(views))
+        else:
+            place(files, bar, bar.layout().indexOf(self.top_page_buttons[-1]) + 1)
+        if show_speech and bar.layout().minimumSize().width() > self.width():
             self.aloud_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             self.aloud_button.setFixedSize(28, 28)
             self._document_actions.invalidate()
@@ -4534,7 +4587,12 @@ class MainWindow(QMainWindow):
         self.page_number.blockSignals(False)
         self.page_number.setEnabled(bool(count))
         paired = first is not None and last != first
-        self.page_total.setText(f'–{last + 1} / {count}' if paired else f'/ {count}')
+        total_text = f'–{last + 1} / {count}' if paired else f'/ {count}'
+        if self.page_total.text() != total_text:
+            previous_width = self.page_total.sizeHint().width()
+            self.page_total.setText(total_text)
+            if self.page_total.sizeHint().width() != previous_width:
+                self._fit_workbench()
         self.previous_page.setEnabled(first is not None and first > 0)
         self.next_page.setEnabled(last is not None and last < count - 1)
         self.first_page.setEnabled(first is not None and first > 0)
@@ -7260,8 +7318,12 @@ class MainWindow(QMainWindow):
         if tab is not None and hasattr(self, "tab_bar"):
             self.tab_bar.sync_tabs(self._tabs, self._active_tab_id)
             can_merge = sum(is_pdf_workspace(tab.ws) for tab in self._tabs) >= 2
+            changed = self.merge_open_button.isHidden() == can_merge
             self.merge_open_button.setVisible(can_merge)
             self.merge_open_action.setEnabled(can_merge)
+            if changed:
+                self._file_tools.updateGeometry()
+                self._fit_workbench()
             if hasattr(self, 'immersive') and (self.immersive.fullscreen or self.immersive.borderless):
                 self.tab_bar.hide()
 

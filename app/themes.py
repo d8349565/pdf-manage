@@ -601,7 +601,7 @@ class _CheckboxStyle(QProxyStyle):
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay and isinstance(widget, QAbstractButton):
             parent = widget.parentWidget()
-            if parent and parent.objectName() in ('workbench', 'readerToolbar', 'modeSwitch', 'readingLayoutStrip'):
+            if parent and parent.objectName() in ('workbench', 'workbenchGroup', 'readerToolbar', 'modeSwitch', 'readingLayoutStrip'):
                 return min(300, super().styleHint(hint, option, widget, returnData))
         if hint == QStyle.StyleHint.SH_Menu_Scrollable and isinstance(widget, CommandMenu):
             return 1

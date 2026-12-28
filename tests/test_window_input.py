@@ -727,6 +727,41 @@ def test_reading_toolbar_fits_the_reader_and_top_actions_stay_compact(loaded_win
     assert 0 <= canvas_top - tabs_bottom <= 3
 
 
+def test_page_tools_stay_one_click_with_two_tabs_and_narrow_toolbar(loaded_window, input_app, tmp_path):
+    from PyQt6.QtCore import QRect
+    window = loaded_window
+    second = tmp_path / 'second.pdf'
+    with pymupdf.open() as doc:
+        for _ in range(8):
+            doc.new_page()
+        doc.save(second)
+    assert window.open_files_in_tabs([str(second)])
+    window._translation_ready = True
+    window.reading_layout_actions['spread'].trigger()
+    bar = window.workbench_bar
+    for width, tools in [(980, False), (1050, True), (1150, False), (1400, True), (980, True)]:
+        window.resize(width, 740)
+        window.act_tools.setChecked(tools)
+        input_app.processEvents()
+        assert window.width() == width
+        for button in (*window.top_page_buttons, window.aloud_button, window.translation_button,
+                       window.split_tool_button, window.merge_open_button, window.theme_button):
+            assert button.isVisible(), button.accessibleName()
+        for row in (bar, window.tab_bar):
+            controls = row.findChildren(QToolButton)
+            if row is bar:
+                controls.extend([window.page_number, window.page_total, window.zoom_label])
+            bounds = [QRect(b.mapTo(row, QPoint()), b.size()) for b in controls if b.isVisible()]
+            bounds.sort(key=lambda box: box.left())
+            assert all(row.rect().contains(box) for box in bounds)
+            assert all(a.right() < b.left() for a, b in zip(bounds, bounds[1:]))
+    for button, rotation in zip(window.top_page_buttons, (270, 0)):
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        input_app.processEvents()
+        assert window.ws.pages[0].rotation == rotation
+        assert window.act_tools.isChecked()
+
+
 def test_top_toolbar_page_tools_work_without_opening_side_panel(loaded_window, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QFrame
     window = loaded_window
