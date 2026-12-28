@@ -258,7 +258,7 @@ class _Source:
         return self.doc
 
     def preview_page_locked(self, index):
-        from app.fontpreview import page_font_maps
+        from app.fontpreview import apply_font_maps, page_font_maps
         original = self.doc_locked()
         mappings = page_font_maps(original.load_page(index), self.preview_fonts)
         if mappings:
@@ -270,11 +270,7 @@ class _Source:
                     preview.close()
                     raise PdfError("预览密码验证失败。")
                 self.preview_doc = preview
-            for descendant, mapping in mappings:
-                xref = self.preview_doc.get_new_xref()
-                self.preview_doc.update_object(xref, "<<>>")
-                self.preview_doc.update_stream(xref, mapping)
-                self.preview_doc.xref_set_key(descendant, "CIDToGIDMap", f"{xref} 0 R")
+            apply_font_maps(self.preview_doc, mappings)
         return (self.preview_doc if self.preview_doc is not None else original).load_page(index)
 
     def page_rotation(self, index: int) -> int:
@@ -1186,6 +1182,7 @@ class PdfStore:
         return self._display_list
 
     def _reader_display_for_page(self, ref, page):
+        from app.fontpreview import fixed_font_display
         from app.pdfedits import iter_annotations, note_marker_color
         import pymupdf as p
         active = self._active_render_key is None or ref.render_key == self._active_render_key
@@ -1209,7 +1206,13 @@ class PdfStore:
                     if not rect.is_empty:
                         xrefs.add(annot.xref)
                         notes.append((tuple(rect * matrix), color))
-        display = _display_without_annotations(page, xrefs) if xrefs else self._display_for_page(ref, page)
+
+        def draw(target):
+            return _display_without_annotations(target, xrefs) if xrefs else target.get_displaylist(annots=True)
+
+        display = fixed_font_display(page, self._source(ref.source_id), draw)
+        if display is None:
+            display = draw(page) if xrefs else self._display_for_page(ref, page)
         if notes:
             with self._annotation_lock:
                 self._cache_note_markers(ref.render_key, tuple(notes))
