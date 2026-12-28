@@ -114,13 +114,23 @@ def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
         home = window.preview_empty
         assert home.open_button.isVisible() and home.recent.isHidden()
         assert home.picture.isVisible() and home.shortcuts.isVisible()
-        assert home.open_button.size() == home.find_button.size()
+        assert home.open_button.height() == home.find_button.height()
         assert home.open_button.y() == home.find_button.y()
+        assert home.find_button.geometry().right() < home.open_button.x()
+        assert len(home.footer_actions) == 5
+        assert all(b.isVisible() and b.text() == b.accessibleName() for b in home.footer_actions)
+        assert home.footer_actions[-1].text() == window.support_action.text()
         assert len(home.tasks) == 6
-        assert all(button.height() == home.open_button.height() for button in home.tasks)
-        for top, bottom in zip(home.tasks[:3], home.tasks[3:]):
-            assert (top.x(), top.width()) == (bottom.x(), bottom.width())
-            assert top.geometry().bottom() < bottom.y()
+        tools = [home.task_rows.itemAt(i).widget() for i in range(home.task_rows.count())]
+        assert set(tools) == {*home.tasks, home.named_split}
+        for i, button in enumerate(tools):
+            assert button.name.text() == button.accessibleName()
+            assert button.rect().contains(button.name.geometry())
+            assert all(not button.geometry().intersects(other.geometry()) for other in tools[i+1:])
+        for left, right in zip(tools, tools[1:]):
+            assert left.y() == right.y() and left.height() == right.height()
+            assert left.geometry().right() < right.x()
+        assert home.toolbox.geometry().bottom() < home.content.geometry().top() + home.saved_workflows.y()
         for button in home.tasks:
             assert button.isVisible() and button.accessibleName() == button.toolTip()
             if button.task not in ('merge', 'split', 'images', 'print'):
@@ -135,7 +145,40 @@ def test_empty_home_actions_and_return_from_history(app, tmp_path, monkeypatch):
         assert home.shortcuts.isVisible() and home.recent.isHidden()
         assert home.recent.files.count() == 0
         app.processEvents()
-        assert home.tasks[0].y() < home.tasks[3].y()
+        assert home.tasks[0].y() == home.named_split.y()
+    finally:
+        dispose(window)
+
+
+@pytest.mark.parametrize('count', [1, 2, 6])
+def test_saved_drop_targets_fit_the_minimum_window(app, tmp_path, monkeypatch, count):
+    from app import workflowlibrary
+    entries = [workflowlibrary.SavedWorkflow(tmp_path / f'{i}.json', f'单据归档 {i}',
+                                            (0, 0, 0, 0), '自动转正 → 识别指定内容 → 重命名')
+               for i in range(count)]
+    monkeypatch.setattr(workflowlibrary, 'saved_workflows', lambda: entries)
+    window = MainWindow(resume_last=False, standby=True)
+    try:
+        window.resize(980, 680)
+        window.show()
+        app.processEvents()
+        home = window.preview_empty
+        flows = home.saved_workflows
+        assert flows.amount.text() == str(count)
+        assert flows.manage.text() == '选择常用流程'
+        if count < 3:
+            assert flows.scroll.viewport().height() >= flows.height() * .77
+        assert flows.scroll.verticalScrollBar().maximum() == 0
+        assert home.rect().contains(flows.mapTo(home, flows.rect().bottomRight()))
+        for i, entry in enumerate(entries):
+            target = flows.row.itemAt(i).widget()
+            assert target.isVisible() and target.isEnabled() and target.acceptDrops()
+            assert target.item is entry and target.height() >= 44
+            assert flows.scroll.viewport().rect().contains(target.geometry())
+            if count < 3:
+                assert target.step_list.isVisible()
+                assert target.step_list.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        assert all(button.isVisible() for button in home.footer_actions)
     finally:
         dispose(window)
 

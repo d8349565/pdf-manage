@@ -1,68 +1,111 @@
 """Recent files on the existing welcome page and a small history manager."""
 from app.i18n import tr
+from html import escape
+from math import ceil, floor
 import os
+from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QShortcut
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QDialog, QFileDialog, QFrame, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy,
+    QLabel, QLayout, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
     QStyle, QStyledItemDelegate, QVBoxLayout, QWidget, QMenu,
 )
-from app.icons import toolbar_icon
+from app.icons import brand_icon, toolbar_icon
 from app.settingwidgets import SettingSwitch
-from app.themes import scaled_font_pixels, set_theme_style, ui_color, theme_manager
+from app.themes import CommandMenu, scaled_font_pixels, set_theme_style, ui_color, theme_manager
 from app import APP_NAME
 
 
 HOME_STYLE = '''
-QWidget#readingHome { background: #F3F6F5; }
-QWidget#homeContent, QWidget#homeShortcuts, QWidget#homeActions { background: transparent; }
-QFrame#homeContent[empty="true"] {
-    background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 16px;
+QWidget#readingHome { background:#F3F6F5; }
+QWidget#readingHome QLabel, QWidget#readingHome QPushButton, QListWidget#homeRecentList {
+    font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;
 }
-QPushButton[homeTask="true"], QPushButton#homeFind {
-    background: #F8FAFA; color: #134E4A; border: 1px solid #D7E8E4;
-    border-radius: 8px; min-height: 42px; padding: 0 8px; font-weight: 500;
+QFrame#homeContent, QWidget#homeShortcuts, QWidget#homeFooter,
+QScrollArea#workflowScroll, QWidget#workflowList, QScrollArea#workflowScroll > QWidget {
+    background:transparent; border:none;
 }
-QPushButton#homeFind {
-    background: #FFFFFF; border-color: #99B2AC;
+QFrame#homeRecentPanel, QFrame#homeDropPanel, QFrame#homeToolsPanel, QWidget#homeWorkflows {
+    background:#FFFFFF; border:none; border-radius:14px;
 }
-QPushButton[homeTask="true"]:hover, QPushButton[homeTask="true"]:focus, QPushButton[homeTask="true"][drop="true"],
-QPushButton#homeFind:hover, QPushButton#homeFind:focus {
-    background: #F0FDFA; border-color: #0F766E;
+QLabel#homeTitle { color:#1E293B; font-size:23px; font-weight:600; }
+QLabel#homeSectionTitle {
+    color:#1E293B; font-size:17px; font-weight:600; padding:0;
 }
-QPushButton[homeTask="true"]:pressed, QPushButton#homeFind:pressed { background: #CCFBF1; }
-QPushButton[homeLink="true"] { border: 1px solid transparent; background: transparent; padding: 2px 6px; color: #4D6B67; }
-QPushButton[homeLink="true"]:hover, QPushButton[homeLink="true"]:focus { border-color: #0F766E; }
-QPushButton#homeOfficial { font-size: 12px; color: #0F766E; }
-QLabel#homeTitle { font-size: 26px; font-weight: 600; color: #134E4A; }
-QLabel#homeSubtitle { font-size: 13px; color: #4D6B67; }
+QLabel#homeSubtitle, QLabel#homePrivacy, QLabel#workflowDetails, QLabel#workflowEmpty, QLabel#flowDropHelp {
+    color:#536762; font-size:12px;
+}
+QLabel#homeKey {
+    color:#536762; background:#F3F6F5; padding:1px 6px; border-radius:4px; font-size:12px;
+}
+QLabel#homeDropText { color:#536762; font-size:15px; }
+QPushButton#homeOpen, QPushButton#homeFind, QPushButton[homeTask="true"] {
+    color:#1E293B; background:transparent; border:1px solid transparent;
+    padding:0 10px; border-radius:8px; min-height:0; font-size:14px;
+}
 QPushButton#homeOpen {
-    min-height: 24px; padding: 9px 18px; border-radius: 8px;
-    background: #0F766E; color: #FFFFFF; border: 1px solid #0F766E; font-weight: 600;
+    color:#FFFFFF; background:#0F766E; font-weight:600;
 }
-QPushButton#homeOpen:hover { background: #0E8076; border-color: #0E8076; }
-QPushButton#homeOpen:pressed { background: #115E59; border-color: #115E59; }
-QPushButton#homeOpen:focus { border: 2px solid #99B2AC; padding: 8px 17px; }
-QFrame#homeRecentPanel {
-    background: #FFFFFF; border: 1px solid #D7E8E4; border-radius: 12px;
+QPushButton#homeOpen:hover { background:#0E8076; }
+QPushButton#homeOpen:pressed { background:#115E59; }
+QPushButton#homeOpen:focus { border-color:#134E4A; }
+QPushButton#homeFind {
+    background:#FFFFFF; border-color:#D7E8E4; color:#536762; text-align:left; font-size:14px;
 }
-QLabel#homeSectionTitle { font-size: 16px; font-weight: 600; color: #134E4A; }
-QPushButton#homeManage {
-    min-height: 20px; padding: 4px 8px; border: 1px solid transparent;
-    border-radius: 6px; color: #4D6B67; background: transparent; font-size: 13px;
+QPushButton[homeTask="true"] { padding:0; }
+QPushButton#homeWorkflowsAction {
+    font-size:17px; font-weight:600; padding:0 4px; text-align:left;
 }
-QPushButton#homeManage:hover { background: #F0FDFA; color: #134E4A; }
-QPushButton#homeManage:focus { border-color: #0F766E; }
-QPushButton#homeManage:disabled { color: #94A3B8; }
-QListWidget#homeRecentList {
-    background: transparent; border: none; border-radius: 0; padding: 0;
+QLabel#workflowCount { color:#536762; background:#EEF3F0; font-size:12px; font-weight:600; border-radius:6px; padding:2px 7px; }
+QPushButton[workflowShortcut="true"] { background:transparent; border:1px solid transparent; border-radius:9px; }
+QLabel#workflowMark { background:#F0FDFA; border-radius:8px; }
+QLabel#workflowName { color:#1E293B; font-size:14px; font-weight:600; }
+QPushButton#expandedTarget { background:transparent; border:1px solid transparent; }
+QPushButton#expandedTarget[pairedFlow="true"] { margin:4px 0; }
+QPushButton[expandedFlow="true"] QLabel#workflowName { font-size:16px; }
+QPushButton[expandedFlow="true"] QLabel#workflowMark { background:#0F766E; }
+QWidget#workflowSteps { background:transparent; border:none; }
+QLabel#workflowStep { font-size:14px; color:#1E293B; }
+QLabel#workflowIndex { font-size:12px; font-weight:500; color:#536762; background:#EEF3F0; border-radius:12px; }
+QFrame#flowDropZone { background:transparent; border:none; }
+QLabel#flowDropTitle { color:#1E293B; font-size:16px; font-weight:600; }
+QLabel#homeToolName { color:#1E293B; font-size:14px; font-weight:500; }
+QPushButton[homeTask="true"]:hover, QPushButton#homeFind:hover { background:#F0FDFA; }
+QPushButton[homeTask="true"]:focus, QPushButton#homeFind:focus,
+QPushButton[homeTask="true"][drop="true"] { background:#F0FDFA; border-color:#0F766E; }
+QPushButton[homeTask="true"]:pressed, QPushButton#homeFind:pressed { background:#CCFBF1; }
+QPushButton[workflowShortcut="true"]:hover, QPushButton[workflowShortcut="true"]:pressed,
+QPushButton[workflowShortcut="true"]:focus { background:transparent; border:1px solid #0F766E; }
+QPushButton[workflowShortcut="true"][drop="true"] { background:transparent; border:2px solid #0F766E; }
+QPushButton#homeWorkflowsAction[standalone="true"] {
+    background:#0F766E; color:#FFFFFF; border-radius:8px; padding:0 16px; text-align:center; font-size:15px;
 }
-QListWidget#homeRecentList::item { padding: 0; border: none; height: 64px; }
-QFrame#homeFooterLine { border: none; background: #D7E8E4; }
-QLabel#homePrivacy { font-size: 12px; color: #4D6B67; }
+QPushButton#homeWorkflowsAction[standalone="true"]:hover { background:#0E8076; }
+QPushButton#homeWorkflowsAction[standalone="true"]:focus { border:2px solid #1E293B; }
+QPushButton#homeWorkflowsAction[standalone="true"][drop="true"] { background:#115E59; }
+QFrame#homeFooterLine { background:#D7E8E4; border:none; }
+QPushButton[homeLink="true"], QPushButton#homeManage {
+    border:1px solid transparent; border-radius:7px; background:transparent;
+    min-height:0; padding:0 7px; color:#536762; font-size:13px;
+}
+QPushButton#homeSupport {
+    background:#F0FDFA; color:#0F766E; font-weight:600; border:1px solid #99B2AC; padding:0 14px;
+}
+QPushButton#homeOfficial, QPushButton#homeUpdate { font-size:12px; color:#0F766E; }
+QPushButton#homeOfficial { text-align:left; padding-left:1px; }
+QPushButton[homeLink="true"]:hover, QPushButton#homeManage:hover { background:#EEF3F0; color:#134E4A; }
+QPushButton#homeOfficial:hover { text-decoration:underline; }
+QPushButton#homeSupport:hover { background:#CCFBF1; }
+QPushButton[homeLink="true"]:focus, QPushButton#homeSupport:focus,
+QPushButton#homeManage:focus { border-color:#0F766E; }
+QPushButton[homeLink="true"]:pressed, QPushButton#homeManage:pressed { background:#CCFBF1; }
+QPushButton#homeManage:disabled { color:#94A3B8; }
+QListWidget#homeRecentList { background:transparent; border:none; border-radius:0; padding:0; }
+QListWidget#homeRecentList::item { padding:0; border:none; }
 '''
 
 HISTORY_STYLE = '''
@@ -91,6 +134,26 @@ QPushButton#primary:disabled { background: #EEF3F0; border-color: #D7E8E4; color
 '''
 
 
+def _history_text_width(painter, index, start, end, center_y):
+    """Keep the filename column flush left, with only meaningful marks by the page."""
+    if index.data(Qt.ItemDataRole.UserRole + 2):
+        glyph, color = 'pinned-filled', '#0F766E'
+    elif index.data(Qt.ItemDataRole.UserRole).lower().endswith('.ofd'):
+        glyph, color = 'folder-open', '#526B63'
+    else:
+        return max(0, end - start)
+    toolbar_icon(glyph, color, 18).paint(painter, QRect(end - 18, center_y - 9, 18, 18))
+    return max(0, end - 26 - start)
+
+
+def _menu_anchor(button, menu):
+    """Keep the popup under the right edge of its trigger, clear of the focus ring."""
+    point = button.mapToGlobal(button.rect().bottomRight())
+    point.setX(point.x() + 1 - menu.sizeHint().width())
+    point.setY(point.y() + 5)
+    return point
+
+
 class RecentFileDelegate(QStyledItemDelegate):
     """Paint cached file metadata, with no thumbnail or document loading."""
     def paint(self, painter, option, index):
@@ -115,12 +178,6 @@ class RecentFileDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(ui_color('accent')), 2))
             painter.drawRoundedRect(QRectF(bounds.adjusted(1, 1, -1, -1)), 8, 8)
-        icon_box = QRect(bounds.left() + 12, center_y - 18, 36, 36)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(ui_color('subtle')))
-        painter.drawRoundedRect(QRectF(icon_box), 8, 8)
-        toolbar_icon('bookmark' if index.data(Qt.ItemDataRole.UserRole + 2) else 'folder-open',
-                     '#526B63', 20).paint(painter, icon_box.adjusted(8, 8, -8, -8))
         title_font = QFont(option.font)
         title_font.setPixelSize(scaled_font_pixels(14))
         title_font.setWeight(QFont.Weight.Medium)
@@ -132,16 +189,21 @@ class RecentFileDelegate(QStyledItemDelegate):
         page_text = tr('第 {p0} 页', p0=page + 1)
         page_width = min(max(76, small_metrics.horizontalAdvance(page_text) + 16), bounds.width() // 3)
         page_box = QRect(bounds.right() - page_width - 11, center_y - 13, page_width, 26)
-        text_x = icon_box.right() + 13
-        text_width = max(0, page_box.left() - text_x - 16)
+        text_x = bounds.left() + 12
+        text_width = _history_text_width(painter, index, text_x, page_box.left() - 12, center_y)
         painter.setFont(title_font)
         painter.setPen(QColor(ui_color('text')))
-        name = QFontMetrics(title_font).elidedText(os.path.basename(path), Qt.TextElideMode.ElideMiddle, text_width)
-        painter.drawText(QRect(text_x, center_y - 19, text_width, 22), Qt.AlignmentFlag.AlignVCenter, name)
+        title_metrics = painter.fontMetrics()
+        name = title_metrics.elidedText(os.path.basename(path), Qt.TextElideMode.ElideMiddle, text_width)
+        top = center_y - (title_metrics.height() + 2 + small_metrics.height()) // 2
+        painter.drawText(QRect(text_x, top, text_width, title_metrics.height()), Qt.AlignmentFlag.AlignVCenter, name)
         painter.setFont(small_font)
         painter.setPen(QColor(ui_color('text' if selected or hovered else 'muted')))
-        directory = small_metrics.elidedText(os.path.dirname(path), Qt.TextElideMode.ElideMiddle, text_width)
-        painter.drawText(QRect(text_x, center_y + 5, text_width, 17), Qt.AlignmentFlag.AlignVCenter, directory)
+        # Show the end of long paths. The full path is in the tooltip.
+        directory = small_metrics.elidedText(os.path.dirname(path), Qt.TextElideMode.ElideLeft,
+                                              min(text_width, small_metrics.averageCharWidth() * 56))
+        location = QRect(text_x, top + title_metrics.height() + 2, text_width, small_metrics.height())
+        painter.drawText(location, Qt.AlignmentFlag.AlignVCenter, directory)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(ui_color('subtle')))
         painter.drawRoundedRect(QRectF(page_box), 5, 5)
@@ -208,6 +270,13 @@ class HomeTask(QPushButton):
         self.setAccessibleName(title)
         if task == 'more':
             self.setObjectName('homeFind')
+            key_layout = QHBoxLayout(self)
+            key_layout.setContentsMargins(0, 0, 10, 0)
+            key_layout.addStretch()
+            self.key_label = QLabel()
+            self.key_label.setObjectName('homeKey')
+            self.key_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            key_layout.addWidget(self.key_label, 0, Qt.AlignmentFlag.AlignVCenter)
             host.shortcut_manager.watch_hint('app.find_command', self, title)
             host.shortcut_manager.changed.connect(self.update_title)
         else:
@@ -216,6 +285,7 @@ class HomeTask(QPushButton):
         self.setAcceptDrops(task not in ('more', 'print'))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(44)
+        # Let the containing layout determine the width, even for long translations.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setIconSize(QSize(18, 18))
         self.refresh_icon()
@@ -230,13 +300,15 @@ class HomeTask(QPushButton):
         self.update_title()
 
     def update_title(self):
+        if self.task not in ('more', 'workflow'):
+            return  # Saved workflows and quick tools use their own eliding labels.
         title = self.accessibleName()
         available = max(1, self.width() - self.LABEL_INSET)
         if self.task == 'more':
             shortcut = self.host.shortcut_manager.label('app.find_command')
-            with_key = f'{title}   {shortcut}'
-            if shortcut and self.fontMetrics().horizontalAdvance(with_key) <= available:
-                title = with_key
+            self.key_label.setText(shortcut)
+            space = available - self.fontMetrics().horizontalAdvance(title)
+            self.key_label.setVisible(bool(shortcut) and self.key_label.sizeHint().width() + 10 <= space)
         self.setText(self.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, available))
 
     def highlight(self, active):
@@ -254,7 +326,7 @@ class HomeTask(QPushButton):
             valid = all(_is_image_path(p) for p in paths)
         else:
             valid = all(p.lower().endswith('.pdf') for p in paths)
-        if paths and valid and (len(paths) == 1 or self.task in ('images', 'merge')):
+        if paths and valid and (len(paths) == 1 or self.task in ('images', 'merge', 'workflow', 'saved_workflow')):
             self.highlight(True)
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
@@ -266,12 +338,19 @@ class HomeTask(QPushButton):
     def dropEvent(self, event):
         self.highlight(False)
         paths = [u.toLocalFile() for u in event.mimeData().urls()]
+        if self.task == 'saved_workflow' and (not paths or not all(
+                os.path.isabs(path) and path.lower().endswith('.pdf') for path in paths)):
+            event.ignore()
+            return
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
         QTimer.singleShot(0, lambda: self.run(paths))
 
     def run(self, paths):
         host = self.host
+        if self.task == 'workflow':
+            host.open_workflow(paths)
+            return
         if self.task == 'print':
             host.batch_print_documents()
             return
@@ -300,104 +379,616 @@ class HomeTask(QPushButton):
                 host.open_ocr()
 
 
+class _QuickTool(HomeTask):
+    """The whole tool is a native button, including its icon and caption."""
+
+    def __init__(self, host, task, symbol, title):
+        from app.ui import ElidedTitleLabel
+        super().__init__(host, task, symbol, title)
+        self.setText('')
+        content = QVBoxLayout(self)
+        content.setContentsMargins(2, 2, 2, 2)
+        content.setSpacing(4)
+        self.mark = QLabel()
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mark.setFixedSize(24, 24)
+        self.name = ElidedTitleLabel()
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setObjectName('homeToolName')
+        self.name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name.setMinimumWidth(0)
+        self.name.setFullText(title)
+        for part in (self.name, self.mark):
+            part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        content.addStretch()
+        content.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignCenter)
+        content.addWidget(self.name)
+        content.addStretch()
+        self.refresh_icon()
+
+    def refresh_icon(self):
+        if hasattr(self, 'mark'):
+            self.mark.setPixmap(toolbar_icon(self.symbol, '#536762', 20).pixmap(
+                QSize(20, 20), self.devicePixelRatioF()))
+
+
+class _DropPaper(QWidget):
+    """Show the application's document mark without opening a user's file."""
+
+    def __init__(self):
+        super().__init__()
+        self._pdf = QSvgRenderer(str(Path(__file__).with_name('assets') / 'pdf.svg'), self)
+        self.setFixedSize(60, 60)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        self._pdf.render(painter, QRectF(self.rect()))
+        painter.end()
+
+
+class _WorkflowButton(HomeTask):
+    """One native target per saved workflow, including its steps and drop area."""
+
+    def __init__(self, bar, item):
+        from app.ui import ElidedTitleLabel
+        self._height = 64
+        super().__init__(bar.host, 'saved_workflow', 'workflow-run', item.name)
+        self.bar, self.item = bar, item
+        self.direct_printer = getattr(item, 'direct_printer', '')
+        self.expanded = len(bar.shown) <= 2
+        self.solo = len(bar.shown) == 1
+        if self.expanded:
+            self.setObjectName('expandedTarget')
+            self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setProperty('workflowShortcut', True)
+        self.setProperty('expandedFlow', self.expanded)
+        self.setProperty('pairedFlow', len(bar.shown) == 2)
+        self.setText('')
+        tip = tr('拖入 PDF 立即执行，也可以点击选择文件。')
+        if self.direct_printer:
+            tip = tr('拖入直接打印，点击选文件可先预览。') + ' · ' + self.direct_printer
+            self.setAccessibleName(tr('直接打印') + ' · ' + item.name)
+        elif getattr(item, 'printing', False):
+            tip = tr('拖入 PDF，预览后打印')
+        self.setAccessibleDescription(' '.join(filter(None, (item.summary, tip))))
+        self.setToolTip('<qt>' + '<br>'.join(escape(t) for t in (item.name, item.summary, tip) if t) + '</qt>')
+
+        self.body = QVBoxLayout(self)
+        if self.solo:
+            self.body.setContentsMargins(8, 8, 8, 8)
+        elif self.expanded:
+            self.body.setContentsMargins(16, 8, 16, 8)
+            self.body.addStretch()
+        else:
+            self.body.setContentsMargins(8, 2, 8, 2)
+        self.body.setSpacing(0)
+        content = QHBoxLayout()
+        content.setSpacing(12)
+        self.body.addLayout(content)
+        self.mark = QLabel()
+        self.mark.setObjectName('workflowMark')
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mark.setFixedSize(32, 32)
+        content.addWidget(self.mark)
+        lines = QVBoxLayout()
+        lines.setSpacing(2)
+        lines.addStretch()
+        self.title_label = ElidedTitleLabel()
+        self.description = ElidedTitleLabel()
+        for label, name, value in ((self.title_label, 'workflowName', self.accessibleName()),
+                                   (self.description, 'workflowDetails', item.summary)):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setObjectName(name)
+            label.setFullText(value)
+            lines.addWidget(label)
+        lines.addStretch()
+        content.addLayout(lines, 1)
+        if self.expanded:
+            self._add_steps()
+            if self.solo:
+                self._add_drop_zone()
+            else:
+                self.body.addStretch()
+        # The button owns drag, click and context-menu events over its entire rectangle.
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.refresh_icon()
+
+    def _add_steps(self):
+        from app.ui import ElidedTitleLabel
+        self.step_list = QWidget()
+        self.step_list.setObjectName('workflowSteps')
+        steps = QVBoxLayout(self.step_list)
+        steps.setContentsMargins(4, 0, 0, 0)
+        steps.setSpacing(0)
+        labels = self.item.step_labels
+        # Long flows keep their existing one-line summary and full tooltip.
+        if len(labels) <= 6:
+            for i, name in enumerate(labels, 1):
+                row = QHBoxLayout()
+                row.setSpacing(16)
+                index = QLabel(str(i))
+                index.setObjectName('workflowIndex')
+                index.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                index.setFixedSize(24, 24)
+                title = ElidedTitleLabel()
+                title.setTextFormat(Qt.TextFormat.PlainText)
+                title.setObjectName('workflowStep')
+                title.setFullText(name)
+                row.addWidget(index, 0, Qt.AlignmentFlag.AlignVCenter)
+                row.addWidget(title, 1)
+                steps.addLayout(row)
+        self.body.addWidget(self.step_list)
+
+    def _add_drop_zone(self):
+        from app.ui import ElidedTitleLabel
+        self.zone = QFrame()
+        self.zone.setObjectName('flowDropZone')
+        zone = QVBoxLayout(self.zone)
+        zone.setContentsMargins(8, 4, 8, 4)
+        zone.setSpacing(8)
+        zone.addStretch()
+        self.paper = _DropPaper()
+        zone.addWidget(self.paper, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.drop_title = ElidedTitleLabel()
+        self.drop_help = ElidedTitleLabel()
+        title = tr('拖入 PDF，预览后打印') if getattr(self.item, 'printing', False) else tr('拖入 PDF 立即执行')
+        if self.direct_printer:
+            title = tr('拖入 PDF 直接打印')
+        detail = tr('点击选文件可先预览') if self.direct_printer else tr('或点击选择文件')
+        for widget, name, title in ((self.drop_title, 'flowDropTitle', title),
+                                    (self.drop_help, 'flowDropHelp', detail)):
+            widget.setObjectName(name)
+            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            widget.setFullText(title)
+            zone.addWidget(widget)
+        zone.addStretch()
+        self.body.addWidget(self.zone, 1)
+
+    def paintEvent(self, event):
+        if not self.expanded:
+            super().paintEvent(event)
+            return
+        # Child widgets draw all of the content. Give both layouts one outline,
+        # with the same geometry for idle, hover, keyboard focus and file drag.
+        area = self.zone.geometry() if self.solo else self.rect().adjusted(0, 4, 0, -4)
+        role = 'strong_border'
+        if self.property('drop') or self.isDown():
+            role = 'accent_pressed'
+        elif self.underMouse() or self.hasFocus():
+            role = 'accent'
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Align both boundaries to physical pixels. At fractional DPI, snapping
+        # only the origin leaves different coverage on the opposite edges.
+        device = painter.deviceTransform()
+        outer = device.mapRect(QRectF(area))
+        outer.setCoords(ceil(outer.left()), ceil(outer.top()), floor(outer.right()), floor(outer.bottom()))
+        width = max(1, round(self.devicePixelRatioF()))
+        radius = min(round(12 * self.devicePixelRatioF()), outer.width() / 2, outer.height() / 2)
+        if radius > width:
+            ring = QPainterPath()
+            ring.setFillRule(Qt.FillRule.OddEvenFill)
+            ring.addRoundedRect(outer, radius, radius)
+            ring.addRoundedRect(outer.adjusted(width, width, -width, -width), radius - width, radius - width)
+            painter.fillPath(device.inverted()[0].map(ring), QColor(ui_color(role)))
+        painter.end()
+
+    def refresh_icon(self):
+        if hasattr(self, 'mark'):
+            color = '#FFFFFF' if self.expanded else '#0F766E'
+            self.mark.setPixmap(toolbar_icon(self.symbol, color, 20).pixmap(
+                QSize(20, 20), self.devicePixelRatioF()))
+
+    def fit_height(self, height):
+        self._height = height
+        text_height = self.title_label.fontMetrics().height() + self.description.fontMetrics().height() + 2
+        show_summary = bool(self.item.summary) and height >= text_height + 8
+        if self.expanded:
+            gap = 16 if self.solo else 12
+            self.body.setSpacing(gap)
+            count = self.step_list.layout().count()
+            # Allow space for the title, padding, and (only for a single workflow)
+            # the separate file-drop cue. Never compress individual text rows.
+            available = height - 32 - gap - (20 if self.solo else 32)
+            budget = available - (gap + 96 if self.solo else 0)
+            line = min(40 if self.solo else 36, budget // max(1, count))
+            show_steps = count > 0 and line >= 28
+            self.step_list.setVisible(show_steps)
+            show_summary = show_summary and not show_steps
+            if show_steps:
+                self.step_list.setFixedHeight(count * line)
+                available -= count * line + gap
+            elif show_summary:
+                available -= max(0, text_height - 32)
+            if self.solo:
+                self.paper.setVisible(available >= 160)
+                self.drop_help.setVisible(available >= 80)
+        self.description.setVisible(show_summary)
+        self.setFixedHeight(height)
+
+    def sizeHint(self):
+        return QSize(100, self._height)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def run(self, paths):
+        if self.bar.running:
+            return
+        self.bar.running = True
+        try:
+            shortcut = self.item
+            if paths and self.direct_printer:
+                from dataclasses import replace
+                shortcut = replace(self.item, home_drop=True)
+            if not paths:
+                paths, _ = QFileDialog.getOpenFileNames(self.host, self.item.name, '', 'PDF (*.pdf)')
+            if paths:
+                self.host.open_workflow(paths, shortcut=shortcut)
+        finally:
+            self.bar.running = False
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        choose = menu.addAction(tr('选择 PDF…'))
+        export = menu.addAction(tr('导出分享…'))
+        hide = menu.addAction(tr('从首页隐藏'))
+        action = menu.exec(event.globalPos())
+        menu.deleteLater()
+        if action is choose:
+            self.run([])
+        elif action is export:
+            from app.workflowtransfer import export_shortcut
+            export_shortcut(self.bar.host, self.item)
+        elif action is hide:
+            self.bar.set_shown(self.item, False)
+
+
+class _HomeWorkflows(QWidget):
+    """Keep the launcher fixed and scroll only the user's saved drop targets."""
+    VISIBLE_TARGETS = 6
+
+    def __init__(self, host, launcher):
+        from app.ui import ElidedTitleLabel
+        super().__init__()
+        self.host = host
+        self.setObjectName('homeWorkflows')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Ignored)
+        self.running = False
+        self.items, self.shown = [], []
+        self.setAccessibleName(tr('常用工作流'))
+        layout = QVBoxLayout(self)
+        layout.setSpacing(0)
+        layout.setContentsMargins(14, 12, 14, 14)
+        self.launcher = launcher
+        launcher.setObjectName('homeWorkflowsAction')
+        self.amount = QLabel()
+        self.amount.setObjectName('workflowCount')
+        self.amount.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.manage = QPushButton(tr('选择常用流程'))
+        self.manage.setAccessibleName(self.manage.text())
+        self.manage.setFixedHeight(34)
+        self.manage.setObjectName('homeManage')
+        self.manage.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.manage.setToolTip(tr('选择要在首页显示的工作流。隐藏不会删除流程。'))
+        self.manage.clicked.connect(self.show_menu)
+        layout.addStretch()
+        heading = QHBoxLayout()
+        heading.setSpacing(2)
+        heading.addStretch(0)
+        heading.addWidget(launcher)
+        heading.addWidget(self.amount, 0, Qt.AlignmentFlag.AlignVCenter)
+        heading.addStretch()
+        heading.addWidget(self.manage)
+        layout.addLayout(heading)
+        self.heading = heading
+        self.hint = ElidedTitleLabel()
+        self.hint.setObjectName('homeSubtitle')
+        self.hint.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.hint)
+        layout.addSpacing(8)
+        self.empty = QLabel(tr('在「我的工作流」里保存常用操作，下次把 PDF 拖到这里就能运行。'))
+        self.empty.setObjectName('workflowEmpty')
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setContentsMargins(14, 10, 14, 10)
+        layout.addWidget(self.empty)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName('workflowScroll')
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.scroll.setAccessibleName(tr('常用工作流'))
+        self.list_body = QWidget()
+        self.list_body.setObjectName('workflowList')
+        self.row = QVBoxLayout(self.list_body)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        # No uncovered strips between drop targets. Spacing belongs inside each row.
+        self.row.setSpacing(0)
+        self.row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.scroll.setWidget(self.list_body)
+        layout.addWidget(self.scroll)
+        layout.addStretch()
+        theme_manager().changed.connect(self._fit)
+
+    def refresh(self):
+        from app import workflowlibrary
+        old_keys = {item.key for item in self.items}
+        try:
+            saved = workflowlibrary.saved_workflows()
+        except (OSError, ValueError):
+            saved = []
+        self.items = [*saved, *workflowlibrary.builtin_workflows()]
+        prefs = self.host._window_settings
+        if self.items:
+            prefs.sync()
+        previous_items = self.shown
+        self.shown = [item for item in self.items
+                      if workflowlibrary.show_shortcut(prefs, item, has_saved=bool(saved))]
+        self.amount.setText(str(len(self.shown)))
+        self.amount.setVisible(bool(self.shown))
+        self.hint.setVisible(len(self.shown) >= 2)
+        self.empty.setVisible(not self.shown)
+        self.empty.setText(tr('选择要在首页显示的工作流。隐藏不会删除流程。'))
+        self.manage.setVisible(True)
+        alone = not self.items
+        if self.launcher.property('standalone') != alone:
+            self.launcher.setProperty('standalone', alone)
+            self.launcher.style().unpolish(self.launcher)
+            self.launcher.style().polish(self.launcher)
+        self.layout().setStretch(0, 1 if alone else 0)
+        self.layout().setStretch(self.layout().count() - 1, 1)
+        self.heading.setStretch(0, 1 if alone else 0)
+        self.heading.setStretch(3, 1)
+        self.scroll.setVisible(bool(self.shown))
+        if self.shown != previous_items:
+            while self.row.count():
+                previous = self.row.takeAt(0).widget()
+                previous.hide()
+                previous.deleteLater()
+            for item in self.shown:
+                self.row.addWidget(_WorkflowButton(self, item))
+            # A refresh creates new native buttons. Keep them ahead of the footer.
+            if self.shown:
+                previous = self.manage
+                for i in range(self.row.count()):
+                    button = self.row.itemAt(i).widget()
+                    QWidget.setTabOrder(previous, button)
+                    previous = button
+            if old_keys:
+                added = next((item for item in self.shown if item.key not in old_keys), None)
+                if added:
+                    self.reveal(added)
+        self._fit()
+
+    def reveal(self, item):
+        def scroll_to_item():
+            if item in self.shown:
+                self.scroll.verticalScrollBar().setValue(self.shown.index(item) * self._row_height)
+        QTimer.singleShot(0, scroll_to_item)
+
+    def set_shown(self, item, shown):
+        prefs = self.host._window_settings
+        from app import workflowlibrary
+        if not workflowlibrary.set_shortcut_visible(prefs, item, shown):
+            QMessageBox.warning(self, tr('常用工作流'), tr('无法保存首页显示设置。'))
+        self.refresh()
+        if shown:
+            self.reveal(item)
+
+    def show_menu(self):
+        menu = CommandMenu(self)
+        menu.setToolTipsVisible(True)
+        add = menu.addAction(tr('导入工作流…'))
+        share = CommandMenu.add_to(menu, tr('导出分享'))
+        share.setEnabled(bool(self.items))
+        share.setToolTipsVisible(True)
+        exports = {}
+        selected = {item.key for item in self.shown}
+        entries = {}
+        section = None
+        for item in self.items:
+            builtin = item.path is None
+            if builtin != section:
+                menu.addSection(tr('内置模板') if builtin else tr('勾选要在首页显示的工作流'))
+                share.addSection(tr('内置模板') if builtin else tr('我的工作流'))
+                section = builtin
+            label = item.name + ' · ' + item.step_labels[0] if builtin and len(item.step_labels) > 1 else item.name
+            title = menu.fontMetrics().elidedText(label, Qt.TextElideMode.ElideMiddle, 410)
+            action = menu.addAction(title.replace('&', '&&'))
+            action.setToolTip('<qt>' + escape(label) + '</qt>')
+            action.setCheckable(True)
+            action.setChecked(item.key in selected)
+            entries[action] = item
+            export = share.addAction(title.replace('&', '&&'))
+            export.setToolTip(action.toolTip())
+            exports[export] = item
+        action = menu.exec(_menu_anchor(self.manage, menu))
+        if action is add:
+            from app.workflowtransfer import import_template
+            path = import_template(self.host)
+            if path:
+                self.refresh()
+                added = next((item for item in self.shown if item.path == path), None)
+                if added:
+                    self.reveal(added)
+        elif action in exports:
+            from app.workflowtransfer import export_shortcut
+            export_shortcut(self.host, exports[action])
+        elif action in entries:
+            self.set_shown(entries[action], action.isChecked())
+        menu.deleteLater()
+
+    def _fit(self):
+        # Allocate the viewport first. A larger font must never push the sixth
+        # named workflow below the fold just to make room for a description.
+        compact = self.height() < 460
+        inset = 12 if compact else 16
+        self.layout().setContentsMargins(inset, 10 if compact else 16, inset, inset)
+        width = self.width() - 2 * inset
+        self.launcher.LABEL_INSET = 32 if self.items else 58
+        self.launcher.setIcon(toolbar_icon('layout-grid', '#0F766E' if self.items else '#FFFFFF', 18))
+        title_width = self.launcher.fontMetrics().horizontalAdvance(self.launcher.accessibleName())
+        title_width += self.launcher.LABEL_INSET + 2
+        self.launcher.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.launcher.setFixedSize(title_width, 34 if self.items else 44)
+        self.launcher.update_title()
+        self.manage.setFixedHeight(34)
+        manage_width = self.manage.fontMetrics().horizontalAdvance(self.manage.accessibleName()) + 20
+        if title_width + self.amount.sizeHint().width() + manage_width + 8 > width:
+            self.manage.setText('')
+            self.manage.setIcon(toolbar_icon('more-horizontal', '#0F766E', 18))
+        else:
+            self.manage.setText(self.manage.accessibleName())
+            self.manage.setIcon(QIcon())
+        long_hint = tr('拖入 PDF 立即执行，也可以点击选择文件。')
+        hint_width = self.hint.fontMetrics().horizontalAdvance(long_hint) + 20
+        self.hint.setFullText(long_hint if hint_width <= width else tr('拖入 PDF 立即执行'))
+        self.hint.setContentsMargins(4, 0, 0, 0)
+        self.hint.setFixedHeight(max(21, self.hint.fontMetrics().height() + 4))
+        margins = self.layout().contentsMargins()
+        count = self.row.count()
+        room = self.height() - margins.top() - margins.bottom() - self.launcher.height() - 8
+        if not self.hint.isHidden():
+            room -= self.hint.height()
+        preferred = max(64, scaled_font_pixels(72))
+        capacity = max(self.VISIBLE_TARGETS, room // preferred)
+        visible = min(count, capacity)
+        # One or two workflows share the entire drop area. For larger lists
+        # cap row height to keep the list scannable, reserving six slots first.
+        self._row_height = max(38, room // max(1, visible))
+        if count > 2:
+            self._row_height = min(self._row_height, max(88, preferred) if count < 6 else preferred)
+        for i in range(count):
+            self.row.itemAt(i).widget().fit_height(self._row_height)
+        self.list_body.setFixedHeight(count * self._row_height)
+        self.scroll.setFixedHeight(visible * self._row_height)
+        self.scroll.verticalScrollBar().setSingleStep(self._row_height)
+        if count <= visible:
+            self.scroll.verticalScrollBar().setValue(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size() != event.oldSize():
+            self._fit()
+
+
 class ReadingHome(QWidget):
+    """A document list and a separate workspace for tools and saved workflows."""
+
     def __init__(self, host):
         super().__init__()
         self.setObjectName('readingHome')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         set_theme_style(self, HOME_STYLE)
         self.host = host
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(32, 28, 32, 24)
-        content = QFrame()
-        content.setObjectName('homeContent')
-        self.content = content
-        content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(22)
-        self.picture = _PaperFolder()
-        layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignHCenter)
-        header = self.header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        headings = QVBoxLayout()
-        headings.setSpacing(7)
-        title = self.title = QLabel(APP_NAME)
-        title.setObjectName('homeTitle')
-        headings.addWidget(title)
-        subtitle = self.subtitle = QLabel(tr('打开或拖入 PDF、OFD 和图片'))
-        subtitle.setObjectName('homeSubtitle')
-        headings.addWidget(subtitle)
-        header.addLayout(headings, 1)
+        outer = QVBoxLayout(self)
+        outer.setSpacing(0)
+
+        self.header = QHBoxLayout()
+        self.header.setSpacing(12)
+        self._brand = brand_icon()
+        self.logo = QLabel()
+        self.logo.setFixedSize(36, 36)
+        self.header.addWidget(self.logo)
+        self.title = QLabel(APP_NAME)
+        self.title.setObjectName('homeTitle')
+        self.header.addWidget(self.title)
+        self.header.addStretch()
+        self.find_button = HomeTask(host, 'more', 'search', tr('查找功能'))
+        self.find_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.open_button = QPushButton(tr('打开文件'))
         self.open_button.setObjectName('homeOpen')
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.setIconSize(QSize(18, 18))
-        self.open_button.setAccessibleName(tr('打开 PDF、OFD 或图片'))
-        host.shortcut_manager.watch_hint('file.open', self.open_button, '打开 PDF、OFD 或图片，也可直接拖入窗口')
+        self.open_button.setAccessibleName(tr('打开 PDF、OFD 和图片'))
+        host.shortcut_manager.watch_hint('file.open', self.open_button, tr('打开或拖入 PDF、OFD 和图片'))
         self.open_button.clicked.connect(host.open_files)
-        self.find_button = HomeTask(host, 'more', 'document-search', tr('查找功能'))
-        actions_row = QWidget()
-        actions_row.setObjectName('homeActions')
-        actions = QHBoxLayout(actions_row)
-        actions.setContentsMargins(0, 0, 0, 0)
-        actions.setSpacing(12)
-        actions.addWidget(self.open_button)
-        actions.addWidget(self.find_button)
-        header.addWidget(actions_row, 0, Qt.AlignmentFlag.AlignCenter)
-        layout.addLayout(header)
-        self.tool_divider = QFrame()
-        self.tool_divider.setObjectName('homeFooterLine')
-        self.tool_divider.setFixedHeight(1)
-        layout.addWidget(self.tool_divider)
-        self.shortcuts = QWidget()
-        self.shortcuts.setObjectName('homeShortcuts')
-        self.task_rows = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.shortcuts)
-        self.task_rows.setContentsMargins(0, 0, 0, 0)
-        self.task_rows.setSpacing(12)
+        self.header.addWidget(self.find_button)
+        self.header.addWidget(self.open_button)
+        outer.addLayout(self.header)
+
+        self.toolbox = QFrame()
+        self.toolbox.setObjectName('homeToolsPanel')
+        self.toolbox.setAccessibleName(tr('快捷工具'))
+        self.shortcuts = self.toolbox
+        self.task_rows = QHBoxLayout(self.toolbox)
+        self.task_rows.setSpacing(2)
         self.tasks = []
-        for group in (
-            (('merge', 'merge-files', tr('合并文件')), ('split', 'split-file', tr('拆分文件')),
-             ('compress', 'compress-pdf', tr('压缩 PDF'))),
-            (('images', 'image', tr('图片转 PDF')), ('ocr', 'scan-text', tr('文字识别')),
-             ('print', 'print', tr('批量打印'))),
-        ):
-            row = QHBoxLayout()
-            row.setSpacing(self.task_rows.spacing())
-            for task, icon, title in group:
-                button = HomeTask(host, task, icon, title)
-                self.tasks.append(button)
-                row.addWidget(button, 1)
-            self.task_rows.addLayout(row, 1)
-        layout.addWidget(self.shortcuts)
-        self.named_split = HomeTask(host, 'named_split', 'text-edit', tr('识别命名并拆分'))
-        layout.addWidget(self.named_split)
+        for task, symbol, title in (
+                ('merge', 'merge-files', tr('合并文件')),
+                ('split', 'split-file', tr('拆分文件')),
+                ('compress', 'compress-pdf', tr('压缩 PDF')),
+                ('images', 'image', tr('图片转 PDF')),
+                ('ocr', 'scan-text', tr('文字识别')),
+                ('print', 'print', tr('批量打印'))):
+            button = _QuickTool(host, task, symbol, title)
+            self.tasks.append(button)
+            self.task_rows.addWidget(button)
+        self.named_split = _QuickTool(host, 'named_split', 'text-edit', tr('识别命名并拆分'))
+        self.task_rows.addWidget(self.named_split)
+        outer.addWidget(self.toolbox)
+
+        self.content = QFrame()
+        self.content.setObjectName('homeContent')
+        body = QHBoxLayout(self.content)
+        body.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.content, 1)
         self.recent = RecentFiles(host)
-        layout.addWidget(self.recent, 1)
-        links = self.footer_links = QHBoxLayout()
-        links.setSpacing(16)
-        links.addStretch()
+        body.addWidget(self.recent, 1)
+        self.empty_view = QFrame()
+        self.empty_view.setObjectName('homeDropPanel')
+        empty = QVBoxLayout(self.empty_view)
+        empty.setSpacing(20)
+        empty.addStretch()
+        self.picture = _PaperFolder()
+        empty.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.subtitle = QLabel(tr('打开或拖入 PDF、OFD 和图片'))
+        self.subtitle.setObjectName('homeDropText')
+        self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.subtitle.setWordWrap(True)
+        empty.addWidget(self.subtitle)
+        empty.addStretch()
+        body.addWidget(self.empty_view, 1)
+        self.workflow = HomeTask(host, 'workflow', 'layout-grid', tr('我的工作流'))
+        self.saved_workflows = _HomeWorkflows(host, self.workflow)
+        body.addWidget(self.saved_workflows)
+
+        # All five links stay on the page, including at minimum window size.
         from app.pagetoolsui import ElidedButton
-        for action in (host.quick_start_action, host.feature_overview_action,
+        self.footer = QWidget()
+        self.footer.setObjectName('homeFooter')
+        self.footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        links = QHBoxLayout(self.footer)
+        links.setSpacing(8)
+        self.footer_actions = []
+        for action in (host.about_action, host.quick_start_action, host.feature_overview_action,
                        host.contribution_action, host.support_action):
-            button = ElidedButton(action.text())
+            official = action is host.about_action
+            button = ElidedButton(tr('免费开源 · 无需激活 · 官方下载') if official else action.text())
+            if official:
+                self.official_link = button
+                button.setObjectName('homeOfficial')
+            if action is host.support_action:
+                button.setObjectName('homeSupport')
             button.setProperty('homeLink', True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(action.trigger)
-            links.addWidget(button)
-        links.addStretch()
-        footer = QVBoxLayout()
-        footer.setSpacing(4)
-        footer.addLayout(links)
-        self.official_link = ElidedButton(tr('免费开源 · 无需激活 · 官方下载'))
-        self.official_link.setObjectName('homeOfficial')
-        self.official_link.setProperty('homeLink', True)
-        self.official_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.official_link.clicked.connect(host.about_action.trigger)
-        footer.addWidget(self.official_link, 0, Qt.AlignmentFlag.AlignHCenter)
-        layout.addLayout(footer)
-        outer.addStretch()
-        outer.addWidget(content, 1)
-        outer.addStretch()
+            self.footer_actions.append(button)
+            links.addWidget(button, 1)
+            if official:
+                self.update_link = QPushButton()
+                self.update_link.setObjectName('homeUpdate')
+                self.update_link.setProperty('homeLink', True)
+                self.update_link.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.update_link.clicked.connect(host.show_updates)
+                self.update_link.hide()
+                links.addWidget(self.update_link)
+                links.addStretch()
+        outer.addWidget(self.footer)
         host.reading_history.enabled_changed.connect(self.sync_home)
         host.reading_history.changed.connect(self.sync_home)
         theme_manager().changed.connect(self._fit_actions)
@@ -407,70 +998,143 @@ class ReadingHome(QWidget):
     def sync_home(self):
         history = self.host.reading_history
         empty = not (history.enabled and history.entries)
-        content = self.content
-        if content.property('empty') == empty:
+        if self.content.property('empty') == empty:
             return
-        content.setProperty('empty', empty)
-        content.style().unpolish(content)
-        content.style().polish(content)
-        self.layout().setAlignment(content, Qt.AlignmentFlag.AlignVCenter if empty else Qt.AlignmentFlag(0))
-        margins = (24, 32, 24, 16) if empty else (0, 0, 0, 0)
-        content.layout().setContentsMargins(*margins)
-        content.layout().setSpacing(12 if empty else 16)
-        self.header.setDirection(QBoxLayout.Direction.TopToBottom if empty else QBoxLayout.Direction.LeftToRight)
-        self.header.setSpacing(22 if empty else 24)
-        self.open_button.setIcon(toolbar_icon('document-open' if empty else 'folder-open', '#FFFFFF', 18))
-        for label in (self.title, self.subtitle):
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter if empty else Qt.AlignmentFlag.AlignLeft)
-        self.picture.setVisible(empty)
-        self.tool_divider.setVisible(empty)
-        self._fit_actions()
+        self.content.setProperty('empty', empty)
+        self.empty_view.setVisible(empty)
         self.recent.setVisible(not empty)
+        self._fit_actions()
 
     def _fit_actions(self):
-        empty = self.content.property('empty')
-        find_width = self.find_button.fontMetrics().horizontalAdvance(self.find_button.accessibleName())
-        width = max(168, self.open_button.sizeHint().width(), find_width + HomeTask.LABEL_INSET)
-        self.open_button.setFixedWidth(width)
-        self.find_button.setFixedWidth(width)
-        cell = max(b.fontMetrics().horizontalAdvance(b.accessibleName()) for b in self.tasks) + HomeTask.LABEL_INSET
-        gap = self.task_rows.spacing()
-        margins = self.content.layout().contentsMargins()
-        grid_width = 3 * cell + 2 * gap + margins.left() + margins.right() + 2 * self.content.frameWidth()
-        # Size links from their full labels, even after a narrow window elided them.
-        official = self.official_link
-        official.setMaximumWidth(official.fontMetrics().horizontalAdvance(official.accessibleName()) + 16)
-        links = self.footer_links
-        link_width = 0
-        for index in range(1, links.count() - 1):
-            button = links.itemAt(index).widget()
-            # Text, 6 px padding and a border per side, with room for font rounding.
-            natural = button.fontMetrics().horizontalAdvance(button.accessibleName()) + 16
+        short = self.height() < 665
+        margin = max(20 if short else 28, (self.width() - 1240) // 2)
+        usable = self.width() - 2 * margin
+        self.layout().setContentsMargins(margin, 0, margin, 0)
+        pad = 12 if short else 18
+        self.header.setContentsMargins(0, pad, 0, pad)
+        self.logo.setPixmap(self._brand.pixmap(QSize(36, 36), self.devicePixelRatioF()))
+        size = 40 if short else 42
+        self.open_button.setIcon(toolbar_icon('document-open', '#FFFFFF', 18))
+        self.open_button.setFixedSize(max(144, self.open_button.sizeHint().width() + 16), size)
+        self.find_button.setFixedSize(min(usable // 3, max(208, scaled_font_pixels(210))), size)
+        self.find_button.update_title()
+
+        gap = 12 if short else 16
+        self.content.layout().setSpacing(gap)
+        self.content.layout().setContentsMargins(0, gap, 0, 0)
+        self.saved_workflows.setFixedWidth(min(460, max(350, scaled_font_pixels(315), round(usable * .39))))
+        self._fit_footer(short, usable)
+        self._fit_tools(short, usable)
+        self.recent.layout().setContentsMargins(16, 10 if short else 16, 16, 10)
+        self.recent.layout().setSpacing(6 if short else 8)
+        self.saved_workflows._fit()
+        self.recent.fit_options()
+        self.recent.files.fit_rows()
+
+    def _fit_tools(self, short, usable):
+        # One line of tools. Give longer captions their share first, then
+        # distribute the remaining space evenly across the shorter actions.
+        self.task_rows.setContentsMargins(8, 4 if short else 6, 8, 4 if short else 6)
+        tools = [*self.tasks, self.named_split]
+        room = usable - 16 - self.task_rows.spacing() * (len(tools) - 1)
+        titles = [b.accessibleName() for b in tools]
+        metrics = tools[0].name.fontMetrics()
+        widths = [metrics.horizontalAdvance(name) + 18 for name in titles]
+        if sum(widths) > room:
+            brief = [tr('合并'), tr('拆分'), tr('压缩'), tr('图片转 PDF'), tr('文字识别'),
+                     tr('批量打印'), tr('命名并拆分')]
+            for i in sorted(range(len(tools)), key=lambda i: widths[i], reverse=True):
+                smaller = metrics.horizontalAdvance(brief[i]) + 18
+                if smaller < widths[i]:
+                    titles[i], widths[i] = brief[i], smaller
+                if sum(widths) <= room:
+                    break
+        fits = sum(widths) <= room
+        left = len(tools)
+        for i in sorted(range(left), key=lambda i: widths[i], reverse=True):
+            share = max(room // left, widths[i]) if fits else widths[i]
+            self.task_rows.setStretch(i, share)
+            room -= share
+            left -= 1
+            tools[i].name.setFullText(titles[i])
+            tools[i].setFixedHeight(max(58 if short else 66, metrics.height() + 38))
+
+    def _fit_footer(self, short, usable):
+        links = self.footer.layout()
+        links.setContentsMargins(0, 8 if short else 12, 0, 6 if short else 9)
+        titles = [button.toolTip() for button in self.footer_actions]
+        available = usable - links.contentsMargins().left() - links.contentsMargins().right()
+        available -= links.spacing() * (len(titles) - 1)
+
+        def footer_width():
+            return sum(b.fontMetrics().horizontalAdvance(t) + (42 if b.objectName() == 'homeSupport' else 24)
+                       for b, t in zip(self.footer_actions, titles))
+
+        update = self.update_link
+        show_update = not update.isHidden()
+        update_width = update.fontMetrics().horizontalAdvance(update.accessibleName()) + 20 if show_update else 0
+        if show_update:
+            available -= update_width + links.spacing()
+        # Keep all five destinations visible, including on narrow translations.
+        if footer_width() > available:
+            titles[0] = tr('官方下载')
+        if footer_width() > available:
+            titles[2] = tr('全部功能')
+        if show_update:
+            compact = footer_width() > available
+            if compact:
+                available += update_width - 34
+            update.setText('' if compact else update.accessibleName())
+            update.setIcon(toolbar_icon('refresh-cw', '#0F766E', 17) if compact else QIcon())
+            update.setFixedSize(34 if compact else update_width, 34 if short else 36)
+        if footer_width() > available:
+            titles[1] = tr('帮助')
+        if footer_width() > available:
+            titles[2] = tr('功能')
+        for button, title in zip(self.footer_actions, titles):
+            button.setAccessibleName(title)
+            padding = 42 if button.objectName() == 'homeSupport' else 24
+            natural = button.fontMetrics().horizontalAdvance(title) + padding
             button.setMaximumWidth(natural)
-            links.setStretch(index, natural)
-            link_width += natural
-        link_width += (links.count() - 3) * links.spacing() + margins.left() + margins.right() + 2
-        self.content.setMaximumWidth(min(920, max(640, grid_width, link_width)) if empty else 920)
-        outer = self.layout().contentsMargins()
-        usable = min(self.content.maximumWidth(), self.width() - outer.left() - outer.right())
-        two_rows = empty or 6 * cell + 5 * gap > usable
-        self.task_rows.setDirection(QBoxLayout.Direction.TopToBottom if two_rows else QBoxLayout.Direction.LeftToRight)
-        for button in self.tasks + [self.find_button]:
-            button.update_title()
+            button.setFixedHeight(34 if short else 36)
+            links.setStretchFactor(button, natural)
+            button.fit_text()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not self.content.property('empty') and event.size().width() != event.oldSize().width():
+        if event.size() != event.oldSize():
             self._fit_actions()
 
+    def refresh_workflows(self):
+        self.saved_workflows.refresh()
+        self._fit_actions()
+
+    def _set_home_notice(self, active):
+        notice = getattr(self.host, 'update_notice_button', None)
+        if notice is not None and not sip.isdeleted(notice):
+            available = getattr(self.host, '_update_notice_available', False)
+            notice.setVisible(available and not active)
+            if notice.property('onHome') != active:
+                notice.setProperty('onHome', active)
+                notice.style().unpolish(notice)
+                notice.style().polish(notice)
+                notice.updateGeometry()
+            self.update_link.setAccessibleName(notice.text())
+            self.update_link.setToolTip(notice.text())
+            self.update_link.setVisible(available and active)
+            if active:
+                self._fit_footer(self.height() < 665, self.contentsRect().width())
+
     def showEvent(self, event):
+        self._set_home_notice(True)
         self.host.reading_history.refresh()
         self.sync_home()
-        self._fit_actions()
+        self.refresh_workflows()
         self._watcher.start()
         super().showEvent(event)
 
     def hideEvent(self, event):
+        self._set_home_notice(False)
         self._watcher.stop()
         super().hideEvent(event)
 
@@ -489,6 +1153,87 @@ def fill_recent_list(widget, entries, *, row_height):
         widget.addItem(item)
 
 
+class _HomeFileDelegate(QStyledItemDelegate):
+    """Use the cached metadata. Painting the home page never opens a document."""
+
+    def paint(self, painter, option, index):
+        path = index.data(Qt.ItemDataRole.UserRole)
+        if not path:
+            return
+        painter.save()
+        painter.setClipRect(option.rect)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = option.rect.adjusted(2, 2, -2, -2)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        focus = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        if selected or hovered or focus:
+            painter.setPen(QPen(QColor(ui_color('accent')), 1.5) if focus else Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(ui_color('selected' if selected else 'hover')))
+            painter.drawRoundedRect(QRectF(area), 8, 8)
+        ink = QColor(ui_color('#1E293B'))
+        muted = QColor(ui_color('#536762'))
+        bounds = area.adjusted(6, 0, -8, 0)
+        cy = bounds.center().y()
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        font = QFont(option.font)
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        font.setPixelSize(scaled_font_pixels(13))
+        font.setWeight(QFont.Weight.Normal)
+        painter.setFont(font)
+        page = tr('第 {p0} 页', p0=(index.data(Qt.ItemDataRole.UserRole + 1) or 0) + 1)
+        page_metrics = painter.fontMetrics()
+        page_width = min(max(60, page_metrics.horizontalAdvance(page) + 4), bounds.width() // 3)
+        page_rect = QRect(bounds.right() - page_width + 1, bounds.top(), page_width, bounds.height())
+        painter.setPen(ink if selected else muted)
+        painter.drawText(page_rect, right, page_metrics.elidedText(page, Qt.TextElideMode.ElideRight, page_width))
+
+        name = os.path.basename(path)
+        x = bounds.left()
+        width = _history_text_width(painter, index, x, page_rect.left() - 12, cy)
+        font.setPixelSize(scaled_font_pixels(12))
+        metrics = QFontMetrics(font)
+        font.setPixelSize(scaled_font_pixels(15))
+        font.setWeight(QFont.Weight.Medium)
+        painter.setFont(font)
+        title_metrics = painter.fontMetrics()
+        top = cy - (title_metrics.height() + metrics.height() + 2) // 2
+        title_rect = QRect(x, top, width, title_metrics.height())
+        painter.setPen(ink)
+        painter.drawText(title_rect, left, title_metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, width))
+        font.setPixelSize(scaled_font_pixels(12))
+        font.setWeight(QFont.Weight.Normal)
+        painter.setFont(font)
+        painter.setPen(ink if selected else muted)
+        folder = index.data(Qt.ItemDataRole.UserRole + 3) or os.path.dirname(path)
+        location = QRect(x, title_rect.bottom()+3, width, metrics.height())
+        painter.drawText(location, left, metrics.elidedText(folder, Qt.TextElideMode.ElideLeft, width))
+        painter.restore()
+
+
+class _HomeFiles(QListWidget):
+    def __init__(self):
+        super().__init__()
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
+
+    def fit_rows(self):
+        if not self.count():
+            return
+        # Fit a whole number of rows. Short lists keep a normal rhythm.
+        height = self.viewport().height()
+        minimum = max(48, scaled_font_pixels(50))
+        slots = max(1, height // minimum)
+        step = min(max(minimum, scaled_font_pixels(66)), max(minimum, height // min(slots, self.count())))
+        if self.item(0).sizeHint().height() != step:
+            for i in range(self.count()):
+                self.item(i).setSizeHint(QSize(0, step))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_rows()
+
+
 class RecentFiles(QFrame):
     def __init__(self, host):
         super().__init__(host)
@@ -496,11 +1241,13 @@ class RecentFiles(QFrame):
         self.setObjectName('homeRecentPanel')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 12)
+        layout.setContentsMargins(26, 18, 26, 12)
         layout.setSpacing(8)
         header = QHBoxLayout()
         title = QLabel(tr('最近阅读'))
         title.setObjectName('homeSectionTitle')
+        title.setFixedHeight(34)
+        title.setContentsMargins(6, 0, 0, 0)
         header.addWidget(title)
         header.addStretch()
         self.pin = QPushButton(tr('固定文件'))
@@ -513,14 +1260,18 @@ class RecentFiles(QFrame):
         self.manage.clicked.connect(host.manage_reading_history)
         header.addWidget(self.manage)
         layout.addLayout(header)
-        self.files = QListWidget()
+        for action in (self.pin, self.manage):
+            action.setFixedHeight(34)
+            action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.files = _HomeFiles()
         self.files.setObjectName('homeRecentList')
-        self.files.setItemDelegate(RecentFileDelegate(self.files))
+        self.files.setItemDelegate(_HomeFileDelegate(self.files))
         self.files.setUniformItemSizes(True)
         self.files.setMouseTracking(True)
         self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.files.setAccessibleName(tr('最近阅读，单击打开，最多显示 10 条'))
+        self.files.setCursor(Qt.CursorShape.PointingHandCursor)
         self.files.setMinimumHeight(78)
         self.files.itemClicked.connect(self.open_item)
         # itemActivated can follow itemClicked on the same mouse gesture.
@@ -532,13 +1283,13 @@ class RecentFiles(QFrame):
         line.setObjectName('homeFooterLine')
         line.setFixedHeight(1)
         layout.addWidget(line)
-        footer = QHBoxLayout()
+        self.options = footer = QHBoxLayout()
         self.resume = SettingSwitch(tr('启动时继续上次阅读'))
         self.resume.setObjectName('homeResume')
         self.resume.toggled.connect(lambda enabled: host._window_settings.setValue('reading/resumeLast', enabled))
         footer.addWidget(self.resume)
         footer.addStretch()
-        privacy = QLabel(tr('本机处理文件，在线翻译会发送待译文字'))
+        self.privacy = privacy = QLabel(tr('本机处理文件，在线翻译会发送待译文字'))
         privacy.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         privacy.setWordWrap(True)
         privacy.setObjectName('homePrivacy')
@@ -547,8 +1298,21 @@ class RecentFiles(QFrame):
         host.reading_history.changed.connect(self.refresh_if_visible)
         self.refresh()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_options()
+
+    def fit_options(self):
+        available = self.contentsRect().width() - 32
+        width = self.privacy.fontMetrics().horizontalAdvance(self.privacy.text())
+        stacked = self.resume.sizeHint().width() + width + 24 > available
+        self.options.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
+        self.options.setSpacing(2 if stacked else 8)
+        self.privacy.setAlignment(Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if stacked
+                                  else Qt.AlignmentFlag.AlignRight))
+
     def show_pins(self):
-        menu = QMenu(self)
+        menu = CommandMenu(self)
         entries = self.host.reading_history.entries
         menu.addSection(tr('最多固定 9 份文件'))
         count = sum(bool(entry.get('pinned')) for entry in entries)
@@ -562,7 +1326,7 @@ class RecentFiles(QFrame):
             action.setEnabled(count < self.host.reading_history.PIN_LIMIT or action.isChecked())
             action.triggered.connect(lambda checked=False, p=path: self.host.reading_history.toggle_pin(p))
         menu.setToolTipsVisible(True)
-        menu.exec(self.pin.mapToGlobal(self.pin.rect().bottomLeft()))
+        menu.exec(_menu_anchor(self.pin, menu))
         menu.deleteLater()
 
     def open_current(self):
@@ -585,8 +1349,24 @@ class RecentFiles(QFrame):
         self.sync_resume()
         entries = sorted(self.host.reading_history.entries, key=lambda e: not e.get('pinned'))[:10]
         self.pin.setVisible(bool(entries))
-        fill_recent_list(self.files, entries, row_height=64)
+        fill_recent_list(self.files, entries, row_height=48)
+        # Distinguish same-named documents even if their immediate folders match.
+        locations = {}
+        for i in range(self.files.count()):
+            item = self.files.item(i)
+            path = item.data(Qt.ItemDataRole.UserRole)
+            parent = os.path.dirname(path)
+            folder = os.path.basename(parent) or parent
+            key = (os.path.normcase(os.path.basename(path)), os.path.normcase(folder))
+            if key in locations:
+                previous = locations[key]
+                previous.setData(Qt.ItemDataRole.UserRole + 3, os.path.dirname(previous.data(Qt.ItemDataRole.UserRole)))
+                folder = parent
+            locations[key] = item
+            item.setData(Qt.ItemDataRole.UserRole + 3, folder)
+            item.setToolTip(path + '\n' + tr('第 {p0} 页', p0=item.data(Qt.ItemDataRole.UserRole + 1) + 1))
         self.files.setVisible(bool(entries))
+        self.files.fit_rows()
         self.manage.setEnabled(bool(entries))
 
     def showEvent(self, event):

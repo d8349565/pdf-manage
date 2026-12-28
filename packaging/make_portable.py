@@ -22,6 +22,7 @@ README = '''纸序 PDF 绿色版
 6. “转换 → 压缩图片”无需右键菜单；图片转 PDF、Word 与 Markdown 转 PDF 也有程序内入口。
 7. Word 转换依赖本机 Microsoft Word；离线 OCR 包仍需另行导入。
 8. 更新时完整解压新版，按需保留自己的 Data；不要覆盖正在运行的程序。
+9. “我的工作流”需要系统已安装 Microsoft Edge WebView2 运行时。缺少时其余单项工具仍可独立使用。
 '''
 if APP_IS_PRERELEASE:
     README = (f"纸序 PDF v{__version__}（预览版）\n\n"

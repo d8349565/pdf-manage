@@ -34,6 +34,10 @@
 /app/**
 !/app/**/
 !/app/**/*.py
+!/app/workflow_web/editor.html
+!/app/workflow_web/editor.css
+!/app/workflow_web/editor.js
+!/app/workflow_templates/*.workflow.json
 !/app/locales/*.json
 !/app/ocr/naming_legacy.json
 !/app/README.md
@@ -58,6 +62,9 @@
 !/packaging/ocr_worker/Cargo.toml
 !/packaging/ocr_worker/Cargo.lock
 !/packaging/ocr_worker/src/*.rs
+!/packaging/workflow_webview/Cargo.toml
+!/packaging/workflow_webview/Cargo.lock
+!/packaging/workflow_webview/src/*.rs
 
 # 对外维护说明；旧开发记录、验收记录和截图留在本机。
 /docs/**

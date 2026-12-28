@@ -21,6 +21,7 @@ from app.icons import toolbar_icon
 from app.namedsplitui import ConfigPicker, add_header, config_error, field_reason, orientation_box, review_detail
 from app.namingconfig import (create_config, current_config, import_config, remember_config,
                               save_copy, update_config)
+from app.namingcomposer import FilenameComposer, append_token, remove_token
 from app.namingpreview import BOX_COLORS, NamingPreview, region_rect
 from app.naminglibrary import manage_configs
 from app.ocr.named_split import preview_reader, recognize_groups
@@ -34,6 +35,7 @@ from app.storage import export_path
 from app.storageui import settings_form
 from app.themes import set_theme_style
 from app.ui import ElidedTitleLabel
+from app.workflow import preview_stem, valid_field_key
 from app.workspace import parse_range_segments
 
 
@@ -100,15 +102,23 @@ class RuleDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
+        self.workflow_rules = getattr(parent, 'workflow_input', None) is not None
         form = settings_form()
+        if self.workflow_rules:
+            form.setVerticalSpacing(7)
         if index is None:
-            layout.addLayout(form)
+            if self.workflow_rules:
+                body = QWidget()
+                body.setLayout(form)
+                layout.addWidget(self._scroll_body(body), 1)
+            else:
+                layout.addLayout(form)
         else:
             self.tabs = QTabWidget()
             layout.addWidget(self.tabs)
             basic = QWidget()
             basic.setLayout(form)
-            self.tabs.addTab(basic, tr('基本规则'))
+            self.tabs.addTab(self._scroll_body(basic) if self.workflow_rules else basic, tr('基本规则'))
             self.setMinimumWidth(520)
         self.widgets = {}
         if index is None:
@@ -181,10 +191,27 @@ class RuleDialog(QDialog):
         self.error = hint(layout, '')
         self.error.hide()
         buttons(self, layout, tr('应用'))
+        if self.workflow_rules:
+            self.setObjectName('workflowRules')
+            set_theme_style(self, '''
+                QDialog#workflowRules QScrollArea { background: transparent; border: none; }
+                QDialog#workflowRules QDialogButtonBox QPushButton { min-width: 76px; }
+                QDialog#workflowRules QTabBar::tab { padding: 8px 15px; }
+            ''')
+            limit = min(self.screen().availableGeometry().height()-64, parent.height()-20)
+            self.resize(566, min(660 if index is not None else 540, max(360, limit)))
+
+    def _scroll_body(self, widget):
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setMinimumHeight(146)
+        area.setWidget(widget)
+        return area
 
     def _advanced(self, raw):
         page = QWidget()
-        self.tabs.addTab(page, tr('高级规则'))
+        self.tabs.addTab(self._scroll_body(page) if self.workflow_rules else page, tr('高级规则'))
         layout = QVBoxLayout(page)
         form = settings_form()
         layout.addLayout(form)
@@ -325,9 +352,13 @@ class _AutoMatch(QThread):
 
 
 class NamingStudio(QDialog):
-    def __init__(self, host, *, settings=None):
+    def __init__(self, host, *, settings=None, workflow_input=None):
         super().__init__(settings or host)
         self.host, self.settings = host, settings
+        self.workflow_input = workflow_input
+        self._pick_match = workflow_input is not None
+        self._refresh_sample = False
+        self._live_index = None
         self.pages = tuple(host.ws.pages)
         self.saved_path = ''
         self.path = ''
@@ -354,6 +385,9 @@ class NamingStudio(QDialog):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._start_match)
+        self._deferred = None
+        self._resume = QTimer(self, singleShot=True, interval=70)
+        self._resume.timeout.connect(self._resume_match)
         self._matcher = _AutoMatch(host.store, self.pages)
         self._matcher.ready.connect(self._matched, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self._matcher.shutdown)
@@ -371,6 +405,8 @@ class NamingStudio(QDialog):
             QDialog#namingStudio QComboBox { padding-right: 28px; }
             QDialog#namingStudio QSpinBox, QDialog#namingStudio QDoubleSpinBox { padding-right: 16px; }
             QLabel#namingHeading { color: #134E4A; font-weight: 600; font-size: 14px; }
+            QPlainTextEdit#namingResult { color: #134E4A; font-weight: 600; border: none;
+                                           background: transparent; padding: 0; }
             QLabel#namingResult { color: #134E4A; font-weight: 600; padding: 6px 0; }
             QScrollArea#namingPanel { background: transparent; border: none; }
         ''')
@@ -388,9 +424,13 @@ class NamingStudio(QDialog):
             self.auto_rotate.setChecked(settings.auto_rotate.isChecked())
         self.save_button = _button(tr('保存修改'), self.save_changes)
         self.library = _button(tr('管理配置'), self.manage_configs)
-        layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1), self.library,
-                              self.save_status, self.auto_rotate, self.undo, self.redo, self.save_button,
-                              _button(tr('另存配置…'), self.save)))
+        if workflow_input is None:
+            layout.addLayout(_row(_button(tr('导入配置…'), self.choose), (self.filename, 1), self.library,
+                                  self.save_status, self.auto_rotate, self.undo, self.redo, self.save_button,
+                                  _button(tr('另存配置…'), self.save)))
+        else:
+            self.setWindowTitle(tr('预览与调整') if settings.config else tr('新建 OCR 识别配置'))
+            self.build_workflow_header(layout)
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
@@ -406,7 +446,7 @@ class NamingStudio(QDialog):
         self.prev = _button(tr('上一页'), self.page.stepDown, 'chevron-left')
         self.next = _button(tr('下一页'), self.page.stepUp, 'chevron-right')
         self.zoom = _combo(tr('缩放'), [tr('适合整页'), tr('适合宽度')])
-        self.zoom.setFixedWidth(120)
+        self.zoom.setFixedWidth(140 if workflow_input is not None else 120)
         self.turn_left = _button(tr('向左旋转 90°'), lambda: self.turn(-90), 'page-rotate-left')
         self.turn_right = _button(tr('向右旋转 90°'), lambda: self.turn(90), 'page-rotate-right')
         navigation = _row(self.prev, self.page, self.next, None, self.turn_left, self.turn_right, self.zoom)
@@ -422,29 +462,38 @@ class NamingStudio(QDialog):
         split.addWidget(left)
         scroll = QScrollArea()
         scroll.setObjectName('namingPanel')
+        if self.workflow_input is not None:
+            self.settings_scroll = scroll
+            self._reveal_timer = QTimer(self, singleShot=True)
+            self._reveal_timer.timeout.connect(self._reveal_settings)
         scroll.setWidgetResizable(True)
         scroll.setMinimumWidth(375)
         self.panel = QWidget()
         controls = QVBoxLayout(self.panel)
         controls.setContentsMargins(10, 0, 3, 0)
         controls.setSpacing(9)
+        if workflow_input is None:
+            self.name_preview = ElidedTitleLabel()
+            self.name_preview.setTextFormat(Qt.TextFormat.PlainText)
+            self.name_preview.setMinimumHeight(34)
+        else:
+            from app.filenameview import FileNameView
+            self.name_preview = FileNameView(limit=4)
+        self.name_preview.setObjectName('namingResult')
         self.build_controls(controls)
         scroll.setWidget(self.panel)
         right = QWidget()
         side = QVBoxLayout(right)
         side.setContentsMargins(0, 0, 0, 0)
         side.addWidget(scroll, 1)
-        self.name_preview = ElidedTitleLabel()
-        self.name_preview.setObjectName('namingResult')
-        self.name_preview.setTextFormat(Qt.TextFormat.PlainText)
-        self.name_preview.setMinimumHeight(34)
-        side.addWidget(self.name_preview)
+        if workflow_input is None:
+            side.addWidget(self.name_preview)
         self.feedback = hint(side, '')
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.feedback.setVisible(False)
         split.addWidget(right)
         split.setChildrenCollapsible(False)
-        split.setSizes([610, 450])
+        split.setSizes([580, 480] if workflow_input is not None else [610, 450])
         self.build_footer(layout)
         self.page.valueChanged.connect(self.change_page)
         self.auto_rotate.toggled.connect(self._toggle_orientation)
@@ -459,6 +508,14 @@ class NamingStudio(QDialog):
     @property
     def profile(self):
         return self.data[self.selected]
+
+    def build_workflow_header(self, layout):
+        title = ElidedTitleLabel()
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setObjectName('namingHeading')
+        title.setFullText(Path(self.pages[0].source_path).name)
+        layout.addLayout(_row((title, 1), self.save_status, self.auto_rotate, self.undo, self.redo))
+        hint(layout, tr('在左侧拖框选中文字，松手选择字段。只框要保留的值，避开左边的标签。'))
 
     def build_controls(self, layout):
         self.profiles_box = _combo(tr('方案名称'))
@@ -477,7 +534,8 @@ class NamingStudio(QDialog):
         manage.setMenu(menu)
         self.match_label = heading = QLabel(tr('匹配方案'))
         heading.setObjectName('namingHeading')
-        layout.addLayout(_row(heading, (self.profiles_box, 1), manage))
+        profile_controls = [heading, (self.profiles_box, 1)]
+        layout.addLayout(_row(*profile_controls, manage))
         self.notice = hint(layout, '')
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
@@ -488,23 +546,74 @@ class NamingStudio(QDialog):
         layout = QVBoxLayout(self.rule_body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(9)
+        if self.workflow_input is not None:
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self.composer = FilenameComposer(self.name_preview)
+            self.composer.changed.connect(self._set_pattern)
+            self.composer.picked.connect(self._select_key)
+            layout.addWidget(self.composer)
+            self.first_field = QFrame()
+            self.first_field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+            quick = QVBoxLayout(self.first_field)
+            quick.setContentsMargins(0, 6, 0, 6)
+            quick.setSpacing(10)
+            title = QLabel(tr('在左侧直接框选日期、单位或编号'))
+            title.setObjectName('namingHeading')
+            quick.addWidget(title)
+            hint(quick, tr('每画一个框，选择字段或自定义名称，识别结果会自动加入文件名。'))
+            self.quick_box = _button(tr('在原页框选取名'), self._begin_box)
+            self.quick_box.setProperty('primary', True)
+            quick.addWidget(self.quick_box)
+            hint(quick, tr('如果位置会变，输入左边的标签。例如输入“发票号码”，提取它右边的值。'))
+            self.quick_label = _line()
+            self.quick_label.setPlaceholderText(tr('例如：发票号码'))
+            self.quick_label.setAccessibleName(tr('定位标签或表头'))
+            self.quick_label.returnPressed.connect(self._add_label)
+            quick.addLayout(_row((self.quick_label, 1), _button(tr('添加并测试'), self._add_label)))
+            layout.addWidget(self.first_field)
         form = settings_form()
         self.keywords, self.pattern = _line(), _line()
         self.keywords.setPlaceholderText(tr('多项用顿号分隔'))
         form.addRow(tr('匹配关键词'), self.keywords)
         form.addRow(tr('命名格式'), self.pattern)
-        layout.addLayout(form)
+        if self.workflow_input is None:
+            layout.addLayout(form)
+        else:
+            options = QWidget()
+            options.setLayout(form)
+            options.hide()
+            self.composer.manual.toggled.connect(options.setVisible)
+            self.composer.manual.toggled.connect(lambda _: self._queue_reveal(self.composer.manual,
+                                                                             options))
+            layout.addWidget(options)
         for widget in (self.keywords, self.pattern):
             widget.editingFinished.connect(self.flush)
             widget.textEdited.connect(lambda: self._save_state(True))
+        if self.workflow_input is not None:
+            self.pattern.textEdited.connect(lambda: self.use_format.setChecked(True))
+            self.pattern.textEdited.connect(self._update_filename)
         heading = QLabel(tr('识别字段'))
         heading.setObjectName('namingHeading')
         self.change_field = _button(tr('编辑规则'), lambda: self.rule(self.field))
         self.remove_field = _button(tr('删除'), self.delete_field)
         self.inspect_field = _button(tr('提取诊断'), self.diagnose)
-        layout.addLayout(_row(heading, None, self.inspect_field,
-                              _button(tr('添加字段'), lambda: self.rule(len(self.profile['fields']))),
-                              self.change_field, self.remove_field))
+        add_field = _button(tr('添加字段'), lambda: self.rule(len(self.profile['fields'])))
+        if self.workflow_input is not None:
+            self.more_options = _button(tr('更多设置'), None)
+            self.more_options.setObjectName('workflowDetails')
+            self.more_options.setCheckable(True)
+            field_bar = _row(heading, None, self.change_field, self.remove_field, self.more_options)
+            field_bar.setSpacing(5)
+            layout.addLayout(field_bar)
+        else:
+            layout.addLayout(_row(heading, None, self.inspect_field, add_field, self.change_field, self.remove_field))
+        if self.workflow_input is not None:
+            self.field_tools = QWidget()
+            layout.addWidget(self.field_tools)
+            layout = QVBoxLayout(self.field_tools)
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(9)
         self.table = QTableWidget(0, 2)
         self.table.setAccessibleName(tr('识别字段'))
         self.table.setHorizontalHeaderLabels([tr('字段名称'), tr('试读结果')])
@@ -519,10 +628,24 @@ class NamingStudio(QDialog):
         self.table.currentCellChanged.connect(self.select_field)
         self.table.cellDoubleClicked.connect(lambda row, _: self.rule(row))
         layout.addWidget(self.table)
+        if self.workflow_input is not None:
+            extras = QWidget()
+            extras.hide()
+            self.more_options.toggled.connect(extras.setVisible)
+            self.more_options.toggled.connect(lambda _: self._queue_reveal(self.more_options, extras))
+            self.more_options.toggled.connect(lambda b: self.field_tools.setVisible(b or bool(self.profile['fields'])))
+            layout.addWidget(extras)
+            hint(layout, tr('继续在左侧框选可添加字段。拖动已有框移动，拖动边角调整大小。'))
+            layout.addStretch()
+            layout = QVBoxLayout(extras)
+            layout.setContentsMargins(0, 0, 0, 0)
+            tools = _row(add_field, self.inspect_field, _button(tr('方案设置…'), lambda: self.rule(None)))
+            tools.setSpacing(5)
+            layout.addLayout(tools)
         self.insert = _button(tr('插入到文件名'), self.insert_name)
         self.box = _combo(tr('识别区域'))
         self.box.activated.connect(lambda i: self.pick(self.box.itemData(i)))
-        self.draw = _button(tr('新增框'), self.draw_box)
+        self.draw = _button(tr('给当前字段加框') if self.workflow_input is not None else tr('新增框'), self.draw_box)
         self.draw.setCheckable(True)
         self.erase = _button(tr('删除框'), self.delete_box)
         layout.addLayout(_row((self.box, 1), self.draw, self.erase))
@@ -545,13 +668,42 @@ class NamingStudio(QDialog):
             grid.addWidget(caption, 0, i)
             grid.addWidget(number, 1, i)
             self.coords.append(number)
+        self.coord_grid = grid
         layout.addLayout(grid)
         self.all_pages = QCheckBox(tr('每份的所有页'))
         self.all_pages.toggled.connect(self.scope)
         self.bind_button = _button(tr('绑定字段'), self.rebind)
-        layout.addLayout(_row(self.all_pages, None, self.bind_button, self.insert))
+        if self.workflow_input is not None:
+            layout.addWidget(self.all_pages)
+            layout.addLayout(_row(self.bind_button, self.insert))
+        else:
+            layout.addLayout(_row(self.all_pages, None, self.bind_button, self.insert))
         self.help = hint(layout, tr('拖动方框移动，拖动边角调整大小。'))
         layout.addStretch()
+
+    def _queue_reveal(self, toggle, options):
+        if toggle is self.more_options:
+            title = tr('收起设置') if toggle.isChecked() else tr('更多设置')
+            toggle.setText(title)
+            toggle.setAccessibleName(title)
+            toggle.setToolTip(title)
+        self._reveal = toggle, options
+        self._reveal_timer.start(0)
+
+    def _reveal_settings(self):
+        toggle, options = self._reveal
+        scroll = self.settings_scroll
+        if not toggle.isChecked():
+            scroll.ensureWidgetVisible(toggle, 0, 8)
+            return
+        # Wait for the scroll area's new range. Reveal the first option even
+        # when the whole advanced block will not fit on the current screen.
+        top = toggle.mapTo(self.panel, toggle.rect().topLeft()).y()
+        bottom = options.mapTo(self.panel, options.rect().bottomLeft()).y()
+        available = scroll.viewport().height()
+        bar = scroll.verticalScrollBar()
+        if top < bar.value() or bottom > bar.value()+available-8:
+            bar.setValue(max(0, min(top-8, bottom-available+12)))
 
     def build_footer(self, layout):
         opts = self.host.split_options
@@ -573,11 +725,36 @@ class NamingStudio(QDialog):
         self.run_button = _button(tr('开始拆分'), self.run)
         self.run_button.setProperty('primary', True)
         self.run_button.setVisible(self.settings is None)
-        layout.addLayout(_row(self.mode, self.step, self.ranges, (self.count, 1),
-                              _button(tr('关闭'), self.reject), self.try_button, self.run_button))
+        if self.workflow_input is not None:
+            source = self.workflow_input
+            self.mode.setCurrentIndex({'page': 0, 'file': 1, 'count': 1, 'range': 2}[source['mode']])
+            self.step.setValue(len(self.pages) if source['mode'] == 'file' else max(1, source['n']))
+            self.ranges.setText(source['range'])
+            self.try_button.setText(tr('测试识别'))
+            self.try_button.setToolTip(tr('先试一份，不写出文件'))
+            self.try_button.setAccessibleName(self.try_button.text())
+            self.use_format = QCheckBox(tr('将命名格式应用到流程'))
+            self.use_format.setChecked(not self.settings.config)
+            self.apply_button = apply = _button(tr('保存并使用'), self.apply_workflow)
+            apply.setProperty('primary', True)
+            layout.addLayout(_row((self.count, 1), self.use_format, _button(tr('取消'), self.reject),
+                                  self.try_button, apply))
+        else:
+            layout.addLayout(_row(self.mode, self.step, self.ranges, (self.count, 1),
+                                  _button(tr('关闭'), self.reject), self.try_button, self.run_button))
         self.mode.currentIndexChanged.connect(self.change_page)
         self.step.valueChanged.connect(self.change_page)
         self.ranges.textChanged.connect(self.change_page)
+
+    def apply_workflow(self):
+        if not self.validate():
+            return
+        if self.data != self.original or not self.path:
+            self.save()
+            if self.data != self.original or not self.path:
+                return
+        self.saved_path = self.path
+        self.accept()
 
     def message(self, text):
         self.feedback.setText(text)
@@ -653,6 +830,11 @@ class NamingStudio(QDialog):
 
     def _cancel_match(self, *, invalidate=False):
         self._timer.stop()
+        if self.workflow_input is not None:
+            self.preview.setEnabled(True)
+            self.quick_box.setEnabled(bool(self.current_group))
+        self._resume.stop()
+        self._deferred = None
         if self._request is not None:
             self._request.set()
             self._request = None
@@ -712,21 +894,25 @@ class NamingStudio(QDialog):
         self.message('')
 
     def _match_current(self):
-        if not self.isVisible() or not self.path:
+        if not self.isVisible() or (not self.path and self.workflow_input is None):
             return
         key = tuple(self.current_group)
         if self.settings is not None:
-            # The rule editor needs an upright sample too. Only read the
-            # visible document and never switch the rule being edited.
+            # Read the visible group only. The workflow can pick the initial
+            # profile, but must never override a manual selection.
             self._cancel_match()
             if key in self.matches:
                 self._display_rule_sample(self.matches[key])
-            elif key and self.auto_rotate.isChecked():
+            elif key and (self.auto_rotate.isChecked() or self._pick_match or
+                          self.workflow_input is not None and self.profile['fields']):
                 self._show_group = key
                 self._pending[key] = None
                 self.try_button.setEnabled(False)
                 self.message(tr('正在识别第 {p0} 页文字', p0=key[0]+1))
-                self._timer.start(120)
+                if self.workflow_input is not None and self.auto_rotate.isChecked() and self.page.value()-1 not in self.output_turns:
+                    self.preview.setEnabled(False)
+                    self.quick_box.setEnabled(False)
+                self._timer.start(65 if self.workflow_input is not None else 120)
             return
         self._show_group = key
         self._schedule()
@@ -743,35 +929,70 @@ class NamingStudio(QDialog):
         if not self.isVisible() or self._request is not None or not self._pending:
             self._progress()
             return
-        if self._batch_profiles is None:
-            try:
-                self._batch_profiles = parse_profiles(self.data)
-            except ValueError:
-                self._cancel_match()
-                self.refresh()
-                self.message(tr('请检查名称、页码、字段引用、正则表达式和输出格式。'))
-                return
+        # Live edits preview the selected layout. Test and export still match all layouts.
+        self._live_index = self.selected if self.workflow_input is not None and not self._pick_match else None
+        try:
+            if self._live_index is not None:
+                profiles = parse_profiles([dict(self.profile, keywords=[], filenamePattern='{原文件名}')])
+            else:
+                if self._batch_profiles is None:
+                    self._batch_profiles = parse_profiles(self.data)
+                profiles = self._batch_profiles
+        except ValueError:
+            self._cancel_match()
+            self.refresh()
+            self.message(tr('请检查名称、页码、字段引用、正则表达式和输出格式。'))
+            return
         self._active, _ = self._pending.popitem(last=False)
         self._request = Event()
         if not self._matcher.isRunning():
             self._matcher.start()
         manual = {i: self.manual_turns[i] for i in self._active if i in self.manual_turns}
-        self._matcher.requests.put((self._request, self._active, self._batch_profiles,
-                                    self.auto_rotate.isChecked(), manual))
+        group = self._active
+        if self.workflow_input is not None:
+            # A cover-only template should not wait for rotation checks on every attachment.
+            last = max((end for p in profiles for _, end in p.pages), default=1)
+            if all(p.pages for p in profiles):
+                group = group[:max(last, self.relative)]
+            if self._live_index is not None and self.auto_rotate.isChecked():
+                manual.update({i: self._turns[i] for i in group
+                               if i not in manual and self._turns.get(i) is not None})
+            if len(profiles) == 1 and not profiles[0].fields and not profiles[0].keywords and not self.path:
+                profiles, group = None, (self.page.value()-1,)
+        self._matcher.requests.put((self._request, group, profiles, self.auto_rotate.isChecked(), manual))
         self._progress()
+
+    def _resume_match(self):
+        pending, self._deferred = self._deferred, None
+        if pending:
+            self._matched(*pending)
 
     def _matched(self, token, result, error):
         if token is not self._request:
+            return
+        if self.workflow_input is not None and (self.preview.drag or self.composer.source is not None
+                                                 or self.keywords.isModified() or self.pattern.isModified()):
+            self._deferred = token, result, error
+            self._resume.start()
             return
         key, self._active = self._active, None
         self._request = None
         if self.settings is not None:
             self.try_button.setEnabled(bool(self.current_group))
+            if self.workflow_input is not None:
+                self.preview.setEnabled(True)
+                self.quick_box.setEnabled(bool(self.current_group))
             if key == self._show_group:
                 if result is None:
+                    if self.workflow_input is not None:
+                        self.name_preview.setFullText(tr('请核对识别结果和命名格式'))
                     self.message(str(error))
                 else:
-                    self._record(key, result)
+                    if self._live_index is not None:
+                        self._turns.update(result.turns)
+                        result = replace(result, profile_index=self._live_index)
+                    else:
+                        self._record(key, result)
                     self._display_rule_sample(result)
             return
         if result is None:
@@ -802,9 +1023,18 @@ class NamingStudio(QDialog):
         self._pending.pop(key, None)
 
     def _display_rule_sample(self, result):
+        if self._pick_match and result.profile_index is not None and self.data == self.original:
+            self.selected = result.profile_index
+            self._pick_match = False
         self.sample = result if result.profile_index == self.selected else None
         self._display_page()
         self.refresh()
+        if self.workflow_input is not None:
+            if not self.profile['fields']:
+                self.message('')
+            elif not self.sample:
+                self.name_preview.setFullText(tr('未匹配到唯一规则'))
+                self.message(tr('请选择方案后重新测试。'))
 
     def _display_match(self, result):
         self._display_page()
@@ -878,23 +1108,71 @@ class NamingStudio(QDialog):
     def snapshot(self):
         return deepcopy(self.data), self.selected, self.field, self.region
 
-    def remember(self):
-        self._cancel_match(invalidate=True)
-        self._schedule(500)
+    def _edit_history(self):
         self.history.append(self.snapshot())
         del self.history[:-30]
         self.future.clear()
+
+    def _reset_read(self):
+        # Editing a box does not change which way the displayed sheet is facing.
+        turns = dict(self._turns) if self.workflow_input is not None else {}
+        self._cancel_match(invalidate=True)
+        self._turns.update(turns)
+        self._refresh_sample = self.workflow_input is not None
         self.sample = None
+
+    def remember(self):
+        self._edit_history()
+        self._reset_read()
+        self._schedule(500)
 
     def restore(self, source, destination):
         self.flush()
         if source:
-            self._cancel_match(invalidate=True)
-            self.sample = None
             destination.append(self.snapshot())
-            self.data, self.selected, self.field, self.region = source.pop()
+            data, selected, field, region = source.pop()
+            only_format = (self.workflow_input is not None and selected == self.selected
+                           and data == [dict(p, filenamePattern=data[selected]['filenamePattern'])
+                                        if i == selected else p for i, p in enumerate(self.data)])
+            if not only_format:
+                self._reset_read()
+            self.data, self.selected, self.field, self.region = data, selected, field, region
             self.refresh()
             self._schedule(500)
+
+    def _select_key(self, key):
+        for row, field in enumerate(self.profile['fields']):
+            if field['key'] == key:
+                self.table.setCurrentCell(row, 0)
+                self.preview.show_selected()
+                break
+
+    def _update_filename(self, pattern):
+        if not self.profile['fields']:
+            name = tr('框选文字后，文件名会显示在这里')
+        elif not self.sample:
+            name = tr('正在识别…') if self.current_group else tr('当前页不在拆分范围内。')
+        else:
+            values = dict(self.sample.values)
+            values['原文件名'] = Path(self.pages[self.current_group[0]].source_path).stem
+            stem = preview_stem(pattern.strip(), values)
+            name = stem+'.pdf' if stem else tr('请核对识别结果和命名格式')
+        self.name_preview.setFullText(name)
+
+    def _set_pattern(self, pattern):
+        # A filename-only edit must neither restart recognition nor lose a pending result.
+        if self.profile['filenamePattern'] != pattern:
+            self._edit_history()
+            self.profile['filenamePattern'] = pattern
+        if self.pattern.text() != pattern:
+            self.pattern.setText(pattern)
+        self.pattern.setModified(False)
+        self.composer.display(pattern, not self.profile['fields'])
+        self.use_format.setChecked(True)
+        self.undo.setEnabled(bool(self.history))
+        self.redo.setEnabled(bool(self.future))
+        self._save_state(self.data != self.original)
+        self._update_filename(pattern)
 
     def flush(self):
         changed = {}
@@ -903,6 +1181,9 @@ class NamingStudio(QDialog):
         if self.keywords.isModified():
             changed['keywords'] = _list(self.keywords.text())
         if changed:
+            if self.workflow_input is not None and 'keywords' not in changed:
+                self._set_pattern(changed['filenamePattern'])
+                return
             self.remember()
             self.profile.update(changed)
             self.pattern.setModified(False)
@@ -910,9 +1191,15 @@ class NamingStudio(QDialog):
             self.refresh()
 
     def select_profile(self, index):
+        if self.isVisible():
+            self._pick_match = False
         self._show_group = None
         self.try_button.setEnabled(bool(self.current_group))
         self.selected, self.field, self.region = index, 0, -1
+        if self.workflow_input is not None:
+            self.composer.display(self.profile['filenamePattern'], not self.profile['fields'], reset=True)
+            if self.isVisible():
+                self._reset_read()
         self.sample = None
         self.refresh()
 
@@ -936,6 +1223,14 @@ class NamingStudio(QDialog):
         self.keywords.setText('、'.join(self.profile.get('keywords', [])))
         self.pattern.setText(self.profile['filenamePattern'])
         fields = self.profile['fields']
+        if self.workflow_input is not None:
+            self.first_field.setVisible(not fields)
+            self.field_tools.setVisible(bool(fields) or self.more_options.isChecked())
+            self.composer.display(self.pattern.text(), not fields)
+            self.quick_box.setEnabled(bool(self.current_group))
+            self.table.setVisible(bool(fields))
+            for control in (self.change_field, self.remove_field, self.inspect_field):
+                control.setVisible(bool(fields))
         self.field = max(0, min(len(fields)-1, self.field))
         values = dict(self.sample.values) if self.sample else {}
         issues = dict(self.sample.issues) if self.sample else {}
@@ -960,18 +1255,25 @@ class NamingStudio(QDialog):
         for btn in (self.change_field, self.remove_field, self.insert):
             btn.setEnabled(bool(fields))
         self.inspect_field.setEnabled(bool(fields and self.current_group))
-        self.name_preview.setFullText(self.sample.stem+'.pdf' if self.sample else tr('试识别后在这里预览文件名'))
+        if self.workflow_input is not None:
+            self._update_filename(self.pattern.text())
+        else:
+            self.name_preview.setFullText(self.sample.stem+'.pdf' if self.sample else tr('试识别后在这里预览文件名'))
         self.message(review_detail(self.sample) if self.sample else '')
         if self.settings is None and self.path and not matched and not self.feedback.text():
             self.message(tr('手动选择只影响预览，拆分时仍按每份首页自动匹配。'))
         self.sync_boxes()
+        if self._refresh_sample:
+            self._refresh_sample = False
+            self._pick_match = False
+            self._match_current()
 
     def change_page(self, *_):
         self.flush()
         previous = self.current_group
         mode = self.mode.currentIndex()
-        self.step.setVisible(mode == 1)
-        self.ranges.setVisible(mode == 2)
+        self.step.setVisible(self.workflow_input is None and mode == 1)
+        self.ranges.setVisible(self.workflow_input is None and mode == 2)
         index = self.page.value()-1
         self.prev.setEnabled(index > 0)
         self.next.setEnabled(index+1 < len(self.pages))
@@ -1009,7 +1311,13 @@ class NamingStudio(QDialog):
             self.run_button.setEnabled(False)
         self._display_page()
         if self.current_group == previous and self.current_group and not changed:
-            self.try_button.setEnabled(self._show_group is None or tuple(previous) in self.matches)
+            self.try_button.setEnabled(self._show_group is None or tuple(previous) in self.matches
+                                       or (self.workflow_input is not None and not self._pending and not self._active))
+            if (self.workflow_input is not None and self.auto_rotate.isChecked()
+                    and index not in self.output_turns and self.relative > 1):
+                self._reset_read()
+                self.refresh()
+                return
             self._progress()
             if self.profiles_box.currentIndex() >= 0:
                 self.region = -1
@@ -1061,9 +1369,15 @@ class NamingStudio(QDialog):
         self.box.setPlaceholderText(tr('未框选'))
         self.draw.setChecked(False)
         self.draw.setEnabled(bool(fields and self.current_group) and len(regions) < 20)
+        self.preview.direct = self.workflow_input is not None and bool(self.current_group)
         self.preview.display(boxes, self.region)
         area = regions[self.region] if self.region >= 0 else None
         self.erase.setEnabled(area is not None)
+        if self.workflow_input is not None:
+            for i in range(self.coord_grid.count()):
+                self.coord_grid.itemAt(i).widget().setVisible(area is not None)
+            for control in (self.all_pages, self.bind_button, self.erase):
+                control.setVisible(area is not None)
         self.bind_button.setEnabled(area is not None and bool(fields))
         self.all_pages.setEnabled(area is not None)
         with QSignalBlocker(self.all_pages):
@@ -1072,7 +1386,37 @@ class NamingStudio(QDialog):
             with QSignalBlocker(edit):
                 edit.setEnabled(area is not None)
                 edit.setValue(100*area[part] if area else 0)
-        self.help.setText(tr('拖动方框移动，拖动边角调整大小。') if fields else tr('请先添加字段，再框选识别区域。'))
+        if self.workflow_input is not None:
+            self.help.setVisible(self.preview.drawing or area is None and bool(fields))
+        if self.workflow_input is not None and area is None and fields:
+            self.help.setText(tr('直接框选会新建字段。要为现有字段指定区域，请点「给当前字段加框」。'))
+        else:
+            self.help.setText(tr('拖动方框移动，拖动边角调整大小。') if fields else tr('请先添加字段，再框选识别区域。'))
+
+    def _begin_box(self):
+        self.flush()
+        if self.current_group:
+            self._cancel_match()
+            self.draw_box(True)
+            self.message(tr('在预览上单击或拖动添加方框，按 Esc 取消。'))
+
+    def _add_label(self):
+        self.flush()
+        key = self.quick_label.text().strip().rstrip('：:').strip()
+        if not valid_field_key(key):
+            self.message(tr('请填写定位标签或表头。'))
+            self.quick_label.setFocus()
+            return
+        if not self.profile['fields']:
+            self.remember()
+            self.profile['fields'].append(dict(key=key, extractionMode='inline', required=True,
+                                               anchors=[key], stripPrefixes=[':']))
+            self.field = 0
+            self.profile['filenamePattern'] = '{' + key + '}'
+            self.use_format.setChecked(True)
+            self._refresh_sample = False
+            self.refresh()
+            self.try_read(force=True)
 
     def draw_box(self, checked):
         if not checked:
@@ -1080,6 +1424,7 @@ class NamingStudio(QDialog):
             return
         self.preview.display(self.preview.boxes, -1, True)
         self.preview.setFocus()
+        self.help.show()
         self.help.setText(tr('在预览上单击或拖动添加方框，按 Esc 取消。'))
 
     def rebind(self):
@@ -1099,8 +1444,60 @@ class NamingStudio(QDialog):
             self.refresh()
         menu.deleteLater()
 
+    def _choose_field(self, rect):
+        from app.workflowfields import FieldPicker
+        area = self.preview.scaled(region_rect(rect), self.preview.paper()).toAlignedRect()
+        area.moveTopLeft(self.preview.viewport().mapToGlobal(area.topLeft()))
+        picker = FieldPicker(self, area, {f['key'] for f in self.profile['fields']},
+                             dict(self.sample.values) if self.sample else {})
+        try:
+            return picker.choice if picker.exec() else None
+        finally:
+            picker.deleteLater()
+
     def box_changed(self, index, rect):
+        field = None
+        replace_key = None
+        if self.workflow_input is not None and index < 0:
+            if not self.draw.isChecked() or not self.profile['fields']:
+                field = self._choose_field(rect)
+                if not field:
+                    self.sync_boxes()
+                    return
+                if field[1] == 'replace':
+                    replace_key = field[0]
+                elif len(self.profile['fields']) >= 40:
+                    self.message(tr('每套方案最多可添加 40 个字段。'))
+                    self.sync_boxes()
+                    return
+            count = sum(1 for r in self.profile.get('regions', [])
+                        if not replace_key or r.get('fieldKey') != replace_key)
+            if count >= 20:
+                self.message(tr('每套方案最多可添加 20 个识别框。'))
+                self.sync_boxes()
+                return
         self.remember()
+        if replace_key is not None:
+            # Only the confirmed field changes. Its filename tokens, formatting,
+            # type and validation stay in place. The history contains the old rule.
+            fields = self.profile['fields']
+            self.field = next(i for i, f in enumerate(fields) if f['key'] == replace_key)
+            fields[self.field].update(extractionMode='region', isolateRegion=True,
+                                      startMarkers=[], endMarkers=[], continueTable=False)
+            self.profile['regions'] = [r for r in self.profile.get('regions', [])
+                                       if r.get('fieldKey') != replace_key]
+        elif field:
+            key, kind = field
+            data = dict(key=key, extractionMode='region', isolateRegion=True, required=True, stripPrefixes=[':'])
+            if kind == 'date':
+                data.update(kind='date', format='YYYY-MM-DD')
+            else:
+                data.update(kind='text', fieldRole=kind)
+            self.field = len(self.profile['fields'])
+            self.profile['fields'].append(data)
+            self.profile['filenamePattern'] = append_token(self.profile['filenamePattern'], key,
+                                                           self.composer.delimiter)
+            self.use_format.setChecked(True)
         regions = self.profile.setdefault('regions', [])
         if index < 0:
             self.region = len(regions)
@@ -1140,7 +1537,12 @@ class NamingStudio(QDialog):
             self.refresh()
 
     def insert_name(self):
+        if self.workflow_input is not None:
+            self.use_format.setChecked(True)
         key = self.profile['fields'][self.field]['key']
+        if self.workflow_input is not None and not self.composer.manual.isChecked():
+            self._set_pattern(append_token(self.profile['filenamePattern'], key, self.composer.delimiter))
+            return
         self.pattern.insert('{'+key+'}')
         self.pattern.setModified(True)
         self.flush()
@@ -1164,7 +1566,11 @@ class NamingStudio(QDialog):
         self.profile['fields'].pop(self.field)
         self.profile['regions'] = [v for v in self.profile.get('regions', []) if v.get('fieldKey') != field['key']]
         token = '{'+field['key']+'}'
-        self.profile['filenamePattern'] = self.profile['filenamePattern'].replace(token, '') or '{原文件名}'
+        if self.workflow_input is not None:
+            self.profile['filenamePattern'] = remove_token(self.profile['filenamePattern'], field['key'])
+            self.use_format.setChecked(True)
+        else:
+            self.profile['filenamePattern'] = self.profile['filenamePattern'].replace(token, '') or '{原文件名}'
         self.region = -1
         self.refresh()
 
@@ -1246,6 +1652,8 @@ class NamingStudio(QDialog):
         if not self.current_group or not self.validate():
             return
         key = tuple(self.current_group)
+        if self.workflow_input is not None:
+            self._cancel_match()
         self._show_group = None
         profiles = self.profiles
         if force:

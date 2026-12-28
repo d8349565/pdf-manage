@@ -1,0 +1,17 @@
+{
+  "format": "zhixu.workflow",
+  "version": 1,
+  "name": "每两页拆分",
+  "steps": [
+    {
+      "kind": "split",
+      "mode": "count",
+      "n": 2
+    }
+  ],
+  "output": {
+    "open": true,
+    "conflict": "number",
+    "review_all": false
+  }
+}

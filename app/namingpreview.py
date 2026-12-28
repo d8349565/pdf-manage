@@ -33,7 +33,7 @@ class NamingPreview(ScrollablePagePreview):
         self.boxes = []
         self.selected = -1
         self.drag = self.draft = None
-        self.drawing = False
+        self.drawing = self.direct = False
         self.setAccessibleName(tr('识别区域预览'))
 
     def image_key(self, row):
@@ -56,7 +56,7 @@ class NamingPreview(ScrollablePagePreview):
 
     def cancel_drag(self):
         self.drag = self.draft = None
-        self.setCursor(Qt.CursorShape.CrossCursor if self.drawing else Qt.CursorShape.ArrowCursor)
+        self.setCursor(Qt.CursorShape.CrossCursor if self.drawing or self.direct else Qt.CursorShape.ArrowCursor)
         self.viewport().update()
 
     @staticmethod
@@ -70,10 +70,15 @@ class NamingPreview(ScrollablePagePreview):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setClipRect(paper)
         boxes = sorted(self.boxes, key=lambda b: b[0] == self.selected)
-        if self.drawing and self.draft is not None:
+        new = self.drag and self.drag[0] < 0
+        if new and self.draft is not None:
             boxes.append((-1, self.draft, tr('新区域'), BOX_COLORS[0]))
+        occupied = []
+        if self.direct:
+            occupied = [self.scaled(self.draft if self.drag and i == self.drag[0] and self.draft else r, paper)
+                        for i, r, _, _ in boxes]
         for index, norm, name, color in boxes:
-            active = index == self.selected
+            active = index == (-1 if new else self.selected)
             area = self.scaled(self.draft if active and self.draft is not None else norm, paper)
             ink = QColor(color)
             tint = QColor(ink)
@@ -86,6 +91,18 @@ class NamingPreview(ScrollablePagePreview):
             text = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(32, int(paper.width()*.52)))
             w, h = metrics.horizontalAdvance(text)+14, metrics.height()+4
             badge = QRectF(min(paper.right()-w, area.left()), max(paper.top(), area.top()-h), w, h)
+            if occupied:
+                # Closely spaced document rows should still be readable after
+                # selecting the next field. Avoid covering another value.
+                for candidate in (badge, QRectF(area.right()+6, area.center().y()-h/2, w, h),
+                                  QRectF(area.left()-w-6, area.center().y()-h/2, w, h)):
+                    if paper.contains(candidate) and not any(candidate.intersects(v) for v in occupied):
+                        badge = candidate
+                        break
+                else:
+                    if not active:
+                        continue
+                occupied.append(badge)
             painter.setBrush(ink)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(badge, 3, 3)
@@ -117,6 +134,8 @@ class NamingPreview(ScrollablePagePreview):
             edge = 'l' if abs(rect.left()-x) < 6 else 'r' if abs(rect.right()-x) < 6 else ''
             edge += 't' if abs(rect.top()-y) < 6 else 'b' if abs(rect.bottom()-y) < 6 else ''
             return index, norm, edge
+        if self.direct and paper.contains(position):
+            return -1, QRectF(), 'new'
         return None
 
     def mousePressEvent(self, event):
@@ -173,14 +192,20 @@ class NamingPreview(ScrollablePagePreview):
         self.drag_to(event.position())
         index, original = self.drag[:2]
         draft = self.draft
-        if index < 0 and draft is None and self.drag[4].isValid():
+        if self.drawing and index < 0 and draft is None and self.drag[4].isValid():
             paper = self.drag[4]
             x = (event.position().x()-paper.x())/paper.width()
             y = (event.position().y()-paper.y())/paper.height()
             draft = QRectF(min(.76, max(0, x-.12)), min(.90, max(0, y-.05)), .24, .10)
-        self.cancel_drag()
-        if draft and draft != original:
+        # Leave a freshly drawn frame visible until the field menu is dismissed.
+        if draft and draft != original and index < 0 and self.direct:
+            self.viewport().repaint()
             self.edited.emit(index, fractions(draft))
+            self.cancel_drag()
+        else:
+            self.cancel_drag()
+            if draft and draft != original:
+                self.edited.emit(index, fractions(draft))
         event.accept()
 
     def keyPressEvent(self, event):

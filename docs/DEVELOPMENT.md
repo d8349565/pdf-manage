@@ -18,6 +18,34 @@ python -m venv .venv
 
 ## 构建
 
+“我的工作流”使用 PyQt6 原生窗口、WebView2 子窗口和随应用提供的 HTML。源码下使用这个功能时，需要 Windows x64、Microsoft Edge WebView2 运行时和 Rust 稳定工具链。构建程序会自动编译桥接库。开发时请在首次运行或更改桥接源码后执行以下命令。
+
+```powershell
+.venv\Scripts\python.exe -m pip install pefile==2024.8.26
+.venv\Scripts\python.exe packaging/build_workflow.py
+```
+
+桥接库位于 `build/workflow-webview/release/`。有 MSVC 构建工具时使用 MSVC，否则需已安装 Rust 的 `stable-x86_64-pc-windows-gnu` 工具链。脚本负责选择链接器、校验导入和收集必要的加载器。首次构建会获取锁定依赖，缓存齐全时可用 `--offline`。静态页面在 `app/workflow_web/`，无需安装 Node 或启动服务。页面只编辑流程参数，文件访问、权限、识别、核对和提交由宿主完成。
+
+#### 工作流模块
+
+- 现有模块能完成的需求，直接交付一个 UTF-8 的 `.workflow.json` 文件。格式可参考[申报材料压缩](../app/workflow_templates/submission.workflow.json)和[每两页拆分](../app/workflow_templates/two-pages.workflow.json)。普通分享文件无需改源码、登记菜单或重打安装包。只有随软件分发的初始模板才放进 `app/workflow_templates/`。
+- 顶层 `format` 为 `zhixu.workflow`，`version` 为整数 1，另有 `name`、有序的 `steps`、可选的 `output` 和 `ocr`。步骤用 `kind` 引用 `workflowmodules.MODULES`，省略参数时沿用模块默认值。压缩上限 `limit_bytes` 是不含边界的字节数，精度为 10,000 字节。分类使用 `branches` 和 `other`，各自包含 `steps`。输出包括 `open`、`review_all`、`conflict`、`action` 和可选的 `print`。
+- `output.action` 默认 `save`，`print` 仅打印，`both` 先保存再打印。纯打印允许空的 `steps`。打印参数见 `workflowoutput.PRINT_DEFAULTS`，导入导出不允许 `printer` 和驱动数据。仅打印时不解析目标目录，复用处理后的页面。保存并打印只使用本次完成且复核过的输出文件。本地保存的 `print.delivery` 默认为 `preview`。仅用户选择固定打印机、启用 `direct` 且从首页直接拖入已保存流程时，才允许免预览提交一次。测试预览、点击选文件或导入分享模板均不携带直接打印授权。提交后不自动重试。
+- 交付前用 `workflowtemplates.read(path)` 检查目标文件，返回值的 `summary` 是首页步骤摘要。该方法不保存配置或运行任务。分享格式独立于本机存储版本，导入会重新分配步骤标识。用户确认后才创建本地副本并绑定识别规则。导出按白名单提取 OCR 参数，不复制来源文件名、样本或配置里的扩展元数据。
+- 首页按钮可绑定已保存的工作流或内置模板。保存的流程按托管文件名存储显示偏好，执行前复核文件位置与版本。内置模板用独立的稳定标识，运行时由 `workflow.template` 建立新定义，编辑后可另存。只有拖到具名按钮上的文件才在执行窗口就绪时自动开始一次。
+- “申报材料压缩”复用压缩写入器和子文件夹模块。按每个成品的实际字节数做严格上限检查，未达标的临时文件不提交。只包含大小限制和固定子目录、未启用保存前确认的流程可以逐份交付。拆分、字段判断、重复检查等组合仍走整批核对逻辑。
+- `workflowui.WorkflowDialog` 负责编辑与单份预览。样本不转交给执行窗口。编辑器的试读始终传入 `first_only=True`，写入器也拒绝预览任务。`workflowrun.WorkflowRunner` 使用独立的 WebView2 窗口和独立的文件清单。网页只传选择序号和按钮事件，文件路径由宿主从当前 PDF、系统拖放和文件选择框获取。
+- `workflowhost.launch` 为每个阅读窗口维护一个独立工作流进程。重复打开通过私有管道唤回当前对话框，阅读器保留外部打开请求的接收权。关闭时通过事件请求取消，子窗口由内向外退出，阅读器异步完成关闭或快速启动驻留。放弃退出会恢复阅读器。打包入口在启动 Qt 之前处理进程分派。
+- 同批全文 OCR 和已保存配置的识别共用 `workflowcompute.RecognitionWorker`。分析、渲染和逐页校验在独立进程运行。取消通过事件传递，结束时回收工作进程。只有宿主提交最终文件。
+- 执行前校验命名配置和来源，按实际文件占用生成计划。`review_all` 控制执行窗口是否在保存整批前确认一次，不再产生文档异常。用户明确勾选后才更新已保存流程的偏好。需要人工处理或排除页面时才进入详细核对。整批就绪时调用 `workflowcommit.commit_pending`，部分写入失败时沿用已完成记录，禁止重写成功项。
+
+- `app/workflowmodules.py` 的 `MODULES` 是内置模块目录。用固定的 `kind` 注册名称、参数类型和默认值、编辑器类型、顺序依赖、分支范围与处理函数。`catalogue()` 只把可序列化的描述传给 WebView2。添加同类型模块时复用现有编辑器，新增参数交互时再扩展 `editor.js`。浏览器不能指定执行函数或配置文件路径。
+- `workflowlibrary.definition()` 按白名单读取流程。版本 2 的输入节点只标识入口。读取版本 1 时将非整份的分组规则转换为显式拆分步骤，保留原配置绑定、分支和输出设置。打开和列举不会改写磁盘文件。
+- `workflow.validate()` 检查启用的模块、顺序、每条路径的重命名次数及上游可用字段。`compile_pipeline()` 排除停用模块。`partition` 按源文件计算每份原页，`prepare` 准备页面与字段，`compose` 按用户顺序生成名称和目录。拆分前后使用不同的页数、范围和序号。核对时修改字段只重新计算规则和输出计划。
+- 拆分与全文 OCR 可交换位置。全文 OCR 保留原页索引，只识别需要的页，生成任务专用临时副本供下游读取，关闭任务时清理。字段提取按分份结果读取，既可独立按需识别，也可使用 OCR 副本。只在最终提交时发布用户可见的成品。
+- 当前每条主流程最多使用一次“拆分 PDF”“让扫描件可搜索”“识别指定内容”“检查重复项”和“按条件分开处理”。分支可使用“重命名”“给文件名加字”和“保存到子文件夹”，汇合后继续执行公共步骤。暂不支持循环、嵌套分类或一份材料同时输出多种成品。
+
 在仓库根目录运行 `.\build.bat`。正式构建要求当前提交带有同版本标签。尚未发布的本机改动可用 `.\build.bat --preview`，对应版本标签须已在当前提交的历史中。构建包括依赖安装、应用打包、静态检查和绿色 ZIP 生成。安装了 Inno Setup 时也会生成安装包。正式版和预览版都归档到根目录的 `release/`，检查完成前不要清理暂存目录。正式版遇到同名但内容不同的文件会停止，测试请使用 `--preview`。
 
 | 产物 | 位置 |

@@ -44,6 +44,7 @@ class Field:
     peers: tuple = ()
     join_wrapped: bool = False
     continuation: bool = False
+    isolate: bool = False
 
     @property
     def needs_grid(self):
@@ -152,7 +153,8 @@ def _field(data, areas):
                  multiple=data.get('multiple', False), legacy=not any(k in data for k in OPTIONS),
                  mode=mode, role=role, start=_words(data, 'startMarkers'), end=_words(data, 'endMarkers'),
                  exclude=_words(data, 'excludeMarkers'), peers=_words(data, 'columnHeaders'),
-                 join_wrapped=data.get('joinWrapped', False), continuation=data.get('continueTable', False))
+                 join_wrapped=data.get('joinWrapped', False), continuation=data.get('continueTable', False),
+                 isolate=mode == 'region' and data.get('isolateRegion') is True)
 
 
 def _profile(data):

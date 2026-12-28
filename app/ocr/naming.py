@@ -418,16 +418,21 @@ def _recheck(profile, field, first, retries, expected_items, trace=None):
     return result
 
 
-def suggest(profile, lines, original, *, expected_items=None, recheck=None, diagnose=False):
+def suggest(profile, lines, original, *, expected_items=None, recheck=None, diagnose=False, box_reads=None):
     table = list(rows(lines))
+    masked = None
+    if box_reads:
+        masked = list(rows([v for row in table for v in row if v.page not in box_reads] +
+                           [v for page in box_reads.values() for v in page]))
     values = {'原文件名': original}
     issues = []
     diagnostics = []
     headers, low_scores = [], []
     for field in profile.fields:
         trace = Trace() if diagnose else None
-        choice = _choose(profile, field, table, expected_items, trace)
-        if recheck and choice.issue and choice.issue != 'conflict':
+        isolated = field.isolate and masked is not None
+        choice = _choose(profile, field, masked if isolated else table, expected_items, trace)
+        if recheck and not isolated and choice.issue and choice.issue != 'conflict':
             choice = _recheck(profile, field, choice, recheck(field), expected_items, trace)
         if trace:
             diagnostics.append((field.key, tuple(trace.events), trace.skipped))

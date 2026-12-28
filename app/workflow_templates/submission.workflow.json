@@ -1,0 +1,20 @@
+{
+  "format": "zhixu.workflow",
+  "version": 1,
+  "name": "申报材料压缩",
+  "steps": [
+    {
+      "kind": "compress",
+      "limit_bytes": 3000000
+    },
+    {
+      "kind": "folder",
+      "pattern": "申报材料"
+    }
+  ],
+  "output": {
+    "open": true,
+    "conflict": "number",
+    "review_all": false
+  }
+}

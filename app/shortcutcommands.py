@@ -94,6 +94,7 @@ for _key, _path, _keys in (
     ('scan.deskew', '工具/扫描纠偏', ()),
     ('scan.ocr', '工具/文字识别（OCR）', ()),
     ('scan.named_split', '工具/识别命名并拆分', ()),
+    ('app.workflow', '工具/我的工作流', ()),
     ('convert.word_pdf', '转换/Word 转 PDF', ()),
     ('convert.images_pdf', '转换/图片转 PDF', ()),
     ('convert.markdown_pdf', '转换/Markdown 转 PDF', ()),

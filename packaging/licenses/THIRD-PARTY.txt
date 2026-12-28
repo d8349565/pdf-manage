@@ -28,6 +28,16 @@ Python 的许可全文见 python/LICENSE.txt。PyInstaller 的许可与 bootload
 例外见 dependencies/PyInstaller/，不能把其构建工具许可简单等同于应用许可。
 本机已有 Microsoft Word 仅通过系统接口调用，不包含在本程序发行物中。
 
+工作流窗口使用本机的 Microsoft Edge WebView2 Runtime，未随应用分发该运行时。
+WebView2 SDK 加载器对应 Microsoft.Web.WebView2 1.0.3650.58，© Microsoft Corporation。
+SDK 及许可条款：https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3650.58
+Rust 桥接代码及其锁定依赖见 packaging/workflow_webview/ 和 Cargo.lock。
+webview2-com、webview2-com-sys、webview2-com-macros：Copyright (c) 2021 Bill Avery。
+https://github.com/wravery/webview2-rs
+windows 及 windows-*：Copyright (c) Microsoft Corporation。
+https://github.com/microsoft/windows-rs
+上述 Rust 绑定使用 MIT 许可，适用各自版权声明及同目录 MIT.txt 中的许可条款。
+
 侧栏的部分操作图标来自 Tabler Icons，Copyright (c) 2020-2026 Paweł Kuna。
 图标采用 MIT 许可，适用上述图标版权声明及同目录 MIT.txt 中的许可条款。
 https://github.com/tabler/tabler-icons

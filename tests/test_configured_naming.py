@@ -505,3 +505,44 @@ def test_focus_skips_unused_title_band_and_pack_keeps_landscape_resolution():
     landscape.paste(0, (20, 20, 2380, 1580))
     packed, _, _ = ns._pack(landscape)
     assert packed.size == (1440, 960)
+
+
+@pytest.mark.parametrize('pdf_turn, app_turn', [(0, 0), (90, 270), (180, 180), (270, 90)])
+def test_region_clips_a_native_word_without_changing_labels(tmp_path, pdf_turn, app_turn):
+    file = tmp_path / 'form.pdf'
+    with pdf.open() as doc:
+        page = doc.new_page(width=600, height=800)
+        page.insert_text((70, 90), 'AccountNumber:000427', fontsize=15)
+        page.insert_text((70, 116), 'Unrelated text', fontsize=15)
+        area = page.search_for('000427')[0]
+        page.set_rotation(pdf_turn)
+        doc.save(file)
+    profile = dict(name='Form', fields=[dict(key='ID', extractionMode='region', fieldRole='identifier', isolateRegion=True),
+                                       dict(key='Other', extractionMode='inline', anchors=['AccountNumber'])],
+                   regions=[dict(x=area.x0/600, y=area.y0/800, width=area.width/600, height=area.height/800,
+                                 fieldKey='ID')], filenamePattern='{ID}-{Other}')
+    store = PdfStore()
+    try:
+        refs = store.load(str(file))
+        item, = recognize_groups(store, refs, [[0]], parse_profiles([profile]), manual_turns={0: app_turn})
+        assert not item.issues
+        assert item.stem == '000427-000427'
+    finally:
+        store.close_all()
+
+
+def test_workflow_regions_keep_ocr_labels_out_without_changing_existing_extraction():
+    profile, = parse_profiles([dict(name='Bill', filenamePattern='{ID}-{New}',
+        fields=[dict(key='ID', extractionMode='inline', anchors=['Receipt']),
+                dict(key='Old', extractionMode='region'),
+                dict(key='New', extractionMode='region', isolateRegion=True)],
+        regions=[dict(fieldKey=name, x=.1, y=.4, width=.6, height=.2) for name in ('Old', 'New')])])
+    lines = [word('Receipt: 001', y=.2), word('Source: ACME', y=.5)]
+    result = suggest(profile, lines, '', box_reads={1: [word('ACME', y=.5)]})
+    assert dict(result.values) == {'ID': '001', 'Old': 'Source: ACME', 'New': 'ACME'}
+    box, = profile.fields[-1].boxes(1)
+    native = replace(lines[1], left=.05, clips={box: word('ACME', y=.5)})
+    assert dict(suggest(profile, [lines[0], native], '').values) == dict(result.values)
+    assert result.stem == '001-ACME'
+    blank = suggest(profile, lines, '', box_reads={1: []})
+    assert dict(blank.issues)['New'] == 'missing'
