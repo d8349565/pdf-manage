@@ -474,6 +474,10 @@ def test_read_aloud_uses_stable_icons_and_accessible_names_with_large_font(reade
 class MockNatural(SilentVoice):
     closed = False
 
+    def speak(self, text, voice, rate, boundary=''):
+        self.boundary = boundary
+        super().speak(text, voice, rate)
+
     def prefetch(self, items, rate):
         self.pending = [item.text for item in items]
 

@@ -522,9 +522,13 @@ class ReadAloud(QObject):
                             self._fallback()
                     if self.speaker is None:
                         self.speaker = WindowsVoice()
-                self.speaker.speak(self.sentences[self.pos].text[self.offset:], self.voice, self.rate)
+                sentence = self.sentences[self.pos]
+                text = sentence.text[self.offset:]
                 if isinstance(self.speaker, NaturalVoice):
+                    self.speaker.speak(text, self.voice, self.rate, sentence.boundary)
                     self._prefetch()
+                else:
+                    self.speaker.speak(text, self.voice, self.rate)
             except Exception:
                 self._voice_error()
                 return

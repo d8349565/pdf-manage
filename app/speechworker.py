@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 
+from app.speechrhythm import apply_rhythm
 from app.voicepack import verified_files
 
 
@@ -71,7 +72,7 @@ class Synth:
         cfg = _Config(threads=2, provider=b'cpu', max_sentences=1, silence=.2,
                       rules=b'phone-zh.fst,date-zh.fst,number-zh.fst')
         cfg.matcha = _Matcha(b'model-steps-3.onnx', b'vocos-16khz-univ.onnx',
-                            str(lexicon).encode('utf8'), b'tokens.txt', None, 1., 1., None)
+                            str(lexicon).encode('utf8'), b'tokens.txt', None, .65, 1., None)
         self.handle = create(c.byref(cfg))
         if not self.handle:
             raise RuntimeError('Voice initialization failed')
@@ -116,9 +117,11 @@ def worker(directory):
         engine = Synth(root, scratch / 'lexicon.txt')
         stack.callback(engine.release, engine.handle)
         while line := source.readline(32768):
-            seq, text, speed = json.loads(line)
-            if not isinstance(text, str) or not 0 < len(text) <= 2048 or not .5 <= speed <= 2:
+            seq, text, speed, *extra = json.loads(line)
+            boundary = extra[0] if extra else ''
+            if (not isinstance(text, str) or not 0 < len(text) <= 2048 or not .5 <= speed <= 2
+                    or len(extra) > 1 or boundary not in ('', 'heading', 'paragraph')):
                 raise ValueError('Invalid speech request')
-            pcm = engine.render(text, speed)
+            pcm = apply_rhythm(engine.render(text, speed), text, speed, boundary)
             sink.write(struct.pack('<II', seq, len(pcm)) + pcm)
             sink.flush()

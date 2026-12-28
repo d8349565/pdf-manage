@@ -74,6 +74,7 @@ class _Job:
     seq: int
     text: str
     rate: int
+    boundary: str
     pcm: bytes | None = None
 
 
@@ -91,21 +92,21 @@ class NaturalVoice:
         args = [] if getattr(sys, 'frozen', False) else [str(Path(__file__).resolve().parents[1] / 'run.py')]
         proc.start(sys.executable, [*args, '--speech-worker', str(voice_directory())])
 
-    def _append(self, text, rate):
+    def _append(self, text, rate, boundary):
         self.serial += 1
-        self.jobs.append(_Job(self.serial, text, rate))
+        self.jobs.append(_Job(self.serial, text, rate, boundary))
 
-    def speak(self, text, preferred, rate):
-        if self.jobs and (self.jobs[0].text, self.jobs[0].rate) != (text, rate):
+    def speak(self, text, preferred, rate, boundary=''):
+        if self.jobs and (self.jobs[0].text, self.jobs[0].rate, self.jobs[0].boundary) != (text, rate, boundary):
             self.jobs.clear()
         if not self.jobs:
-            self._append(text, rate)
+            self._append(text, rate, boundary)
         self._pump()
 
     def prefetch(self, items, rate):
         for index, sentence in enumerate(items[:2], start=1):
             if index >= len(self.jobs):
-                self._append(sentence.text, rate)
+                self._append(sentence.text, rate, sentence.boundary)
         self._pump()
 
     def _pump(self):
@@ -134,7 +135,7 @@ class NaturalVoice:
             job = next((item for item in self.jobs if item.pcm is None), None)
             if job:
                 speed = {-5: .7, -2: .85, 0: 1., 2: 1.2, 5: 1.45}[job.rate]
-                payload = json.dumps([job.seq, spoken_text(job.text), speed]).encode('ascii') + b'\n'
+                payload = json.dumps([job.seq, spoken_text(job.text), speed, job.boundary]).encode('ascii') + b'\n'
                 if proc.write(payload) != len(payload):
                     raise OSError('Voice request failed')
                 self.pending = job.seq

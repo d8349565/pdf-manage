@@ -12,13 +12,14 @@ class Sentence:
     margin: str = ''
     # One source glyph per non-space character, in reading order.
     glyphs: tuple = field(default=(), repr=False, compare=False)
+    boundary: str = ''
 
     def from_offset(self, offset):
         if not self.glyphs or not 0 < offset < len(self.text):
             return self
         skip = sum(not c.isspace() for c in self.text[:offset])
         glyphs = self.glyphs[skip:]
-        return Sentence(self.text[offset:], _bands(glyphs), self.margin, glyphs)
+        return replace(self, text=self.text[offset:], boxes=_bands(glyphs), glyphs=glyphs)
 
 
 def _bands(glyphs):
@@ -78,7 +79,13 @@ def _sentences(text, positions):
             if spoken:
                 glyphs = tuple(pos for char, pos in zip(text[start:end], positions[start:end])
                                if pos[1] is not None and not char.isspace())
-                yield Sentence(spoken, _bands(glyphs), glyphs=glyphs)
+                boundary = ''
+                if end == stop and '\n' in text[end - 1:end + 1]:
+                    boundary = 'paragraph'
+                    if (len(spoken) <= 24 and (start == 0 or text[start - 1] == '\n')
+                            and not re.search(r'[，。、！？：；,.?!;:]', spoken)):
+                        boundary = 'heading'
+                yield Sentence(spoken, _bands(glyphs), glyphs=glyphs, boundary=boundary)
             start = end
 
 
@@ -159,7 +166,7 @@ def selection_sentences(selection):
     # Double clicks and reformatted table selections already have exact painted bands.
     boxes = tuple((min(x), min(y), max(x), max(y))
                   for quad in selection.quads for x, y in [tuple(zip(*quad))])
-    return [Sentence(part.text, boxes) for part in _sentences(selection.text, [])]
+    return [replace(part, boxes=boxes) for part in _sentences(selection.text, [])]
 
 
 class WindowsVoice:

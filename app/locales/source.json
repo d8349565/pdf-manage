@@ -389,7 +389,7 @@
     "app/shortcutcommands.py:app.shell_tools"
   ],
   "Windows 自动选择": [
-    "app/readaloudui.py:705"
+    "app/readaloudui.py:709"
   ],
   "Word 尚未准备好": [
     "app/wordui.py:793"
@@ -440,7 +440,7 @@
     "app/wordui.py:325"
   ],
   "Zira（英语）": [
-    "app/readaloudui.py:712"
+    "app/readaloudui.py:716"
   ],
   "[建议]": [
     "app/aboutui.py:33"
@@ -553,7 +553,7 @@
     "app/wordui.py:546"
   ],
   "{p0} 分钟后停止": [
-    "app/readaloudui.py:653"
+    "app/readaloudui.py:657"
   ],
   "{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}": [
     "app/ui.py:2139"
@@ -891,7 +891,7 @@
     "app/installerupdate.py:188"
   ],
   "下载自然女声": [
-    "app/readaloudui.py:721",
+    "app/readaloudui.py:725",
     "app/voicepackui.py:47"
   ],
   "下载超时。": [
@@ -1806,7 +1806,7 @@
     "app/pdfcompareui.py:312"
   ],
   "关闭定时": [
-    "app/readaloudui.py:661"
+    "app/readaloudui.py:665"
   ],
   "关闭当前文件": [
     "app/ui.py:3607",
@@ -4049,7 +4049,7 @@
     "app/voicepackui.py:35"
   ],
   "导入离线语音包…": [
-    "app/readaloudui.py:723"
+    "app/readaloudui.py:727"
   ],
   "导入配置…": [
     "app/namedsplitui.py:124",
@@ -4604,7 +4604,7 @@
     "app/ui.py:8894"
   ],
   "已按定时设置停止朗读": [
-    "app/readaloudui.py:699"
+    "app/readaloudui.py:703"
   ],
   "已提交 {p0} 个文件，{p1} 个待发送。": [
     "app/printing.py:2653"
@@ -5330,7 +5330,7 @@
     "app/readaloudui.py:225"
   ],
   "慧慧（普通话）": [
-    "app/readaloudui.py:710"
+    "app/readaloudui.py:714"
   ],
   "成品页码": [
     "app/annotcroppreview.py:341"
@@ -6838,7 +6838,7 @@
     "app/translation/config.py:382"
   ],
   "无法朗读，请检查 Windows 语音包和音频设备。": [
-    "app/readaloudui.py:635"
+    "app/readaloudui.py:639"
   ],
   "无法核对安装包的 SHA-256 校验值。": [
     "app/installerupdate.py:48",
@@ -7263,7 +7263,7 @@
     "app/ui.py:4124"
   ],
   "朗读完成": [
-    "app/readaloudui.py:619"
+    "app/readaloudui.py:623"
   ],
   "未下载 OCR 包": [
     "app/ocrui.py:41",
@@ -8316,7 +8316,7 @@
     "app/namedsplitui.py:28"
   ],
   "没有章节书签，可选择按时间或本页停止。": [
-    "app/readaloudui.py:687"
+    "app/readaloudui.py:691"
   ],
   "没有缩小": [
     "app/compression.py:753"
@@ -9619,13 +9619,13 @@
     "app/compression.py:469"
   ],
   "自然女声已安装": [
-    "app/readaloudui.py:735"
+    "app/readaloudui.py:739"
   ],
   "自然女声暂时不可用，已切换到 Windows 语音。": [
-    "app/readaloudui.py:640"
+    "app/readaloudui.py:644"
   ],
   "自然女声（离线）": [
-    "app/readaloudui.py:704"
+    "app/readaloudui.py:708"
   ],
   "自由画笔": [
     "app/shortcutcommands.py:review.ink"
@@ -10306,16 +10306,16 @@
     "app/imageui.py:324"
   ],
   "读取大纲": [
-    "app/readaloudui.py:678"
+    "app/readaloudui.py:682"
   ],
   "读取盖章": [
     "app/seamstampui.py:812"
   ],
   "读完本章停止": [
-    "app/readaloudui.py:659"
+    "app/readaloudui.py:663"
   ],
   "读完本页停止": [
-    "app/readaloudui.py:658"
+    "app/readaloudui.py:662"
   ],
   "调整效果": [
     "app/colorcleanupui.py:929",
@@ -11053,7 +11053,7 @@
     "app/namingdiagnostics.py:29"
   ],
   "重新下载自然女声": [
-    "app/readaloudui.py:721"
+    "app/readaloudui.py:725"
   ],
   "重新安装本地 OCR 包…": [
     "app/ocrui.py:210"
