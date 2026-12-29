@@ -59,6 +59,21 @@ def test_first_last_page_buttons_follow_current_document(window,input_app,tmp_pa
     assert window.ws.undo_stack.count()==undo_count
 
 
+@pytest.mark.parametrize('width', [1000, 1400])
+@pytest.mark.parametrize('layout', ['single', 'spread'])
+def test_right_click_page_steps_keeps_reading_position(loaded_window, input_app, width, layout):
+    win = loaded_window
+    win.resize(width, 750)
+    win._set_reading_layout(layout)
+    win.go_to_page(3)
+    input_app.processEvents()
+    assert win.first_page.isVisible() == (width >= 1050)
+    for button in (win.previous_page, win.next_page):
+        assert button.isEnabled() and '右键' not in button.toolTip()
+        QTest.mouseClick(button, Qt.MouseButton.RightButton)
+        assert win.ws.preview_index() == 2
+
+
 def test_first_last_page_buttons_use_the_activated_tab_page_count(window,input_app,tmp_path):
     tabs=[]
     for count in (7,2):

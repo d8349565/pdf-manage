@@ -132,6 +132,40 @@ def test_merged_lines_keep_gutter_drags_local_but_allow_cross_column_selection()
         assert ' '.join(selection_text(selected, area, ()).split()) == 'Alpha Bravo Delta Other0'
 
 
+def test_highlight_bands_follow_baselines_in_both_selection_modes():
+    from app.pdfedits import selection_range, selection_quads
+
+    with p.open() as doc:
+        page = doc.new_page()
+        for y in (84, 102, 120):
+            page.insert_text((48, y), 'Highlight text', fontsize=16)
+        raw = page.get_text('rawdict')
+    selected, area = selection_range(raw, (47, 97), (170, 97))
+    dragged = selection_quads(selected, area)
+    boxed = selection_quads(raw, (40, 92, 180, 103))
+    assert len(boxed) == len(dragged) == 1
+    band = p.Quad(dragged[0]).rect
+    assert tuple(p.Quad(boxed[0]).rect) == pytest.approx(tuple(band), abs=.01)
+    assert 88 <= band.y0 <= 90 and 105 <= band.y1 <= 107
+    assert band.height <= 18
+
+
+def test_close_lines_do_not_receive_two_layers_of_highlight():
+    from app.pdfedits import selection_range, selection_quads
+
+    with p.open() as doc:
+        page = doc.new_page()
+        for y in (80, 96, 112):
+            page.insert_text((48, y), 'Page review', fontsize=16)
+        raw = page.get_text('rawdict')
+    for args in ((raw, (40, 64, 180, 120)), selection_range(raw, (47, 75), (160, 107))):
+        bands = [p.Quad(q).rect for q in selection_quads(*args)]
+        assert len(bands) == 3
+        for prev, curr in zip(bands, bands[1:]):
+            assert 0 <= curr.y0 - prev.y1 < 1
+        assert all(band.height >= 15 for band in bands)
+
+
 def test_deep_indent_between_short_lines_does_not_create_another_column():
     from app.documentlayout import selection_text
     from app.pdfedits import selection_range
@@ -246,8 +280,9 @@ def test_multiline_drag_selects_line_end_whole_middle_line_and_last_line_start(r
     last = position(window, snapshot, end_x, 114)
     if backwards:
         first, last = last, first
-    middle_start = position(window, snapshot, 44, 76)
-    excluded_start = position(window, snapshot, 44, 46)
+    middle_start = position(window, snapshot, 44, 84)
+    excluded_start = position(window, snapshot, 44, 54)
+    line_gap = position(window, snapshot, 44, 76)
     before = view.viewport().grab().toImage()
     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=first)
     QTest.mouseMove(view.viewport(), last)
@@ -259,6 +294,7 @@ def test_multiline_drag_selects_line_end_whole_middle_line_and_last_line_start(r
     after = view.viewport().grab().toImage()
     assert after.pixelColor(middle_start) != before.pixelColor(middle_start)
     assert after.pixelColor(excluded_start) == before.pixelColor(excluded_start)
+    assert after.pixelColor(line_gap) == before.pixelColor(line_gap)
     assert not window.ws.dirty
 
 

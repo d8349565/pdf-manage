@@ -105,6 +105,24 @@ def test_sidebar_list_starts_single_column_while_arrange_wraps(qapp):
     assert arrange.isWrapping()
 
 
+def test_narrow_sidebar_zooms_one_column_and_centers_cards(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=166)
+    full = view.iconSize().width()
+    assert full > THUMB_MIN_W
+    _ctrl_wheel(view, -120)
+    qapp.processEvents()
+    width = view.iconSize().width()
+    assert THUMB_MIN_W <= width < full
+    assert not view.isWrapping()
+    rect = view.visualRect(window.model.index(0))
+    card = view.itemDelegate().card_rect(rect)
+    assert abs(card.center().x() - view.viewport().rect().center().x()) <= 1
+    assert card.width() < rect.width() - 6
+    _ctrl_wheel(view)
+    qapp.processEvents()
+    assert abs(view.iconSize().width() - full) <= 1
+
+
 def test_ctrl_wheel_zooms_sidebar_thumbs_plain_wheel_does_not(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=520)
     before = view.iconSize().width()
@@ -138,6 +156,7 @@ def test_widening_sidebar_fills_rows_without_overwriting_preference(window, qapp
     qapp.processEvents()
 
     assert window._sidebar_thumb_w == preferred
+    assert view.iconSize().width() == preferred
     assert view.isWrapping()
     assert view.flow() == QListView.Flow.LeftToRight
     assert _assert_filled_row(view) > columns
@@ -153,7 +172,7 @@ def test_five_landscape_pages_fill_three_columns_and_align_last_row(window, qapp
         last = view.visualRect(window.model.index(i + 3))
         assert (last.left(), last.right()) == (first.left(), first.right())
         assert last.top() > first.bottom()
-    for delta, count in ((120, 2), (120, 1), (-120, 2), (-120, 3)):
+    for delta, count in ((240, 2), (240, 1), (-240, 2), (-240, 3)):
         _ctrl_wheel(view, delta)
         qapp.processEvents()
         assert _assert_filled_row(view) == count
@@ -187,7 +206,10 @@ def test_splitter_drag_reflows_while_held_then_keeps_the_same_cards(window, qapp
 
 
 def test_splitter_reuses_loaded_page_until_release(window, qapp, tmp_path, monkeypatch):
+    # 用户选择的大缩略图暂时受栏宽限制，拉宽后才需要更高分辨率。
     view = _prepare_sidebar(window, qapp, tmp_path, width=300, pages=1, size=(620, 400))
+    window._sidebar_thumb_w = 500
+    window._apply_thumb_size()
     model = window.model
     key = model._thumb_key(window.ws.pages[0])
     for _ in range(100):
@@ -217,11 +239,14 @@ def test_splitter_reuses_loaded_page_until_release(window, qapp, tmp_path, monke
     finally:
         QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
     QTest.qWait(160)
+    assert view.iconSize().width() == 500
     assert requests == [model._thumb_render_width(window.ws.pages[0])]
 
 
 def test_dragging_inward_does_not_flicker_between_column_counts(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=324, pages=5, size=(620, 400))
+    _ctrl_wheel(view, -120)
+    qapp.processEvents()
     split = window.reader_split
     handle = split.handle(1)
     center = handle.rect().center()
@@ -277,8 +302,11 @@ def test_default_sidebar_reaches_two_columns_and_reverses_at_limits(window, qapp
     assert not view.isWrapping()
     _ctrl_wheel(view, -120)
     qapp.processEvents()
-    assert _assert_filled_row(view) == 2
+    assert _assert_filled_row(view) == 1
     assert view.iconSize().width() < window._sidebar_w
+    _ctrl_wheel(view, -480)
+    qapp.processEvents()
+    assert _assert_filled_row(view) >= 2
     assert not window.ws.dirty
 
 

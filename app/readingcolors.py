@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from app.readingcache import native_page_matches
 from app.themes import set_theme_style, ui_color
 
 
@@ -119,13 +120,13 @@ class ReadingPixmapItem(QGraphicsPixmapItem):
         device_dpr = device.devicePixelRatioF() if device is not None and device.devicePixelRatioF() > 0 else 1.0
         transform = painter.transform()
         pix_w, pix_h = source.width(), source.height()
-        # 当源图已按屏幕物理像素 1:1 渲染（无旋转/错切、尺寸偏差 ≤ 1.5 物理像素）时，
+        # 当源图已按屏幕物理像素 1:1 渲染（无旋转/错切、只差取整误差）时，
         # 对齐到整数物理像素直接绘制，既避免邻近采样丢列，也避免半像素偏移导致的双线性发糊。
         if (item_dpr == 1.0 and abs(transform.m12()) < 1e-6 and abs(transform.m21()) < 1e-6
                 and transform.m11() > 0 and transform.m22() > 0):
             phys_w = pix_w * transform.m11() * device_dpr
             phys_h = pix_h * transform.m22() * device_dpr
-            if abs(phys_w - pix_w) <= 1.5 and abs(phys_h - pix_h) <= 1.5:
+            if native_page_matches(pix_w, pix_h, phys_w, phys_h):
                 painter.save()
                 try:
                     snapped_x = round(transform.dx() * device_dpr) / device_dpr

@@ -106,7 +106,7 @@ from app.workspace import Workspace, page_intervals, preferred_scope
 from app.startup import mark
 from app.storage import TemporaryWorkspace, export_path, output_directory
 from app.rendering import RenderResult, RenderScheduler, RenderSignals
-from app.readingcache import ReadingCache, native_width_matches
+from app.readingcache import ReadingCache, native_page_matches, native_width_matches
 from app.readingcolors import ReadingColorJob, ReadingColors, ReadingPixmapItem
 from app.mergeopenui import is_pdf_workspace
 
@@ -943,8 +943,13 @@ class PageThumbDelegate(QStyledItemDelegate):
     footer_height = 0
     inset = 3
 
-    def card_rect(self, slot):
+    def card_rect(self, slot, *, centered=True):
         pad = self.inset
+        view = self.parent()
+        if centered and not view._arrange:
+            # 列槽分摊剩余空间，卡片在槽内居中，尺寸只随缩略图改变。
+            width = min(slot.width(), view.iconSize().width() + THUMB_ITEM_W_PAD)
+            slot = QRect(slot.x() + (slot.width() - width) // 2, slot.y(), width, slot.height())
         return slot.adjusted(pad, pad, -pad, -pad - self.footer_height)
 
     def paint(self, painter, option, index) -> None:
@@ -1236,7 +1241,7 @@ class PageListView(QListView):
         index=min(position,count-1)
         rectangle=self.visualRect(self.model().index(index))
         if self.isWrapping() and (position==count or position>0 and abs(self.visualRect(self.model().index(position-1)).top()-rectangle.top())<3):
-            card = self.itemDelegate().card_rect(rectangle)
+            card = self.itemDelegate().card_rect(rectangle, centered=False)
             start, end = self._arrange_insertion_line(QRectF(card), position == count)
         else:
             y=rectangle.bottom()+4 if position==count else rectangle.top()-4
@@ -1261,7 +1266,8 @@ class PageListView(QListView):
 
     def _drag_rect(self, index):
         rect = self.visualRect(index)
-        return self.itemDelegate().card_rect(rect) if self.isWrapping() else rect
+        # 插入线按列槽的边界定位，不能跟着槽内居中的缩略图移动。
+        return self.itemDelegate().card_rect(rect, centered=False) if self.isWrapping() else rect
 
     def _update_highlight(self):
         if not self._highlight_rect.isEmpty() and self.isVisible():
@@ -5906,16 +5912,13 @@ class MainWindow(QMainWindow):
     def _arrange_width(self) -> int:
         return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
 
-    def _sidebar_column_widths(self, steps: int = 0) -> tuple[int, ...]:
+    def _sidebar_column_widths(self) -> tuple[int, ...]:
         # _sidebar_w 是单列净宽。加回一份内边距和间距，按每列实际占宽均分。
         pad = THUMB_ITEM_W_PAD + THUMB_LIST_SPACING
         # QListView 换行时会把恰好贴住右边界的末项移到下一行。
         space = self._sidebar_w + pad - 1
         preferred = (self._sidebar_thumb_w or self._sidebar_w) + pad
-        limit = max(1, min(self.model.rowCount(), space // (THUMB_MIN_W + pad)))
-        columns = max(1, min(limit, (space + preferred // 2) // preferred))
-        # 滚轮每格增减一列，避免缩放后仍被吸附回同一列数。
-        columns = max(1, min(limit, columns - steps))
+        columns = max(1, min(self.model.rowCount(), space // preferred))
         if columns == 1:
             return (self._sidebar_w,)
         pitch, extra = divmod(space, columns)
@@ -5932,10 +5935,10 @@ class MainWindow(QMainWindow):
 
     def _apply_thumb_size(self) -> None:
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
-        # 阅读侧栏按列铺满，整理页面保持独立缩放。
+        # 侧栏变窄时临时缩小，拉宽后恢复用户选定的大小。
         max_ratio = self.model.max_ratio()
         columns = self._sidebar_column_widths()
-        left_w = columns[0]
+        left_w = min(self._sidebar_thumb_w or self._sidebar_w, columns[0])
         left_size = QSize(left_w, int(round(left_w * max_ratio)))
         if self.left_view.iconSize() != left_size:
             self.left_view.setIconSize(left_size)
@@ -6095,8 +6098,10 @@ class MainWindow(QMainWindow):
         self._apply_thumb_size()
 
     def _on_sidebar_zoom_steps(self, steps: int) -> None:
-        width = self._sidebar_column_widths(steps)[0]
-        if width == self.left_view.iconSize().width():
+        current = self.left_view.iconSize().width()
+        width = round(current * ARRANGE_ZOOM_STEP ** max(-32, min(32, steps)))
+        width = max(THUMB_MIN_W, min(self._sidebar_w, width))
+        if width == current:
             return
         self._sidebar_thumb_w = width
         self._window_settings.setValue('reading/sidebarThumbWidth', width)
@@ -6765,13 +6770,13 @@ class MainWindow(QMainWindow):
             page_key = self.ws.pages[page_index].render_key
             primary = page_index == index
             neighbor = view.neighbors.get(page_index)
-            width = (self._preview_image.width() if self._preview_image is not None else 0) if primary else (
-                neighbor.pixmap().width() if neighbor else 0)
-            if not width and not cached_only:
+            raster = self._preview_image if primary else (neighbor.pixmap() if neighbor else None)
+            if (raster is None or raster.isNull()) and not cached_only:
                 continue
             # A larger cached image also needs resampling. Only native-density
             # images can skip the final sharp region after scrolling settles.
-            if native_width_matches(width, page_rect.width() * scale):
+            if raster is not None and native_page_matches(
+                    raster.width(), raster.height(), page_rect.width() * scale, page_rect.height() * scale):
                 view.clear_detail(page_index)
                 if primary:
                     self._detail_key, self._detail_busy = None, False

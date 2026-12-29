@@ -20,6 +20,16 @@ def native_width_matches(width, target):
     return abs(width - target) <= 1
 
 
+def native_page_matches(width, height, target_w, target_h):
+    """整页渲染先取整宽度，再按宽高比计算、取整高度。"""
+    if not native_width_matches(width, target_w) or target_w <= 0:
+        return False
+    # 纵向 A4 的两次取整最多相差 1 + √2 像素。长卷不能按比例放大
+    # 容差，否则页尾的文字与选区会错位，应走可见区域精绘。
+    dy = abs(height - target_h)
+    return dy <= 1.5 or (dy <= 2.5 and abs(height - width * target_h / target_w) <= 1)
+
+
 @dataclass(eq=False)
 class _Entry:
     key: tuple

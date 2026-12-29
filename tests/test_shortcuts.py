@@ -352,6 +352,33 @@ def test_spread_key_remaps_without_leaving_old_page_step(window, qapp, tmp_path)
     assert stepped == [1]
 
 
+@pytest.mark.parametrize('width', [1000, 1280])
+def test_home_end_navigate_by_default_and_preserve_page_number_editing(window, qapp, tmp_path, width):
+    window.resize(width, 800)
+    load_generated(window, qapp, tmp_path)
+    assert window.first_page.isVisible() == (width >= 1050)
+    for key, destination, cursor in ((Qt.Key.Key_End, 3, 1), (Qt.Key.Key_Home, 0, 0)):
+        window.go_to_page(2)
+        field = window.page_number
+        field.setFocus()
+        field.lineEdit().setCursorPosition(1 - cursor)
+        QTest.keyClick(field, key)
+        assert field.lineEdit().cursorPosition() == cursor
+        assert window.ws.preview_index() == 1
+        window.preview_view.setFocus()
+        QTest.keyClick(window.preview_view, key)
+        assert window.ws.preview_index() == destination
+
+
+def test_existing_home_end_overrides_take_priority(manager):
+    saved = json.dumps({'version': 1, 'overrides': {'reader.previous': ['Home'], 'reader.last': ['F7']}})
+    manager.settings.setValue(SETTINGS_KEY, saved)
+    values = ShortcutManager(manager.settings).values()
+    assert values['reader.previous'] == ['Home'] and not values['reader.first']
+    assert values['reader.last'] == ['F7']
+    assert manager.settings.value(SETTINGS_KEY) == saved
+
+
 def test_first_last_keys_work_when_reader_toolbar_is_hidden(window, qapp, tmp_path):
     load_generated(window, qapp, tmp_path)
     values = window.shortcut_manager.values()

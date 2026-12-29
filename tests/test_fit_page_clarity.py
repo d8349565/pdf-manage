@@ -60,6 +60,35 @@ def test_reading_pixmap_item_snaps_native_1to1_without_subpixel_blur(qapp):
         view.close()
 
 
+@pytest.mark.parametrize("dpr, zoom", [(1.25, .70), (1.35, .85), (1.5, .85)])
+def test_a4_text_is_not_filtered_again_after_width_and_height_rounding(qapp, tmp_path, dpr, zoom):
+    import math
+    from app.ui import PDF_LOGICAL_SCALE
+
+    path = tmp_path / "text.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((48, 167), "Readable small text at fractional scale", fontsize=10)
+        doc.save(path)
+    store, view = PdfStore(), PreviewView()
+    try:
+        scale = PDF_LOGICAL_SCALE * zoom * dpr
+        image = store.render_preview(store.load(str(path))[0], math.ceil(595 * scale))
+        view.set_photo(QPixmap.fromImage(image), dpr, (595, 842))
+        canvas = QImage(image.size(), QImage.Format.Format_RGB32)
+        canvas.setDevicePixelRatio(dpr)
+        canvas.fill(Qt.GlobalColor.white)
+        painter = QPainter(canvas)
+        painter.setTransform(QTransform.fromScale(scale / dpr, scale / dpr) * view._item.transform())
+        view._item.paint(painter, None)
+        painter.end()
+        box = (round(45 * scale), round(153 * scale), round(200 * scale), round(20 * scale))
+        assert canvas.copy(*box) == image.copy(*box)
+    finally:
+        view.close()
+        store.close_all()
+
+
 def test_reading_pixmap_item_uses_smooth_filtering_when_downscaling_cached_image(qapp):
     """When displaying a 2x larger cached image during zoom transition, odd-row 1px lines must not disappear."""
     view = PreviewView()
@@ -86,6 +115,15 @@ def test_reading_pixmap_item_uses_smooth_filtering_when_downscaling_cached_image
         assert len(dark_rows) >= 10
     finally:
         view.close()
+
+
+def test_pixel_rounding_does_not_hide_stale_or_oversized_images():
+    from app.readingcache import native_page_matches
+
+    assert native_page_matches(911, 1290, 910.35, 1288.26)
+    assert not native_page_matches(911, 1290, 911, 1288)
+    assert not native_page_matches(911, 1290, 909, 1288)
+    assert not native_page_matches(300, 3000, 299.5, 2995)
 
 
 def test_render_preview_supersamples_low_zoom_and_improves_scanned_pdf_sharpness(tmp_path):

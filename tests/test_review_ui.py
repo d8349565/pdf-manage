@@ -3141,7 +3141,8 @@ def test_highlight_is_one_even_band_and_partial_selection_stays_in_bounds(reader
         annot = next(item for item in page.annots() if item.info["id"] == "band")
         assert annot.type[0] == p.PDF_ANNOT_HIGHLIGHT
         assert len(annot.vertices) == 4
-        assert annot.opacity == pytest.approx(.22)
+        assert annot.blendmode == 'Multiply'
+        assert annot.opacity == pytest.approx(.70)
 
 
 @pytest.mark.parametrize("rotation", [0, 90])

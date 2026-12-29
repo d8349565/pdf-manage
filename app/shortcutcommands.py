@@ -154,8 +154,8 @@ _menu('view.zoom_out', '视图/阅读布局与适配/缩小', ('Ctrl+-',), repea
 for _key, _label, _keys, _repeat in (
     ('reader.previous', '上一页／上一组', ('Alt+Left',), True),
     ('reader.next', '下一页／下一组', ('Alt+Right',), True),
-    ('reader.first', '第一页', (), False),
-    ('reader.last', '最后一页', (), False),
+    ('reader.first', '第一页', ('Home',), False),
+    ('reader.last', '最后一页', ('End',), False),
     ('reader.page_number', '定位页码输入框', ('Ctrl+L',), False),
     ('search.next', '下一处匹配', ('F3',), True),
     ('search.previous', '上一处匹配', ('Shift+F3',), True),

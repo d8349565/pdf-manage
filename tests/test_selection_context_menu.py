@@ -233,6 +233,8 @@ def test_highlight_palette_writes_selected_color_and_keeps_it_after_undo(reader,
         page = doc[0]
         annot = next(a for a in page.annots() if a.type[0] == p.PDF_ANNOT_HIGHLIGHT)
         assert annot.colors['stroke'] == pytest.approx(expected, abs=.001)
+        assert annot.blendmode == 'Multiply'
+        assert annot.opacity == pytest.approx(.70)
     reader.ws.undo_stack.undo()
     select(reader)
     menu_at(reader, monkeypatch, 92, 102, '高亮所选文字')
@@ -243,6 +245,22 @@ def test_highlight_palette_writes_selected_color_and_keeps_it_after_undo(reader,
     assert tools.color.name() == value
     tools.tool.setCurrentIndex(tools.tool.findData('underline'))
     assert tools.color.name() == '#eab308'
+
+
+def test_dark_custom_highlight_preserves_black_text_on_reopen(reader, monkeypatch, tmp_path):
+    select(reader)
+    monkeypatch.setattr('app.editingui.QColorDialog.getColor', lambda *_: QColor('#000000'))
+    menu_at(reader, monkeypatch, 92, 102, ('高亮颜色', '自定义颜色'))
+    path = tmp_path / 'dark.pdf'
+    reader.store.write(reader.ws.pages, str(path))
+    with p.open(path) as doc:
+        page = doc[0]
+        annot = next(a for a in page.annots() if a.type[0] == p.PDF_ANNOT_HIGHLIGHT)
+        assert annot.blendmode == 'Multiply'
+        clip = p.Quad(annot.vertices[:4]).rect
+        clip += (2, 2, -2, -2)  # Exclude antialiasing at the rounded edges.
+        pixels = page.get_pixmap(clip=clip, colorspace=p.csGRAY).samples
+        assert min(pixels) < 15 and 120 <= max(pixels) < 180
 
 
 def test_custom_highlight_cancel_and_review_color_persistence(reader, monkeypatch):

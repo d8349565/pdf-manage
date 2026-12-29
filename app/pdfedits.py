@@ -663,20 +663,59 @@ def _selection_flow_text(lines, rows):
     return ''.join(pieces)
 
 
+def _text_band(span, bounds):
+    """按基线分配一个字号的高度，去掉字体框里额外的行距。"""
+    x0, top, x1, bottom = bounds
+    size = span.get('size', 0)
+    origin = span.get('origin')
+    ascent, descent = span.get('ascender', 0), span.get('descender', 0)
+    if not (origin and size > 0 and ascent > 0 > descent and top <= origin[1] <= bottom):
+        return bounds
+    # 上下各留少量余量。已紧贴文字的 OCR 框、异常字体度量不再压缩。
+    baseline = origin[1]
+    above = size * ascent / (ascent - descent)
+    y0 = max(top, baseline - above - size * .03)
+    y1 = min(bottom, baseline + size - above + size * .03)
+    return (x0, y0, x1, y1) if y1 - y0 >= size else bounds
+
+
+def _append_text_band(quads, bounds):
+    x0, y0, x1, y1 = bounds
+    if quads:
+        a, b, c, d = quads[-1]
+        # 紧排的上下两行只平分重叠的边缘，避免叠色。保留同一行的
+        # 上下标、不同栏和斜排文字各自的原边界。
+        overlap = c[1] - y0
+        if (a[1] == b[1] and c[1] == d[1] and a[0] == c[0] and b[0] == d[0]
+                and max(a[0], x0) < min(b[0], x1)
+                and 0 < overlap <= .25 * min(c[1] - a[1], y1 - y0)):
+            y0 += overlap / 2
+            quads[-1] = (a, b, (c[0], y0), (d[0], y0))
+    quads.append(((x0, y0), (x1, y0), (x0, y1), (x1, y1)))
+
+
 def selection_quads(raw, rectangle):
     import pymupdf as p
     quads = []
     if not raw.get('inline_view') and raw.get('selection_area') == tuple(rectangle):
-        # Drag ranges already contain only the chosen glyphs with tight bounds.
+        # 拖选已经裁好字符范围，直接使用选区内的行，避免重新扫描整页。
         lines = raw['blocks'][0]['lines']
-        if all(line.get('dir') == (1, 0) and len(line['spans']) == 1 for line in lines):
-            return tuple(((x0, y0), (x1, y0), (x0, y1), (x1, y1))
-                         for line in lines for x0, y0, x1, y1 in (line['bbox'],))
+        if all(line.get('dir') == (1, 0) and not line.get('wmode') and len(line['spans']) == 1 for line in lines):
+            for line in lines:
+                _append_text_band(quads, _text_band(line['spans'][0], line['bbox']))
+            return tuple(quads)
     for line, chars in selected_lines(raw, rectangle):
         if raw.get('inline_view'):
             quads.extend(tuple(tuple(pt) for pt in p.Rect(char['bbox']).quad) for char, _ in chars)
             continue
         # One continuous band per line avoids overlapping round caps per glyph.
+        if line.get('dir') == (1, 0) and not line.get('wmode'):
+            # 上下标和混排字号分别计算基线，再合并为同一个色带。
+            bands = [_text_band(span, _char_bounds(group))
+                     for span, group in groupby(chars, key=lambda item: item[1])]
+            _append_text_band(quads, (min(b[0] for b in bands), min(b[1] for b in bands),
+                                      max(b[2] for b in bands), max(b[3] for b in bands)))
+            continue
         spans = []
         for _, group in groupby(chars, key=lambda item: id(item[1])):
             selected = list(group)
@@ -1178,7 +1217,13 @@ def apply_edits(page, edits, *, transforms=None):
         annot.set_colors(stroke=edit.color)
         if edit.kind not in ("highlight", "underline", "arrow"):
             annot.set_border(width=edit.width)
-        annot.set_opacity(.22 if edit.kind == "highlight" else 1)
+        if edit.kind == "highlight":
+            # 原生高亮使用正片叠底。深色自定义笔降低浓度，避免盖住黑字。
+            r, g, b = edit.color
+            brightness = .299 * r + .587 * g + .114 * b
+            annot.set_opacity(min(.70, .48 + brightness * .7))
+        else:
+            annot.set_opacity(1)
         if edit.annotation_id:
             reserved = {identifier for xref, _, identifier in page.annot_xrefs() if xref != annot.xref}
             identifier = available_annotation_id(edit.annotation_id, reserved)
