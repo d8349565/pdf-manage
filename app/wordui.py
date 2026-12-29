@@ -113,6 +113,9 @@ class WordConverterWindow(QWidget):
         self.custom_output_dir: Path | None = output_directory()
         # 逐份手动指定的输出位置，切换统一目录时保留，不会被覆盖。
         self._manual_targets: dict[str, str] = {}
+        # 按源文件而非行号保留真实结果，重试前允许移除、追加和重新扫描。
+        self._completed: dict[str, dict] = {}
+        self._retry = False
         self._message = ""
         self.setWindowTitle(tr('批量 {p0} 转 {p1} · {p2}', p0=f'{self.source_kind}', p1=f'{self.target_kind}', p2=tr(APP_NAME)))
         self.setWindowIcon(brand_icon())
@@ -226,6 +229,8 @@ class WordConverterWindow(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setDragEnabled(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
@@ -235,7 +240,7 @@ class WordConverterWindow(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         self.table.setColumnWidth(2, 170)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
-        self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self.table.cellActivated.connect(self._activate_cell)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
         card_layout.addWidget(self.table, 1)
@@ -450,10 +455,19 @@ class WordConverterWindow(QWidget):
             self.output_hint.setText(
                 tr('每份 {p0} 与生成的 {p1} 放在一起。', p0=f'{self.source_kind}', p1=f'{self.target_kind}')
             )
+        if self._retry and self._completed:
+            self.output_hint.setText(tr('只调整未完成项的输出位置，已生成的文件保留在原处。'))
+        elif self._completed and len(self._completed) == self.table.rowCount():
+            folders = {Path(result['target']).parent for result in self._completed.values()}
+            self.output_hint.setText(tr('{p0} 个文件 · {p1} 个文件夹', p0=len(self._completed), p1=len(folders)))
 
     def _refresh_targets(self):
+        if not self._retry:
+            self._completed.clear()
         for row in range(self.table.rowCount()):
             source = self.table.item(row, 0).text()
+            if source in self._completed:
+                continue
             target = self._target_for(source)
             self._set_item(row, 1, target)
             self._set_item(row, 2, self._status_for(target))
@@ -483,6 +497,9 @@ class WordConverterWindow(QWidget):
         if row < 0 or row >= self.table.rowCount():
             return
         source = self.table.item(row, 0).text()
+        if self._retry and source in self._completed:
+            self._locate_result(source)
+            return
         current = self.table.item(row, 1).text() if self.table.item(row, 1) else self._target_for(source)
         # 目录和文件名都已预填，用户最多点两下即可确认，不需要手动输入。
         options = QFileDialog.Option(0) if self.overwrite.isChecked() else QFileDialog.Option.DontConfirmOverwrite
@@ -493,15 +510,26 @@ class WordConverterWindow(QWidget):
         if not path:
             return
         path = str(Path(path).with_suffix(self.output_suffix))
+        self._completed.pop(source, None)
         self._manual_targets[source] = path
         self._set_item(row, 1, path)
         self._set_item(row, 2, self._status_for(path))
         self._update_output_field()
         self._update_summary()
 
-    def _on_cell_double_clicked(self, row: int, column: int):
+    def _locate_result(self, source):
+        from app.batchresults import reveal_output
+        reveal_output(self, self._completed[source]['target'])
+
+    def _activate_cell(self, row: int, column: int):
+        if self._task_dialog is not None:
+            return
         if column == 1:
             self.browse_row_target(row)
+        elif column == 2:
+            source = self.table.item(row, 0).text()
+            if source in self._completed:
+                self._locate_result(source)
         elif column == 0:
             item = self.table.item(row, 0)
             if item and item.text():
@@ -520,6 +548,7 @@ class WordConverterWindow(QWidget):
         row = item.row()
         menu = QMenu(self)
         act_change = menu.addAction(tr('选择输出 {p0} 位置', p0=f'{self.target_kind}'))
+        act_change.setEnabled(not (self._retry and self.table.item(row, 0).text() in self._completed))
         act_open_src = menu.addAction(tr('打开源 {p0} 所在目录', p0=f'{self.source_kind}'))
         act_open_dest = menu.addAction(tr('打开输出 {p0} 所在目录', p0=f'{self.target_kind}'))
         menu.addSeparator()
@@ -549,6 +578,8 @@ class WordConverterWindow(QWidget):
             self.summary.setText(self._message)
         elif count == 0:
             self.summary.setText(tr('拖入 {p0} 文件或文件夹，或点击上方按钮添加。', p0=f'{self.source_kind}'))
+        elif self._retry:
+            self.summary.setText(tr('已完成 {p0} / {p1}', p0=len(self._completed), p1=count))
         else:
             manual = len([s for s in (self.table.item(r, 0).text() for r in range(count))
                           if s in self._manual_targets])
@@ -641,9 +672,10 @@ class WordConverterWindow(QWidget):
             return
         self.inputs.clear()
         self._manual_targets.clear()
+        self._completed.clear()
         self._message = ""
         self.table.setRowCount(0)
-        self.start.setEnabled(False)
+        self._sync_start()
         self.remove_button.setEnabled(False)
         self.clear_button.setEnabled(False)
         self._update_output_field()
@@ -663,13 +695,17 @@ class WordConverterWindow(QWidget):
         self._message = ""
         found = set(files)
         self._manual_targets = {k: v for k, v in self._manual_targets.items() if k in found}
+        self._completed = {k: v for k, v in self._completed.items() if self._retry and k in found}
         self.table.setRowCount(len(files))
         for row, source in enumerate(files):
             target = self._target_for(source)
             self._set_item(row, 0, source)
-            self._set_item(row, 1, target)
-            self._set_item(row, 2, self._status_for(target))
-        self.start.setEnabled(bool(files))
+            if source in self._completed:
+                self._show_success(row, self._completed[source], target)
+            else:
+                self._set_item(row, 1, target)
+                self._set_item(row, 2, self._status_for(target))
+        self._sync_start()
         self._on_selection_changed()
         self._update_output_field()
         self._update_summary()
@@ -688,11 +724,11 @@ class WordConverterWindow(QWidget):
                 item.setForeground(QColor(ui_color("accent")))
         elif column == 2:
             item.setToolTip(text)
-            if "跳过" in text:
+            if text.startswith(tr('跳过')):
                 item.setForeground(QColor(ui_color("warning")))
-            elif "成功" in text:
+            elif text.startswith(tr('成功')):
                 item.setForeground(QColor(ui_color("success")))
-            elif "失败" in text:
+            elif text.startswith(tr('失败')):
                 item.setForeground(QColor(ui_color("danger")))
             elif "待转换" in text:
                 item.setForeground(QColor(ui_color("accent")))
@@ -708,17 +744,39 @@ class WordConverterWindow(QWidget):
             src_item = self.table.item(row, 0)
             if src_item:
                 self._manual_targets.pop(src_item.text(), None)
+                self._completed.pop(src_item.text(), None)
             self.table.removeRow(row)
         # 把剩余清单当作新的输入，避免下次重扫又把删掉的文件加回来。
         self.inputs = [self.table.item(i, 0).text() for i in range(self.table.rowCount()) if self.table.item(i, 0)]
-        self.start.setEnabled(bool(self.inputs))
+        self._sync_start()
         self._on_selection_changed()
         # 删除行不改变其它行的输出位置，刷新汇总即可，不必重建整表。
         self._update_output_field()
         self._update_summary()
 
     # -------------------------------------------------------------------- 转换
+    def _sync_start(self):
+        count = self.table.rowCount()
+        if count == len(self._completed):
+            self._retry = False
+        self.start.setEnabled(bool(count))
+        self.start.setText(tr('重试未完成项') if self._retry else tr('开始转换'))
+
+    def _show_success(self, row, result, requested):
+        self._set_item(row, 1, result['target'])
+        self.table.item(row, 1).setData(Qt.ItemDataRole.UserRole, requested)
+        hint = tr('双击定位文件')
+        if self._retry:
+            self.table.item(row, 1).setToolTip(result['target'])
+        self._set_item(row, 2, tr('成功') + ' · ' + hint)
+        self.table.item(row, 2).setToolTip(result['message'] + '\n\n' + hint)
+
     def convert(self):
+        # 弹窗内连续重试也只保留一层调用，下一次按最新清单选择未完成行。
+        while self._convert_once():
+            pass
+
+    def _convert_once(self):
         if self._task_dialog is not None:
             return
         if self.direction == "word_to_pdf" and not word_available():
@@ -726,11 +784,16 @@ class WordConverterWindow(QWidget):
             return
         overwrite = self.overwrite.isChecked()
         items = []
+        rows = []
         for row in range(self.table.rowCount()):
+            source = self.table.item(row, 0).text()
+            if self._retry and source in self._completed:
+                continue
             output = self.table.item(row, 1)
             requested = None if overwrite else output.data(Qt.ItemDataRole.UserRole)
             requested = requested or output.text().strip()
-            items.append((self.table.item(row, 0).text(), requested))
+            rows.append(row)
+            items.append((source, requested))
         if not items:
             return
         for source, target in items:
@@ -742,7 +805,9 @@ class WordConverterWindow(QWidget):
                 QMessageBox.warning(self, tr('输出文件夹不存在'), tr('请选择已有文件夹：\n{p0}', p0=f'{Path(target).parent}'))
                 return
         keys = [os.path.normcase(os.path.realpath(target)) for _, target in items] if overwrite else []
-        counts = Counter(keys)
+        reserved = [os.path.normcase(os.path.realpath(r['target'])) for r in self._completed.values()] \
+            if overwrite and self._retry else []
+        counts = Counter(keys + reserved)
         collisions = [i for i, key in enumerate(keys) if counts[key] > 1]
         if collisions:
             box = QMessageBox(QMessageBox.Icon.Warning, tr('输出文件名冲突'),
@@ -758,8 +823,9 @@ class WordConverterWindow(QWidget):
                 target = str(Path(target).with_name(Path(source).name + self.output_suffix))
                 items[index] = source, target
                 self._manual_targets[source] = target
-                self._set_item(index, 1, target)
+                self._set_item(rows[index], 1, target)
             keys = [os.path.normcase(os.path.realpath(target)) for _, target in items]
+            keys.extend(reserved)
             if len(set(keys)) != len(keys):
                 QMessageBox.warning(self, tr('仍存在冲突'),
                     tr('请为每份 {p0} 分别选择不同的 {p1} 保存位置。', p0=f'{self.source_kind}', p1=f'{self.target_kind}'))
@@ -800,30 +866,64 @@ class WordConverterWindow(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, tr('转换未启动'), str(exc))
             return
-        labels = {"success": "成功", "skipped": "跳过", "failed": "失败"}
+        self._message = ""
+        by_source = {r['source']: r for r in results}
+        if self._retry:
+            by_source.update(self._completed)
+        self._completed = {s: r for s, r in by_source.items() if r['state'] == 'success'}
+        self._retry = len(self._completed) < self.table.rowCount()
+        labels = {"success": tr('成功'), "skipped": tr('跳过'), "failed": tr('失败')}
+        all_results = []
         for row in range(self.table.rowCount()):
-            self._set_item(row, 2, "取消后未处理" if cancelled else "未处理")
-        for row, result in enumerate(results):
-            if result["state"] == "success":
-                requested = self.table.item(row, 1).data(Qt.ItemDataRole.UserRole) or items[row][1]
-                self._set_item(row, 1, result["target"])
-                self.table.item(row, 1).setData(Qt.ItemDataRole.UserRole, requested)
-            self._set_item(row, 2, labels[result["state"]] + " · " + result["message"])
+            source = self.table.item(row, 0).text()
+            result = by_source.get(source)
+            if result is None:
+                self._set_item(row, 2, tr('未处理'))
+                continue
+            all_results.append(result)
+            if result['state'] == 'success':
+                output = self.table.item(row, 1)
+                requested = output.data(Qt.ItemDataRole.UserRole) or output.text()
+                self._show_success(row, result, requested)
+            else:
+                self._set_item(row, 2, labels[result["state"]] + " · " + result["message"])
+        self._sync_start()
+        self._update_output_field()
+
+        return self._show_results(all_results, items[len(results):], cancelled, version, labels)
+
+    def _show_results(self, results, unprocessed, cancelled, version, labels):
+        outputs = [r['target'] for r in results if r['state'] == 'success']
         counts = Counter(result["state"] for result in results)
-        summary = f"{'已取消' if cancelled else '转换结束'} · 成功 {counts['success']} · 跳过 {counts['skipped']} · 失败 {counts['failed']}"
+        summary = tr('已取消') if cancelled else tr('转换结束')
+        for state, label in labels.items():
+            summary += f" · {label} {counts[state]}"
+        if unprocessed:
+            summary += f" · {tr('未处理')} {len(unprocessed)}"
         self.summary.setText(summary)
-        box = QMessageBox(QMessageBox.Icon.Information, tr('转换清单'), summary + tr('\n已完成的输出已保留。'), parent=self)
+        message = summary + (tr('\n已完成的输出已保留。') if outputs else '')
+        box = QMessageBox(QMessageBox.Icon.Information, tr('转换清单'), message, parent=self)
         details = [f"{labels[r['state']]}：{r['source']} → {r['target']}\n{r['message']}" for r in results]
+        details.extend(f"{tr('未处理')}：{source} → {target}" for source, target in unprocessed)
         if version:
             details.insert(0, "Microsoft Word 版本：" + version)
         box.setDetailedText("\n\n".join(details))
-        btn_open = box.addButton(tr('打开输出目录'), QMessageBox.ButtonRole.ActionRole)
-        box.addButton(tr('完成'), QMessageBox.ButtonRole.AcceptRole)
+        btn_open = btn_retry = None
+        if outputs:
+            multiple = len({Path(path).parent for path in outputs}) > 1
+            btn_open = box.addButton(tr('查看结果') if multiple else tr('打开输出文件夹'), QMessageBox.ButtonRole.ActionRole)
+        if self._retry:
+            btn_retry = box.addButton(tr('重试未完成项'), QMessageBox.ButtonRole.ActionRole)
+        done = box.addButton(tr('完成'), QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(done)
+        box.setEscapeButton(done)
         box.exec()
-        if box.clickedButton() == btn_open:
-            dest = self.custom_output_dir or (Path(items[0][1]).parent if items else None)
-            if dest and Path(dest).is_dir():
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest)))
+        clicked = box.clickedButton()
+        box.deleteLater()
+        if btn_open is not None and clicked is btn_open:
+            from app.batchresults import show_outputs
+            show_outputs(self, outputs)
+        return btn_retry is not None and clicked is btn_retry
 
     def closeEvent(self, event):
         if self._task_dialog is not None:

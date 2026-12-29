@@ -1,5 +1,6 @@
 """Optional rule-based names for the existing split groups and PDF writer."""
 from dataclasses import replace
+import os
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
@@ -76,6 +77,13 @@ def orientation_box(prefs):
     return box
 
 
+def split_folder_box(prefs):
+    box = QCheckBox(tr('新建拆分文件夹'))
+    box.setChecked(prefs.value('split/newFolder', True, type=bool))
+    box.setToolTip(tr('取消勾选后，直接保存到原文件夹或所选位置。同名文件自动编号。'))
+    return box
+
+
 class ConfigPicker(ElidedComboBox):
     """Select a local configuration without reopening its import file."""
     def __init__(self):
@@ -116,7 +124,7 @@ class NamingSettings(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
-        self.intro = hint(layout, tr('按规则命名，默认保存到原文件旁的新文件夹'))
+        self.intro = hint(layout, tr('按规则命名，保留原文件。同名文件自动编号。'))
         row = QHBoxLayout()
         self.path = ConfigPicker()
         self.path.activated.connect(lambda: self.set_path(self.path.currentData()))
@@ -158,7 +166,12 @@ class NamingSettings(QDialog):
         layout.addWidget(self.review)
         self.choose_parent = QCheckBox(tr('每次选择输出位置'))
         self.choose_parent.setChecked(self.prefs.value('split/chooseParent', False, type=bool))
-        layout.addWidget(self.choose_parent)
+        self.new_folder = split_folder_box(self.prefs)
+        location = QHBoxLayout()
+        location.addWidget(self.choose_parent)
+        location.addWidget(self.new_folder)
+        location.addStretch()
+        layout.addLayout(location)
         components = QHBoxLayout()
         hint(components, tr('有文字直接读取。扫描页需 OCR 包。'))
         install = QPushButton(tr('导入 OCR 包…'))
@@ -225,6 +238,7 @@ class NamingSettings(QDialog):
             self.prefs.setValue('split/autoRotate', self.auto_rotate.isChecked())
             self.prefs.setValue('split/review', self.review.isChecked())
             self.prefs.setValue('split/chooseParent', self.choose_parent.isChecked())
+            self.prefs.setValue('split/newFolder', self.new_folder.isChecked())
             super().accept()
 
 
@@ -503,6 +517,24 @@ def _new_folder(parent, source):
             number += 1
 
 
+def _flat_destinations(folder, names):
+    # Reserve all the names shown in review before numbering around older files.
+    targets = [folder / (name + '.pdf') for name in names]
+    reserved = set(targets)
+    for index, target in enumerate(targets):
+        if not os.path.lexists(target):
+            continue
+        number = 2
+        while True:
+            candidate = folder / f'{target.stem} ({number}).pdf'
+            if candidate not in reserved and not os.path.lexists(candidate):
+                targets[index] = candidate
+                reserved.add(candidate)
+                break
+            number += 1
+    return [str(target) for target in targets]
+
+
 def open_studio(host, *, settings=None):
     from app.namingstudio import NamingStudio
     if not host.ws.pages or not host._allow_operation('modify') or not host._allow_operation('copy'):
@@ -581,18 +613,21 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
                 review.deleteLater()
         else:
             names = unique_stems(item.stem for item in items)
-        folder = _new_folder(parent, source)
+        create_folder = prefs.value('split/newFolder', True, type=bool)
+        folder = _new_folder(parent, source) if create_folder else parent
         try:
-            dests = [str(folder / (name + '.pdf')) for name in names]
+            dests = ([str(folder / (name + '.pdf')) for name in names] if create_folder
+                     else _flat_destinations(folder, names))
             if any(host.ws.blocks_export_to(dest) for dest in dests):
                 raise PdfError(tr('不能覆盖来源'))
             results = host._write_pdf(pages, None, tr('拆分 PDF'), groups=groups, dests=dests, create_only=True)
         finally:
             # Only an empty folder created by this operation can be removed.
-            try:
-                folder.rmdir()
-            except OSError:
-                pass
+            if create_folder:
+                try:
+                    folder.rmdir()
+                except OSError:
+                    pass
         if results:
             host.statusBar().showMessage(tr('已写出 {p0} 个文件，工作区未改动', p0=len(results)))
             host._show_write_notes(results)

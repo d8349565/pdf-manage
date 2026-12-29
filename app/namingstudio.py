@@ -18,7 +18,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
 from app.exportdialogs import buttons, hint
 from app.i18n import tr
 from app.icons import toolbar_icon
-from app.namedsplitui import ConfigPicker, add_header, config_error, field_reason, orientation_box, review_detail
+from app.namedsplitui import (ConfigPicker, add_header, config_error, field_reason, orientation_box,
+                              review_detail, split_folder_box)
 from app.namingconfig import (create_config, current_config, import_config, remember_config,
                               save_copy, update_config)
 from app.namingcomposer import FilenameComposer, append_token, remove_token
@@ -740,8 +741,10 @@ class NamingStudio(QDialog):
             layout.addLayout(_row((self.count, 1), self.use_format, _button(tr('取消'), self.reject),
                                   self.try_button, apply))
         else:
+            self.new_folder = split_folder_box(self.host._window_settings)
+            self.new_folder.setVisible(self.settings is None)
             layout.addLayout(_row(self.mode, self.step, self.ranges, (self.count, 1),
-                                  _button(tr('关闭'), self.reject), self.try_button, self.run_button))
+                                  self.new_folder, _button(tr('关闭'), self.reject), self.try_button, self.run_button))
         self.mode.currentIndexChanged.connect(self.change_page)
         self.step.valueChanged.connect(self.change_page)
         self.ranges.textChanged.connect(self.change_page)
@@ -1773,6 +1776,8 @@ class NamingStudio(QDialog):
             self._start_match()
         if self._active is not None and not self._finish_recognition():
             return
+        if self.settings is None:
+            self.host._window_settings.setValue('split/newFolder', self.new_folder.isChecked())
         self.accept()
 
     def _finish_recognition(self):

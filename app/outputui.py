@@ -4,6 +4,7 @@ from app.i18n import tr
 from app.themes import set_theme_style
 
 from dataclasses import replace
+import os
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
@@ -15,13 +16,164 @@ from PyQt6.QtWidgets import (
 )
 
 from app.exportdialogs import hint, new_pdf_path
-from app.output import OperationCancelled
+from app.output import OperationCancelled, commit_file, output_tempdir
 from app.pdfio import PdfError, PdfStore, WriteOptions
 from app.progress import run_operation
+from app.storage import check_directory, output_directory
 from app.systemfonts import visible_font_family
 
 
-class MarkdownDialog(QDialog):
+class _BatchDialog(QDialog):
+    """Keep the completed files and retry only failed or cancelled sources."""
+
+    def _destination_row(self, folder=None):
+        from app.ui import ElidedTitleLabel
+        row = QHBoxLayout()
+        self.destination = ElidedTitleLabel()
+        self.destination.setTextFormat(Qt.TextFormat.PlainText)
+        self.destination.setAccessibleName(tr('输出目录'))
+        row.addWidget(self.destination, 1)
+        self.output_button = QPushButton(tr('选择目录…'))
+        self.output_button.clicked.connect(self._choose_folder)
+        self.reset_button = QPushButton(tr('各自原文件夹'))
+        self.reset_button.clicked.connect(lambda: self._set_folder(None))
+        for button in (self.output_button, self.reset_button):
+            button.setFixedHeight(34)
+            button.setAutoDefault(False)
+            row.addWidget(button)
+        self._set_folder(folder)
+        return row
+
+    def _set_folder(self, folder):
+        self.folder = folder
+        self.destination.setFullText(str(folder) if folder else tr('各自原文件夹'))
+        self.reset_button.setVisible(folder is not None)
+
+    def _choose_folder(self):
+        path = QFileDialog.getExistingDirectory(self, tr('选择输出目录'), str(self.folder or ''))
+        if path:
+            self._set_folder(Path(path))
+
+    def _result_buttons(self, row):
+        self.feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.retry_button = QPushButton(tr('重试未完成项'))
+        self.retry_button.clicked.connect(lambda: self._run_batch(self._pending, retry=True))
+        self.details_button = QPushButton(tr('查看详情'))
+        self.details_button.clicked.connect(self._details)
+        self.view_button = QPushButton(tr('查看结果'))
+        self.view_button.clicked.connect(self._view)
+        for button in (self.retry_button, self.details_button, self.view_button):
+            button.setAutoDefault(False)
+            button.setFixedHeight(34)
+            row.addWidget(button)
+        self._reset_results()
+
+    def _reset_results(self):
+        self._pending = []
+        self._outputs = []
+        self._skipped = []
+        self._notes = []
+        self.feedback.setToolTip('')
+        self.retry_button.hide()
+        self.details_button.hide()
+        self.view_button.hide()
+
+    def _view(self):
+        from app.batchresults import view_outputs
+        view_outputs(self, self._outputs)
+
+    def _details(self):
+        box = QMessageBox(QMessageBox.Icon.Information, self.windowTitle(), self._details_text[0], parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if len(self._details_text) > 1:
+            box.setDetailedText("\n".join(self._details_text))
+        box.exec()
+
+    def _process(self, paths, title, write, *, suffix='', overwrite=False, retry=False):
+        if getattr(self, '_task_dialog', None) is not None:
+            return
+        if not retry:
+            self._reset_results()
+        items = [(source, (self.folder or Path(source).parent) / (Path(source).stem + suffix + ".pdf"))
+                 for source in paths]
+        targets = {str(target).casefold() for _, target in items}
+        if len(targets) < len(items) or targets.intersection(p.casefold() for p in self._outputs):
+            self._pending = list(paths)
+            self.retry_button.show()
+            self.feedback.setText(tr('输出目录中存在同名文件，请分别转换或保留各源文件目录。'))
+            return
+
+        def work(progress, cancel):
+            saved, skipped, pending, notes, errors = [], [], [], [], []
+            for index, (source, target) in enumerate(items):
+                try:
+                    if cancel():
+                        raise OperationCancelled()
+                    if not target.parent.is_dir():
+                        raise PdfError(tr('输出文件夹不存在'))
+                    check_directory('output', target.parent)
+                    if self.host is not None and self.host.store.is_source_destination(str(target)):
+                        raise PdfError("不能覆盖主窗口中已打开的来源文件。")
+                    def report(current, total, text):
+                        progress(index, len(items), f"{Path(source).name} · {text}")
+                    if not overwrite and os.path.lexists(target):
+                        if not target.is_file():
+                            raise PdfError(tr('请检查输出文件名和目录。'))
+                        skipped.append(str(target))
+                    else:
+                        if overwrite:
+                            warnings = write(source, target, report, cancel)
+                        else:
+                            # A new file might appear while rendering. Publish exclusively.
+                            with output_tempdir(target.parent, prefix='.zhixu-batch-', cancel=cancel) as temp:
+                                staged = Path(temp) / 'output.pdf'
+                                warnings = write(source, staged, report, cancel)
+                                commit_file(staged, target, None, cancel=cancel)
+                        saved.append(str(target))
+                        notes.extend(f'{target} · {note}' for note in warnings)
+                except OperationCancelled:
+                    pending.extend(path for path, _ in items[index:])
+                    break
+                except (ValueError, PdfError, OSError) as exc:
+                    pending.append(source)
+                    errors.append(f'{source} · {exc}')
+                progress(index + 1, len(items), title)
+            return saved, skipped, pending, notes, errors
+
+        saved, skipped, self._pending, notes, errors = run_operation(self, title, work, cancellable=True)
+        self._outputs.extend(saved)
+        self._skipped.extend(skipped)
+        self._notes.extend(notes)
+        self._details_text = [tr('未完成：{p0}', p0=p) for p in errors + self._pending[len(errors):]]
+        self._details_text.extend(self._notes)
+        self._details_text.extend(tr('跳过：{p0}', p0=p) for p in self._skipped)
+        summary = tr('已保存 {p0} 份，跳过 {p1} 份，未完成 {p2} 份。', p0=len(self._outputs),
+                     p1=len(self._skipped), p2=len(self._pending))
+        if len(self._pending) > len(errors):
+            summary = tr('已取消') + ' · ' + summary
+        self.feedback.setText(summary)
+        self.feedback.setToolTip(self._details_text[0] if self._details_text else '')
+        self.retry_button.setVisible(bool(self._pending))
+        self.view_button.setVisible(bool(self._outputs))
+        self.details_button.setVisible(bool(self._details_text))
+
+    def reject(self):
+        task = getattr(self, "_task_dialog", None)
+        if task is not None:
+            task.request_cancel()
+        else:
+            super().reject()
+
+    def closeEvent(self, event):
+        task = getattr(self, "_task_dialog", None)
+        if task is not None:
+            task.request_cancel()
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+
+class MarkdownDialog(_BatchDialog):
     def __init__(self, host=None, paths=()):
         super().__init__(host)
         self.host = host
@@ -81,17 +233,7 @@ class MarkdownDialog(QDialog):
         self.margin.setSuffix(" mm")
         form.addRow(tr('页边距'), self.margin)
 
-        from app.storage import output_directory
-        self.folder = output_directory()
-        self.output_button = folder = QPushButton(tr('输出目录：') + str(self.folder) if self.folder
-                             else tr('输出到各源文件目录 · 点击可统一选择目录'))
-        def choose_folder():
-            path = QFileDialog.getExistingDirectory(self, tr('选择 PDF 输出目录'))
-            if path:
-                self.folder = Path(path)
-                folder.setText(tr('输出目录：') + path)
-        folder.clicked.connect(choose_folder)
-        form.addRow(tr('输出目录'), folder)
+        form.addRow(tr('输出目录'), self._destination_row(output_directory()))
         options_layout.addLayout(form)
 
         self.overwrite = QCheckBox(tr('明确覆盖已有 PDF（签名与权限保护仍生效）'))
@@ -101,8 +243,10 @@ class MarkdownDialog(QDialog):
         self.feedback = hint(layout, tr('已有同名 PDF 默认跳过。'))
 
         footer = QHBoxLayout()
+        self._result_buttons(footer)
         footer.addStretch()
         self.open_folder = QPushButton(tr('打开文件夹'))
+        self.open_folder.setFixedHeight(34)
         self.open_folder.clicked.connect(self._open_result_folder)
         footer.addWidget(self.open_folder)
         self._set_result_folders(())
@@ -136,6 +280,7 @@ class MarkdownDialog(QDialog):
                 added += 1
         self.start.setEnabled(bool(self.paths))
         if added:
+            self._reset_results()
             self._set_result_folders(())
         self.feedback.setText(tr('已添加 {p0} 份，共 {p1} 份。重复文件自动忽略，已有同名 PDF 默认跳过。', p0=f'{added}', p1=f'{len(self.paths)}')
                               if self.paths else tr('请拖入或选择 .md、.markdown 文件。'))
@@ -164,44 +309,19 @@ class MarkdownDialog(QDialog):
             event.ignore()
 
     def convert(self):
+        self._run_batch(self.paths)
+
+    def _run_batch(self, paths, *, retry=False):
         from app.markdownconvert import MarkdownPdfOptions, markdown_font, markdown_to_pdf
-        self._set_result_folders(())
-        if not self.paths:
+        if not paths:
             self.feedback.setText(tr('请先添加 Markdown 文件。'))
             return
         options = MarkdownPdfOptions(bool(self.orientation.currentIndex()), self.margin.value(), self.font_size.value())
-        items = [(source, (self.folder or Path(source).parent) / (Path(source).stem + ".pdf")) for source in self.paths]
-        if len({str(target).casefold() for _, target in items}) != len(items):
-            self.feedback.setText(tr('输出目录中存在同名文件，请分别转换或保留各源文件目录。'))
-            return
         markdown_font()
-        overwrite = self.overwrite.isChecked()
-        def work(progress, cancel):
-            results, folders = [], []
-            for index, (source, target) in enumerate(items):
-                if cancel():
-                    break
-                try:
-                    if self.host is not None and self.host.store.is_source_destination(str(target)):
-                        raise PdfError("不能覆盖主窗口中已打开的来源文件。")
-                    if target.exists() and not overwrite:
-                        results.append(f"跳过：{target.name}（已存在）")
-                        if target.is_file():
-                            folders.append(str(target.parent))
-                    else:
-                        result = markdown_to_pdf(source, target, options=options, cancel=cancel,
-                            progress_callback=lambda current, total, text: progress(index, len(items), f"{Path(source).name} · {text}"))
-                        results.append(f"成功：{result.path}" + ("\n" + "\n".join(result.warnings) if result.warnings else ""))
-                        folders.append(str(Path(result.path).parent))
-                except OperationCancelled:
-                    break
-                except (ValueError, PdfError, OSError) as exc:
-                    results.append(f"失败：{Path(source).name} · {exc}")
-                progress(index + 1, len(items), "正在转换 Markdown")
-            return results, cancel(), folders
-        results, cancelled, folders = run_operation(self, "Markdown 转 PDF", work, cancellable=True)
-        self.feedback.setText((tr('已取消，完整输出已保留。') if cancelled else tr('转换结束。')) + "\n" + "\n".join(results))
-        self._set_result_folders(folders)
+        def write(source, target, report, cancel):
+            return markdown_to_pdf(source, target, options=options, cancel=cancel, progress_callback=report).warnings
+        self._process(paths, tr('Markdown 转 PDF'), write, overwrite=self.overwrite.isChecked(), retry=retry)
+        self._set_result_folders(str(Path(p).parent) for p in self._outputs + self._skipped)
 
     def _set_result_folders(self, folders):
         self._result_folders = tuple(dict.fromkeys(folders))
@@ -218,21 +338,6 @@ class MarkdownDialog(QDialog):
                 return
         from app.storageui import _open_folder
         _open_folder(self, folder)
-
-    def reject(self):
-        task = getattr(self, "_task_dialog", None)
-        if task is not None:
-            task.request_cancel()
-        else:
-            super().reject()
-
-    def closeEvent(self, event):
-        task = getattr(self, "_task_dialog", None)
-        if task is not None:
-            task.request_cancel()
-            event.ignore()
-        else:
-            super().closeEvent(event)
 
 
 class _PreviewSignals(QObject):
@@ -303,10 +408,11 @@ class _NumberPreviewLabel(QLabel):
             self._fit_image()
 
 
-class PageNumbersDialog(QDialog):
+class PageNumbersDialog(_BatchDialog):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
+        self.setAcceptDrops(True)
         self.generation = 0
         self.setWindowTitle(tr('页码处理 · 另存副本'))
         self.resize(900, 620)
@@ -420,9 +526,13 @@ class PageNumbersDialog(QDialog):
         row.addWidget(preview_card, 1)
 
         layout.addLayout(row, 1)
+        batch_row = self._destination_row()
+        batch_row.insertWidget(0, QLabel(tr('批量输出')))
+        layout.addLayout(batch_row)
         self.feedback = hint(layout, tr('总数为实际参与编号的页数。奇偶页按输出文件的物理页序判断。'))
 
         footer = QHBoxLayout()
+        self._result_buttons(footer)
         footer.addStretch()
 
         export_btn = QPushButton(tr('当前文档另存…'))
@@ -431,11 +541,12 @@ class PageNumbersDialog(QDialog):
         export_btn.clicked.connect(self.export)
         footer.addWidget(export_btn)
 
-        batch_btn = QPushButton(tr('批量文件…'))
+        self.batch_button = batch_btn = QPushButton(tr('批量文件…'))
+        batch_btn.setToolTip(tr('可以一次拖入多份 PDF。每份单独保存，原文件保留。'))
         batch_btn.setFixedHeight(34)
         batch_btn.clicked.connect(self.batch)
         footer.addWidget(batch_btn)
-        self.output_buttons = export_btn, batch_btn
+        self.output_buttons = export_btn, batch_btn, self.retry_button
 
         close_btn = QPushButton(tr('关闭'))
         close_btn.setFixedHeight(34)
@@ -525,7 +636,7 @@ class PageNumbersDialog(QDialog):
         self.timer.start()
 
     def request_preview(self):
-        index = self.host.ws.preview_index()
+        index = self.host.ws.preview_index() if self.host else None
         if index is None:
             self.preview.setText(tr('请先打开 PDF；也可直接批量选择文件。'))
             return
@@ -549,7 +660,7 @@ class PageNumbersDialog(QDialog):
             self.preview.show_image(image)
 
     def export(self):
-        if not self.host.ws.pages:
+        if self.host is None or not self.host.ws.pages:
             self.feedback.setText(tr('请先打开 PDF，或使用批量文件按钮。'))
             return
         path = new_pdf_path(self, self.host.store, tr('页码另存副本'), str(Path(self.host.ws.path or "文档.pdf").with_name("添加页码.pdf")))
@@ -564,40 +675,52 @@ class PageNumbersDialog(QDialog):
 
     def batch(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr('批量添加页码'), "", "PDF (*.pdf)")
+        if paths:
+            self._run_batch(paths)
+
+    def _drop_pdfs(self, mime):
+        if getattr(self, '_task_dialog', None) is not None or not self.batch_button.isEnabled():
+            return []
+        return list(dict.fromkeys(url.toLocalFile() for url in mime.urls() if url.isLocalFile()
+                                  and Path(url.toLocalFile()).suffix.lower() == '.pdf'
+                                  and Path(url.toLocalFile()).is_file()))
+
+    def dragEnterEvent(self, event):
+        if self._drop_pdfs(event.mimeData()):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        paths = self._drop_pdfs(event.mimeData())
         if not paths:
+            event.ignore()
             return
-        folder = QFileDialog.getExistingDirectory(self, tr('选择输出目录'))
-        if not folder:
-            return
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        box = QMessageBox(QMessageBox.Icon.Question, tr('批量添加页码'),
+                          tr('对 {p0} 份 PDF 应用当前页码设置？', p0=len(paths)), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText(tr('输出目录：') + self.destination.fullText() + '\n' + tr('已有同名 PDF 默认跳过。'))
+        box.setDetailedText('\n'.join(paths))
+        start = box.addButton(tr('批量添加页码'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is start:
+            self._run_batch(paths)
+
+    def _run_batch(self, paths, *, retry=False):
         options = self.options()
-        targets = [Path(folder) / (Path(path).stem + "_页码.pdf") for path in paths]
-        if len({str(path).casefold() for path in targets}) != len(targets):
-            self.feedback.setText(tr('存在同名源文件，请分批处理。'))
-            return
-        def work(progress, cancel):
-            results = []
-            for index, (source, target) in enumerate(zip(paths, targets)):
-                if cancel():
-                    break
-                store = PdfStore()
-                try:
-                    if target.exists() or self.host.store.is_source_destination(str(target)):
-                        results.append(f"跳过：{target.name}（已存在或正在打开）")
-                        continue
-                    pages = store.load(source)
-                    store.write(pages, str(target), options=WriteOptions(page_numbers=options), cancel=cancel,
-                                progress_callback=lambda current, total, text: progress(index, len(paths), text))
-                    results.append(f"成功：{target}")
-                except OperationCancelled:
-                    break
-                except (PdfError, ValueError) as exc:
-                    results.append(f"失败：{Path(source).name} · {exc}")
-                finally:
-                    store.close_all()
-                progress(index + 1, len(paths), "正在批量编号")
-            return results
-        results = run_operation(self, "批量页码处理", work, cancellable=True)
-        self.feedback.setText("\n".join(results))
+        def write(source, target, report, cancel):
+            store = PdfStore()
+            try:
+                pages = store.load(source)
+                return store.write(pages, str(target), options=WriteOptions(page_numbers=options),
+                                   cancel=cancel, progress_callback=report).warnings
+            finally:
+                store.close_all()
+        self._process(paths, tr('批量添加页码'), write, suffix='_页码', retry=retry)
 
     def done(self, result):
         self.generation += 1

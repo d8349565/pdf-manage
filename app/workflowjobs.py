@@ -131,6 +131,7 @@ class WorkflowBatch:
         self._first_only = False
         self.preview_only = False
         self.paper_only = False
+        self._beside = False
 
     def close(self):
         self.recognition.close()
@@ -159,6 +160,7 @@ class WorkflowBatch:
         self._first_only = first_only
         self.preview_only = preview_only or first_only
         self.paper_only = print_only(data)
+        self._beside = data['output'].get('beside', False)
         self.printing = data['output'].get('action', 'save') != 'save'
         self._profiles = tuple(profiles)
         errors = validate(data, self._profiles)
@@ -400,9 +402,15 @@ class WorkflowBatch:
         if not signature and (record.get('signed') or self.store.has_signed_pages(subset)):
             raise WriteNeedsConfirmation(tr('原件保留。副本保留签章外观，不含原数字签名。'), 'signature')
         dest = row['dest']
+        if self._beside:
+            # Only the original batch record can authorize the destination.
+            # A stale review row must never redirect a copy or create folders.
+            root = Path(record['path']).parent
+            if row['path'] != record['path'] or Path(dest).parent != root or row.get('folders'):
+                raise ValueError(tr('请检查输出文件名和目录。'))
         if os.path.normcase(os.path.realpath(dest)) in self._sources or self.store.is_source_destination(dest):
             raise PdfError(tr('不能覆盖来源'))
-        target, identities = _destination(root, row, create=True)
+        target, identities = _destination(root, row, create=not self._beside)
         # The standard group writer validates page count, document structure,
         # output protection and signatures. Retain the validated bytes until
         # the source stamp, path and occupancy have been checked one last time.

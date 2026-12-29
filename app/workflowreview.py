@@ -96,7 +96,7 @@ class _Rows(QAbstractTableModel):
             color = {'review': '#B45309', 'error': '#B91C1C', 'done': '#0F766E'}.get(r['state'])
             return QColor(ui_color(color)) if color else None
         if role == Qt.ItemDataRole.DisplayRole:
-            return (Path(r['path']).name, r['fields']['原页范围'] or '—', r['category'] or '—',
+            return (r['source_label'], r['fields']['原页范围'] or '—', r['category'] or '—',
                     self.owner.labels[r['state']], r['name'] or '—')[col]
 
     def show(self, records):
@@ -106,7 +106,7 @@ class _Rows(QAbstractTableModel):
 
 
 def _file_lines(record):
-    source = Path(record['path']).name
+    source = record['source_label']
     name = record['name']
     pages = record['fields']['原页范围']
     detail = (source if name else '', tr('第 {p0} 页', p0=pages) if pages else '', record['category'])
@@ -174,8 +174,14 @@ class WorkflowResults(QDialog):
         self.close_on_success = close_on_success
         self.output = self.data['output']
         self.paper_only = self.output.get('action') == 'print'
+        self.save_only = not first_only and self.output.get('action', 'save') == 'save'
         self.print_rows = None
         self.root = self.output['root']
+        self.beside = not self.paper_only and self.output.get('beside', False)
+        if self.beside:
+            from app.batchresults import output_labels
+            paths = list(dict.fromkeys(r['path'] for r in batch.records))
+            self.source_labels = dict(zip(paths, output_labels(paths)))
         if first_only:
             self.data['steps'] = [s for s in self.data['steps'] if s['kind'] != 'dedup']
             self.output['review_all'] = False
@@ -293,10 +299,11 @@ class WorkflowResults(QDialog):
         self.retry = button(tr('重新识别'), self._retry_read)
         self.open_button = button(tr('打开输出文件夹'), self._open)
         self.save = _primary(tr('保存副本'), self._save)
-        self.save.setVisible(not first_only)
+        self.close_button = button(tr('关闭'), self.reject)
+        self.finish = _primary(tr('结束本次任务'), self.accept)
         self.open_button.setVisible(not first_only and not self.paper_only)
         body.addLayout(row((self.notice, 8), (self.retry, 3), (self.open_button, 3),
-                           (button(tr('关闭'), self.reject), 2), (self.save, 4)))
+                           (self.close_button, 2), (self.save, 4), (self.finish, 4)))
         self._replan()
 
     def _fit(self):
@@ -337,7 +344,7 @@ class WorkflowResults(QDialog):
 
     def _list(self, focus=None):
         wanted = self.filter.currentData()
-        visible = [r for r in self.records.values() if not wanted or r['state'] == wanted]
+        visible = self.recoverable or [r for r in self.records.values() if not wanted or r['state'] == wanted]
         if not visible and self.records and wanted:
             self.filter.setCurrentIndex(0)
             visible = list(self.records.values())
@@ -369,10 +376,11 @@ class WorkflowResults(QDialog):
         self._form(r)
 
     def _show_target(self, r, destination):
-        source = Path(r['path']).name
+        source = r['source_label']
         if destination:
             try:
-                relative = str(Path(destination).relative_to(self.root))
+                root = Path(r['path']).parent if self.beside else self.root
+                relative = str(Path(destination).relative_to(root))
             except ValueError:
                 relative = Path(destination).name
             _update(self.target, source + '   →   ' + relative)
@@ -391,7 +399,7 @@ class WorkflowResults(QDialog):
         retry = editable and bool(r['group'])
         self.cw.setEnabled(retry)
         self.ccw.setEnabled(retry)
-        self.retry.setVisible(bool(self.read or r.get('ocr_pending')))
+        self.retry.setVisible(not self.recoverable and bool(self.read or r.get('ocr_pending')))
         self.retry.setEnabled(retry)
         self.skip.setEnabled(key not in self.written and not r.get('auto_skipped'))
         self._caption(self.skip, tr('恢复') if r['status'] == 'skip' else tr('跳过本份'))
@@ -403,7 +411,11 @@ class WorkflowResults(QDialog):
         main = QWidget()
         form = stack(main, 2, 8)
         heading = [self.labels[r['state']], r['category']]
+        if self.recoverable and r['fields']['原页范围']:
+            heading.append(tr('第 {p0} 页', p0=r['fields']['原页范围']))
         form.addWidget(label(' · '.join(filter(None, heading)), 'flowHeading'))
+        if self.recoverable:
+            form.addWidget(note(tr('恢复后可核对并补存，也可以直接结束本次任务。')))
         if r['detail']:
             problem = note(r['detail'])
             problem.setObjectName('flowIssue')
@@ -664,14 +676,24 @@ class WorkflowResults(QDialog):
 
     def _skip(self):
         key = self.focused
-        if self.busy or key is None or key in self.written:
+        if self.busy or key is None or key in self.written or self.records[key].get('auto_skipped'):
             return
         fix = self.fixes.setdefault(key, {})
         fix['skip'] = not fix.get('skip')
+        restoring = self.save_only and not fix['skip']
+        if restoring:
+            self.filter.setCurrentIndex(0)
+            if self.recoverable:
+                # Start a fresh save pass, not a retry of the completed copies.
+                self.started = False
         fix.pop('duplicate', None)
         self._invalidate_peers(key)
         self.errors.pop(key, None)
         self._replan(None if fix['skip'] else key)
+        if restoring:
+            # The reset may have expanded a one-row list back to the full batch.
+            self.table.doItemsLayout()
+            self.table.scrollTo(self.table.currentIndex(), QAbstractItemView.ScrollHint.PositionAtCenter)
         self._finish_if_complete()
 
     def _apply_name(self):
@@ -791,7 +813,16 @@ class WorkflowResults(QDialog):
                 if r['issues']:
                     r['detail'] = '\n'.join(text for _, text in r['issues'])
             r['category'] = self.routes.get(r['branch'], r['fields'].get('类型', ''))
+            r['source_label'] = self.source_labels[r['path']] if self.beside else Path(r['path']).name
         self.records = {r['id']: r for r in rows}
+        self.recoverable = []
+        if self.save_only and not self.cancelled and all(r['state'] in ('done', 'skip') for r in rows):
+            # A disk collision can also produce 'skip'. Only user choices are reversible.
+            self.recoverable = [r for r in rows if self.fixes.get(r['id'], {}).get('skip')]
+        self.filter.setVisible(not self.recoverable)
+        self.close_button.setVisible(not self.recoverable)
+        self.save.setVisible(not self.recoverable and not self.first_only)
+        self.finish.setVisible(bool(self.recoverable))
         if advance and self.records[focus]['state'] != 'review':
             pos = list(self.records).index(focus)
             focus = next((r['id'] for r in rows[pos+1:] + rows[:pos] if r['state'] == 'review'), focus)
@@ -801,6 +832,8 @@ class WorkflowResults(QDialog):
     def _refresh_actions(self):
         counts = Counter(r['state'] for r in self.records.values())
         numbers = [f'{title} {counts[k]}' for k, title in self.labels.items() if counts[k]]
+        if self.recoverable:
+            numbers = [tr('已保存 {p0} 份副本', p0=len(self.written)), tr('已跳过 {p0} 份', p0=counts['skip'])]
         _update(self.summary, '     ·     '.join(numbers))
         if self.first_only:
             _update(self.result_summary, tr('只预览第一份，不查重、不写出文件。'))
@@ -811,11 +844,14 @@ class WorkflowResults(QDialog):
         elif self.paper_only:
             _update(self.result_summary, tr('只打印，不保存 PDF 副本。'))
         else:
-            _update(self.result_summary, tr('输出文件夹') + ' · ' + self.root)
+            folder = tr('各自原文件夹') if self.beside else self.root
+            _update(self.result_summary, tr('输出文件夹') + ' · ' + folder)
         n = sum(r['status'] == 'ok' and r['id'] not in self.written for r in self.records.values())
         blocked = sum(counts[k] for k in ('error', 'review'))
         draft = any(fix and self.records[key]['state'] != 'skip' for key, fix in self.drafts.items())
-        self.open_button.setEnabled(bool(self.written))
+        if self.beside:
+            self._caption(self.open_button, tr('查看结果') if self._multiple_folders() else tr('打开输出文件夹'))
+        self.open_button.setEnabled(bool(self.written) and not self.opened)
         lock = (self.paper_only or self.dedup is not None or self.output['review_all']) and (
             counts['review'] or any(r['status'] == 'error' for r in self.records.values()))
         self.save.setEnabled(bool(n) and not self.first_only and not (draft or lock))
@@ -824,7 +860,9 @@ class WorkflowResults(QDialog):
         if self.paper_only:
             self._caption(self.save, tr('打印预览'))
         message = ''
-        if self._previewed_dest:
+        if self.recoverable:
+            message = tr('可恢复 {p0} 份', p0=len(self.recoverable))
+        elif self._previewed_dest:
             message = tr('文件名已更新。核对后点击「确认新文件名」。')
         elif draft:
             message = tr('请先确认本次修改。')
@@ -836,7 +874,9 @@ class WorkflowResults(QDialog):
             message = tr('请先处理待核对或失败的项目。')
         elif self.started and (blocked or n):
             message = tr('有未完成项')
-        elif self.written:
+        elif self.cancelled:
+            message = tr('已取消')
+        elif self.written and not (blocked or n):
             message = tr('已完成')
         _update(self.notice, message)
 
@@ -875,18 +915,34 @@ class WorkflowResults(QDialog):
         self._finish_if_complete()
 
     def _finish_if_complete(self):
-        if (self.cancelled or not self.written
+        if (self.cancelled or self.recoverable or not self.written
                 or any(r['state'] not in ('done', 'skip') for r in self.records.values())):
             return
-        if self.output['open'] and not self.opened:
-            self.opened = True
-            self._open()
+        self._open_on_finish()
         if self.close_on_success:
             self.accept()
 
+    def _multiple_folders(self):
+        return len({Path(path).parent for path in self.written.values()}) > 1
+
+    def _open_on_finish(self):
+        # The runner offers a grouped list. Do not interrupt completion with
+        # another modal dialog or open a separate window for every source.
+        if self.beside and self.close_on_success and self._multiple_folders():
+            return
+        if self.output['open'] and not getattr(self.host, 'closing', False):
+            self._open()
+
     def _open(self):
-        if self.written:
-            self.host._open_output_folder(self.root)
+        if self.written and not self.opened:
+            if self.save_only:
+                self.opened = True
+                self.open_button.setEnabled(False)
+            if self.beside:
+                from app.batchresults import show_outputs
+                show_outputs(self, self.written.values())
+            else:
+                self.host._open_output_folder(self.root)
 
     def done(self, result):
         if self.busy:
@@ -898,5 +954,7 @@ class WorkflowResults(QDialog):
             if QMessageBox.question(self, self.windowTitle(), tr('还有未完成项，关闭后不能继续本次任务。仍要关闭吗？'),
                                     defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
+        if self.recoverable and result == QDialog.DialogCode.Accepted:
+            self._open_on_finish()
         self.preview.shutdown()
         super().done(result)

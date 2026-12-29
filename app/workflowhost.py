@@ -230,6 +230,7 @@ def _window(channel, current, split, paths, shortcut, incoming=None, stop=None):
     from app.filesplitui import SplitOptions
     from app.ui import STYLESHEET
     from app.workflowrun import WorkflowRunner, open_workflow
+    from app.workflowui import WorkflowDialog
     from app.windowactivation import show_requested_window
     app.setStyleSheet(themed_stylesheet(STYLESHEET))
     reader = multiprocessing.parent_process()
@@ -284,6 +285,9 @@ def _window(channel, current, split, paths, shortcut, incoming=None, stop=None):
                 return
             if active is not None:
                 show_requested_window(active)
+            if isinstance(active, WorkflowDialog) and target and not files:
+                active.edit_output(target.key)
+                return
             if isinstance(active, WorkflowRunner) and not active.busy and not active.picking:
                 self.current_pdf = path
                 self.set_split(options)

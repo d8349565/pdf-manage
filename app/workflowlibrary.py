@@ -145,6 +145,7 @@ def definition(data):
             take(source, 'n', int)
             take(source, 'range')
         require(output['id'] == 'output' and output['conflict'] in ('number', 'review','skip'))
+        require(type(output.get('beside', False)) is bool)
         action = output.get('action', 'save')
         require(action in ('save', 'print', 'both') and (action == 'save' or data['version'] == VERSION))
         plan = dict(version=VERSION, **take(data, 'name'),
@@ -162,7 +163,10 @@ def definition(data):
                 split['id'] = key
                 plan['steps'].insert(0, split)
         require(plan['name'].strip())
-        if not output['remember'] or action == 'print':
+        # This is a destination policy, never a path derived from a previous batch.
+        if output.get('beside'):
+            plan['output'].update(beside=True, remember=False)
+        if not plan['output']['remember'] or action == 'print':
             plan['output']['root'] = ''
         return plan
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
@@ -242,6 +246,8 @@ def _home_summary(data):
             continue
         actions.append(MODULES[step['kind']].title())
     output = data['output']
+    if output.get('beside') and output['action'] != 'print':
+        actions.append(tr('各自原文件夹'))
     if output.get('action', 'save') != 'save':
         if output['action'] == 'both':
             actions.append(tr('保存副本'))

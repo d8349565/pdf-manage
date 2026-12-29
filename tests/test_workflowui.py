@@ -273,6 +273,59 @@ def test_archive_entry_can_start_without_samples_and_preserves_a_single_path(hos
     assert not dlg.errors and not dlg.source
 
 
+def test_output_settings_from_home_save_with_the_selected_flow(host, tmp_path, monkeypatch):
+    from app import workflowrun
+    data = workflowui.workflow.template('submission')
+    data['name'] = '一份一份压缩'
+    path, _ = workflowlibrary.save(data)
+    item, = workflowlibrary.saved_workflows()
+    opened = []
+
+    def edit(dialog):
+        ready(dialog)
+        assert dialog.source == path and dialog.editor.selected == 'output'
+        changed = deepcopy(dialog.editor.data)
+        changed['output']['beside'] = True
+        dialog.editor.on_message(dict(event='change', revision=dialog.editor.revision,
+                                      selected='output', data=changed))
+        assert dialog.dirty() and dialog.bottom_bar.isHidden()
+        dialog.editor.undo()
+        assert not dialog.editor.data['output'].get('beside')
+        dialog.editor.redo()
+        assert dialog.editor.data['output']['beside']
+        assert dialog.save()
+        opened.append(dialog.key)
+
+    monkeypatch.setattr(WorkflowDialog, 'exec', edit)
+    monkeypatch.setattr(workflowrun.WorkflowRunner, 'exec', lambda _: pytest.fail('unexpected run window'))
+    workflowrun.open_workflow(host, [], shortcut=item)
+    assert opened == [path.name]
+    assert workflowlibrary.load(path)[0]['output']['beside']
+    fresh, = workflowlibrary.saved_workflows()
+    runner = workflowrun.WorkflowRunner(host, choices=workflowrun._choices(fresh), shortcut=fresh)
+    assert runner.beside and not runner.problem and not runner.folder
+    runner.close()
+
+
+def test_fixed_location_requires_a_folder_and_quick_entry_can_save_beside(host, tmp_path):
+    config(tmp_path, '单据', 'Receipt')
+    dlg = WorkflowDialog(host)
+    ready(dlg)
+    dlg.load('submission')
+    dlg.editor.data['output']['remember'] = True
+    dlg.changed()
+    assert 'output' in dlg.errors and not dlg.save_button.isEnabled()
+    dlg.root.setText(str(tmp_path))
+    dlg.changed()
+    assert 'output' not in dlg.errors
+    dlg._entry_action('start')
+    dlg._entry_action('pick', 0)
+    assert dlg._entry_options(dict(mode='file', n=1, range='', rotate=False, folder=False, beside=True))
+    entry, _ = dlg._entry_plan()
+    assert entry['output']['beside'] and not any(s['kind'] == 'folder' for s in entry['steps'])
+    assert not dlg._entry_options(dict(mode='file', n=1, range='', rotate=False, folder=True, beside=True))
+
+
 def test_existing_branches_and_unsaved_source_are_not_silently_replaced(
         host, tmp_path, paths, monkeypatch):
     dlg = WorkflowDialog(host, paths)

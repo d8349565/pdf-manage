@@ -489,7 +489,7 @@ class _WorkflowButton(HomeTask):
                 self._add_drop_zone()
             else:
                 self.body.addStretch()
-        # The button owns drag, click and context-menu events over its entire rectangle.
+        # The whole row accepts the same click and drop actions.
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.refresh_icon()
@@ -632,12 +632,15 @@ class _WorkflowButton(HomeTask):
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         choose = menu.addAction(tr('选择 PDF…'))
+        edit = menu.addAction(tr('输出设置') + '…')
         export = menu.addAction(tr('导出分享…'))
         hide = menu.addAction(tr('从首页隐藏'))
         action = menu.exec(event.globalPos())
         menu.deleteLater()
         if action is choose:
             self.run([])
+        elif action is edit:
+            self.host.open_workflow([], shortcut=self.item)
         elif action is export:
             from app.workflowtransfer import export_shortcut
             export_shortcut(self.bar.host, self.item)
@@ -844,7 +847,7 @@ class _HomeWorkflows(QWidget):
         else:
             self.manage.setText(self.manage.accessibleName())
             self.manage.setIcon(QIcon())
-        long_hint = tr('拖入 PDF 立即执行，也可以点击选择文件。')
+        long_hint = tr('拖入 PDF 立即执行，右键可改输出设置。')
         hint_width = self.hint.fontMetrics().horizontalAdvance(long_hint) + 20
         self.hint.setFullText(long_hint if hint_width <= width else tr('拖入 PDF 立即执行'))
         self.hint.setContentsMargins(4, 0, 0, 0)

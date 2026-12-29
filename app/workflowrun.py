@@ -32,7 +32,7 @@ def _independent_attachments(data):
     A fixed folder and a size limit never require two inputs to be considered
     together. Anything more complex keeps the full review/approval path.
     """
-    enabled = [s for s in data['steps'] if s['on']]
+    enabled = list(effective_steps(data))
     return (not data['output']['review_all'] and any(s['kind'] == 'compress' for s in enabled)
             and all(s['kind'] == 'compress' or (
                 s['kind'] == 'folder' and not s['conditional'] and '{' not in s['pattern']
@@ -65,20 +65,29 @@ def open_workflow(host, paths, *, shortcut=None):
     # back to the last workflow, another file with the same label, or an OCR preset.
     choices = _choices(shortcut)
     selected = draft = None
-    if choices:
+    # Home normally supplies PDFs. Its Output settings command supplies just
+    # the workflow, so go straight to its final step, without a run window.
+    focus_output = bool(shortcut and not paths)
+    if focus_output:
+        selected = shortcut.key
+    elif choices:
         runner = WorkflowRunner(host, choices=choices, incoming=paths, shortcut=shortcut)
         try:
             runner.exec()
             if not runner.edit_requested or getattr(host, 'closing', False):
                 return
             selected = 'empty' if runner.new_requested else runner.choices[runner.index][0]
+            focus_output = runner.focus_output
             if selected.startswith('ocr:'):
                 draft = runner.data
         finally:
             runner.deleteLater()
     editor = WorkflowDialog(host, paths if not choices else ())
     try:
-        if draft:
+        if focus_output:
+            if not editor.edit_output(selected):
+                return
+        elif draft:
             # Resolve the managed configuration again in the editor. A changed
             # or removed file must open as a repairable draft.
             editor.load_draft(draft, ())
@@ -131,6 +140,7 @@ class WorkflowRunner(QDialog):
         self._home_scheduled = False
         self.edit_requested = self.busy = self.picking = False
         self.new_requested = False
+        self.focus_output = False
         self.worker = None
         self.approval = self.approval_loop = None
         self.save_decision = None
@@ -189,7 +199,7 @@ class WorkflowRunner(QDialog):
         """Bring an existing window forward, or explicitly retarget an idle runner."""
         if self.draft or self.busy or self.picking or not self.view.ready or self._run_on_ready or self._home_scheduled:
             return False
-        if not paths and not self.shortcut:
+        if not paths and not self.shortcut and not shortcut:
             if not self.outcome:
                 self.render_runner()
             return True
@@ -198,6 +208,11 @@ class WorkflowRunner(QDialog):
             return False
         key = self.choices[self.index][0]
         self.choices, self.shortcut = options, shortcut
+        if shortcut and not paths:
+            self.index = 0
+            self.focus_output = self.edit_requested = True
+            self.accept()
+            return True
         self._run_on_ready = False
         self.pending = list(paths)
         self.select(next((i for i, item in enumerate(options) if item[0] == key), 0))
@@ -222,8 +237,8 @@ class WorkflowRunner(QDialog):
         self.index = index
         self.data = None
         self.recipe_stamp = None
-        self.problem = self.folder = self.last_folder = ''
-        self.outcome = None
+        self.problem = ''
+        self._reset_results()
         key, name, path = self.choices[index]
         self.independent = False
         try:
@@ -238,11 +253,27 @@ class WorkflowRunner(QDialog):
             self.data = data
             self.check_recipe()
             self.independent = data['output']['action'] == 'save' and _independent_attachments(data)
-            if data['output']['remember']:
-                self.folder = data['output']['root']
         except (OSError, ValueError) as exc:
             self.problem = str(exc)
         self.render_runner()
+
+    @property
+    def beside(self):
+        return bool(self.data and not print_only(self.data) and self.data['output'].get('beside'))
+
+    @property
+    def folder(self):
+        output = self.data['output'] if self.data else {}
+        return output['root'] if output.get('remember') and not self.beside else ''
+
+    def _reset_results(self):
+        self.outcome = None
+        self.saved = []
+        self.saved_sizes = {}
+        self.retry_paths = []
+        self.default_root = ''
+        self.skipped = 0
+        self.duplicates = 0
 
     def check_recipe(self):
         if self.shortcut and self.shortcut.path is not None:
@@ -278,7 +309,9 @@ class WorkflowRunner(QDialog):
                        'rotate', 'mode', 'n', 'range', 'scope', 'profile_mode', 'limit_bytes', 'dpi', 'quality', 'grayscale') if k in s})
                    for s in steps]
         folder = (Path(self.folder).name or Path(self.folder).drive) if self.folder else ''
-        if self.independent:
+        if self.beside:
+            folder = tr('各自原文件夹')
+        elif self.independent:
             folder = folder or tr('首个 PDF 旁') + ' / ' + tr('工作流输出')
             for shown, step in zip(summary, steps):
                 if step['kind'] == 'folder':
@@ -320,20 +353,27 @@ class WorkflowRunner(QDialog):
         elif event == 'newFlow' and not self.shortcut and not self.draft:
             self.new_requested = self.edit_requested = True
             self.accept()
-        elif event == 'editFlow':
+        elif event in ('editFlow', 'editOutput'):
+            self.focus_output = event == 'editOutput'
             self.edit_requested = not self.draft
             self.accept()
-        elif event == 'showFolder' and self.last_folder:
-            self.host._open_output_folder(self.last_folder)
-        elif event == 'chooseDestination' and self.data and not print_only(self.data):
+        elif event == 'showFolder' and self.saved:
+            from app.batchresults import view_outputs
             self.picking = True
             try:
-                selected = QFileDialog.getExistingDirectory(self, tr('输出文件夹'), self.folder)
+                if self.outcome['listResults']:
+                    view_outputs(self, self.saved)
+                else:
+                    self.host._open_output_folder(str(Path(self.saved[0]).parent))
             finally:
                 self.picking = False
-            if selected:
-                self.folder = selected
-                self.render_runner()
+        elif event == 'locate':
+            from app.batchresults import reveal_output
+            index = payload.get('index')
+            if type(index) is int and 0 <= index < len(self.saved):
+                reveal_output(self, self.saved[index])
+        elif event == 'retryFailed' and self.retry_paths and self.independent:
+            self.run_files(self.retry_paths, retry=True)
         elif not self.problem and event == 'chooseBatch':
             self.picking = True
             try:
@@ -400,12 +440,14 @@ class WorkflowRunner(QDialog):
 
     def _confirm_batch(self, rows, root):
         """One optional save decision, separate from document issues."""
+        from app.batchresults import output_labels
         if not self.view.ready:
             raise OperationCancelled(tr('已取消'))
         self.save_decision = None
         self.approval = dict(count=len(rows), canRemember=bool(self.recipe_stamp),
                              summary=self.read_summary,
-                             names=[str(Path(r['dest']).relative_to(root)) for r in rows[:8]])
+                             names=([str(Path(r['dest']).relative_to(root)) for r in rows] if root else
+                                    output_labels(r['dest'] for r in rows)))
         self.approval_loop = QEventLoop()
         try:
             self.render_runner()
@@ -429,7 +471,7 @@ class WorkflowRunner(QDialog):
                 self.host.refresh_workflows()
         self.render_runner()
 
-    def run_files(self, paths, *, home_drop=False):
+    def run_files(self, paths, *, home_drop=False, retry=False):
         if (self.busy or self.picking or self.problem or not self.data or not paths
                 or getattr(self.host, 'closing', False)):
             return
@@ -439,14 +481,22 @@ class WorkflowRunner(QDialog):
             return
         self.busy, self.stopping = True, False
         self.read_summary = ''
-        self.outcome, self.last_folder = None, ''
+        previous = self.outcome
+        self.outcome = None
         self.render_runner()
         batch = WorkflowBatch()
         done, errors, issues = {}, {}, []
-        result_folder = ''
+        rows = []
+        reviewed = False
+        started = False
         try:
             if not sources_saved(self, paths):
+                self.outcome = previous
                 return
+            if not retry:
+                self._reset_results()
+                self.default_root = str(Path(paths[0]).parent / tr('工作流输出'))
+            started = True
             profiles = self.check_recipe()
             data = deepcopy(self.data)
             printing = data['output'].get('action', 'save') != 'save'
@@ -454,11 +504,12 @@ class WorkflowRunner(QDialog):
             open_after = printing and not paper_only and data['output']['open']
             if printing:
                 data['output']['open'] = False
-            root = '' if paper_only else self.folder or str(Path(paths[0]).parent / tr('工作流输出'))
-            result_folder = root
-            data['output']['root'] = root
-            if not paper_only:
+            root = ''
+            if not paper_only and not self.beside:
+                # Retrying a later file must not silently change the first file's default directory.
+                root = self.folder or self.default_root
                 check_directory('output', root)
+            data['output']['root'] = root
             if not self.draft:
                 prefs = self.host._window_settings
                 prefs.setValue('workflow/last', self.choices[self.index][0])
@@ -493,13 +544,10 @@ class WorkflowRunner(QDialog):
             # A batch with exclusions or unresolved records needs the review UI.
             # The direct path uses the very same exclusive writer and consent dialogs.
             ready = all(row['status'] in ('ok', 'skip') and not row['omitted'] for row in rows)
-            reviewed = False
             # Each size-limited attachment stands alone. A broken input or a
             # missed limit must not hold up the other, unrelated attachments.
             independent = self.independent and all(r['status'] in ('ok', 'error') and not r['omitted'] for r in rows)
             if not paper_only and (ready or independent):
-                if self.independent:
-                    result_folder = next((str(Path(r['dest']).parent) for r in rows if r['dest']), root)
                 active = [r for r in rows if r['status'] == 'ok']
                 if data['output']['review_all'] and active:
                     self._confirm_batch(active, root)
@@ -507,12 +555,14 @@ class WorkflowRunner(QDialog):
                         and not commit_pending(self, batch, rows, root, done, errors, run=self._work)):
                     raise OperationCancelled(tr('已取消'))
                 if ready and not errors and done and len(done) == len(active) and data['output']['open']:
-                    self.host._open_output_folder(result_folder)
+                    self._open_completed(done, root)
             if getattr(self.host, 'closing', False):
                 raise OperationCancelled(tr('已取消'))
             if independent or (ready and errors and errors.keys() <= batch.oversized.keys()):
-                issues = [(Path(r['path']).name, errors.get(r['id']) or r['error'])
-                          for r in rows if r['id'] not in done and r['status'] != 'skip']
+                from app.batchresults import output_labels
+                failed = [r for r in rows if r['id'] not in done and r['status'] != 'skip']
+                labels = output_labels(r['path'] for r in failed)
+                issues = [(label, errors.get(r['id']) or r['error']) for r, label in zip(failed, labels)]
                 skipped = sum(r['status'] == 'skip' for r in rows)
             elif not ready or errors:
                 from app.workflowreview import WorkflowResults
@@ -536,8 +586,10 @@ class WorkflowRunner(QDialog):
             else:
                 skipped = sum(r['status'] == 'skip' for r in rows)
             pending = 0 if paper_only else len(rows) - len(done) - skipped
-            message = '' if paper_only else tr('已保存 {p0} 份副本', p0=len(done))
-            success = not pending and bool(done)
+            self.skipped += skipped
+            total_saved = len(self.saved) + len(done)
+            message = '' if paper_only else tr('已保存 {p0} 份副本', p0=total_saved)
+            success = not pending and bool(total_saved)
             if printing and not pending and (paper_only or done):
                 from app.workflowprint import confirm_print
                 if getattr(self.host, 'closing', False) or self.stopping:
@@ -550,10 +602,10 @@ class WorkflowRunner(QDialog):
                 success, result = confirm_print(self, batch, rows, done, preset, direct=direct)
                 message = ' · '.join(filter(None, (message, result)))
                 if open_after and success and not getattr(self.host, 'closing', False):
-                    self.host._open_output_folder(result_folder)
-            if skipped:
-                skipped_text = tr('已跳过 {p0} 份', p0=skipped)
-                if skipped == len(rows):
+                    self._open_completed(done, root)
+            if self.skipped:
+                skipped_text = tr('已跳过 {p0} 份', p0=self.skipped)
+                if not total_saved and skipped == len(rows):
                     message = skipped_text
                     success = True
                 else:
@@ -563,7 +615,7 @@ class WorkflowRunner(QDialog):
             self.outcome = dict(ok=success, message=message)
         except OperationCancelled:
             self.outcome = dict(ok=False, message=tr('已取消打印') if print_only(self.data) else
-                                tr('已取消，已保存 {p0} 份副本。', p0=len(done)))
+                                tr('已取消，已保存 {p0} 份副本。', p0=len(self.saved) + len(done)))
         except (ValueError, OSError, PdfError, RuntimeError) as exc:
             self.outcome = dict(ok=False, message=str(exc) or tr('导出未完成'))
         except Exception as exc:
@@ -573,35 +625,53 @@ class WorkflowRunner(QDialog):
             while frame.tb_next:
                 frame = frame.tb_next
             origin = Path(frame.tb_frame.f_code.co_filename).name
-            self.outcome = dict(ok=False, message=tr('工作流已停止。已保存 {p0} 份副本，原件保留。', p0=len(done)),
+            self.outcome = dict(ok=False, message=tr('工作流已停止。已保存 {p0} 份副本，原件保留。', p0=len(self.saved) + len(done)),
                                 diagnostic=f'{type(exc).__name__} · {origin} · L{frame.tb_lineno}')
         finally:
-            if done:
-                self.last_folder = result_folder
-            if self.outcome:
-                self.outcome['summary'] = self.read_summary
-                self.outcome['saved'] = len(done)
-                self.outcome['issues'] = issues
-                self.outcome['names'] = []
-                self.outcome['sizes'] = []
-                for key, path in list(done.items())[:8]:
-                    self.outcome['names'].append(str(Path(path).relative_to(self.last_folder)))
-                    if key in batch.output_sizes:
-                        from app.compression import size_text
-                        self.outcome['sizes'].append(size_text(batch.output_sizes[key], batch.size_limit))
-                self.outcome['duplicates'] = len(batch.duplicates)
-                self.outcome['warnings'] = list(dict.fromkeys(
-                    msg for messages in batch.warnings.values() for msg in messages))[:4]
-                if 'diagnostic' in self.outcome:
-                    self.outcome['warnings'].append(self.outcome.pop('diagnostic'))
             try:
-                batch.close()
+                if self.outcome and started:
+                    self._record_results(batch, paths, rows, done, issues, reviewed)
             finally:
+                batch.close()
                 self.busy = False
                 if getattr(self.host, 'closing', False):
                     self.reject()
                 else:
                     self.render_runner()
+
+    def _open_completed(self, done, root):
+        if root and not self.independent:
+            self.host._open_output_folder(root)
+            return
+        folders = {Path(p).parent for p in (*self.saved, *done.values())}
+        if len(folders) == 1:
+            self.host._open_output_folder(str(folders.pop()))
+
+    def _record_results(self, batch, paths, rows, done, issues, reviewed):
+        from app.batchresults import output_labels
+        # Only independent, one-input/one-output save jobs can be replayed by
+        # source path. Split groups, decisions and print jobs belong to review.
+        self.retry_paths = []
+        if self.independent and not reviewed:
+            finished = set(batch.duplicates)
+            finished.update(r['path'] for r in rows if r['id'] in done or r['status'] == 'skip')
+            self.retry_paths = [p for p in paths if p not in finished]
+        self.duplicates += len(batch.duplicates)
+        for key, path in done.items():
+            self.saved.append(path)
+            if key in batch.output_sizes:
+                from app.compression import size_text
+                self.saved_sizes[path] = size_text(batch.output_sizes[key], batch.size_limit)
+        grouped = len({Path(p).parent for p in self.saved}) > 1
+        preview = self.saved[:8]
+        self.outcome.update(
+            summary=self.read_summary, saved=len(self.saved), retry=len(self.retry_paths),
+            issues=issues, duplicates=self.duplicates, listResults=grouped or len(self.saved) > len(preview),
+            names=output_labels(preview) if grouped else [Path(p).name for p in preview],
+            sizes=[self.saved_sizes.get(p, '') for p in preview],
+            warnings=list(dict.fromkeys(msg for messages in batch.warnings.values() for msg in messages))[:4])
+        if 'diagnostic' in self.outcome:
+            self.outcome['warnings'].append(self.outcome.pop('diagnostic'))
 
     def done(self, result):
         if self.approval_loop is not None:

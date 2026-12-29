@@ -88,8 +88,11 @@ def print_only(data):
 
 
 def effective_steps(data):
-    # Keep the settings in the editable recipe when the destination changes.
-    # File compression and folders cannot affect paper-only output.
+    # Keep inactive folder rules intact so changing the destination is reversible.
+    paper = print_only(data)
     for step in data['steps']:
-        if step.get('on', True) and not (print_only(data) and step['kind'] in ('compress', 'folder')):
-            yield step
+        if not step.get('on', True) or (paper and step['kind'] == 'compress'):
+            continue
+        if step['kind'] == 'folder' and (paper or data['output'].get('beside')):
+            continue
+        yield step

@@ -166,7 +166,7 @@ def _decode(value):
         raise ValueError(tr('不支持的工作流版本。'))
     _only(value, {'format', 'version', 'name', 'steps', 'output', 'ocr'})
     output = value.get('output', {})
-    _only(output, {'open', 'conflict', 'review_all', 'action', 'print'})
+    _only(output, {'open', 'conflict', 'review_all', 'action', 'print', 'beside'})
     if 'print' in output and (not isinstance(output['print'], dict) or 'printer' in output['print']):
         _invalid()
     if 'print' in output:
@@ -202,6 +202,8 @@ def export(data, path, *, include_ocr=False):
     plan = library.definition(data)
     value = dict(format=FORMAT, version=VERSION, name=plan['name'], steps=_portable_steps(plan['steps']),
                  output={k: plan['output'][k] for k in ('open', 'conflict', 'review_all')})
+    if plan['output'].get('beside') and plan['output']['action'] != 'print':
+        value['output']['beside'] = True
     if plan['output']['action'] != 'save':
         value['output'].update(action=plan['output']['action'],
                                print={k: v for k, v in plan['output']['print'].items()

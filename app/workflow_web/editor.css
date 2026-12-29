@@ -533,6 +533,10 @@ button.fix-link { justify-content:flex-start; height:auto; width:100%; flex:none
 .job-files > * { padding-block:4px; user-select:text; font-size:.94rem }
 .job-bytes { flex:none; color:var(--muted); font-variant-numeric:tabular-nums }
 .job-result.attention h2 { color:var(--warning) }
+.job-saved { max-height:24vh; overflow:auto }
+.job-saved > .row { padding-block:1px }
+.job-saved button.link { justify-content:flex-start; text-align:left; padding:0; height:28px }
+.job-saved button.link:hover { text-decoration:underline }
 .job-issues { max-height:27vh; overflow:auto }
 .job-issues strong { display:block; font-weight:600; color:var(--warning) }
 .job-issues > div + div { border-top:1px solid var(--border) }
@@ -541,6 +545,7 @@ button.fix-link { justify-content:flex-start; height:auto; width:100%; flex:none
 .job-notes p { margin-top:6px }
 .job-footer { gap:9px; font-size:.94rem; min-height:var(--control) }
 .job-footer svg { color:var(--accent) }
+.job-footer .hint { flex-shrink:0 }
 @media(max-height:480px) {
     #runner { gap:6px; padding:12px }
     .job-center { padding:14px; gap:7px }

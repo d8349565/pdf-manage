@@ -114,8 +114,12 @@
     }
 
     const paperOnly = () => data?.output.action === 'print';
+    const beside = () => !paperOnly() && Boolean(data?.output.beside);
+    const locationName = s => s.beside ? t('各自原文件夹') : s.remember ? t('指定文件夹') : t('工作流输出');
     const printActive = () => ['print','both'].includes(data?.output.action);
     const saveOnlyStep = kind => kind === 'compress' || kind === 'folder';
+    const skippedStep = kind => paperOnly() && saveOnlyStep(kind) ? t('只打印时跳过') :
+        beside() && kind==='folder' ? t('已选择各自原文件夹，跳过此步骤。') : '';
     const compressionModes = () => ({target:t('文件小于'), quality:t('原画质（推荐）· 无损优化'),
         high:t('高质量 · 300 DPI'),balanced:t('均衡 · 200 DPI'),send:t('适合外发 · 150 DPI'),
         small:t('小体积 · 120 DPI'),custom:t('自定义…')});
@@ -159,7 +163,7 @@
 
     function summary(item, kind) {
         if (item.on === false) return t('已停用');
-        if (paperOnly() && saveOnlyStep(kind)) return t('只打印时跳过');
+        if (skippedStep(kind)) return skippedStep(kind);
         if (kind === 'input') return files.length ? t('已选 {p0} 个文件').replace('{p0}',files.length) : t('预览时可添加样本');
         if (kind === 'compress') return !item.profile_mode || item.profile_mode==='target'?t('只压缩超限文件'):
             item.profile_mode==='custom' ? [item.dpi+' DPI','JPEG '+item.quality,item.grayscale&&t('灰度（黑白）')].filter(Boolean).join(' · ') :
@@ -175,9 +179,9 @@
         if (kind === 'read') return [item.profile.replace(/\.json$/i, ''),
             types.length && t('包含 {p0} 种单据').replace('{p0}',types.length), rotatesHere(item, data.steps) && t('自动转正')]
             .filter(Boolean).join(' · ');
-        if (kind==='output' && item.action!=='save') return (item.print.delivery==='direct'?
-            t('首页拖入直接打印'):t('预览后打印'))+' · '+printSummary(item.print);
-        if (kind === 'output') return [item.review_all ? t('保存前确认一次') : t('自动保存副本'),
+        if (kind==='output' && item.action!=='save') return [item.action==='both' && locationName(item),
+            item.print.delivery==='direct'?t('首页拖入直接打印'):t('预览后打印'),printSummary(item.print)].filter(Boolean).join(' · ');
+        if (kind === 'output') return [locationName(item),item.review_all ? t('保存前确认一次') : t('自动保存副本'),
             item.open && t('保存后打开输出文件夹')].filter(Boolean).join(' · ');
         if (kind === 'dedup') return item.keys.map(label).join(' + ');
         if (kind === 'classify') return archivePending() ? t('选择配置后自动生成') : t('每份只进入一个分支');
@@ -518,7 +522,7 @@
         const {item,kind,list} = locate(id);
         const rows = [[t('设置'), () => select(id), 'next']];
         if (item.kind) {
-            rows.push([item.on ? t('停用') : t('启用'), () => changeField(item,'on',!item.on), 'check']);
+            if(!skippedStep(kind))rows.push([item.on ? t('停用') : t('启用'), () => changeField(item,'on',!item.on), 'check']);
             rows.push([t('添加步骤'), () => insertMenu(source,list,list.indexOf(item)+1,point), 'plus']);
         }
         menu(source, [...rows, ...toolsFor(id,source,point)], point);
@@ -531,12 +535,12 @@
         e.tabIndex = 0;
         e.setAttribute('role','group');
         e.classList.toggle('selected',selected === id);
-        e.classList.toggle('inactive',item.on === false);
+        e.classList.toggle('inactive',item.on === false || Boolean(skippedStep(kind)));
         e.addEventListener('click', () => select(id));
         e.append(content);
         if (item.kind) {
             e.draggable = true;
-            if (!compact) e.append(toggle(t('启用'),item.on, on => {
+            if (!compact && !skippedStep(kind)) e.append(toggle(t('启用'),item.on, on => {
                 item.on = on;
                 changed(id);
             }));
@@ -905,6 +909,18 @@
 
     function outputPanel(s) {
         panel.append(options(t('流程完成后'),s,'action',destinationsForFile()));
+        if(!paperOnly()) {
+            const location=selectBox(t('保存位置'),s.beside?'source':s.remember?'fixed':'workflow',
+                {workflow:t('工作流输出'),source:t('各自原文件夹'),fixed:t('指定文件夹')},value=>{
+                    s.remember=value==='fixed';
+                    if(value==='source')s.beside=true;
+                    else delete s.beside;
+                    changed();
+                });
+            const help=s.beside?t('不新建文件夹，原件保留。'):
+                s.remember?null:t('首个 PDF 旁的「工作流输出」文件夹');
+            panel.append(setting(t('保存位置'),location,help));
+        }
         if(printActive()){
             if(!paperOnly())panel.append(hint(t('先保存全部副本，再打印。')));
             panel.append(printerOptions(s.print));
@@ -914,8 +930,7 @@
             panel.append(options(t('输出文件名冲突'),s,'conflict',{number:t('自动编号'),review:t('核对文件名'),skip:t('跳过已有文件')}),
                 choice(t('保存前确认一次'),s,'review_all'),
                 hint(s.review_all ? t('处理完先看文件名和保存位置，再一次保存整批。'):t('执行时自动保存副本，遇到问题才会停下。')),
-                choice(t('记住输出目录'),s,'remember'), choice(t('保存后打开输出文件夹'),s,'open'));
-            if (s.remember && s.root) panel.append(text(s.root,'hint','p'));
+                choice(t('保存后打开输出文件夹'),s,'open'));
             panel.append(prompt(t('仅保存副本，不覆盖已有文件。')));
         }
     }
@@ -928,7 +943,7 @@
 
     let entry = null, manual = false;
     function entryAction(action, index=-1) {
-        const options = entry?.source && {...entry.source, rotate:entry.rotate, folder:entry.folder};
+        const options = entry?.source && {...entry.source, rotate:entry.rotate, folder:entry.folder, beside:entry.beside};
         send('entry', {action,index,options});
     }
 
@@ -1006,15 +1021,14 @@
             splitControls();
             update();
         });
-        const folder=el('input','');
-        folder.type='checkbox';
-        folder.checked=entry.folder;
+        const folder=selectBox(t('保存位置'),entry.beside?'source':entry.folder?'group':'workflow',
+            {group:t('同类单据放进同一个文件夹'),workflow:t('工作流输出'),source:t('各自原文件夹')},()=>update());
         const rotate=el('input','');
         rotate.type='checkbox';
         rotate.checked=entry.rotate;
         const form=el('div','quick-choices',setting(t('怎么拆分？'),split),pos,modeHelp,
             el('label','quick-check',rotate,t('自动转正扫描页')),
-            el('label','quick-check',folder,t('同类单据放进同一个文件夹')));
+            setting(t('保存位置'),folder));
         const pin=btn(t('保存到首页'),()=>entryAction('pin'),'check','primary');
         const build=btn(t('自己改步骤'),()=>entryAction('archive'),'setup','link');
         const tryOne=btn(count?t('预览与调整'):t('选一份 PDF 试试'),
@@ -1051,7 +1065,9 @@
         function update(sendChange=true) {
             const invalid=(source.mode==='count' && !source.n) ||
                 (source.mode==='range' && !source.range.trim());
-            entry.folder=folder.checked;
+            entry.folder=folder.value==='group';
+            entry.beside=folder.value==='source';
+            folder.title=folder.selectedOptions[0].text;
             entry.rotate=rotate.checked;
             const help={
                 file:t('例如，6 页的 PDF 还是一份文件。'),
@@ -1064,11 +1080,12 @@
             modeHelp.classList.toggle('needs-value',invalid);
             pin.disabled=build.disabled=tryOne.disabled=invalid;
             samples.replaceChildren(exampleList());
-            destination.textContent=entry.folder ? t('在「工作流输出」里，每种单据一个文件夹。') :
+            destination.textContent=entry.beside ? t('不新建文件夹，原件保留。') :
+                entry.folder ? t('在「工作流输出」里，每种单据一个文件夹。') :
                 t('都放在「工作流输出」文件夹里。');
             if(sendChange)entryAction('settings');
         }
-        folder.onchange=rotate.onchange=()=>update();
+        rotate.onchange=()=>update();
         splitControls();
         update(false);
         return {form,result,footer};
@@ -1209,7 +1226,7 @@
 
         const steps=el('section','entry-pane steps-summary');
         const editFlow=id=>showMode(true,id);
-        const configured=data.steps.filter(s=>s.on && !(paperOnly() && saveOnlyStep(s.kind)));
+        const configured=data.steps.filter(s=>s.on && !skippedStep(s.kind));
         const configuredOutput=configured.length || printActive();
         const list=el('div','run-content route-table');
         for(const [index,step] of configured.entries()){
@@ -1225,7 +1242,7 @@
             }
             if(step.kind==='classify' && !archivePending()){
                 for (const lane of [...step.branches,step.other]) {
-                    const details=lane.steps.filter(a=>a.on).map(a=>summary(a,a.kind)).join(' / ');
+                    const details=lane.steps.filter(a=>a.on && !skippedStep(a.kind)).map(a=>summary(a,a.kind)).join(' / ');
                     const line=btn(lane.name||names.other,()=>editFlow(lane.id),null,'route-btn');
                     line.lastChild.classList.add('kind-tag','tint'+index%3);
                     line.append(text(details||summary(lane,lane===step.other?'other':'branch'),'fill format'),icon('next'));
@@ -1275,7 +1292,7 @@
             if(trial.issue) result.append(el('p','trial-warning',trial.issue));
             if(trial.name){
                 result.append(el('div','new-name',text(paperOnly()?t('打印任务名称'):t('新文件名'),'hint'),el('b','',trial.name),
-                    text(paperOnly()?t('只打印，不保存 PDF 副本。'):trial.folder||t('输出文件夹'),'hint')));
+                    text(paperOnly()?t('只打印，不保存 PDF 副本。'):trial.folder||locationName(data.output),'hint')));
             }
             if(trial.image){
                 const preview=el('img','sample-image');
@@ -1648,14 +1665,15 @@
             [el('div','tile',icon('modules')),text(t('模块库'),'fill','h2')] :
             [el('div','tile '+kind,icon(kind==='output' && printActive()?'print':kind)),
              text(kind==='output'?t('输出方式'):['classify','compress'].includes(kind) ? title(item) : names[kind],'fill','h2')];
-        if (item.kind) contents.push(toggle(t('启用'),item.on,v=>changeField(item,'on',v)));
+        if (item.kind && !skippedStep(kind)) contents.push(toggle(t('启用'),item.on,v=>changeField(item,'on',v)));
         heading.replaceChildren(...contents);
         const warning = el('div','error prompt');
         warning.id = 'step-error';
         warning.setAttribute('role','status');
         panel.replaceChildren(warning);
         if (kind === 'input') inputPanel();
-        if (paperOnly() && saveOnlyStep(kind)) panel.append(prompt(t('只打印时跳过')));
+        if (skippedStep(kind)) panel.append(prompt(skippedStep(kind)),
+            btn(t('输出设置'),()=>select('output',true),'setup','link'));
         if (specs[kind]?.editor === 'split') splitPanel(item);
         if (specs[kind]?.editor === 'ocr') ocrPanel(item);
         if (specs[kind]?.editor === 'compress') compressionPanel(item);
@@ -1945,11 +1963,13 @@
                 center.append(failures);
             }
             if(out.names.length) {
-                const namesList=el('div','job-files');
+                const namesList=el('div','job-files job-saved');
                 out.names.forEach((name,i)=>{
                     const size=out.sizes?.[i];
-                    namesList.append(size ? el('div','row',text(name,'fill'),text(size,'job-bytes')) :
-                        text(name,'','div'));
+                    const locate=btn(name,()=>send('locate',{index:i}),null,'link fill');
+                    locate.title=t('定位文件')+' · '+name;
+                    locate.setAttribute('aria-label',locate.title);
+                    namesList.append(el('div','row',locate,size && text(size,'job-bytes')));
                 });
                 if(out.saved>out.names.length)namesList.append(hint(t('共 {p0} 份').replace('{p0}',out.saved)));
                 center.append(namesList);
@@ -1961,9 +1981,11 @@
                 center.append(notes);
             }
             const next=el('div','row job-actions');
-            if(out.saved)next.append(act(t('打开输出文件夹'),'showFolder','folder'));
-            next.append(act(t('继续添加 PDF'),'chooseBatch','plus',out.saved?'':'primary'));
-            center.append(next,hint(t('也可以直接拖入下一批 PDF。')));
+            if(out.retry)next.append(act(t('重试未完成项')+' ('+out.retry+')','retryFailed'));
+            if(out.saved)next.append(act(out.listResults?t('查看结果'):t('打开输出文件夹'),'showFolder','folder',out.retry?'':'primary'));
+            next.append(act(t('继续添加 PDF'),'chooseBatch','plus',out.saved||out.retry?'':'primary'));
+            center.append(next);
+            if(!out.retry)center.append(hint(t('也可以直接拖入下一批 PDF。')));
         } else {
             center.classList.add('job-drop');
             const instruction=msg.independent ? t('可以一次拖入多份 PDF。每份单独保存，原文件保留。') :
@@ -1981,9 +2003,13 @@
             center.append(actions);
         }
         const location=msg.folder||t('首个 PDF 旁的「工作流输出」文件夹');
-        const foot=el('footer','row job-footer',icon('folder'),text(t('保存到'),'hint'),text(location,'fill'));
+        const foot=el('footer','row job-footer',icon('folder'));
         if(onlyPrint)foot.replaceChildren(icon('print'),text(t('打印机'),'hint'),text(msg.printing.printer||t('打印时选择'),'fill'));
-        else if(!msg.busy && !msg.problem)foot.append(act(t('更改'),'chooseDestination',null,'link'));
+        else {
+            foot.append(text(t('保存到'),'hint'),text(location,'fill'));
+            if(!msg.busy && !msg.problem && !msg.editing && !msg.ocr)
+                foot.append(act(t('输出设置'),'editOutput','setup','link'));
+        }
         pane.replaceChildren(head,summaryBar,center,foot);
     }
 

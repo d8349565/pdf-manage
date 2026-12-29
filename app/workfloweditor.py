@@ -76,9 +76,9 @@ class WorkflowEditor(WorkflowWebView):
         self.profiles = profiles
         self._reset()
 
-    def select(self, key):
+    def select(self, key, *, open_editor=False):
         self.selected = key
-        self._reset()
+        self._reset(opened=open_editor)
 
     def set_files(self, names, sample=0):
         # Send display names only. A sample index is resolved by the host.

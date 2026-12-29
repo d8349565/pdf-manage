@@ -280,7 +280,7 @@ def validate(data, profiles=(), *, allow_unbound=False):
                 fail(s, tr('请填写有效的判断条件。'))
 
     def action(s, known, named):
-        if print_only(data) and s['kind'] == 'folder':
+        if (print_only(data) or output.get('beside')) and s['kind'] == 'folder':
             return named
         if s['kind'] not in _ACTIONS:
             fail(s, tr('此处不能添加该步骤。'))
@@ -532,7 +532,7 @@ class _Output:
             _issue(self.row, 'name', tr('请检查输出文件名和目录。'))
 
 
-def _compose(row, pipeline, kinds, fix, read, profiles, index, paper_only=False):
+def _compose(row, pipeline, kinds, fix, read, profiles, index, *, skip_folders, beside):
     """A name preceding a split is inherited. After splitting, tokens refer to the part."""
     output = _Output(row, read, profiles[index] if read else None, index)
     if pipeline.splitter:
@@ -541,7 +541,7 @@ def _compose(row, pipeline, kinds, fix, read, profiles, index, paper_only=False)
                              序号=f"{row.get('source_number', 1):02d}")
 
     def run(step):
-        if paper_only and step['kind'] == 'folder':
+        if skip_folders and step['kind'] == 'folder':
             return
         if step.get('conditional') and not _matches(row, step, kinds, fix, fields=output.fields):
             return
@@ -583,6 +583,10 @@ def _compose(row, pipeline, kinds, fix, read, profiles, index, paper_only=False)
         if re.search(r'[/\\]', stem):
             _issue(row, 'name', tr('请填写单个名称，不能包含路径。'))
             return
+    elif beside and _text(stem) == _text(row['fields']['原文件名']):
+        # A source and its copy share the same directory. Give an otherwise
+        # unchanged name a useful suffix before reserving numbered variants.
+        stem += tr('_压缩.pdf') if pipeline.find('compress') else tr('_副本.pdf')
     stem = _stem(stem)
     if not stem:
         _issue(row, 'name', tr('文件名为空或过长'))
@@ -591,7 +595,7 @@ def _compose(row, pipeline, kinds, fix, read, profiles, index, paper_only=False)
 
 
 def _reserve(row, output, fix, used, counters, exists):
-    parent = Path(output['root']).joinpath(*row['folders'])
+    parent = Path(row['path']).parent if output.get('beside') else Path(output['root']).joinpath(*row['folders'])
     original = parent / row['name']
     target = original
     while _text(target) in used or (exists and exists(str(target))):
@@ -635,6 +639,7 @@ def plan(data, records, profiles=(), fixes=None, *, exists=None, first_sequence=
     rows = []
     parts = defaultdict(int)
     paper_only = print_only(data)
+    beside = not paper_only and output.get('beside', False)
     for seq, record in enumerate(records, first_sequence):
         fix, group = fixes.get(record['id'], {}), record['group']
         fields = {'原文件名': Path(record['path']).stem, '原页范围': page_intervals(group).replace('–', '-'),
@@ -672,7 +677,8 @@ def plan(data, records, profiles=(), fixes=None, *, exists=None, first_sequence=
                 kinds = schemas[index][1]
             else:
                 kinds = _BASE
-            _compose(row, pipeline, kinds, fix, read, profiles, index if read else None, paper_only)
+            _compose(row, pipeline, kinds, fix, read, profiles, index if read else None,
+                     skip_folders=paper_only or beside, beside=beside)
             if row['status'] == 'ok' and not paper_only:
                 _reserve(row, output, fix, used, counters, exists)
     return rows

@@ -511,6 +511,17 @@ class WorkflowDialog(QDialog):
             self.load(key)
         self.picker.setCurrentIndex(self.picker.findData(self.key))
 
+    def edit_output(self, key):
+        """Open the named flow without ever applying its settings to the previous one."""
+        if self._entry is not None or self._entry_busy or not self.sync_editor():
+            return False
+        if key != self.key:
+            self.change_template(key)
+        if self.key != key:
+            return False
+        self.editor.select('output', open_editor=True)
+        return True
+
     def load(self, key):
         try:
             if key in self.templates:
@@ -555,6 +566,8 @@ class WorkflowDialog(QDialog):
         self._profiles()
         data = self.editor.data
         self.errors = workflow.validate(data, self.profiles)
+        if not print_only(data) and data['output']['remember'] and not self.root.text():
+            self.errors['output'] = tr('请选择输出文件夹')
         # Protect unfinished numeric/range edits while still allowing a draft
         # that deliberately needs to be bound to an OCR profile later.
         self.invalid_setting = next((s['id'] for s in effective_steps(data)
@@ -622,7 +635,7 @@ class WorkflowDialog(QDialog):
         self._entry_source = workflow.split_settings(self.editor.data if current else workflow.template())
         self._entry_rotate = (current['rotate'] if current else
                               self._window_settings.value('split/autoRotate', True, type=bool))
-        # Editing an existing OCR shortcut must retain its original flat output.
+        self._entry_beside = bool(current and self.editor.data['output'].get('beside'))
         self._entry_folders = not from_ocr
         self.save_shortcut.setEnabled(False)
         self.top_bar.hide()
@@ -654,7 +667,7 @@ class WorkflowDialog(QDialog):
         self.editor.show_entry(dict(
             names=[p.stem for p in self._entry], selected=index, patterns=patterns,
             samples=[Path(p).name for p in self._entry_files],
-            source=dict(self._entry_source), rotate=self._entry_rotate, folder=self._entry_folders,
+            source=dict(self._entry_source), rotate=self._entry_rotate, folder=self._entry_folders, beside=self._entry_beside,
             portable=portable_root() is not None, resume=bool(self.source or self.dirty())
         ))
 
@@ -671,18 +684,20 @@ class WorkflowDialog(QDialog):
         self.editor.show_entry(None)
 
     def _entry_options(self, options):
-        # The page may change grouping and two switches, never a file, profile or path.
+        # The page may change grouping and output policy, never a file, profile or path.
         if not isinstance(options, dict):
             return False
         mode, count, pages = (options.get(k) for k in ('mode', 'n', 'range'))
         rotate, folder = options.get('rotate'), options.get('folder')
+        beside = options.get('beside', False)
         if (mode not in ('file', 'page', 'count', 'range') or type(count) is not int or
                 not 0 <= count <= 1_000_000 or not isinstance(pages, str) or len(pages) > 4096 or
-                type(rotate) is not bool or type(folder) is not bool):
+                type(rotate) is not bool or type(folder) is not bool or type(beside) is not bool
+                or (beside and folder)):
             return False
         self._entry_source = dict(mode=mode, n=count, range=pages)
-        self._entry_rotate, self._entry_folders = rotate, folder
-        self.editor.entry.update(source=dict(self._entry_source), rotate=rotate, folder=folder)
+        self._entry_rotate, self._entry_folders, self._entry_beside = rotate, folder, beside
+        self.editor.entry.update(source=dict(self._entry_source), rotate=rotate, folder=folder, beside=beside)
         return True
 
     def _entry_action(self, action, index=-1, options=None):
@@ -751,7 +766,9 @@ class WorkflowDialog(QDialog):
         reader['rotate'] = self._entry_rotate
         name = Path(reader['profile']).stem
         data = workflow.profile_workflow(reader, profiles, self._entry_source, name)
-        if self._entry_folders:
+        if self._entry_beside:
+            data['output']['beside'] = True
+        elif self._entry_folders:
             data['steps'][-1] = dict(workflow.new_step('classify'), branches=[])
             workflow.prepare_archive(data, profiles)
         errors = workflow.validate(data, profiles)
