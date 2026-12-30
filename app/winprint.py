@@ -18,6 +18,7 @@ DM_DEFAULTSOURCE = 0x00000200
 DM_PRINTQUALITY = 0x00000400
 DM_COLOR = 0x00000800
 DM_DUPLEX = 0x00001000
+DM_FORMNAME = 0x00010000
 DM_MEDIATYPE = 0x02000000
 
 DM_OUT_BUFFER = 2
@@ -351,7 +352,7 @@ def patch_devmode(
 
     if paper_windows_id is not None and paper_windows_id > 0:
         dm.dmPaperSize = int(paper_windows_id)
-        dm.dmFields = (int(dm.dmFields) | DM_PAPERSIZE) & ~(DM_PAPERWIDTH | DM_PAPERLENGTH)
+        dm.dmFields = (int(dm.dmFields) | DM_PAPERSIZE) & ~(DM_PAPERWIDTH | DM_PAPERLENGTH | DM_FORMNAME)
         dm.dmFormName = ""
     elif paper_windows_id == 0 and paper_size_mm is not None:
         width_mm, height_mm = paper_size_mm
@@ -359,7 +360,7 @@ def patch_devmode(
             dm.dmPaperSize = 0
             dm.dmPaperWidth = max(1, int(round(width_mm * 10.0)))
             dm.dmPaperLength = max(1, int(round(height_mm * 10.0)))
-            dm.dmFields = (int(dm.dmFields) & ~DM_PAPERSIZE) | DM_PAPERWIDTH | DM_PAPERLENGTH
+            dm.dmFields = (int(dm.dmFields) & ~(DM_PAPERSIZE | DM_FORMNAME)) | DM_PAPERWIDTH | DM_PAPERLENGTH
             dm.dmFormName = ""
 
     if orientation in _ORIENT_TO_WIN:
@@ -566,27 +567,31 @@ def query_dc_metrics(
 def query_devmode_geometry(
     printer_name: str,
     devmode_bytes: bytes,
-    portrait: bool,
+    portrait: bool | None,
     margin_mm: float,
     *,
     paper_windows_id: int | None = None,
     paper_size_mm: tuple[float, float] | None = None,
 ) -> tuple[float, float, float, float, float, float]:
     """通过 CreateICW 在不发起打印任务的前提下读取当前 DEVMODE 的纸张尺寸与硬件边距（毫米）。"""
-    merged = merge_devmode(
-        printer_name,
-        devmode_bytes,
-        paper_windows_id=paper_windows_id,
-        paper_size_mm=paper_size_mm,
-        orientation="portrait" if portrait else "landscape",
-    )
+    if portrait is None:
+        # Inspect the confirmed driver output before overriding paper or orientation.
+        merged = devmode_bytes
+    else:
+        merged = merge_devmode(
+            printer_name,
+            devmode_bytes,
+            paper_windows_id=paper_windows_id,
+            paper_size_mm=paper_size_mm,
+            orientation="portrait" if portrait else "landscape",
+        )
     buf = ctypes.create_string_buffer(merged, len(merged))
     gdi = _gdi32()
     hic = gdi.CreateICW("WINSPOOL", printer_name, None, buf)
     if not hic:
         raise RuntimeError(f"无法读取打印机「{printer_name}」的纸张信息。")
     try:
-        geometry, _ = query_dc_metrics(hic, portrait, margin_mm)
+        geometry, _ = query_dc_metrics(hic, portrait is not False, margin_mm)
         return geometry
     finally:
         gdi.DeleteDC(hic)

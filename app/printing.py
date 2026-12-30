@@ -13,7 +13,7 @@ import os
 import sys
 
 from PyQt6.QtCore import (
-    QEvent, QMarginsF, QObject, QPointF, QRunnable, QRectF, QSignalBlocker, QSize,
+    QEvent, QMarginsF, QObject, QPointF, QRunnable, QRectF, QSignalBlocker, QSize, QSizeF,
     QThreadPool, QTimer, Qt, pyqtSignal, qInstallMessageHandler,
 )
 from PyQt6.QtGui import (
@@ -427,6 +427,13 @@ def _paper_win_spec(paper: QPageSize.PageSizeId | None) -> tuple[int | None, tup
     if mm.width() > 0 and mm.height() > 0:
         return 0, (mm.width(), mm.height())
     return None, None
+
+
+def _paper_from_mm(width: float | None, height: float | None) -> QPageSize.PageSizeId:
+    if not (width and height):
+        return QPageSize.PageSizeId.Custom
+    return QPageSize.id(QSizeF(width, height), QPageSize.Unit.Millimeter,
+                        QPageSize.SizeMatchPolicy.FuzzyOrientationMatch)
 
 
 def _build_print_faces(
@@ -2179,6 +2186,49 @@ class PrintDialog(QDialog):
         if index >= 0:
             self.combo_paper.removeItem(index)
 
+    def _sync_driver_paper(self, printer_name: str, devmode_bytes: bytes,
+                           before: winprint.DevModeInfo, after: winprint.DevModeInfo) -> None:
+        custom = QPageSize.PageSizeId.Custom
+        pid = QPageSize.id(after.paper_windows_id) if after.paper_windows_id else custom
+        width, height = after.paper_width_mm, after.paper_length_mm
+        private_form = pid == custom and after.paper_windows_id > 0 and bool(after.form_name)
+        if pid == custom or before.paper_windows_id == after.paper_windows_id:
+            # Some drivers leave the old paper ID in place. Check the actual size
+            # before the preview has a chance to force the old selection back on it.
+            if not (width and height) or (pid != custom and _paper_from_mm(width, height) == pid):
+                try:
+                    width, height = winprint.query_devmode_geometry(printer_name, devmode_bytes, None, 0.0)[:2]
+                except (OSError, RuntimeError, ValueError):
+                    pass
+            measured = _paper_from_mm(width, height)
+            if measured == custom and after.paper_width_mm and after.paper_length_mm:
+                pid = custom
+            elif measured != custom and measured != pid:
+                pid = measured
+            elif after.form_name and after.form_name != before.form_name:
+                index = self.combo_paper.findText(after.form_name, Qt.MatchFlag.MatchFixedString)
+                if index >= 0 and self.combo_paper.itemData(index) is not None:
+                    pid = self.combo_paper.itemData(index)
+
+        if not private_form and pid != custom and self.combo_paper.findData(pid) >= 0:
+            self._remove_driver_paper_item()
+            self.combo_paper.setCurrentIndex(self.combo_paper.findData(pid))
+            return
+
+        # Preserve unlisted forms and their private driver settings.
+        if not private_form and pid != custom:
+            size = QPageSize(pid)
+            name = size.name()
+            mm = size.size(QPageSize.Unit.Millimeter)
+            width, height = mm.width(), mm.height()
+        else:
+            name = after.form_name or tr('驱动纸张')
+        if width and height:
+            self._set_driver_paper_item(f"{name} ({width:.0f} × {height:.0f} mm)",
+                                        f"{width:.0f} × {height:.0f} 毫米")
+        elif after.paper_windows_id or after.form_name:
+            self._set_driver_paper_item(name, name)
+
     def _sync_controls_from_devmode(
         self,
         printer_name: str,
@@ -2199,37 +2249,7 @@ class PrintDialog(QDialog):
         for control in controls:
             control.blockSignals(True)
         try:
-            matched_paper = False
-            if after.paper_windows_id > 0:
-                pid = QPageSize.id(after.paper_windows_id)
-                if pid != QPageSize.PageSizeId.Custom:
-                    index = self.combo_paper.findData(pid)
-                    if index >= 0:
-                        self._remove_driver_paper_item()
-                        index = self.combo_paper.findData(pid)
-                        if index >= 0:
-                            self.combo_paper.setCurrentIndex(index)
-                            matched_paper = True
-            if not matched_paper and (
-                after.paper_windows_id > 0
-                or (after.paper_width_mm and after.paper_length_mm)
-                or after.form_name
-            ):
-                width_mm, height_mm = after.paper_width_mm, after.paper_length_mm
-                if not (width_mm and height_mm):
-                    try:
-                        geo = winprint.query_devmode_geometry(printer_name, devmode_bytes, True, 0.0)
-                        width_mm, height_mm = geo[0], geo[1]
-                    except Exception:
-                        width_mm = height_mm = None
-                base_name = after.form_name or tr('驱动纸张')
-                if width_mm and height_mm:
-                    label = f"{base_name} ({width_mm:.0f} × {height_mm:.0f} mm)"
-                    tooltip = f"{width_mm:.0f} × {height_mm:.0f} 毫米"
-                else:
-                    label = base_name
-                    tooltip = base_name
-                self._set_driver_paper_item(label, tooltip)
+            self._sync_driver_paper(printer_name, devmode_bytes, before, after)
 
             if after.orientation in ("portrait", "landscape") and (
                 previous_options.orientation != "auto" or after.orientation != before.orientation

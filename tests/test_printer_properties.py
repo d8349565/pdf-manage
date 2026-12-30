@@ -101,7 +101,8 @@ def dialog_case(qapp, tmp_path, monkeypatch):
 
 def test_patch_and_parse_devmode_preserves_driver_extra_and_non_overlapping_fields():
     extra = b"\x01\x02VENDOR-DRIVER-EXTRA-STAPLE-TRAY2\xff"
-    original = _make_devmode(default_source=4, media_type=261, print_quality=600, driver_extra=extra)
+    original = bytearray(_make_devmode(default_source=4, media_type=261, print_quality=600, driver_extra=extra))
+    winprint.DEVMODEW.from_buffer(original).dmFields |= winprint.DM_FORMNAME
 
     patched = winprint.patch_devmode(
         original,
@@ -115,6 +116,7 @@ def test_patch_and_parse_devmode_preserves_driver_extra_and_non_overlapping_fiel
     assert patched[ctypes.sizeof(winprint.DEVMODEW):] == extra
 
     dm = winprint.DEVMODEW.from_buffer_copy(patched[:ctypes.sizeof(winprint.DEVMODEW)])
+    assert not dm.dmFormName and not dm.dmFields & winprint.DM_FORMNAME
     assert dm.dmDefaultSource == 4
     assert dm.dmMediaType == 261
     assert dm.dmPrintQuality == 600
@@ -218,7 +220,59 @@ def test_printer_properties_apply_syncs_controls_and_resets_on_printer_switch(di
         dialog.close()
 
 
-def test_printer_properties_keeps_auto_orientation_when_unchanged_and_supports_custom_driver_paper(dialog_case, monkeypatch):
+@pytest.mark.parametrize("source", ["dimensions", "device", "form", "form_with_old_size", "no_id"])
+def test_properties_sync_a3_short_edge_even_without_an_updated_paper_id(dialog_case, monkeypatch, source):
+    ws, store, _ = dialog_case
+    monkeypatch.setattr(QPrinterInfo, "isNull", lambda self: True)
+    dialog = PrintDialog(None, ws, store)
+    before = _make_devmode(paper_id=9, form_name="")
+    after = _make_devmode(
+        paper_id=0 if source == "no_id" else 9,
+        form_name="A3" if source.startswith("form") else "",
+        paper_width_mm=420 if source == "dimensions" else None,
+        paper_length_mm=297 if source == "dimensions" else None,
+        orientation=winprint.DMORIENT_LANDSCAPE, duplex=winprint.DMDUP_HORIZONTAL,
+    )
+    monkeypatch.setattr(winprint, "open_printer_properties", lambda *args, **kw:
+                        (after, winprint.parse_devmode(before), winprint.parse_devmode(after)))
+
+    def geometry(printer, mode, portrait, margin, *, paper_windows_id=None, **kwargs):
+        assert mode == after
+        if paper_windows_id is None and source in ("dimensions", "form"):
+            raise RuntimeError("Driver size unavailable")
+        if paper_windows_id is None:
+            assert portrait is None  # Probe the driver's original mode, without overriding orientation.
+        old_size = paper_windows_id == 9 or (paper_windows_id is None and source == "form_with_old_size")
+        size = (210, 297) if old_size else (297.1, 419.9)
+        return (*(size if portrait else size[::-1]), 4, 4, 4, 4)
+
+    monkeypatch.setattr(winprint, "query_devmode_geometry", geometry)
+    routed = []
+    monkeypatch.setattr(winprint, "print_faces_with_devmode", lambda *args, **kw: routed.append(kw))
+    monkeypatch.setattr("app.printing.sys.platform", "win32")
+    monkeypatch.setattr(QPrinter, "outputFormat", lambda self: QPrinter.OutputFormat.NativeFormat)
+    try:
+        assert dialog._collect_options().paper == QPageSize.PageSizeId.A4
+        dialog._open_printer_properties()
+        options = dialog._collect_options()
+        assert options.paper == QPageSize.PageSizeId.A3
+        assert options.duplex == "short_edge"
+        assert "横向 A3" in dialog.label_summary.text()
+        assert dialog.canvas.geometries[False].width == pytest.approx(420, abs=0.2)
+        assert base64.b64decode(options.devmode_b64) == after
+        render_pages_to_printer(dialog.printer, store, ws.pages, options)
+        assert routed[0]["paper_windows_id"] == 8 and routed[0]["duplex"] == "short_edge"
+
+        dialog.combo_paper.setCurrentIndex(dialog.combo_paper.findData(QPageSize.PageSizeId.A4))
+        assert "横向 A4" in dialog.label_summary.text()
+        assert dialog.canvas.geometries[False].width == 297
+    finally:
+        dialog.close()
+
+
+@pytest.mark.parametrize("width, height", [(120., 200.), (297., 420.)])
+def test_printer_properties_keeps_auto_orientation_when_unchanged_and_supports_custom_driver_paper(
+        dialog_case, monkeypatch, width, height):
     ws, store, _ = dialog_case
     dialog = PrintDialog(None, ws, store)
     try:
@@ -226,8 +280,8 @@ def test_printer_properties_keeps_auto_orientation_when_unchanged_and_supports_c
         before_dm = _make_devmode(paper_id=9, orientation=winprint.DMORIENT_PORTRAIT)
         after_dm = _make_devmode(
             paper_id=256,
-            paper_width_mm=120.0,
-            paper_length_mm=200.0,
+            paper_width_mm=width,
+            paper_length_mm=height,
             form_name="自定义票据",
             orientation=winprint.DMORIENT_PORTRAIT,
         )
@@ -238,7 +292,7 @@ def test_printer_properties_keeps_auto_orientation_when_unchanged_and_supports_c
         monkeypatch.setattr(
             "app.printing.winprint.query_devmode_geometry",
             lambda printer, dm, portrait, margin_mm, **kw: (
-                (120.0, 200.0, 4.0, 4.0, 4.0, 4.0) if portrait else (200.0, 120.0, 4.0, 4.0, 4.0, 4.0)
+                (width, height, 4.0, 4.0, 4.0, 4.0) if portrait else (height, width, 4.0, 4.0, 4.0, 4.0)
             ),
         )
 
@@ -248,8 +302,8 @@ def test_printer_properties_keeps_auto_orientation_when_unchanged_and_supports_c
         assert options.paper is None
         assert "自定义票据" in dialog.combo_paper.currentText()
         assert "自定义票据" in dialog.label_summary.text()
-        assert dialog.canvas.geometries[True].width == pytest.approx(120.0)
-        assert dialog.canvas.geometries[True].height == pytest.approx(200.0)
+        assert dialog.canvas.geometries[True].width == pytest.approx(width)
+        assert dialog.canvas.geometries[True].height == pytest.approx(height)
     finally:
         dialog.close()
 
