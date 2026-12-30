@@ -105,9 +105,7 @@ def _profile_recipe(host, path, name):
     if not hasattr(host, 'split_options'):
         host._ensure_tools()
     opts = host.split_options
-    index = opts.mode_group.checkedId()
-    mode = {0: 'page', 1: 'count', 2: 'range'}.get(index, 'page')
-    source = dict(mode=mode, n=opts.count.value(), range=opts.range.text())
+    source = dict(mode=opts.mode, n=opts.count.value(), range=opts.range.text())
     read = workflow.new_step('read')
     read['rotate'] = host._window_settings.value('split/autoRotate', True, type=bool)
     profiles = library.bind(read, path)

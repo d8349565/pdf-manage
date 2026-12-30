@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMessageBox, QSizePo
 
 from app import workflow
 from app.exportdialogs import hint
+from app.filesplitui import SPLIT_MODES
 from app.i18n import tr
 from app.namingstudio import NamingStudio, _AutoMatch, _button, _combo, _line, _row
 from app.output import OperationCancelled
@@ -320,7 +321,7 @@ class WorkflowStudio(NamingStudio):
         layout.addLayout(_row(heading, self.previous_sample, (self.sample_picker, 5), self.next_sample,
                               self.choose_samples, self.save_status, self.auto_rotate, self.undo, self.redo))
         self.source_mode = _combo(tr('拆分方式'))
-        for key, caption in (('file', tr('每个文件一份')), ('page', tr('每页一份')),
+        for key, caption in (('file', tr('不拆分（整份输出）')), ('page', tr('每页一份')),
                              ('count', tr('按固定页数')), ('range', tr('按页码范围'))):
             self.source_mode.addItem(caption, key)
         source = self.workflow_input
@@ -400,8 +401,8 @@ class WorkflowStudio(NamingStudio):
     def _set_grouping(self):
         src = self.workflow_input
         with QSignalBlocker(self.mode), QSignalBlocker(self.step), QSignalBlocker(self.ranges), QSignalBlocker(self.page):
-            self.mode.setCurrentIndex({'page': 0, 'file': 1, 'count': 1, 'range': 2}[src['mode']])
-            self.step.setValue(len(self.pages) if src['mode'] == 'file' else src['n'])
+            self.mode.setCurrentIndex(SPLIT_MODES.index(src['mode']))
+            self.step.setValue(src['n'])
             self.ranges.setText(src['range'])
             self.page.setValue(1)
         self._scope, self._groups, self.current_group = None, [], []
@@ -509,6 +510,7 @@ class WorkflowStudio(NamingStudio):
         self.pages = tuple(pages)
         self._matcher = _AutoMatch(store, self.pages)
         self._matcher.ready.connect(self._matched, Qt.ConnectionType.QueuedConnection)
+        self._matcher.reading.connect(self._reading_page, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self._matcher.shutdown)
         preview = self.preview
         preview.store, preview.pages = store, list(self.pages)

@@ -72,5 +72,6 @@ def make_searchable(context, step):
             record.update(error=message + (' · ' + detail if detail else ''), ocr_pending=True, ocr_error=True)
             continue
         record.update(pages=pages, error='', ocr_pending=False, ocr_error=False,
+                      ocr_oriented=group & processed if step['rotate'] else set(),
                       ocr_processed=len(group & processed), ocr_skipped=len(group & skipped),
                       ocr_warnings=tuple(result.warnings))

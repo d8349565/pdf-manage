@@ -679,6 +679,36 @@ def test_boxed_table_fails_closed_on_gaps_or_disagreeing_recognition():
     assert run('丙件') == []
 
 
+@pytest.mark.parametrize('groups, names', [
+    ([[0, 1, 2, 3]], ['SHEET_ZX-1']),
+    ([[0, 1], [2, 3]], ['SHEET_ZX-1', 'FORM_ZX-3']),
+    ([[2, 0, 3], [1]], ['FORM_ZX-3', 'SHEET_ZX-2']),
+])
+def test_native_names_use_upright_boxes_and_turn_every_page(tmp_path, groups, names):
+    source = tmp_path / 'rotated.pdf'
+    with pdf.open() as doc:
+        for n, angle in enumerate((90, 180, 270, 0)):
+            page = doc.new_page(width=400, height=550)
+            page.insert_text((40, 50), 'SHEET' if n < 2 else 'FORM')
+            page.insert_text((40, 120), f'Ref:ZX-{n+1}')
+            page.set_rotation(angle)
+        doc.save(source)
+    store = PdfStore()
+    pages = store.load(str(source))
+    rules = load_profiles(_native_rules(tmp_path))
+    try:
+        items = recognize_groups(store, pages, groups, rules)
+        assert [item.stem for item in items] == names
+        assert dict(pair for item in items for pair in item.turns) == {0: 270, 1: 180, 2: 90, 3: 0}
+        assert not any(item.review for item in items)
+        locked, = recognize_groups(store, pages, [[0, 1, 2]], rules, manual_turns={1: 0, 2: 180})
+        assert dict(locked.turns) == {0: 270, 1: 0, 2: 180}
+        off, = recognize_groups(store, pages, [[3, 0, 2]], rules, auto_rotate=False)
+        assert not off.turns and not off.orientation_independent
+    finally:
+        store.close_all()
+
+
 def test_group_relative_pages_and_cancel(tmp_path):
     p = dict(name='form', keywords=['SHEET'], filenamePattern='{原文件名}_{页号}',
              pages='2', fields=[dict(key='页号', kind='number', anchors=['page-'], format='2')])
@@ -813,6 +843,50 @@ def test_named_split_writes_current_order_to_one_new_sibling_folder(window, tmp_
             assert f'page-{index}' in doc[0].get_text()
     assert window.ws.pages == before and window.ws.dirty
     assert (tmp_path / 'mixed.pdf').read_bytes() == original
+
+
+def test_whole_document_from_popup_and_studio_preserves_current_order(window, tmp_path, monkeypatch):
+    from app.namingstudio import NamingStudio
+    source = tmp_path / 'mixed.pdf'
+    original, pages = source.read_bytes(), list(window.ws.pages)
+    window._window_settings.setValue('split/profile', str(_native_rules(tmp_path)))
+    opened = []
+    monkeypatch.setattr(window, '_open_output_folder', opened.append)
+    window.open_split_popup()
+    opts = window._split_popup_options
+    opts.range_mode.setChecked(True)
+    opts.range.setText('9-10')
+    assert not opts.named.isEnabled()
+    opts.whole.click()
+    assert window.split_options.whole.isChecked() and window._split_groups() == [[0, 1, 2]]
+    assert opts.button.isHidden() and opts.range.isHidden() and opts.count.isHidden()
+    assert opts.named.isEnabled() and opts.named.text() == '识别并重命名'
+    opts.named.click()
+
+    def run(editor):
+        editor.show()
+        assert editor.mode.currentText() == opts.whole.text()
+        editor.mode.setCurrentIndex(1)
+        editor.step.setValue(2)
+        assert editor._groups == [[0, 1], [2]]
+        editor.mode.setCurrentIndex(editor.mode.findText(opts.whole.text()))
+        editor.page.setValue(3)
+        assert editor.relative == 3 and editor.current_group == [0, 1, 2]
+        assert not editor.step.isVisible() and not editor.ranges.isVisible()
+        _wait_for(lambda: editor.sample is not None)
+        assert editor.sample.stem == 'SHEET_ZX-1'
+        editor.run_button.click()
+        return editor.result()
+
+    monkeypatch.setattr(NamingStudio, 'exec', run)
+    window.named_split_action.trigger()
+    assert len(opened) == 2 and len(set(opened)) == 2
+    for folder in opened:
+        output, = Path(folder).glob('*.pdf')
+        assert output.name == 'SHEET_ZX-1.pdf'
+        with pdf.open(output) as doc:
+            assert len(doc) == 3 and all(f'page-{n}' in page.get_text() for n, page in zip((2, 0, 1), doc))
+    assert window.ws.pages == pages and source.read_bytes() == original
 
 
 def test_import_survives_close_and_same_name_does_not_replace_existing_rules(window, tmp_path, monkeypatch):
@@ -1767,7 +1841,8 @@ def test_edge_probe_rejects_conflicts_and_unverified_reread(tmp_path, monkeypatc
     assert reader._retry_cover(scan, profiles, None, [], 'sample') is None
 
 
-def test_rotated_cover_is_read_upright_and_continuation_only_checks_direction(tmp_path, monkeypatch):
+@pytest.mark.parametrize('with_page_number', [False, True])
+def test_rotated_cover_is_read_upright_and_continuation_only_checks_direction(tmp_path, monkeypatch, with_page_number):
     from PIL import Image
     from app.ocr import engine, model_manager
     path = tmp_path / 'sideways.pdf'
@@ -1777,6 +1852,8 @@ def test_rotated_cover_is_read_upright_and_continuation_only_checks_direction(tm
         for _ in range(2):
             page = doc.new_page(width=550, height=400)
             page.insert_image(page.rect, stream=tile.tobytes('png'), keep_proportion=False)
+        if with_page_number:
+            page.insert_text((40, 380), '2')
         doc.save(path)
 
     calls = []
@@ -1825,6 +1902,7 @@ def test_rotated_cover_is_read_upright_and_continuation_only_checks_direction(tm
     monkeypatch.setattr(Reader, 'page_turn', lambda *args: None)
     result, = recognize_groups(store, pages, [[0, 1]], rules, manual_turns={0: 90})
     assert dict(result.turns) == {0: 90, 1: None} and '页面方向' in result.review
+    assert result.stem == 'SHEET_ZX-8'
     assert ('第 2 页', 'direction') in result.issues
     store.close_except(set())
 

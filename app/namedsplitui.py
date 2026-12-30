@@ -71,14 +71,14 @@ def add_header(data, index, key, header):
 
 
 def orientation_box(prefs):
-    box = QCheckBox(tr('自动转正'))
-    box.setToolTip(tr('按文字方向转正扫描页，只影响预览和拆分副本。保留手动旋转的页面。'))
+    box = QCheckBox(tr('逐页自动转正'))
+    box.setToolTip(tr('逐页判断文字方向，包括不参与命名的页面。保留手动旋转，只调整预览和输出副本。'))
     box.setChecked(prefs.value('split/autoRotate', True, type=bool))
     return box
 
 
 def split_folder_box(prefs):
-    box = QCheckBox(tr('新建拆分文件夹'))
+    box = QCheckBox(tr('新建输出文件夹'))
     box.setChecked(prefs.value('split/newFolder', True, type=bool))
     box.setToolTip(tr('取消勾选后，直接保存到原文件夹或所选位置。同名文件自动编号。'))
     return box
@@ -161,7 +161,7 @@ class NamingSettings(QDialog):
         layout.addWidget(rules)
         self.auto_rotate = orientation_box(self.prefs)
         layout.addWidget(self.auto_rotate)
-        self.review = QCheckBox(tr('每次拆分前核对文件名'))
+        self.review = QCheckBox(tr('每次输出前核对文件名'))
         self.review.setChecked(self.prefs.value('split/review', False, type=bool))
         layout.addWidget(self.review)
         self.choose_parent = QCheckBox(tr('每次选择输出位置'))
@@ -178,7 +178,9 @@ class NamingSettings(QDialog):
         install.clicked.connect(lambda: install_local_runtime(self))
         components.addWidget(install)
         layout.addLayout(components)
-        self.start = buttons(self, layout, tr('识别命名并拆分') if start else tr('保存'))
+        whole = start and host.split_options.whole.isChecked()
+        action = tr('识别并重命名') if whole else tr('识别命名并拆分')
+        self.start = buttons(self, layout, action if start else tr('保存'))
         self.start.setDefault(True)
         self.config, self.profiles = '', ()
         self.set_path(error=initial_error)
@@ -368,7 +370,8 @@ class ReviewNames(QDialog):
             rotate.clicked.connect(lambda _, degrees=angle: self.rotate(degrees))
             info.addWidget(rotate)
         layout.addLayout(info)
-        buttons(self, layout, tr('拆分为 {p0} 个文件', p0=len(items))).setDefault(True)
+        action = tr('另存副本') if len(items) == 1 else tr('拆分为 {p0} 个文件', p0=len(items))
+        buttons(self, layout, action).setDefault(True)
         table.setCurrentIndex(self.model.index(self.model.pending[0] if count else 0, 1))
         self.model.dataChanged.connect(self._show_issue)
 
@@ -505,8 +508,9 @@ def _output_parent(host, pages):
     return parent
 
 
-def _new_folder(parent, source):
-    title = safe_stem(Path(source).stem) + '_' + tr('拆分') if source else tr('拆分')
+def _new_folder(parent, source, whole=False):
+    suffix = tr('重命名') if whole else tr('拆分')
+    title = safe_stem(Path(source).stem) + '_' + suffix if source else suffix
     number = 1
     while True:
         path = parent / (title if number == 1 else f'{title} ({number})')
@@ -548,14 +552,14 @@ def open_studio(host, *, settings=None):
                 return None
             open_named_split(host, profiles=dialog.profiles, groups=dialog.output_groups,
                              config_path=dialog.path if dialog.original == dialog.data else '',
-                             previews=dialog.matches, manual_turns=dialog.output_turns)
+                             previews=dialog.matches, manual_turns=dialog.output_turns, whole=dialog.whole)
         return dialog.saved_path
     finally:
         dialog.deleteLater()
 
 
 def open_named_split(host, *, settings=False, profiles=None, groups=None, previews=None, manual_turns=None,
-                     config_path=''):
+                     config_path='', whole=False):
     if not settings and (not host.ws.pages or not host._allow_operation('modify')
                          or not host._allow_operation('copy')):
         return
@@ -581,6 +585,7 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
     try:
         if groups is None:
             groups = host._split_groups()
+            whole = host.split_options.whole.isChecked()
         pages = list(host.ws.pages)
         source = host.ws.path
         parent = _output_parent(host, pages)
@@ -590,7 +595,7 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
         if previews and all(tuple(group) in previews for group in groups):
             items = [previews[tuple(group)] for group in groups]
         else:
-            items = run_operation(host, tr('识别命名并拆分'), lambda progress, cancel:
+            items = run_operation(host, tr('识别并重命名') if whole else tr('识别命名并拆分'), lambda progress, cancel:
                                   recognize_groups(host.store, pages, groups, profiles, progress, cancel,
                                                    previews=previews, auto_rotate=auto_rotate,
                                                    manual_turns=manual_turns),
@@ -614,13 +619,14 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
         else:
             names = unique_stems(item.stem for item in items)
         create_folder = prefs.value('split/newFolder', True, type=bool)
-        folder = _new_folder(parent, source) if create_folder else parent
+        folder = _new_folder(parent, source, whole) if create_folder else parent
         try:
             dests = ([str(folder / (name + '.pdf')) for name in names] if create_folder
                      else _flat_destinations(folder, names))
             if any(host.ws.blocks_export_to(dest) for dest in dests):
                 raise PdfError(tr('不能覆盖来源'))
-            results = host._write_pdf(pages, None, tr('拆分 PDF'), groups=groups, dests=dests, create_only=True)
+            title = tr('另存副本') if whole else tr('拆分 PDF')
+            results = host._write_pdf(pages, None, title, groups=groups, dests=dests, create_only=True)
         finally:
             # Only an empty folder created by this operation can be removed.
             if create_folder:
@@ -644,4 +650,4 @@ def open_named_split(host, *, settings=False, profiles=None, groups=None, previe
         if box.clickedButton() is install:
             install_local_runtime(host)
     except (OSError, ValueError, PdfError, RuntimeError) as exc:
-        QMessageBox.warning(host, tr('拆分失败'), str(exc))
+        QMessageBox.warning(host, tr('导出失败') if whole else tr('拆分失败'), str(exc))

@@ -170,8 +170,8 @@ class WorkflowBatch:
         self._read = self._pipeline.find('read')
         full_ocr = self._pipeline.find('ocr')
         if full_ocr and full_ocr['rotate'] and full_ocr.get('scope','all') == 'all' and self._read:
-            # Coordinates now refer to the already oriented OCR copy.
-            self._read = dict(self._read, rotate=False)
+            # Pages skipped because they already have text still need a direction check.
+            self._read = dict(self._read, rotate=True)
         files = set()
         for i, source in enumerate(paths):
             check_cancel(cancel)
@@ -257,15 +257,18 @@ class WorkflowBatch:
         pages = records[0]['pages']
         try:
             groups = [r['group'] for r in records]
+            # The searchable copy already contains these corrections. An explicit
+            # zero protects them from a second turn, unless the user adjusts one.
+            fixed = {i: 0 for r in records for i in r.get('ocr_oriented', ())} | manual
             if self._read.get('profile'):
                 self._unchanged(records[0])
                 original = records[0]['path']
-                args = (pages[0].source_path, password, self._read, groups, manual, profile_index)
+                args = (pages[0].source_path, password, self._read, groups, fixed, profile_index)
                 items = self.recognition.run('fields', args, file_report(progress, Path(original).name), cancel)
                 self._unchanged(records[0])
             else:
                 items = recognize_groups(self.store, pages, groups, profiles, progress, cancel,
-                                         auto_rotate=self._read.get('rotate', True), manual_turns=manual)
+                                         auto_rotate=self._read.get('rotate', True), manual_turns=fixed)
         except OperationCancelled:
             raise
         except RecognitionUnavailable as exc:

@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog,
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from app.exportdialogs import buttons, hint
+from app.filesplitui import SPLIT_MODES, output_groups
 from app.i18n import tr
 from app.icons import toolbar_icon
 from app.namedsplitui import (ConfigPicker, add_header, config_error, field_reason, orientation_box,
@@ -309,6 +310,7 @@ def _new_profile():
 class _AutoMatch(QThread):
     """Serialize preview jobs and release the optional OCR process when idle."""
     ready = pyqtSignal(object, object, object)
+    reading = pyqtSignal(object, int)
 
     def __init__(self, store, pages):
         super().__init__()
@@ -329,7 +331,8 @@ class _AutoMatch(QThread):
                 while not cancelled():
                     token, group, profiles, auto_rotate, manual = request
                     try:
-                        result = read(group, profiles, auto_rotate, manual)
+                        result = read(group, profiles, auto_rotate, manual,
+                                      report=lambda page: self.reading.emit(token, page))
                     except OperationCancelled:
                         break
                     except Exception as exc:
@@ -391,6 +394,7 @@ class NamingStudio(QDialog):
         self._resume.timeout.connect(self._resume_match)
         self._matcher = _AutoMatch(host.store, self.pages)
         self._matcher.ready.connect(self._matched, Qt.ConnectionType.QueuedConnection)
+        self._matcher.reading.connect(self._reading_page, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self._matcher.shutdown)
         self.setWindowTitle(tr('识别命名并拆分'))
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
@@ -708,8 +712,8 @@ class NamingStudio(QDialog):
 
     def build_footer(self, layout):
         opts = self.host.split_options
-        self.mode = _combo(tr('拆分文件'), [opts.each.text(), opts.every.text(), opts.range_mode.text()])
-        self.mode.setFixedWidth(180)
+        self.mode = _combo(tr('拆分方式'), [opts.mode_group.button(i).text() for i in range(len(SPLIT_MODES))])
+        self.mode.setFixedWidth(206)
         self.mode.setCurrentIndex(opts.mode_group.checkedId())
         self.step = ClearSpinBox()
         self.step.setRange(1, 1000000)
@@ -728,8 +732,8 @@ class NamingStudio(QDialog):
         self.run_button.setVisible(self.settings is None)
         if self.workflow_input is not None:
             source = self.workflow_input
-            self.mode.setCurrentIndex({'page': 0, 'file': 1, 'count': 1, 'range': 2}[source['mode']])
-            self.step.setValue(len(self.pages) if source['mode'] == 'file' else max(1, source['n']))
+            self.mode.setCurrentIndex(SPLIT_MODES.index(source['mode']))
+            self.step.setValue(max(1, source['n']))
             self.ranges.setText(source['range'])
             self.try_button.setText(tr('测试识别'))
             self.try_button.setToolTip(tr('先试一份，不写出文件'))
@@ -851,11 +855,25 @@ class NamingStudio(QDialog):
             self._batch_profiles = None
         self.try_button.setEnabled(bool(self.current_group))
 
+    def _reading_page(self, token, page):
+        if token is not self._request:
+            return
+        self._active_page = page
+        if self.settings is not None:
+            self.message(tr('正在处理第 {p0} 页', p0=page+1))
+        else:
+            self._progress()
+
     def _progress(self):
         total = len(self._groups)
         if not total or self.settings is not None or not self.path:
             return
-        if self._active or self._pending:
+        if self._active and len(self._active) > 1:
+            status = tr('正在处理第 {p0} 页', p0=self._active_page+1)
+            self.count.setFullText(status)
+            if self._show_group == self._active:
+                self.notice.setText(status)
+        elif self._active or self._pending:
             self.count.setFullText(tr('后台识别 {p0} / {p1} 份', p0=self._completed, p1=total))
         else:
             self.count.setFullText(tr('已识别 {p0} / {p1} 份', p0=self._completed, p1=total))
@@ -863,8 +881,8 @@ class NamingStudio(QDialog):
             if self._active is None:
                 self._finishing.complete()
             else:
-                self._finishing.update_progress(self._completed, total,
-                    tr('正在识别第 {p0} 页文字', p0=self._active[0]+1))
+                done, size = (self._active_page, len(self.pages)) if self.whole else (self._completed, total)
+                self._finishing.update_progress(done, size, tr('正在处理第 {p0} 页', p0=self._active_page+1))
 
     def _schedule(self, delay=120):
         if self.settings is not None or not self.isVisible() or not self.path or not self._groups:
@@ -947,15 +965,17 @@ class NamingStudio(QDialog):
             self.message(tr('请检查名称、页码、字段引用、正则表达式和输出格式。'))
             return
         self._active, _ = self._pending.popitem(last=False)
+        self._active_page = self._active[0]
         self._request = Event()
         if not self._matcher.isRunning():
             self._matcher.start()
         manual = {i: self.manual_turns[i] for i in self._active if i in self.manual_turns}
         group = self._active
         if self.workflow_input is not None:
-            # A cover-only template should not wait for rotation checks on every attachment.
-            last = max((end for p in profiles for _, end in p.pages), default=1)
-            if all(p.pages for p in profiles):
+            # With auto-rotation the preview needs all pages, even for a
+            # cover-only naming rule. Empty layouts still preview one sheet.
+            if not self.auto_rotate.isChecked() and all(p.pages for p in profiles):
+                last = max(end for p in profiles for _, end in p.pages)
                 group = group[:max(last, self.relative)]
             if self._live_index is not None and self.auto_rotate.isChecked():
                 manual.update({i: self._turns[i] for i in group
@@ -1274,22 +1294,25 @@ class NamingStudio(QDialog):
     def change_page(self, *_):
         self.flush()
         previous = self.current_group
-        mode = self.mode.currentIndex()
-        self.step.setVisible(self.workflow_input is None and mode == 1)
-        self.ranges.setVisible(self.workflow_input is None and mode == 2)
+        mode = SPLIT_MODES[self.mode.currentIndex()]
+        self.step.setVisible(self.workflow_input is None and mode == 'count')
+        self.ranges.setVisible(self.workflow_input is None and mode == 'range')
+        label = tr('识别并重命名') if mode == 'file' else tr('开始拆分')
+        self.run_button.setText(label)
+        self.run_button.setAccessibleName(label)
+        self.run_button.setToolTip(label)
         index = self.page.value()-1
         self.prev.setEnabled(index > 0)
         self.next.setEnabled(index+1 < len(self.pages))
         self.relative = 1
         self.current_group = []
         n = len(self.pages)
-        step = self.step.value() if mode == 1 else 1
-        scope = (mode, self.ranges.text() if mode == 2 else step)
+        step = self.step.value() if mode == 'count' else 1
+        scope = (mode, self.ranges.text() if mode == 'range' else step)
         changed = scope != self._scope
         try:
             if changed:
-                groups = (parse_range_segments(self.ranges.text(), n) if mode == 2 else
-                          [list(range(start, min(start+step, n))) for start in range(0, n, step)])
+                groups = output_groups(mode, n, step, self.ranges.text())
                 self._scope, self._groups = scope, groups
                 self._copies = Counter(map(tuple, groups))
                 self.matches = {k: v for k, v in self.matches.items() if k in self._copies}
@@ -1301,10 +1324,13 @@ class NamingStudio(QDialog):
                 if self._active is not None:
                     self._pending = OrderedDict.fromkeys(k for k in self._copies
                                                         if k not in self.matches and k != self._active)
-            self.current_group = (next((g for g in self._groups if index in g), []) if mode == 2
-                                  else self._groups[index//step])
-            if self.current_group:
-                self.relative = self.current_group.index(index)+1
+            if mode == 'range':
+                self.current_group = next((g for g in self._groups if index in g), [])
+                if self.current_group:
+                    self.relative = self.current_group.index(index)+1
+            else:
+                self.current_group = self._groups[0 if mode == 'file' else index//step]
+                self.relative = index - self.current_group[0] + 1
             self.count.setFullText(tr('预计输出 {p0} 个文件', p0=len(self._groups)))
             self.run_button.setEnabled(True)
         except ValueError as exc:
@@ -1764,26 +1790,27 @@ class NamingStudio(QDialog):
     def run(self):
         if not self.validate():
             return
-        if self.data != self.original and not self.confirm(tr('仅本次拆分使用这些修改？如需保留，请先保存修改。')):
+        if self.data != self.original and not self.confirm(tr('仅本次输出使用这些修改？如需保留，请先保存修改。')):
             return
-        if self.path and self.settings is None:
-            self.host._window_settings.setValue('split/autoRotate', self.auto_rotate.isChecked())
         if not self._groups:
             return
         self.output_groups = self._groups
+        self.whole = SPLIT_MODES[self.mode.currentIndex()] == 'file'
         if self._timer.isActive() and self._pending:
             self._timer.stop()
             self._start_match()
         if self._active is not None and not self._finish_recognition():
             return
         if self.settings is None:
+            self.host._window_settings.setValue('split/autoRotate', self.auto_rotate.isChecked())
             self.host._window_settings.setValue('split/newFolder', self.new_folder.isChecked())
         self.accept()
 
     def _finish_recognition(self):
         # Keep the current process and in-flight document; the modal loop
         # continues to receive queued results without starting a second job.
-        dialog = self._finishing = TaskProgressDialog(tr('识别命名并拆分'), self, cancellable=True)
+        title = tr('识别并重命名') if self.whole else tr('识别命名并拆分')
+        dialog = self._finishing = TaskProgressDialog(title, self, cancellable=True)
         cancelled = False
 
         def stop():

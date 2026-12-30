@@ -65,6 +65,41 @@ def test_preview_native_read_and_profile_override(batch, tmp_path):
     assert b['item'] is untouched
 
 
+def test_searchable_step_leaves_skipped_pages_for_naming_rotation(batch, tmp_path, monkeypatch):
+    from app.ocr.contracts import OCRJobResult
+    from app.ocr import named_split
+    source = tmp_path / 'mixed.pdf'
+    with pymupdf.open() as doc:
+        for n, angle in enumerate((0, 90, 180)):
+            page = doc.new_page()
+            page.insert_text((72, 80), f'Invoice ID: A00{n}')
+            page.set_rotation(angle)
+        doc.save(source)
+
+    def search(operation, args, report, cancel):
+        assert operation == 'ocr'
+        path, target, indices, options = args
+        assert indices == (0, 1, 2) and options.auto_orient
+        with pymupdf.open(path) as doc:
+            doc[1].set_rotation(0)
+            doc.save(target)
+        return OCRJobResult(str(target), (1,), (0, 2), ())
+
+    seen = []
+    turn = named_split._Reader._continuation_turn
+    def track(reader, ref):
+        seen.append(ref.source_page)
+        return turn(reader, ref)
+
+    monkeypatch.setattr(batch.recognition, 'run', search)
+    monkeypatch.setattr(named_split._Reader, '_continuation_turn', track)
+    data = config(tmp_path / 'out', read=True)
+    data['steps'][0] = new_step('ocr')
+    row, = batch.prepare([source], data, parse_profiles([profile('Invoice')]), None, None)
+    assert not row['error'] and row['item'].stem == 'A000'
+    assert seen == [0, 2] and row['turns'] == {0: 0, 1: 0, 2: 180}
+
+
 def test_partial_commit_retry_preserves_source_and_manual_rotation(batch, tmp_path):
     root = tmp_path / 'archive'
     data = config(root)

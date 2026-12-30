@@ -7,6 +7,19 @@ from app.pagetoolsui import ClearSpinBox
 from app.workspace import parse_range_segments
 
 
+# Keep the existing radio IDs stable for the toolbar and workflow window.
+SPLIT_MODES = ('page', 'count', 'range', 'file')
+
+
+def output_groups(mode, count, step, ranges):
+    if mode == 'range':
+        return parse_range_segments(ranges, count)
+    if mode == 'file':
+        return [list(range(count))] if count else []
+    step = step if mode == 'count' else 1
+    return [list(range(start, min(start + step, count))) for start in range(0, count, step)]
+
+
 class SplitOptions(QWidget):
     changed = pyqtSignal()
 
@@ -28,8 +41,9 @@ class SplitOptions(QWidget):
         self.count.hide()
         self.every.toggled.connect(self.count.setVisible)
         self.range_mode = QRadioButton(tr('按页码范围'))
+        self.whole = QRadioButton(tr('不拆分（整份输出）'))
         self.mode_group = QButtonGroup(self)
-        for index, radio in enumerate((self.each, self.every, self.range_mode)):
+        for index, radio in enumerate((self.each, self.every, self.range_mode, self.whole)):
             self.mode_group.addButton(radio, index)
         self.each.setChecked(True)
         layout.addWidget(self.each)
@@ -46,6 +60,7 @@ class SplitOptions(QWidget):
         self.range.hide()
         self.range_mode.toggled.connect(self.range.setVisible)
         layout.addWidget(self.range)
+        layout.addWidget(self.whole)
         layout.addSpacing(4)
         self.feedback = QLabel('')
         self.feedback.setObjectName('exportFeedback')
@@ -89,11 +104,12 @@ class SplitOptions(QWidget):
         self._page_count, self._reason = count, reason
         self._validate()
 
+    @property
+    def mode(self):
+        return SPLIT_MODES[self.mode_group.checkedId()]
+
     def groups(self, count):
-        if self.range_mode.isChecked():
-            return parse_range_segments(self.range.text(), count)
-        step = self.count.value() if self.every.isChecked() else 1
-        return [list(range(start, min(start + step, count))) for start in range(0, count, step)]
+        return output_groups(self.mode, count, self.count.value(), self.range.text())
 
     def _changed(self):
         self._validate()
@@ -106,7 +122,9 @@ class SplitOptions(QWidget):
                 raise ValueError('请先打开 PDF')
             if self._reason:
                 raise ValueError(self._reason)
-            if self.range_mode.isChecked():
+            if self.whole.isChecked():
+                outputs = 1
+            elif self.range_mode.isChecked():
                 outputs = len(parse_range_segments(self.range.text(), self._page_count))
             else:
                 step = self.count.value() if self.every.isChecked() else 1
@@ -117,6 +135,11 @@ class SplitOptions(QWidget):
         self.button.setEnabled(not error)
         self.button.setToolTip(error)
         if self.host is not None:
+            whole = self.whole.isChecked()
+            self.button.setVisible(not whole)
+            label = tr('识别并重命名') if whole else tr('识别命名并拆分')
+            self.named.setText(label)
+            self.named.setAccessibleName(label)
             self.named.setEnabled(not error)
             self.named.setToolTip(error or tr('按规则命名，默认保存到原文件旁的新文件夹'))
         self.feedback.setText(error or summary)

@@ -3986,5 +3986,13 @@
   "查看结果": "View results",
   "查看详情": "View details",
   "跳过：{p0}": "Skipped: {p0}",
-  "转换结束": "Conversion finished"
+  "转换结束": "Conversion finished",
+  "不拆分（整份输出）": "Keep whole PDF",
+  "识别并重命名": "Read and rename",
+  "逐页自动转正": "Auto-rotate each page",
+  "逐页判断文字方向，包括不参与命名的页面。保留手动旋转，只调整预览和输出副本。": "Check the text direction on every page, including those not used for naming. Keep manual rotations. Only the preview and output copies change.",
+  "新建输出文件夹": "Create output folder",
+  "每次输出前核对文件名": "Always review names before saving",
+  "仅本次输出使用这些修改？如需保留，请先保存修改。": "Use these changes for this export only? Save the changes first to keep them.",
+  "正在处理第 {p0} 页": "Processing page {p0}"
 }

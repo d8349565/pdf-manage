@@ -66,10 +66,10 @@
     "app/compression.py:477"
   ],
   " 页": [
-    "app/filesplitui.py:24",
-    "app/namingstudio.py:717",
+    "app/filesplitui.py:37",
+    "app/namingstudio.py:721",
     "app/pagetoolsui.py:258",
-    "app/workflownaming.py:332"
+    "app/workflownaming.py:333"
   ],
   "+": [
     "app/shortcutcommands.py:compression.zoom_in"
@@ -465,7 +465,7 @@
   ],
   "_副本": [
     "app/naminglibrary.py:136",
-    "app/namingstudio.py:1720",
+    "app/namingstudio.py:1746",
     "app/workflowui.py:946"
   ],
   "_副本.pdf": [
@@ -614,7 +614,7 @@
   "{p0} 需要密码": [
     "app/printing.py:1524",
     "app/ui.py:8074",
-    "app/workflownaming.py:112",
+    "app/workflownaming.py:113",
     "app/workflowui.py:118"
   ],
   "{p0} 页": [
@@ -746,7 +746,7 @@
     "app/shortcutcommands.py:tabs.previous"
   ],
   "上一个样本": [
-    "app/workflownaming.py:313"
+    "app/workflownaming.py:314"
   ],
   "上一句": [
     "app/readaloudui.py:40"
@@ -787,7 +787,7 @@
     "app/editingui.py:2231",
     "app/mergeopenui.py:277",
     "app/mergeopenui.py:278",
-    "app/namingstudio.py:447",
+    "app/namingstudio.py:451",
     "app/pagecropui.py:186",
     "app/pagesplitui.py:294",
     "app/ui.py:4783",
@@ -836,13 +836,13 @@
     "app/pagecropui.py:164"
   ],
   "上边距": [
-    "app/namingstudio.py:656"
+    "app/namingstudio.py:660"
   ],
   "下一个标签页": [
     "app/shortcutcommands.py:tabs.next"
   ],
   "下一个样本": [
-    "app/workflownaming.py:314"
+    "app/workflownaming.py:315"
   ],
   "下一句": [
     "app/readaloudui.py:42"
@@ -881,7 +881,7 @@
     "app/editingui.py:2232",
     "app/mergeopenui.py:287",
     "app/mergeopenui.py:288",
-    "app/namingstudio.py:448",
+    "app/namingstudio.py:452",
     "app/pagecropui.py:187",
     "app/pagesplitui.py:295",
     "app/readaloudui.py:60",
@@ -962,6 +962,10 @@
   "不含原文件、密码或本机输出路径。分享前请检查条件和固定文字。": [
     "app/workflowtransfer.py:153"
   ],
+  "不拆分（整份输出）": [
+    "app/filesplitui.py:44",
+    "app/workflownaming.py:324"
+  ],
   "不拆开，只改文件名": [
     "app/workflow_web/editor.js:1016"
   ],
@@ -994,11 +998,11 @@
     "app/imaging.py:231"
   ],
   "不能覆盖来源": [
-    "app/namedsplitui.py:622",
+    "app/namedsplitui.py:627",
     "app/ui.py:8900",
     "app/ui.py:8986",
     "app/ui.py:9142",
-    "app/workflowjobs.py:412"
+    "app/workflowjobs.py:415"
   ],
   "不透明度": [
     "app/watermarkui.py:213"
@@ -1260,7 +1264,7 @@
     "app/workflow_web/editor.js:897"
   ],
   "仅当前样本": [
-    "app/workflownaming.py:341"
+    "app/workflownaming.py:342"
   ],
   "仅当前页": [
     "app/textboxui.py:210"
@@ -1274,8 +1278,8 @@
   "仅改变阅读显示，保存、导出和打印仍用原色。\n图片、扫描页和批注也会按明暗换色，不单独识别文字。": [
     "app/readingcolors.py:271"
   ],
-  "仅本次拆分使用这些修改？如需保留，请先保存修改。": [
-    "app/namingstudio.py:1767"
+  "仅本次输出使用这些修改？如需保留，请先保存修改。": [
+    "app/namingstudio.py:1793"
   ],
   "仅正面": [
     "app/printing.py:2488"
@@ -1291,16 +1295,16 @@
     "app/outputui.py:444"
   ],
   "仅试读当前方案": [
-    "app/namingstudio.py:527"
+    "app/namingstudio.py:531"
   ],
   "仅跳过含这些文字的值": [
-    "app/namingstudio.py:225"
+    "app/namingstudio.py:226"
   ],
   "仅重试方案“{p0}”中有此提示的 {p1} 份文件。手动修改的文件名会保留。": [
-    "app/namedsplitui.py:422"
+    "app/namedsplitui.py:425"
   ],
   "仅随配置保存，不参与识别。": [
-    "app/namingstudio.py:187"
+    "app/namingstudio.py:188"
   ],
   "仅页眉和页脚": [
     "app/outputui.py:455"
@@ -1327,7 +1331,7 @@
     "app/editingui.py:1205"
   ],
   "从匹配行开始查找标签": [
-    "app/namingstudio.py:223"
+    "app/namingstudio.py:224"
   ],
   "从头听": [
     "app/readaloudui.py:61"
@@ -1338,7 +1342,7 @@
     "app/workflow_web/editor.js:1146"
   ],
   "从当前配置中移除这套方案？": [
-    "app/namingstudio.py:1596"
+    "app/namingstudio.py:1622"
   ],
   "从文件插入": [
     "app/editingui.py:1204"
@@ -1495,10 +1499,10 @@
   ],
   "例如 1-3,5": [
     "app/exportdialogs.py:641",
-    "app/namingstudio.py:720",
+    "app/namingstudio.py:724",
     "app/ui.py:5152",
     "app/watermarkui.py:268",
-    "app/workflownaming.py:335",
+    "app/workflownaming.py:336",
     "app/workflow_web/editor.js:1077"
   ],
   "例如 1-3,5,8": [
@@ -1525,7 +1529,7 @@
     "app/workflow_web/editor.js:1654"
   ],
   "例如：发票号码": [
-    "app/namingstudio.py:570"
+    "app/namingstudio.py:574"
   ],
   "例如：项目名称": [
     "app/workflowfields.py:123"
@@ -1565,7 +1569,7 @@
   ],
   "保存": [
     "app/editingui.py:130",
-    "app/namedsplitui.py:181",
+    "app/namedsplitui.py:183",
     "app/settingsui.py:994",
     "app/shortcutui.py:268",
     "app/translation/ui.py:811",
@@ -1607,7 +1611,7 @@
     "app/savesettings.py:194"
   ],
   "保存修改": [
-    "app/namingstudio.py:426",
+    "app/namingstudio.py:430",
     "app/seamstampui.py:552",
     "app/watermarkui.py:542",
     "app/shortcutcommands.py:note.save"
@@ -1670,7 +1674,7 @@
     "app/colorcleanupui.py:1670"
   ],
   "保存并使用": [
-    "app/namingstudio.py:739"
+    "app/namingstudio.py:743"
   ],
   "保存并启用": [
     "app/translation/ui.py:759",
@@ -1783,7 +1787,7 @@
     "app/workflowreview.py:40"
   ],
   "保留测试样本": [
-    "app/workflownaming.py:350"
+    "app/workflownaming.py:351"
   ],
   "保留混合样式": [
     "app/editingui.py:3309"
@@ -1894,7 +1898,7 @@
     "app/colorcleanupui.py:904"
   ],
   "先试一份，不写出文件": [
-    "app/namingstudio.py:735"
+    "app/namingstudio.py:739"
   ],
   "先选一份 PDF，再用鼠标框住日期、单位或编号。": [
     "app/workflow_web/editor.js:1138"
@@ -1971,10 +1975,10 @@
     "app/recentui.py:1415"
   ],
   "全部样本": [
-    "app/workflownaming.py:342"
+    "app/workflownaming.py:343"
   ],
   "全部样本（{p0} 个 PDF）": [
-    "app/workflownaming.py:373"
+    "app/workflownaming.py:374"
   ],
   "全部类型": [
     "app/colorcleanupui.py:1025"
@@ -2012,7 +2016,7 @@
     "app/naminglibrary.py:100"
   ],
   "共 {p0} 份，{p1} 份待核对。双击文件名可修改，同名自动编号。": [
-    "app/namedsplitui.py:378"
+    "app/namedsplitui.py:381"
   ],
   "共 {p0} 张。列表顺序就是页序，可拖动或用上移/下移调整。": [
     "app/exportdialogs.py:449"
@@ -2063,7 +2067,7 @@
     "app/contributionui.py:85",
     "app/editingui.py:119",
     "app/namingdiagnostics.py:93",
-    "app/namingstudio.py:747",
+    "app/namingstudio.py:751",
     "app/outputui.py:551",
     "app/rasterui.py:189",
     "app/readaloudui.py:118",
@@ -2309,8 +2313,8 @@
   "分隔符": [
     "app/namingcomposer.py:140",
     "app/namingcomposer.py:165",
-    "app/namingstudio.py:170",
     "app/namingstudio.py:171",
+    "app/namingstudio.py:172",
     "app/workflow_web/editor.js:1615"
   ],
   "分隔符不能包含路径符号、花括号或文件名禁用字符。": [
@@ -2384,7 +2388,7 @@
     "app/imageui.py:179",
     "app/naminglibrary.py:43",
     "app/naminglibrary.py:157",
-    "app/namingstudio.py:599",
+    "app/namingstudio.py:603",
     "app/ui.py:5121",
     "app/workflowui.py:371",
     "app/workflowui.py:988",
@@ -2410,7 +2414,7 @@
     "app/imageui.py:181"
   ],
   "删除字段及其识别框和命名占位符？": [
-    "app/namingstudio.py:1566"
+    "app/namingstudio.py:1592"
   ],
   "删除当前工作流？原文件和命名配置会保留。": [
     "app/workflowui.py:988"
@@ -2437,7 +2441,7 @@
     "app/editingui.py:1372"
   ],
   "删除方案": [
-    "app/namingstudio.py:534"
+    "app/namingstudio.py:538"
   ],
   "删除条件": [
     "app/workflow_web/editor.js:1522"
@@ -2446,7 +2450,7 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "删除框": [
-    "app/namingstudio.py:651"
+    "app/namingstudio.py:655"
   ],
   "删除水印": [
     "app/watermarkui.py:846"
@@ -2478,7 +2482,7 @@
     "app/workflow_web/editor.js:1512"
   ],
   "到匹配行前停止": [
-    "app/namingstudio.py:224"
+    "app/namingstudio.py:225"
   ],
   "到达表尾": [
     "app/namingdiagnostics.py:20"
@@ -2544,8 +2548,8 @@
   ],
   "加密 PDF": [
     "app/ui.py:8073",
-    "app/workflownaming.py:111",
-    "app/workflowrun.py:533",
+    "app/workflownaming.py:112",
+    "app/workflowrun.py:531",
     "app/workflowui.py:118",
     "app/workflowui.py:1132"
   ],
@@ -2608,14 +2612,14 @@
   "匹配关键词": [
     "app/namedsplitui.py:149",
     "app/naminglibrary.py:48",
-    "app/namingstudio.py:578"
+    "app/namingstudio.py:582"
   ],
   "匹配开始标记": [
     "app/namingdiagnostics.py:20"
   ],
   "匹配方案": [
-    "app/namedsplitui.py:254",
-    "app/namingstudio.py:536"
+    "app/namedsplitui.py:256",
+    "app/namingstudio.py:540"
   ],
   "匹配标签": [
     "app/namingdiagnostics.py:18"
@@ -2675,7 +2679,7 @@
     "app/annotcropui.py:39"
   ],
   "区域文本": [
-    "app/namingstudio.py:151"
+    "app/namingstudio.py:152"
   ],
   "单个 PDF 的大小上限": [
     "app/workflow_web/editor.js:792"
@@ -2794,7 +2798,7 @@
     "app/compression.py:348"
   ],
   "压缩后仍有 {p0}，未保存。请精简原件后重试。": [
-    "app/workflowjobs.py:429",
+    "app/workflowjobs.py:432",
     "app/workflowprint.py:145",
     "app/workflowui.py:70"
   ],
@@ -2855,15 +2859,15 @@
   ],
   "原件保留。副本保留签章外观，不含原数字签名。": [
     "app/ui.py:8446",
-    "app/workflowjobs.py:379",
-    "app/workflowjobs.py:403",
+    "app/workflowjobs.py:382",
+    "app/workflowjobs.py:406",
     "app/workflowreview.py:430"
   ],
   "原件签名结构无法确认。副本只保存页面影像，不保留数字签名效力。": [
     "app/rasterui.py:45"
   ],
   "原列表（{p0} 个 PDF）": [
-    "app/workflownaming.py:340"
+    "app/workflownaming.py:341"
   ],
   "原加密不能沿用 · 请选择输出保护": [
     "app/ui.py:8182",
@@ -2969,7 +2973,7 @@
     "app/scanwhiteui.py:286"
   ],
   "去掉前缀": [
-    "app/namingstudio.py:172"
+    "app/namingstudio.py:173"
   ],
   "去水印 删除水印 加水印": [
     "app/commandui.py:86"
@@ -3152,9 +3156,9 @@
     "app/imagequick.py:217",
     "app/mergeopenui.py:304",
     "app/mosaicui.py:100",
-    "app/namedsplitui.py:428",
-    "app/namedsplitui.py:642",
-    "app/namingstudio.py:741",
+    "app/namedsplitui.py:431",
+    "app/namedsplitui.py:648",
+    "app/namingstudio.py:745",
     "app/pagecropui.py:204",
     "app/pagesplitui.py:317",
     "app/pagetoolsui.py:291",
@@ -3262,6 +3266,8 @@
     "app/settingsui.py:787"
   ],
   "另存副本": [
+    "app/namedsplitui.py:373",
+    "app/namedsplitui.py:628",
     "app/ui.py:8200",
     "app/ui.py:8175"
   ],
@@ -3288,7 +3294,7 @@
     "app/ui.py:8459"
   ],
   "另存并使用": [
-    "app/workflownaming.py:465"
+    "app/workflownaming.py:466"
   ],
   "另存新文件，保留签名外观；不保留原数字签名验证结构。": [
     "app/signatureui.py:82"
@@ -3303,14 +3309,14 @@
     "app/shortcutcommands.py:cleanup.apply"
   ],
   "另存规则并返回": [
-    "app/workflownaming.py:456"
+    "app/workflownaming.py:457"
   ],
   "另存配置…": [
-    "app/namingstudio.py:1721",
-    "app/namingstudio.py:431"
+    "app/namingstudio.py:1747",
+    "app/namingstudio.py:435"
   ],
   "另存配置并使用": [
-    "app/workflownaming.py:459"
+    "app/workflownaming.py:460"
   ],
   "另存附件": [
     "app/attachmentui.py:70",
@@ -3370,10 +3376,10 @@
     "app/recentui.py:1518"
   ],
   "只生成流程": [
-    "app/workflownaming.py:241"
+    "app/workflownaming.py:242"
   ],
   "只看待核对项": [
-    "app/namedsplitui.py:318"
+    "app/namedsplitui.py:320"
   ],
   "只读": [
     "app/ui.py:4553"
@@ -3466,7 +3472,7 @@
     "app/workflow_web/editor.js:809"
   ],
   "可选择方案查看规则，拆分时仍按每份首页自动匹配。": [
-    "app/namingstudio.py:1047"
+    "app/namingstudio.py:1067"
   ],
   "可重试，或前往 Gitee 手动更新。": [
     "app/updateui.py:642"
@@ -3522,7 +3528,7 @@
     "app/outputui.py:49",
     "app/workflowlibrary.py:250",
     "app/workflowreview.py:847",
-    "app/workflowrun.py:313",
+    "app/workflowrun.py:311",
     "app/workflow_web/editor.js:1025"
   ],
   "各边裁掉的比例": [
@@ -3553,7 +3559,7 @@
     "app/mergeopenui.py:429"
   ],
   "合并同一单元格内的换行": [
-    "app/namingstudio.py:234"
+    "app/namingstudio.py:235"
   ],
   "合并同页选区": [
     "app/annotcropui.py:230"
@@ -3633,7 +3639,7 @@
     "app/seamstampui.py:563"
   ],
   "同时保存到当前配置": [
-    "app/namedsplitui.py:424"
+    "app/namedsplitui.py:427"
   ],
   "同时显示原文": [
     "app/translation/ui.py:2272"
@@ -3660,10 +3666,10 @@
     "app/workflowfields.py:230"
   ],
   "名称（截到下一标签）": [
-    "app/namingstudio.py:219"
+    "app/namingstudio.py:220"
   ],
   "后台识别 {p0} / {p1} 份": [
-    "app/namingstudio.py:859"
+    "app/namingstudio.py:877"
   ],
   "向内裁一点": [
     "app/scanwhiteui.py:293",
@@ -3671,16 +3677,16 @@
     "app/shortcutcommands.py:whitening.inset"
   ],
   "向右旋转 90°": [
-    "app/namedsplitui.py:365",
-    "app/namingstudio.py:452",
+    "app/namedsplitui.py:367",
+    "app/namingstudio.py:456",
     "app/ui.py:3685",
     "app/workflowreview.py:282",
     "app/shortcutcommands.py:pages.rotate_right",
     "app/shortcutcommands.py:pages.rotate_right"
   ],
   "向左旋转 90°": [
-    "app/namedsplitui.py:365",
-    "app/namingstudio.py:451",
+    "app/namedsplitui.py:367",
+    "app/namingstudio.py:455",
     "app/ui.py:3684",
     "app/workflowreview.py:281",
     "app/shortcutcommands.py:pages.rotate_left",
@@ -3704,26 +3710,26 @@
     "app/recentui.py:1048"
   ],
   "命名格式": [
-    "app/namingstudio.py:579",
+    "app/namingstudio.py:583",
     "app/settingsui.py:832",
     "app/ui.py:5156",
     "app/workflowui.py:143"
   ],
   "命名设置": [
-    "app/filesplitui.py:63",
-    "app/filesplitui.py:64",
+    "app/filesplitui.py:78",
+    "app/filesplitui.py:79",
     "app/namedsplitui.py:122"
   ],
   "命名配置": [
     "app/namedsplitui.py:91",
     "app/namedsplitui.py:148",
-    "app/namedsplitui.py:193",
+    "app/namedsplitui.py:195",
     "app/namingconfig.py:74",
     "app/naminglibrary.py:117",
-    "app/namingstudio.py:1107",
-    "app/namingstudio.py:1695",
-    "app/namingstudio.py:1697",
-    "app/namingstudio.py:1699",
+    "app/namingstudio.py:1127",
+    "app/namingstudio.py:1721",
+    "app/namingstudio.py:1723",
+    "app/namingstudio.py:1725",
     "app/workflowui.py:213",
     "app/workflowui.py:758",
     "app/workflowui.py:878",
@@ -3961,7 +3967,7 @@
     "app/translation/ui.py:2259"
   ],
   "在原页框选取名": [
-    "app/namingstudio.py:565"
+    "app/namingstudio.py:569"
   ],
   "在右侧栏显示译文": [
     "app/translation/ui.py:2257"
@@ -3970,10 +3976,10 @@
     "app/annotcropui.py:207"
   ],
   "在左侧拖框选中文字，松手选择字段。只框要保留的值，避开左边的标签。": [
-    "app/namingstudio.py:519"
+    "app/namingstudio.py:523"
   ],
   "在左侧直接框选日期、单位或编号": [
-    "app/namingstudio.py:561"
+    "app/namingstudio.py:565"
   ],
   "在当前窗口新建标签页": [
     "app/settingsui.py:650"
@@ -3999,7 +4005,7 @@
     "app/printing.py:1785"
   ],
   "在执行窗口拖入要处理的 PDF。": [
-    "app/workflownaming.py:461",
+    "app/workflownaming.py:462",
     "app/workflowui.py:599"
   ],
   "在扫描件里查找和复制文字。": [
@@ -4030,8 +4036,8 @@
     "app/ui.py:3582"
   ],
   "在预览上单击或拖动添加方框，按 Esc 取消。": [
-    "app/namingstudio.py:1431",
-    "app/namingstudio.py:1404"
+    "app/namingstudio.py:1457",
+    "app/namingstudio.py:1430"
   ],
   "在预览中把印章拖到任意位置，右下角可调整大小。支持撤销；保存时另存副本。": [
     "app/seamstampui.py:561"
@@ -4047,7 +4053,7 @@
     "app/compression.py:466"
   ],
   "基本规则": [
-    "app/namingstudio.py:122"
+    "app/namingstudio.py:123"
   ],
   "基础按键说明": [
     "app/shortcutui.py:549",
@@ -4063,7 +4069,7 @@
     "app/translation/config.py:73"
   ],
   "填写相邻标签或表头原文": [
-    "app/namingstudio.py:226"
+    "app/namingstudio.py:227"
   ],
   "增加分支": [
     "app/workflow_web/editor.js:1692"
@@ -4168,7 +4174,7 @@
     "app/textselection.py:77"
   ],
   "复制方案": [
-    "app/namingstudio.py:533"
+    "app/namingstudio.py:537"
   ],
   "复制正文文字": [
     "app/shortcutcommands.py:reader.copy_text"
@@ -4188,7 +4194,7 @@
     "app/wordui.py:362"
   ],
   "复核阈值": [
-    "app/namingstudio.py:140"
+    "app/namingstudio.py:141"
   ],
   "复读已通过": [
     "app/namingdiagnostics.py:121"
@@ -4224,8 +4230,8 @@
     "app/seamstampui.py:556"
   ],
   "多项用顿号分隔": [
-    "app/namingstudio.py:577",
-    "app/namingstudio.py:176"
+    "app/namingstudio.py:581",
+    "app/namingstudio.py:177"
   ],
   "夜航": [
     "app/themes.py:night"
@@ -4286,13 +4292,13 @@
     "app/outputui.py:462"
   ],
   "如 1-3,5,7-9，每段一个文件": [
-    "app/filesplitui.py:44"
+    "app/filesplitui.py:58"
   ],
   "如 1-3,5；默认全部": [
     "app/exportdialogs.py:846"
   ],
   "如果位置会变，输入左边的标签。例如输入“发票号码”，提取它右边的值。": [
-    "app/namingstudio.py:568"
+    "app/namingstudio.py:572"
   ],
   "如果你因卖家声称“必须付费才能使用”而付款，请联系卖家核实并申请退款。": [
     "app/aboutui.py:243"
@@ -4328,19 +4334,19 @@
     "app/editingui.py:3242"
   ],
   "字段名称": [
-    "app/namingstudio.py:149",
-    "app/namingstudio.py:620",
+    "app/namingstudio.py:150",
+    "app/namingstudio.py:624",
     "app/workflow_web/editor.js:1504"
   ],
   "字段备注": [
-    "app/namingstudio.py:188"
+    "app/namingstudio.py:189"
   ],
   "字段规则": [
-    "app/namingstudio.py:101"
+    "app/namingstudio.py:102"
   ],
   "字段角色": [
-    "app/namingstudio.py:219",
-    "app/namingstudio.py:221"
+    "app/namingstudio.py:220",
+    "app/namingstudio.py:222"
   ],
   "存储位置": [
     "app/shortcutcommands.py:ocr.storage",
@@ -4526,8 +4532,8 @@
     "app/workflow_web/editor.js:1970"
   ],
   "定位标签或表头": [
-    "app/namingstudio.py:571",
-    "app/namingstudio.py:172"
+    "app/namingstudio.py:575",
+    "app/namingstudio.py:173"
   ],
   "定位签名页": [
     "app/signatureui.py:61",
@@ -4609,7 +4615,7 @@
     "app/pagegeometry.py:30"
   ],
   "宽度": [
-    "app/namingstudio.py:656"
+    "app/namingstudio.py:660"
   ],
   "宽度或高度超出 {p0} 边长上限。": [
     "app/imaging.py:114"
@@ -4661,7 +4667,7 @@
   ],
   "导入 OCR 包…": [
     "app/namedsplitui.py:177",
-    "app/namedsplitui.py:641",
+    "app/namedsplitui.py:647",
     "app/quickstartui.py:135",
     "app/workflowreview.py:428"
   ],
@@ -4703,9 +4709,9 @@
   ],
   "导入配置…": [
     "app/namedsplitui.py:132",
-    "app/namedsplitui.py:205",
-    "app/namingstudio.py:429",
-    "app/namingstudio.py:1072"
+    "app/namedsplitui.py:207",
+    "app/namingstudio.py:433",
+    "app/namingstudio.py:1092"
   ],
   "导入预览": [
     "app/shortcutui.py:527"
@@ -4717,8 +4723,8 @@
     "app/ui.py:8248"
   ],
   "导出全部方案…": [
-    "app/namingstudio.py:530",
-    "app/namingstudio.py:1713"
+    "app/namingstudio.py:534",
+    "app/namingstudio.py:1739"
   ],
   "导出内容": [
     "app/exportdialogs.py:828"
@@ -4737,15 +4743,16 @@
     "app/exportdialogs.py:740"
   ],
   "导出失败": [
-    "app/compression.py:776"
+    "app/compression.py:776",
+    "app/namedsplitui.py:653"
   ],
   "导出已保存的快捷键配置": [
     "app/shortcutui.py:533",
     "app/shortcutui.py:258"
   ],
   "导出当前方案…": [
-    "app/namingstudio.py:529",
-    "app/namingstudio.py:1713"
+    "app/namingstudio.py:533",
+    "app/namingstudio.py:1739"
   ],
   "导出当前页 PNG": [
     "app/scanwhiteui.py:360",
@@ -4763,9 +4770,9 @@
   ],
   "导出未完成": [
     "app/ui.py:8360",
-    "app/workflowjobs.py:395",
-    "app/workflowjobs.py:425",
-    "app/workflowrun.py:620"
+    "app/workflowjobs.py:398",
+    "app/workflowjobs.py:428",
+    "app/workflowrun.py:618"
   ],
   "导出结束": [
     "app/ui.py:8343"
@@ -4774,11 +4781,11 @@
     "app/exportdialogs.py:615"
   ],
   "将“{p0}”添加为“{p1}”的定位表头？": [
-    "app/namedsplitui.py:421",
+    "app/namedsplitui.py:424",
     "app/namingdiagnostics.py:117"
   ],
   "将命名格式应用到流程": [
-    "app/namingstudio.py:737"
+    "app/namingstudio.py:741"
   ],
   "将复制的 PDF、图片文件或截图粘贴为新页面；可先点击缩略图或页面间隙。": [
     "app/ui.py:3641"
@@ -4893,7 +4900,7 @@
     "app/ui.py:8969",
     "app/workflow.py:658",
     "app/workflowmodules.py:95",
-    "app/workflownaming.py:117",
+    "app/workflownaming.py:118",
     "app/workflowoutput.py:58",
     "app/workspace.py:108"
   ],
@@ -4910,7 +4917,7 @@
     "app/ui.py:6314"
   ],
   "工作区页面已变化，请重新打开识别命名并拆分。": [
-    "app/namedsplitui.py:547"
+    "app/namedsplitui.py:551"
   ],
   "工作模式": [
     "app/ui.py:3739",
@@ -4925,7 +4932,7 @@
     "app/workflowtemplates.py:257"
   ],
   "工作流已停止。已保存 {p0} 份副本，原件保留。": [
-    "app/workflowrun.py:628"
+    "app/workflowrun.py:626"
   ],
   "工作流模板": [
     "app/workflowtransfer.py:19",
@@ -4943,8 +4950,8 @@
     "app/workflowhost.py:184"
   ],
   "工作流输出": [
-    "app/workflowrun.py:315",
-    "app/workflowrun.py:498",
+    "app/workflowrun.py:313",
+    "app/workflowrun.py:496",
     "app/workflow_web/editor.js:1025"
   ],
   "工作流配置无效。": [
@@ -5031,7 +5038,7 @@
     "app/pagecropui.py:164"
   ],
   "左边距": [
-    "app/namingstudio.py:656"
+    "app/namingstudio.py:660"
   ],
   "差异 {p0}": [
     "app/pdfcompareui.py:483"
@@ -5055,13 +5062,13 @@
     "app/ui.py:8380"
   ],
   "已保存": [
-    "app/namingstudio.py:1753",
+    "app/namingstudio.py:1779",
     "app/ui.py:4576",
     "app/workflowui.py:983"
   ],
   "已保存 {p0} 份副本": [
     "app/workflowreview.py:836",
-    "app/workflowrun.py:591"
+    "app/workflowrun.py:589"
   ],
   "已保存 {p0} 份，跳过 {p1} 份，未完成 {p2} 份。": [
     "app/outputui.py:150"
@@ -5122,7 +5129,7 @@
     "app/ui.py:7502"
   ],
   "已写出 {p0} 个文件，工作区未改动": [
-    "app/namedsplitui.py:632",
+    "app/namedsplitui.py:638",
     "app/ui.py:9001"
   ],
   "已分割为 {p0} 页；可撤销。": [
@@ -5149,7 +5156,7 @@
   ],
   "已取消": [
     "app/compression.py:774",
-    "app/namingstudio.py:1795",
+    "app/namingstudio.py:1822",
     "app/outputui.py:153",
     "app/ui.py:8343",
     "app/ui.py:8292",
@@ -5160,14 +5167,14 @@
     "app/workflowreview.py:31",
     "app/workflowreview.py:659",
     "app/workflowreview.py:878",
-    "app/workflowrun.py:418",
-    "app/workflowrun.py:445",
-    "app/workflowrun.py:459",
-    "app/workflowrun.py:433",
-    "app/workflowrun.py:539",
-    "app/workflowrun.py:560",
-    "app/workflowrun.py:556",
-    "app/workflowrun.py:578",
+    "app/workflowrun.py:416",
+    "app/workflowrun.py:443",
+    "app/workflowrun.py:457",
+    "app/workflowrun.py:431",
+    "app/workflowrun.py:537",
+    "app/workflowrun.py:558",
+    "app/workflowrun.py:554",
+    "app/workflowrun.py:576",
     "app/workflowui.py:1152"
   ],
   "已取消任务。": [
@@ -5197,9 +5204,9 @@
     "app/workflowprint.py:284",
     "app/workflowprint.py:233",
     "app/workflowprint.py:97",
-    "app/workflowrun.py:596",
-    "app/workflowrun.py:617",
-    "app/workflowrun.py:581"
+    "app/workflowrun.py:594",
+    "app/workflowrun.py:615",
+    "app/workflowrun.py:579"
   ],
   "已取消打开，原文件未修改": [
     "app/ui.py:8002",
@@ -5238,7 +5245,7 @@
     "app/ui.py:8478"
   ],
   "已取消，已保存 {p0} 份副本。": [
-    "app/workflowrun.py:618"
+    "app/workflowrun.py:616"
   ],
   "已取消，页面未修改。": [
     "app/deskewui.py:256",
@@ -5324,7 +5331,7 @@
     "app/translation/ui.py:1382"
   ],
   "已存入纸序 PDF": [
-    "app/namingstudio.py:1211"
+    "app/namingstudio.py:1231"
   ],
   "已完成": [
     "app/workflowreview.py:31",
@@ -5349,7 +5356,7 @@
   ],
   "已导出": [
     "app/compression.py:770",
-    "app/namingstudio.py:1715",
+    "app/namingstudio.py:1741",
     "app/ui.py:8606"
   ],
   "已导出 Excel: {p0}": [
@@ -5376,7 +5383,7 @@
     "app/ui.py:4030"
   ],
   "已手动旋转": [
-    "app/namingstudio.py:772"
+    "app/namingstudio.py:776"
   ],
   "已抽取到 {p0}": [
     "app/ui.py:8915"
@@ -5461,10 +5468,10 @@
     "app/deskewui.py:254"
   ],
   "已统计 {p0} 份 · 另有 {p1} 个 PDF 待核对": [
-    "app/workflownaming.py:286"
+    "app/workflownaming.py:287"
   ],
   "已自动转正": [
-    "app/namingstudio.py:776"
+    "app/namingstudio.py:780"
   ],
   "已裁剪 {p0} 页，Ctrl+Z 可撤销。请另存副本。": [
     "app/pagecropui.py:298"
@@ -5473,7 +5480,7 @@
     "app/shortcutui.py:145"
   ],
   "已识别 {p0} / {p1} 份": [
-    "app/namingstudio.py:861"
+    "app/namingstudio.py:879"
   ],
   "已译 {p0}/{p1} 段": [
     "app/translation/ui.py:2673"
@@ -5485,14 +5492,14 @@
     "app/pagetoolsui.py:402"
   ],
   "已调整副本方向，请核对文件名。": [
-    "app/namedsplitui.py:482"
+    "app/namedsplitui.py:485"
   ],
   "已跳过": [
     "app/workflowreview.py:31"
   ],
   "已跳过 {p0} 份": [
     "app/workflowreview.py:836",
-    "app/workflowrun.py:607"
+    "app/workflowrun.py:605"
   ],
   "已跳过无法识别的命令：": [
     "app/shortcuts.py:170"
@@ -5561,7 +5568,7 @@
     "app/translation/ui.py:2632"
   ],
   "已重新识别，请核对文件名。": [
-    "app/namedsplitui.py:471"
+    "app/namedsplitui.py:474"
   ],
   "已重新读取磁盘上的最新文件": [
     "app/ui.py:7555"
@@ -5615,7 +5622,7 @@
   ],
   "应用": [
     "app/deskewui.py:36",
-    "app/namingstudio.py:194",
+    "app/namingstudio.py:195",
     "app/readingcolors.py:285",
     "app/workflow_web/editor.js:1606"
   ],
@@ -5632,7 +5639,7 @@
     "app/pagesplitui.py:258"
   ],
   "应用到工作流": [
-    "app/workflownaming.py:465"
+    "app/workflownaming.py:466"
   ],
   "应用到文档": [
     "app/scanwhiteui.py:367",
@@ -5645,7 +5652,7 @@
     "app/watermarkui.py:303"
   ],
   "应用后处理": [
-    "app/workflownaming.py:339"
+    "app/workflownaming.py:340"
   ],
   "应用已勾选页面": [
     "app/deskewui.py:73"
@@ -5720,10 +5727,11 @@
     "app/shortcutcommands.py:print.submit"
   ],
   "开始拆分": [
-    "app/namingstudio.py:726"
+    "app/namingstudio.py:730",
+    "app/namingstudio.py:1300"
   ],
   "开始标记": [
-    "app/namingstudio.py:223"
+    "app/namingstudio.py:224"
   ],
   "开始比较": [
     "app/pdfcompareui.py:316",
@@ -5822,7 +5830,7 @@
     "app/arrowstyleui.py:295"
   ],
   "当前样本和框选已保留。": [
-    "app/workflownaming.py:127"
+    "app/workflownaming.py:128"
   ],
   "当前档位可能改变图片细节，请放大核对小字与细线。": [
     "app/compression.py:719"
@@ -5873,9 +5881,9 @@
     "app/ui.py:5218"
   ],
   "当前页不在拆分范围内。": [
-    "app/namingstudio.py:923",
-    "app/namingstudio.py:1336",
-    "app/namingstudio.py:1157"
+    "app/namingstudio.py:941",
+    "app/namingstudio.py:1362",
+    "app/namingstudio.py:1177"
   ],
   "当前页及之后": [
     "app/editingui.py:2443",
@@ -5976,8 +5984,8 @@
     "app/workflowreview.py:198"
   ],
   "待核对": [
-    "app/namedsplitui.py:254",
-    "app/ocr/named_split.py:624",
+    "app/namedsplitui.py:256",
+    "app/ocr/named_split.py:649",
     "app/workflow.py:461",
     "app/workflowreview.py:30"
   ],
@@ -6022,7 +6030,7 @@
     "app/translation/config.py:86"
   ],
   "必填": [
-    "app/namingstudio.py:159",
+    "app/namingstudio.py:160",
     "app/workflow.py:441",
     "app/workflow.py:519"
   ],
@@ -6286,7 +6294,7 @@
     "app/imaging.py:51",
     "app/imaging.py:54",
     "app/imaging.py:103",
-    "app/ocr/named_split.py:96"
+    "app/ocr/named_split.py:115"
   ],
   "所选页面有未保存的内容修改。请先保存或另存 PDF，再导出图片。": [
     "app/imaging.py:72"
@@ -6313,7 +6321,7 @@
     "app/deskewui.py:181"
   ],
   "手动选择只影响预览，拆分时仍按每份首页自动匹配。": [
-    "app/namingstudio.py:1267"
+    "app/namingstudio.py:1287"
   ],
   "手工擦除填充": [
     "app/colorcleanupui.py:989"
@@ -6501,8 +6509,8 @@
     "app/shortcutcommands.py:storage.previous"
   ],
   "打开执行窗口": [
-    "app/workflownaming.py:238",
-    "app/workflownaming.py:459"
+    "app/workflownaming.py:239",
+    "app/workflownaming.py:460"
   ],
   "打开扫描 PDF，点“工具 → 文字识别（OCR）”。选好“识别范围”和副本的保存位置，点“开始识别”。完成后点“打开识别后的 PDF”，即可搜索和复制文字，原 PDF 会保留。": [
     "app/quickstartui.py:86"
@@ -6820,15 +6828,14 @@
     "app/ui.py:8906"
   ],
   "拆分": [
-    "app/namedsplitui.py:509",
-    "app/namedsplitui.py:509",
+    "app/namedsplitui.py:512",
     "app/recentui.py:1047",
     "app/ui.py:8969",
     "app/ui.py:8974",
     "app/ui.py:8979"
   ],
   "拆分 PDF": [
-    "app/namedsplitui.py:623",
+    "app/namedsplitui.py:628",
     "app/ui.py:8999",
     "app/workflowmodules.py:194"
   ],
@@ -6839,7 +6846,7 @@
     "app/ui.py:3674"
   ],
   "拆分为 {p0} 个文件": [
-    "app/namedsplitui.py:371"
+    "app/namedsplitui.py:373"
   ],
   "拆分写出的是新文件，不能覆盖当前文档或本次用过的源文件。\n受阻：{p0}": [
     "app/ui.py:8987"
@@ -6852,12 +6859,11 @@
     "app/workflow_web/editor.js:757"
   ],
   "拆分失败": [
-    "app/namedsplitui.py:647",
-    "app/namedsplitui.py:547",
+    "app/namedsplitui.py:551",
+    "app/namedsplitui.py:653",
     "app/ui.py:9007"
   ],
   "拆分文件": [
-    "app/namingstudio.py:711",
     "app/recentui.py:926",
     "app/ui.py:4171",
     "app/ui.py:5190",
@@ -6869,16 +6875,17 @@
     "app/ui.py:3676"
   ],
   "拆分方式": [
-    "app/workflownaming.py:322",
-    "app/workflownaming.py:346",
+    "app/namingstudio.py:715",
+    "app/workflownaming.py:323",
+    "app/workflownaming.py:347",
     "app/workflow_web/editor.js:744"
   ],
   "拆分页码范围": [
-    "app/filesplitui.py:45",
-    "app/namingstudio.py:721"
+    "app/filesplitui.py:59",
+    "app/namingstudio.py:725"
   ],
   "拖入 PDF 即可换样本，框选和格式会保留。": [
-    "app/workflownaming.py:359"
+    "app/workflownaming.py:360"
   ],
   "拖入 PDF 或点击「添加样本」。样本只用于预览。": [
     "app/workflow_web/editor.js:1275"
@@ -6962,8 +6969,8 @@
     "app/mergeopenui.py:430"
   ],
   "拖动方框移动，拖动边角调整大小。": [
-    "app/namingstudio.py:682",
-    "app/namingstudio.py:1397"
+    "app/namingstudio.py:686",
+    "app/namingstudio.py:1423"
   ],
   "拖动查看，Ctrl 加滚轮缩放；按住 Alt 可临时取色": [
     "app/colorcleanupui.py:1277"
@@ -7085,13 +7092,13 @@
     "app/workflow_web/editor.js:766"
   ],
   "按固定页数": [
-    "app/workflownaming.py:324"
+    "app/workflownaming.py:325"
   ],
   "按大小压缩 PDF": [
     "app/workflowmodules.py:223"
   ],
   "按当前页所在文件的首页自动匹配，只预览，不写出 PDF。": [
-    "app/namingstudio.py:725"
+    "app/namingstudio.py:729"
   ],
   "按拆分后的每份文件计页，未选页保留。": [
     "app/workflow_web/editor.js:766"
@@ -7107,9 +7114,6 @@
   "按文件顺序合并": [
     "app/mergeopenui.py:222"
   ],
-  "按文字方向转正扫描页，只影响预览和拆分副本。保留手动旋转的页面。": [
-    "app/namedsplitui.py:75"
-  ],
   "按条件分开处理": [
     "app/workflowmodules.py:221"
   ],
@@ -7124,7 +7128,7 @@
     "app/workflow_web/editor.js:898"
   ],
   "按每份首页自动匹配 · {p0} 套方案": [
-    "app/namedsplitui.py:211"
+    "app/namedsplitui.py:213"
   ],
   "按每种单据的格式取名，分别存到同名文件夹": [
     "app/workflow_web/editor.js:660"
@@ -7145,7 +7149,7 @@
     "app/namedsplitui.py:127"
   ],
   "按规则命名，默认保存到原文件旁的新文件夹": [
-    "app/filesplitui.py:121"
+    "app/filesplitui.py:144"
   ],
   "按识别出的单据类型或自定条件，分别设置文件名和保存位置。": [
     "app/workflowmodules.py:221"
@@ -7165,9 +7169,9 @@
   "按页码范围": [
     "app/exportdialogs.py:623",
     "app/exportdialogs.py:840",
-    "app/filesplitui.py:30",
-    "app/workflownaming.py:336",
-    "app/workflownaming.py:324",
+    "app/filesplitui.py:43",
+    "app/workflownaming.py:337",
+    "app/workflownaming.py:325",
     "app/workflow_web/editor.js:1060"
   ],
   "按顺序添加图片": [
@@ -7177,14 +7181,14 @@
     "app/settingsui.py:332"
   ],
   "换样本…": [
-    "app/workflownaming.py:315"
+    "app/workflownaming.py:316"
   ],
   "排版方式": [
     "app/printing.py:1857",
     "app/workflow_web/editor.js:882"
   ],
   "排除词": [
-    "app/namingstudio.py:142"
+    "app/namingstudio.py:143"
   ],
   "接口发生重定向，为保护 API Key 已停止请求，请填写最终接口地址。": [
     "app/translation/client.py:169"
@@ -7215,7 +7219,7 @@
     "app/ui.py:5161"
   ],
   "提取多项": [
-    "app/namingstudio.py:159"
+    "app/namingstudio.py:160"
   ],
   "提取并删除页面": [
     "app/arrangepreview.py:47",
@@ -7236,14 +7240,14 @@
     "app/settingsui.py:382"
   ],
   "提取模式": [
-    "app/namingstudio.py:151",
-    "app/namingstudio.py:155"
+    "app/namingstudio.py:152",
+    "app/namingstudio.py:156"
   ],
   "提取诊断": [
     "app/namingdiagnostics.py:41",
     "app/namingdiagnostics.py:66",
-    "app/namingstudio.py:600",
-    "app/namingstudio.py:1626"
+    "app/namingstudio.py:604",
+    "app/namingstudio.py:1652"
   ],
   "提取页码范围": [
     "app/ui.py:5153"
@@ -7266,7 +7270,7 @@
     "app/ui.py:4991"
   ],
   "插入到文件名": [
-    "app/namingstudio.py:646"
+    "app/namingstudio.py:650"
   ],
   "插入图片": [
     "app/editingui.py:1233",
@@ -7326,7 +7330,7 @@
   ],
   "撤销": [
     "app/colorcleanupui.py:965",
-    "app/namingstudio.py:421",
+    "app/namingstudio.py:425",
     "app/ui.py:3629",
     "app/workflowui.py:360",
     "app/shortcutcommands.py:edit.undo",
@@ -7397,7 +7401,7 @@
     "app/translation/ui.py:2192"
   ],
   "收起设置": [
-    "app/namingstudio.py:687"
+    "app/namingstudio.py:691"
   ],
   "收起页面与大纲侧栏": [
     "app/immersivereading.py:523"
@@ -7456,7 +7460,7 @@
     "app/arrangepreview.py:232"
   ],
   "放弃未保存的配置修改？": [
-    "app/namingstudio.py:1762"
+    "app/namingstudio.py:1788"
   ],
   "效果": [
     "app/scanwhiteui.py:260"
@@ -7469,7 +7473,7 @@
     "app/watermarkui.py:212"
   ],
   "数字": [
-    "app/namingstudio.py:156"
+    "app/namingstudio.py:157"
   ],
   "数字签名与空白签名字段列表": [
     "app/signatureui.py:48"
@@ -7558,14 +7562,14 @@
   ],
   "文件名": [
     "app/filenameview.py:18",
-    "app/namedsplitui.py:254",
+    "app/namedsplitui.py:256",
     "app/ocr/naming.py:449",
     "app/workflowreview.py:71",
     "app/workflowreview.py:82",
     "app/workflow_web/editor.js:895"
   ],
   "文件名不能为空": [
-    "app/ocr/named_split.py:756"
+    "app/ocr/named_split.py:789"
   ],
   "文件名为空或过长": [
     "app/namedsplitui.py:31",
@@ -7678,7 +7682,7 @@
     "app/shortcutcommands.py:ocr.apply"
   ],
   "文字识别（OCR）": [
-    "app/namedsplitui.py:640",
+    "app/namedsplitui.py:646",
     "app/shortcutcommands.py:scan.ocr",
     "app/shortcutcommands.py:scan.ocr"
   ],
@@ -7701,7 +7705,7 @@
   ],
   "文本": [
     "app/annotationui.py:118",
-    "app/namingstudio.py:156"
+    "app/namingstudio.py:157"
   ],
   "文本文件 (*.txt)": [
     "app/ui.py:8249"
@@ -7765,19 +7769,16 @@
     "app/pdfcontentcompareui.py:29"
   ],
   "新增框": [
-    "app/namingstudio.py:649"
+    "app/namingstudio.py:653"
   ],
   "新导出任务使用此位置；每次导出仍可另选文件夹，已有文件按原有规则保护。": [
     "app/storageui.py:155"
   ],
   "新建 OCR 识别配置": [
-    "app/namingstudio.py:433"
-  ],
-  "新建拆分文件夹": [
-    "app/namedsplitui.py:81"
+    "app/namingstudio.py:437"
   ],
   "新建方案": [
-    "app/namingstudio.py:532"
+    "app/namingstudio.py:536"
   ],
   "新建流程": [
     "app/workflow_web/editor.js:1894"
@@ -7791,6 +7792,9 @@
     "app/shortcutcommands.py:file.new_window",
     "app/shortcutcommands.py:file.new_window"
   ],
+  "新建输出文件夹": [
+    "app/namedsplitui.py:81"
+  ],
   "新建配置": [
     "app/workflowui.py:392",
     "app/workflow_web/editor.js:1201"
@@ -7800,7 +7804,7 @@
     "app/workflow_web/editor.js:1294"
   ],
   "新方案": [
-    "app/namingstudio.py:305"
+    "app/namingstudio.py:306"
   ],
   "新标签页": [
     "app/ui.py:2669"
@@ -7851,7 +7855,7 @@
   ],
   "方向待核对": [
     "app/namedsplitui.py:29",
-    "app/namingstudio.py:774",
+    "app/namingstudio.py:778",
     "app/workflow.py:430",
     "app/workflow.py:413"
   ],
@@ -7861,15 +7865,15 @@
   "方案名称": [
     "app/namedsplitui.py:149",
     "app/naminglibrary.py:48",
-    "app/namingstudio.py:522",
-    "app/namingstudio.py:128"
+    "app/namingstudio.py:526",
+    "app/namingstudio.py:129"
   ],
   "方案设置": [
-    "app/namingstudio.py:101"
+    "app/namingstudio.py:102"
   ],
   "方案设置…": [
-    "app/namingstudio.py:526",
-    "app/namingstudio.py:643"
+    "app/namingstudio.py:530",
+    "app/namingstudio.py:647"
   ],
   "旋转": [
     "app/watermarkui.py:241"
@@ -8135,13 +8139,13 @@
     "app/ui.py:8392"
   ],
   "日期": [
-    "app/namingstudio.py:156",
+    "app/namingstudio.py:157",
     "app/savesettings.py:272",
     "app/workflowfields.py:100",
     "app/workflow_web/editor.js:38"
   ],
   "日期用 YYYYMMDD，数字填 0–6 位小数": [
-    "app/namingstudio.py:182"
+    "app/namingstudio.py:183"
   ],
   "日语": [
     "app/translation/config.py:84"
@@ -8150,7 +8154,7 @@
     "app/pdfcompareui.py:455"
   ],
   "旧字段保留原有判断。要使用高级规则，请先在基本规则中切换提取模式。": [
-    "app/namingstudio.py:255"
+    "app/namingstudio.py:256"
   ],
   "旧版": [
     "app/pdfcompareui.py:287",
@@ -8295,8 +8299,8 @@
     "app/workflow_web/editor.js:551"
   ],
   "更多设置": [
-    "app/namingstudio.py:603",
-    "app/namingstudio.py:687",
+    "app/namingstudio.py:607",
+    "app/namingstudio.py:691",
     "app/pdfcompareui.py:305",
     "app/pdfcontentcompareui.py:91",
     "app/printing.py:1921",
@@ -8372,13 +8376,13 @@
   ],
   "最多 64 套方案。": [
     "app/namingconfig.py:213",
-    "app/namingstudio.py:1582"
+    "app/namingstudio.py:1608"
   ],
   "最多固定 9 份文件": [
     "app/recentui.py:1320"
   ],
   "最多提取": [
-    "app/namingstudio.py:171"
+    "app/namingstudio.py:172"
   ],
   "最大": [
     "app/settingsui.py:605"
@@ -8477,7 +8481,7 @@
     "app/ocrui.py:62"
   ],
   "未保存": [
-    "app/namingstudio.py:1211",
+    "app/namingstudio.py:1231",
     "app/ui.py:5420"
   ],
   "未保存 · 保存为新文件": [
@@ -8494,10 +8498,10 @@
     "app/signatureui.py:105"
   ],
   "未匹配到唯一规则": [
-    "app/namedsplitui.py:448",
-    "app/namingstudio.py:1047",
-    "app/namingstudio.py:1039",
-    "app/ocr/named_split.py:601",
+    "app/namedsplitui.py:451",
+    "app/namingstudio.py:1067",
+    "app/namingstudio.py:1059",
+    "app/ocr/named_split.py:631",
     "app/workflow.py:385"
   ],
   "未匹配时请我核对": [
@@ -8545,7 +8549,7 @@
     "app/voicepackui.py:58"
   ],
   "未完成 {p0} 份": [
-    "app/workflowrun.py:614"
+    "app/workflowrun.py:612"
   ],
   "未完成：{p0}": [
     "app/imagequick.py:252",
@@ -8601,7 +8605,7 @@
     "app/imagequick.py:61"
   ],
   "未框选": [
-    "app/namingstudio.py:1372"
+    "app/namingstudio.py:1398"
   ],
   "未检出差异不代表内容完全相同，请核对重要细节。": [
     "app/pdfcompareui.py:371"
@@ -8616,9 +8620,9 @@
     "app/ui.py:9192"
   ],
   "未绑定": [
-    "app/namingstudio.py:1435",
-    "app/namingstudio.py:1365",
-    "app/namingstudio.py:1366"
+    "app/namingstudio.py:1461",
+    "app/namingstudio.py:1391",
+    "app/namingstudio.py:1392"
   ],
   "未能启动更新": [
     "app/ui.py:9286"
@@ -8656,7 +8660,7 @@
     "app/workflowreview.py:841"
   ],
   "未配置": [
-    "app/namedsplitui.py:214",
+    "app/namedsplitui.py:216",
     "app/translation/ui.py:3325",
     "app/translation/ui.py:3498",
     "app/translation/ui.py:3524"
@@ -8680,7 +8684,7 @@
     "app/progress.py:111"
   ],
   "本批 {p0} 个 PDF，预计输出 {p1} 份": [
-    "app/workflownaming.py:288"
+    "app/workflownaming.py:289"
   ],
   "本指南介绍常用操作。更多功能和演示可在功能全览中查看。": [
     "app/quickstartui.py:113"
@@ -8793,7 +8797,7 @@
     "app/workflow_web/editor.js:2058"
   ],
   "松开鼠标，用这些 PDF 试读当前配置": [
-    "app/workflownaming.py:50",
+    "app/workflownaming.py:51",
     "app/workflow_web/editor.js:2058"
   ],
   "松开鼠标，立即执行并保存副本": [
@@ -8917,7 +8921,7 @@
     "app/namedsplitui.py:47"
   ],
   "标签下方": [
-    "app/namingstudio.py:151"
+    "app/namingstudio.py:152"
   ],
   "标签格式": [
     "app/outputui.py:493"
@@ -8939,18 +8943,18 @@
     "app/editingui.py:3195"
   ],
   "样本 PDF": [
-    "app/workflownaming.py:310",
-    "app/workflownaming.py:317"
+    "app/workflownaming.py:311",
+    "app/workflownaming.py:318"
   ],
   "样本只用于预览，不会自动执行。": [
-    "app/workflownaming.py:356"
+    "app/workflownaming.py:357"
   ],
   "核对工作流结果": [
     "app/workflowreview.py:216"
   ],
   "核对文件名": [
-    "app/namedsplitui.py:311",
-    "app/namedsplitui.py:330",
+    "app/namedsplitui.py:313",
+    "app/namedsplitui.py:332",
     "app/workflow_web/editor.js:930"
   ],
   "根据检测到的文字行与横线校正局部倾斜，文字不足时保留原状；请核对效果。": [
@@ -9016,7 +9020,7 @@
     "app/regioncapture.py:416"
   ],
   "框选文字后，文件名会显示在这里": [
-    "app/namingstudio.py:1155"
+    "app/namingstudio.py:1175"
   ],
   "框选矩形内的原文字与底图会被替换，椭圆外围保留图片外观；相交批注和跨区图形可能整体移除。请在「整页检查」核对；应用后可 Ctrl+Z 撤销，Ctrl+S 保存。": [
     "app/mosaicui.py:88"
@@ -9115,7 +9119,7 @@
     "app/namingdiagnostics.py:24"
   ],
   "正则表达式": [
-    "app/namingstudio.py:180"
+    "app/namingstudio.py:181"
   ],
   "正在从 {site} 下载…": [
     "app/installerupdate.py:337"
@@ -9137,7 +9141,7 @@
     "app/workflowprint.py:260",
     "app/workflowreview.py:770",
     "app/workflowreview.py:792",
-    "app/workflowrun.py:535",
+    "app/workflowrun.py:533",
     "app/workflow_web/editor.js:1932"
   ],
   "正在准备去底色效果…": [
@@ -9183,14 +9187,14 @@
     "app/ocr/word_scan.py:271"
   ],
   "正在匹配…": [
-    "app/namingstudio.py:929"
+    "app/namingstudio.py:947"
   ],
   "正在匹配文件大小…": [
     "app/compression.py:615"
   ],
   "正在压缩 PDF": [
     "app/workflowcommit.py:56",
-    "app/workflowjobs.py:356"
+    "app/workflowjobs.py:359"
   ],
   "正在取消": [
     "app/progress.py:172"
@@ -9209,6 +9213,12 @@
     "app/editingui.py:2049",
     "app/editingui.py:3593"
   ],
+  "正在处理第 {p0} 页": [
+    "app/namingstudio.py:872",
+    "app/namingstudio.py:863",
+    "app/namingstudio.py:885",
+    "app/ocr/named_split.py:727"
+  ],
   "正在处理，请稍候": [
     "app/progress.py:101"
   ],
@@ -9216,9 +9226,9 @@
     "app/ui.py:4002",
     "app/ui.py:6870",
     "app/workflowjobs.py:195",
-    "app/workflownaming.py:105",
+    "app/workflownaming.py:106",
     "app/workflowprint.py:92",
-    "app/workflowrun.py:521"
+    "app/workflowrun.py:519"
   ],
   "正在打开 PDF…": [
     "app/printing.py:1555",
@@ -9295,7 +9305,7 @@
     "app/pdf2excel/preflight.py:33"
   ],
   "正在检查文件名和保存位置": [
-    "app/workflowrun.py:535"
+    "app/workflowrun.py:533"
   ],
   "正在检查更新…": [
     "app/updates.py:535"
@@ -9345,7 +9355,7 @@
     "app/mosaicui.py:208"
   ],
   "正在统计本批输出份数…": [
-    "app/workflownaming.py:269"
+    "app/workflownaming.py:270"
   ],
   "正在编码并保存长图…": [
     "app/imaging.py:278"
@@ -9376,13 +9386,11 @@
     "app/compression.py:662"
   ],
   "正在识别…": [
-    "app/namingstudio.py:1157"
+    "app/namingstudio.py:1177"
   ],
   "正在识别第 {p0} 页文字": [
-    "app/namingstudio.py:929",
-    "app/namingstudio.py:867",
-    "app/namingstudio.py:914",
-    "app/ocr/named_split.py:694"
+    "app/namingstudio.py:947",
+    "app/namingstudio.py:932"
   ],
   "正在试看": [
     "app/arrowstyleui.py:295"
@@ -9515,13 +9523,12 @@
     "app/seamstampui.py:562"
   ],
   "每个拆分文件的页数": [
-    "app/filesplitui.py:25",
-    "app/namingstudio.py:718",
-    "app/workflownaming.py:333",
+    "app/filesplitui.py:38",
+    "app/namingstudio.py:722",
+    "app/workflownaming.py:334",
     "app/workflow_web/editor.js:1052"
   ],
   "每个文件一份": [
-    "app/workflownaming.py:323",
     "app/workflow_web/editor.js:41"
   ],
   "每份 {p0} 与生成的 {p1} 放在一起。": [
@@ -9546,10 +9553,10 @@
     "app/pdfcontentcompareui.py:168"
   ],
   "每份的所有页": [
-    "app/namingstudio.py:674"
+    "app/namingstudio.py:678"
   ],
   "每份识别页码": [
-    "app/namingstudio.py:131"
+    "app/namingstudio.py:132"
   ],
   "每份页数须为正整数。": [
     "app/workflowmodules.py:108",
@@ -9557,7 +9564,7 @@
     "app/workflow_web/editor.js:1076"
   ],
   "每几页一个文件": [
-    "app/filesplitui.py:20",
+    "app/filesplitui.py:33",
     "app/workflow_web/editor.js:41"
   ],
   "每几页存成一份": [
@@ -9568,10 +9575,10 @@
     "app/updateui.py:719"
   ],
   "每套方案最多可添加 20 个识别框。": [
-    "app/namingstudio.py:1479"
+    "app/namingstudio.py:1505"
   ],
   "每套方案最多可添加 40 个字段。": [
-    "app/namingstudio.py:1473"
+    "app/namingstudio.py:1499"
   ],
   "每条路径只能重命名一次。": [
     "app/workflow.py:296",
@@ -9581,14 +9588,14 @@
     "app/settingsui.py:655",
     "app/settingsui.py:656"
   ],
-  "每次拆分前核对文件名": [
+  "每次输出前核对文件名": [
     "app/namedsplitui.py:164"
   ],
   "每次选择输出位置": [
     "app/namedsplitui.py:167"
   ],
   "每画一个框，选择字段或自定义名称，识别结果会自动加入文件名。": [
-    "app/namingstudio.py:564"
+    "app/namingstudio.py:568"
   ],
   "每行个数": [
     "app/watermarkui.py:252"
@@ -9607,11 +9614,11 @@
     "app/workflow_web/editor.js:889"
   ],
   "每页一个文件": [
-    "app/filesplitui.py:19",
+    "app/filesplitui.py:32",
     "app/workflow_web/editor.js:41"
   ],
   "每页一份": [
-    "app/workflownaming.py:323"
+    "app/workflownaming.py:324"
   ],
   "每页一份、每几页一份，或按指定页码拆开。": [
     "app/workflowmodules.py:194"
@@ -9814,7 +9821,7 @@
     "app/workflow_web/editor.js:1220"
   ],
   "测试识别": [
-    "app/namingstudio.py:734"
+    "app/namingstudio.py:738"
   ],
   "测试连接": [
     "app/translation/ui.py:716"
@@ -9886,7 +9893,7 @@
     "app/shortcutcommands.py:outline.add_child"
   ],
   "添加字段": [
-    "app/namingstudio.py:601"
+    "app/namingstudio.py:605"
   ],
   "添加对应页": [
     "app/pdfcompareui.py:179",
@@ -9894,7 +9901,7 @@
     "app/shortcutcommands.py:pairing.add"
   ],
   "添加并测试": [
-    "app/namingstudio.py:573"
+    "app/namingstudio.py:577"
   ],
   "添加待转换文件": [
     "app/shortcutcommands.py:word.add"
@@ -9933,8 +9940,8 @@
     "app/workflow_web/editor.js:677"
   ],
   "添加表头并重试…": [
-    "app/namedsplitui.py:360",
-    "app/namedsplitui.py:419"
+    "app/namedsplitui.py:362",
+    "app/namedsplitui.py:422"
   ],
   "添加页码或页眉页脚": [
     "app/outputui.py:443"
@@ -10047,7 +10054,7 @@
   ],
   "源 PDF 在检查后发生变化，请重新打开后再转换。": [
     "app/ui.py:2013",
-    "app/workflowjobs.py:325",
+    "app/workflowjobs.py:328",
     "app/workflowjobs.py:217"
   ],
   "源 {p0} 文件": [
@@ -10199,8 +10206,8 @@
     "app/workflowfields.py:204"
   ],
   "用这套规则": [
-    "app/workflownaming.py:241",
-    "app/workflownaming.py:456"
+    "app/workflownaming.py:242",
+    "app/workflownaming.py:457"
   ],
   "用途": [
     "app/outputui.py:445"
@@ -10362,7 +10369,7 @@
     "app/settingsui.py:696"
   ],
   "直接框选会新建字段。要为现有字段指定区域，请点「给当前字段加框」。": [
-    "app/namingstudio.py:1395"
+    "app/namingstudio.py:1421"
   ],
   "直接转换可能无法提取这些页面的表格和可编辑文字。可先在本机识别，原 PDF 不会改动。": [
     "app/ui.py:9082"
@@ -10378,7 +10385,7 @@
     "app/namingdiagnostics.py:21"
   ],
   "相邻标签或列头": [
-    "app/namingstudio.py:226"
+    "app/namingstudio.py:227"
   ],
   "矩形": [
     "app/annotationui.py:120",
@@ -10625,9 +10632,9 @@
     "app/attachmentui.py:200",
     "app/compressionpreview.py:397",
     "app/namingpreview.py:27",
-    "app/namingstudio.py:770",
-    "app/ocr/named_split.py:624",
-    "app/ocr/named_split.py:619",
+    "app/namingstudio.py:774",
+    "app/ocr/named_split.py:649",
+    "app/ocr/named_split.py:653",
     "app/ocr/service.py:462",
     "app/pagepreviewlist.py:70",
     "app/pagepreviewlist.py:83",
@@ -10656,7 +10663,7 @@
     "app/seamstampui.py:539"
   ],
   "第 {p0} 页 · 按第 {p1} 页匹配": [
-    "app/namingstudio.py:768"
+    "app/namingstudio.py:772"
   ],
   "第 {p0} 页 · 滚轮查看上下页": [
     "app/seamstampui.py:537"
@@ -10771,7 +10778,7 @@
     "app/workflow_web/editor.js:1219"
   ],
   "管理方案": [
-    "app/namingstudio.py:524"
+    "app/namingstudio.py:528"
   ],
   "管理组件": [
     "app/ocrui.py:112"
@@ -10781,7 +10788,7 @@
     "app/naminglibrary.py:24",
     "app/naminglibrary.py:47",
     "app/naminglibrary.py:182",
-    "app/namingstudio.py:427"
+    "app/namingstudio.py:431"
   ],
   "箭头": [
     "app/shortcutcommands.py:review.arrow"
@@ -10802,8 +10809,8 @@
     "app/readingcolors.py:215"
   ],
   "类型": [
-    "app/namingstudio.py:156",
-    "app/namingstudio.py:158",
+    "app/namingstudio.py:157",
+    "app/namingstudio.py:159",
     "app/workflow_web/editor.js:38"
   ],
   "类型或格式不符": [
@@ -10914,7 +10921,7 @@
     "app/shortcutcommands.py:runtime.apply"
   ],
   "绑定字段": [
-    "app/namingstudio.py:676"
+    "app/namingstudio.py:680"
   ],
   "结束后自动关闭，请勿重复操作": [
     "app/progress.py:174"
@@ -10923,13 +10930,13 @@
     "app/workflowreview.py:303"
   ],
   "结束标记": [
-    "app/namingstudio.py:224"
+    "app/namingstudio.py:225"
   ],
   "结果保存到原图旁边；同名文件会自动避让。": [
     "app/imagequick.py:111"
   ],
   "给当前字段加框": [
-    "app/namingstudio.py:649"
+    "app/namingstudio.py:653"
   ],
   "给文件名加字": [
     "app/workflowmodules.py:212"
@@ -10948,7 +10955,7 @@
     "app/readaloudui.py:130"
   ],
   "继续在左侧框选可添加字段。拖动已有框移动，拖动边角调整大小。": [
-    "app/namingstudio.py:639"
+    "app/namingstudio.py:643"
   ],
   "继续处理": [
     "app/workflow_web/editor.js:188"
@@ -10960,7 +10967,7 @@
     "app/recentui.py:1396"
   ],
   "续页无表头时沿用上一页的列": [
-    "app/namingstudio.py:236"
+    "app/namingstudio.py:237"
   ],
   "绿色": [
     "app/arrowstyleui.py:102",
@@ -10977,7 +10984,7 @@
     "app/workflow_web/editor.js:39"
   ],
   "编号（去掉字母数字间的空格）": [
-    "app/namingstudio.py:219"
+    "app/namingstudio.py:220"
   ],
   "编排步骤": [
     "app/workflow_web/editor.js:1911"
@@ -11027,10 +11034,10 @@
     "app/editingui.py:2289"
   ],
   "编辑方案": [
-    "app/namingstudio.py:1219"
+    "app/namingstudio.py:1239"
   ],
   "编辑规则": [
-    "app/namingstudio.py:598"
+    "app/namingstudio.py:602"
   ],
   "缩小": [
     "app/colorcleanupui.py:940",
@@ -11065,7 +11072,7 @@
     "app/shortcutcommands.py:compression.zoom_out"
   ],
   "缩放": [
-    "app/namingstudio.py:449"
+    "app/namingstudio.py:453"
   ],
   "缩略图": [
     "app/fileorderui.py:129"
@@ -11074,7 +11081,7 @@
     "app/workflow_web/editor.js:1002"
   ],
   "缺省值": [
-    "app/namingstudio.py:185"
+    "app/namingstudio.py:186"
   ],
   "网格分割": [
     "app/commandui.py:88",
@@ -11192,8 +11199,8 @@
   ],
   "自动": [
     "app/imagequick.py:99",
-    "app/namedsplitui.py:214",
-    "app/namingstudio.py:151",
+    "app/namedsplitui.py:216",
+    "app/namingstudio.py:152",
     "app/outputui.py:465",
     "app/printing.py:1083",
     "app/workflow_web/editor.js:880"
@@ -11213,13 +11220,13 @@
     "app/workflow_web/editor.js:178"
   ],
   "自动匹配": [
-    "app/namingstudio.py:885",
-    "app/namingstudio.py:1219",
+    "app/namingstudio.py:903",
+    "app/namingstudio.py:1239",
     "app/workflowreview.py:440"
   ],
   "自动匹配失败": [
-    "app/namingstudio.py:1008",
-    "app/namingstudio.py:1679"
+    "app/namingstudio.py:1028",
+    "app/namingstudio.py:1705"
   ],
   "自动和手动检查更新优先连接 {p0}，会发送程序版本、安装渠道和首次、日、周、月使用标记。请求不含文档内容、文件路径或设备标识。": [
     "app/updates.py:151"
@@ -11247,7 +11254,6 @@
     "app/translation/ui.py:736"
   ],
   "自动转正": [
-    "app/namedsplitui.py:74",
     "app/workflowlibrary.py:238",
     "app/workflow_web/editor.js:1902"
   ],
@@ -11264,7 +11270,7 @@
     "app/pdfcompareui.py:309"
   ],
   "自动（兼容旧配置）": [
-    "app/namingstudio.py:153"
+    "app/namingstudio.py:154"
   ],
   "自动（按切后形状）": [
     "app/pagesplitui.py:275"
@@ -11380,7 +11386,7 @@
     "app/arrowstyleui.py:154"
   ],
   "行内标签": [
-    "app/namingstudio.py:151"
+    "app/namingstudio.py:152"
   ],
   "行数": [
     "app/pagesplitui.py:229",
@@ -11405,7 +11411,7 @@
     "app/translation/extractor.py:324"
   ],
   "表格列": [
-    "app/namingstudio.py:151"
+    "app/namingstudio.py:152"
   ],
   "表格导出.xlsx": [
     "app/ui.py:9117"
@@ -11646,21 +11652,22 @@
     "app/workflow.py:420"
   ],
   "识别区域": [
-    "app/namingstudio.py:647"
+    "app/namingstudio.py:651"
   ],
   "识别区域预览": [
     "app/namingpreview.py:37"
   ],
   "识别命名并拆分": [
-    "app/filesplitui.py:60",
-    "app/namedsplitui.py:181",
-    "app/namedsplitui.py:443",
-    "app/namedsplitui.py:593",
-    "app/namingstudio.py:395",
-    "app/namingstudio.py:1786",
+    "app/filesplitui.py:75",
+    "app/filesplitui.py:140",
+    "app/namedsplitui.py:182",
+    "app/namedsplitui.py:446",
+    "app/namedsplitui.py:598",
+    "app/namingstudio.py:399",
+    "app/namingstudio.py:1812",
     "app/recentui.py:934",
-    "app/workflownaming.py:463",
-    "app/workflownaming.py:469",
+    "app/workflownaming.py:464",
+    "app/workflownaming.py:470",
     "app/workflowrun.py:51",
     "app/workflowui.py:137",
     "app/workflowui.py:867",
@@ -11675,12 +11682,19 @@
   ],
   "识别字段": [
     "app/namingdiagnostics.py:50",
-    "app/namingstudio.py:596",
-    "app/namingstudio.py:619",
+    "app/namingstudio.py:600",
+    "app/namingstudio.py:623",
     "app/workflowreview.py:463"
   ],
   "识别完成": [
-    "app/ocr/named_split.py:744"
+    "app/ocr/named_split.py:777"
+  ],
+  "识别并重命名": [
+    "app/filesplitui.py:140",
+    "app/namedsplitui.py:182",
+    "app/namedsplitui.py:598",
+    "app/namingstudio.py:1300",
+    "app/namingstudio.py:1812"
   ],
   "识别扫描件中的中英文文字，生成可搜索、可复制的 PDF 副本。": [
     "app/ocrui.py:106"
@@ -11725,21 +11739,21 @@
     "app/workflow_web/editor.js:1423"
   ],
   "试识别": [
-    "app/namingstudio.py:724",
-    "app/namingstudio.py:1673"
+    "app/namingstudio.py:728",
+    "app/namingstudio.py:1699"
   ],
   "试识别后在这里预览文件名": [
-    "app/namingstudio.py:1264"
+    "app/namingstudio.py:1284"
   ],
   "试读结果": [
-    "app/namingstudio.py:620"
+    "app/namingstudio.py:624"
   ],
   "该文件已存在，请选择新的文件名。": [
     "app/namingconfig.py:37",
     "app/namingconfig.py:143",
     "app/namingconfig.py:196",
     "app/workflowjobs.py:69",
-    "app/workflowjobs.py:397",
+    "app/workflowjobs.py:400",
     "app/workflowtemplates.py:229"
   ],
   "该条款从旧版第 {p0} 页移至新版第 {p1} 页。": [
@@ -11844,7 +11858,7 @@
     "app/outputui.py:317"
   ],
   "请先添加字段，再框选识别区域。": [
-    "app/namingstudio.py:1397"
+    "app/namingstudio.py:1423"
   ],
   "请先添加并启用「{p0}」。": [
     "app/workflow.py:325",
@@ -11879,9 +11893,9 @@
     "app/ui.py:7231",
     "app/ui.py:7243",
     "app/workflowjobs.py:254",
-    "app/workflowjobs.py:321",
-    "app/workflowjobs.py:298",
-    "app/workflowjobs.py:375"
+    "app/workflowjobs.py:324",
+    "app/workflowjobs.py:301",
+    "app/workflowjobs.py:378"
   ],
   "请划选文字": [
     "app/translation/ui.py:2228"
@@ -11928,8 +11942,8 @@
     "app/workflow.py:584"
   ],
   "请填写定位标签或表头。": [
-    "app/namingstudio.py:1410",
-    "app/namingstudio.py:279"
+    "app/namingstudio.py:1436",
+    "app/namingstudio.py:280"
   ],
   "请填写接口地址。": [
     "app/translation/config.py:150"
@@ -11956,7 +11970,7 @@
     "app/annotcropui.py:496"
   ],
   "请导入配置或添加识别字段。": [
-    "app/namingstudio.py:1606"
+    "app/namingstudio.py:1632"
   ],
   "请将「{p0}」放在「{p1}」之前。": [
     "app/workflow.py:322",
@@ -11990,13 +12004,13 @@
     "app/workflowprint.py:283"
   ],
   "请核对识别结果和命名格式": [
-    "app/namingstudio.py:1162",
-    "app/namingstudio.py:991"
+    "app/namingstudio.py:1182",
+    "app/namingstudio.py:1011"
   ],
   "请检查名称、页码、字段引用、正则表达式和输出格式。": [
-    "app/namingstudio.py:298",
-    "app/namingstudio.py:947",
-    "app/namingstudio.py:1611"
+    "app/namingstudio.py:299",
+    "app/namingstudio.py:965",
+    "app/namingstudio.py:1637"
   ],
   "请检查字段「{p0}」的格式。": [
     "app/workflow.py:466",
@@ -12014,8 +12028,8 @@
     "app/workflow.py:532",
     "app/workflowjobs.py:55",
     "app/workflowjobs.py:59",
-    "app/workflowjobs.py:410",
-    "app/workflowjobs.py:421"
+    "app/workflowjobs.py:413",
+    "app/workflowjobs.py:424"
   ],
   "请求过于频繁或已超出速率限制，请稍等片刻后重试。": [
     "app/translation/client.py:165"
@@ -12134,7 +12148,7 @@
     "app/ui.py:9142"
   ],
   "请选择方案后重新测试。": [
-    "app/namingstudio.py:1040"
+    "app/namingstudio.py:1060"
   ],
   "请选择有效的 PDF 文件进行合并。": [
     "app/ui.py:7919"
@@ -12298,7 +12312,7 @@
     "app/wordui.py:727"
   ],
   "跳过内容": [
-    "app/namingstudio.py:225"
+    "app/namingstudio.py:226"
   ],
   "跳过前几页": [
     "app/outputui.py:448"
@@ -12482,7 +12496,7 @@
   ],
   "输出格式": [
     "app/imagequick.py:96",
-    "app/namingstudio.py:183"
+    "app/namingstudio.py:184"
   ],
   "输出目录": [
     "app/outputui.py:34",
@@ -12507,7 +12521,7 @@
     "app/storageui.py:307"
   ],
   "运行工作流": [
-    "app/workflowrun.py:130"
+    "app/workflowrun.py:128"
   ],
   "返回": [
     "app/workflowfields.py:144",
@@ -12557,7 +12571,7 @@
     "app/output.py:24"
   ],
   "这些设置只影响当前字段。多项用顿号分隔。跨页时，请在方案设置中包含续页。": [
-    "app/namingstudio.py:240"
+    "app/namingstudio.py:241"
   ],
   "这份 {p0} 的输出位置不完整，请双击第二列重新选择：\n{p1}": [
     "app/wordui.py:802"
@@ -12578,8 +12592,8 @@
     "app/editingui.py:29"
   ],
   "这里预览配置的命名格式。实际文件名由重命名模块决定。": [
-    "app/workflownaming.py:233",
-    "app/workflownaming.py:358"
+    "app/workflownaming.py:234",
+    "app/workflownaming.py:359"
   ],
   "远山": [
     "app/shortcutcommands.py:theme.mountain",
@@ -12624,7 +12638,7 @@
     "app/annotcroppreview.py:318",
     "app/colorcleanupui.py:938",
     "app/compression.py:306",
-    "app/namingstudio.py:449",
+    "app/namingstudio.py:453",
     "app/ui.py:4816",
     "app/ui.py:4897",
     "app/ui.py:6021",
@@ -12641,7 +12655,7 @@
     "app/workflow_web/editor.js:879"
   ],
   "适合整页": [
-    "app/namingstudio.py:449",
+    "app/namingstudio.py:453",
     "app/pdfcompareui.py:345",
     "app/shortcutcommands.py:visual_compare.fit",
     "app/shortcutcommands.py:visual_compare.fit"
@@ -12730,7 +12744,7 @@
   "选择 PDF": [
     "app/pdfcompareui.py:386",
     "app/pdfcontentcompareui.py:196",
-    "app/workflowrun.py:380"
+    "app/workflowrun.py:378"
   ],
   "选择 PDF 并预览…": [
     "app/workflowui.py:156"
@@ -12887,9 +12901,9 @@
     "app/pdfcompareui.py:352"
   ],
   "选择样本 PDF": [
-    "app/workflownaming.py:37",
-    "app/workflownaming.py:316",
-    "app/workflownaming.py:128"
+    "app/workflownaming.py:38",
+    "app/workflownaming.py:317",
+    "app/workflownaming.py:129"
   ],
   "选择水印图片": [
     "app/watermarkui.py:610",
@@ -12950,7 +12964,7 @@
     "app/exportdialogs.py:72"
   ],
   "选择输出目录": [
-    "app/namedsplitui.py:500",
+    "app/namedsplitui.py:503",
     "app/outputui.py:53",
     "app/ui.py:8976",
     "app/shortcutcommands.py:word.choose_output",
@@ -12960,8 +12974,8 @@
     "app/shortcutcommands.py:mosaic.color"
   ],
   "选择配置…": [
-    "app/namedsplitui.py:193",
-    "app/namingstudio.py:1107",
+    "app/namedsplitui.py:195",
+    "app/namingstudio.py:1127",
     "app/workflowui.py:739"
   ],
   "选择配置后自动生成": [
@@ -12995,11 +13009,17 @@
   "逐页交叉合并": [
     "app/mergeopenui.py:223"
   ],
+  "逐页判断文字方向，包括不参与命名的页面。保留手动旋转，只调整预览和输出副本。": [
+    "app/namedsplitui.py:75"
+  ],
   "逐页纠偏角度与确认状态": [
     "app/deskewui.py:46"
   ],
+  "逐页自动转正": [
+    "app/namedsplitui.py:74"
+  ],
   "通用": [
-    "app/namingstudio.py:219"
+    "app/namingstudio.py:220"
   ],
   "遮盖颜色…": [
     "app/editingui.py:1264",
@@ -13032,7 +13052,7 @@
     "app/naminglibrary.py:148",
     "app/naminglibrary.py:168",
     "app/naminglibrary.py:48",
-    "app/namingstudio.py:1721"
+    "app/namingstudio.py:1747"
   ],
   "配置已保存在纸序 PDF 中，无需保留原文件。": [
     "app/namedsplitui.py:104"
@@ -13042,7 +13062,7 @@
     "app/namingconfig.py:145",
     "app/namingconfig.py:192",
     "app/namingconfig.py:21",
-    "app/workflowjobs.py:309",
+    "app/workflowjobs.py:312",
     "app/workflowlibrary.py:34",
     "app/workflowlibrary.py:46",
     "app/workflowlibrary.py:51",
@@ -13053,9 +13073,9 @@
     "app/workflowui.py:537"
   ],
   "配置文件已变化，请另存配置。": [
-    "app/namedsplitui.py:440",
+    "app/namedsplitui.py:443",
     "app/namingconfig.py:68",
-    "app/namingstudio.py:1740"
+    "app/namingstudio.py:1766"
   ],
   "配置缺少有效的快捷键设置。": [
     "app/shortcuts.py:114"
@@ -13086,7 +13106,7 @@
   ],
   "重做": [
     "app/colorcleanupui.py:966",
-    "app/namingstudio.py:422",
+    "app/namingstudio.py:426",
     "app/ui.py:3630",
     "app/workflowui.py:361",
     "app/shortcutcommands.py:edit.redo",
@@ -13099,6 +13119,7 @@
     "app/savesettings.py:133"
   ],
   "重命名": [
+    "app/namedsplitui.py:512",
     "app/naminglibrary.py:42",
     "app/naminglibrary.py:148",
     "app/workflowmodules.py:209"
@@ -13173,7 +13194,7 @@
     "app/workflow_web/editor.js:1265"
   ],
   "重试": [
-    "app/namedsplitui.py:427",
+    "app/namedsplitui.py:430",
     "app/translation/ui.py:1248",
     "app/translation/ui.py:2593",
     "app/translation/ui.py:2626"
@@ -13314,13 +13335,13 @@
     "app/attachmentui.py:98"
   ],
   "附加标题": [
-    "app/namingstudio.py:141"
+    "app/namingstudio.py:142"
   ],
   "附加标题和附加表头按整格匹配。排除词按片段匹配，遇到后停止当前列，直到下一个表头。": [
-    "app/namingstudio.py:191"
+    "app/namingstudio.py:192"
   ],
   "附加表头": [
-    "app/namingstudio.py:141"
+    "app/namingstudio.py:142"
   ],
   "附带识别规则": [
     "app/workflowtransfer.py:107"
@@ -13397,7 +13418,7 @@
   "页码": [
     "app/compression.py:260",
     "app/deskewui.py:36",
-    "app/namedsplitui.py:254",
+    "app/namedsplitui.py:256",
     "app/namingdiagnostics.py:67",
     "app/watermarkui.py:270",
     "app/workflowreview.py:71"
@@ -13552,7 +13573,7 @@
     "app/textboxui.py:109"
   ],
   "页面方向": [
-    "app/ocr/named_split.py:621"
+    "app/ocr/named_split.py:655"
   ],
   "页面暂时无法加载，请重新选择该页重试。": [
     "app/editingui.py:3598",
@@ -13628,7 +13649,7 @@
     "app/workflow_web/editor.js:1260"
   ],
   "预览与调整": [
-    "app/namingstudio.py:433",
+    "app/namingstudio.py:437",
     "app/workflowui.py:138",
     "app/workflowui.py:393",
     "app/workflow_web/editor.js:1555"
@@ -13680,7 +13701,7 @@
     "app/workflow_web/editor.js:1267"
   ],
   "预览页码": [
-    "app/namingstudio.py:446"
+    "app/namingstudio.py:450"
   ],
   "预览／另存为 PNG": [
     "app/ui.py:3649",
@@ -13692,8 +13713,8 @@
   ],
   "预计输出 {p0} 个文件": [
     "app/exportdialogs.py:786",
-    "app/filesplitui.py:114",
-    "app/namingstudio.py:1308"
+    "app/filesplitui.py:132",
+    "app/namingstudio.py:1334"
   ],
   "预设打印参数，选择预览后打印或从首页直接打印。": [
     "app/workflow_web/editor.js:431"
@@ -13713,7 +13734,7 @@
     "app/printing.py:1834"
   ],
   "首个 PDF 旁": [
-    "app/workflowrun.py:315"
+    "app/workflowrun.py:313"
   ],
   "首个 PDF 旁的「工作流输出」文件夹": [
     "app/workflow_web/editor.js:2005"
@@ -13811,10 +13832,10 @@
     "app/editingui.py:2148"
   ],
   "高度": [
-    "app/namingstudio.py:656"
+    "app/namingstudio.py:660"
   ],
   "高级规则": [
-    "app/namingstudio.py:215"
+    "app/namingstudio.py:216"
   ],
   "高级设置": [
     "app/workflow_web/editor.js:1429"

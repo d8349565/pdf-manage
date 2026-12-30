@@ -18,6 +18,25 @@ from app.ocr.naming import Line, Suggestion, _clean, confirms_upright, match_pro
 from app.output import check_cancel
 
 
+def _text_turn(page, textpage):
+    """Read the dominant text baseline in the displayed PDF, including /Rotate."""
+    weights = [0, 0, 0, 0]
+    for block in textpage.extractDICT()['blocks']:
+        for line in block.get('lines', ()):
+            if line.get('wmode'):
+                continue  # Vertical writing alone is not evidence of a sideways page.
+            x, y = line['dir']
+            axes = (x, -y, -x, y)
+            if max(axes) < .98:
+                continue
+            weights[axes.index(max(axes))] += sum(
+                c.isalnum() for span in line['spans'] for c in span['text'])
+    best = max(weights)
+    if not best or best < .8 * sum(weights):
+        return None
+    return (90 * weights.index(best) - page.rotation) % 360
+
+
 def _native(store, ref, number, cancel, profiles=()):
     with store._render_page(ref, cancel) as page:
         # Text boxes ignore PDF /Rotate. The workspace adds its own independent turn.
@@ -26,8 +45,8 @@ def _native(store, ref, number, cancel, profiles=()):
         matrix = page.rotation_matrix * extra
         regions = {box for p in profiles if p.reads(number) for f in p.fields
                    if f.isolate for box in f.boxes(number)}
-        textpage = store._textpage_for_page(ref, page, pdf.TEXTFLAGS_WORDS) if regions else None
-        words = textpage.extractWORDS() if textpage is not None else page.get_text('words')
+        textpage = store._textpage_for_page(ref, page, pdf.TEXTFLAGS_WORDS)
+        words = textpage.extractWORDS()
         grid = None
         if words and any(f.needs_grid for p in profiles for f in p.fields):
             try:
@@ -357,19 +376,25 @@ class _Reader:
         return self.engine.page_turn(self.path)
 
     def _continuation_turn(self, ref):
-        # Continuations outside the naming page range only need a small raster.
-        # Never run field OCR or infer orientation from the shape of the paper.
+        # A page number or an existing OCR layer says nothing about the visible
+        # scan. Check the pixels of image-dominant pages even when they have text.
         from app.ocr.page_detector import has_large_image_area
         with self.store._render_page(ref, self.cancel) as page:
-            if page.get_text('words') or not has_large_image_area(page):
+            if not page.get_contents():
                 return 0
+            if not has_large_image_area(page):
+                textpage = self.store._textpage_for_page(ref, page, pdf.TEXTFLAGS_WORDS)
+                if textpage.extractWORDS():
+                    return _text_turn(page, textpage)
+        # Outside the naming range a small direction probe suffices. Never
+        # extract filename fields or infer orientation from the paper shape.
         dpi = max(1, min(96, round(1050*72/max(self.store.page_size(ref)))))
         image = _pixels(self.store, ref, dpi, self.cancel)
         if image.getextrema()[0] >= 250:
             return 0
         self._start()
         if not getattr(self.engine, 'supports_turn', False):
-            return 0
+            return None
         self._write_image(image)
         return self._detect_turn(image)
 
@@ -560,23 +585,28 @@ class _Reader:
             else:
                 report(page_index)
                 prepared = self.prepare(ref, number, candidates, original)
-            if auto and isinstance(prepared, _Scan):
+            if auto:
+                scan = isinstance(prepared, _Scan)
                 try:
-                    angle = self._turn(prepared, candidates)
-                    if number == 1:
-                        uncertain_cover = angle is None
+                    angle = self._turn(prepared, candidates) if scan else self._continuation_turn(ref)
                 except OCRError:
-                    if not self.engine:
+                    if scan and not self.engine:
                         raise
                     angle = None
+                if number == 1 and scan:
+                    uncertain_cover = angle is None
                 turns[page_index] = angle
                 if angle:
-                    prepared = self._scan_input(prepared.original.transpose(_CLOCKWISE[angle]), number, candidates)
+                    if scan:
+                        upright = prepared.original.transpose(_CLOCKWISE[angle])
+                        prepared = self._scan_input(upright, number, candidates)
+                    else:
+                        # Reproject native text into the upright naming boxes.
+                        prepared = self.prepare(ref.rotated(angle), number, candidates, original)
                     if number == 1:
                         first = prepared
             profile, lines = self.read(prepared, number, candidates, original)
-            if (number == 1 and isinstance(prepared, _Scan) and self.auto_rotate
-                    and page_index not in self.manual_turns):
+            if number == 1 and isinstance(prepared, _Scan) and auto:
                 try:
                     retry = self._retry_cover(prepared, profiles, profile, lines, original)
                 except OCRError:
@@ -614,6 +644,10 @@ class _Reader:
             if uncertain_cover and confirms_upright(profiles, profile, evidence, item, first.original.size):
                 # Only the cover has been verified. Keep any uncertain continuations.
                 turns[group[0]] = 0
+        # Direction issues require review, but do not change a verified name.
+        if item.review:
+            label = tr('待核对') + '_' + tr('第 {p0} 页', p0=group[0]+1)
+            item = replace(item, stem=safe_stem(label + ('_' + item.stem if item.stem else '')))
         if turns:
             item = replace(item, turns=tuple(turns.items()))
             unclear = [(tr('第 {p0} 页', p0=i+1), 'direction') for i, turn in turns.items() if turn is None]
@@ -621,15 +655,14 @@ class _Reader:
                 item = replace(item, review='、'.join(filter(None, (item.review, tr('页面方向')))),
                                issues=(*item.issues, *unclear))
         if item.review:
-            label = tr('待核对') + '_' + tr('第 {p0} 页', p0=group[0]+1)
-            item = replace(item, stem=safe_stem(label + ('_' + item.stem if item.stem else '')))
-        elif self.auto_rotate:
+            return item
+        if self.auto_rotate:
             # Switching off keeps manual corrections but removes automatic ones.
             if all(angle == self.manual_turns.get(i, 0) for i, angle in turns.items()):
                 item = replace(item, orientation_independent=True)
-        elif len(group) == 1 and (group[0] in self.manual_turns or not isinstance(first, _Scan)
-                                  or first.verified is not None
-                                  or confirms_upright(profiles, profile, evidence, item, first.original.size)):
+        elif len(group) == 1 and (group[0] in self.manual_turns or pages[group[0]].rotation
+                                  or isinstance(first, _Scan) and (first.verified is not None
+                                      or confirms_upright(profiles, profile, evidence, item, first.original.size))):
             # The exact heading / validated boxes establish uprightness without
             # another OCR call. A cover alone says nothing about continuations.
             item = replace(item, orientation_independent=True)
@@ -646,7 +679,7 @@ def preview_reader(store, pages, cancel):
     with ExitStack() as resources:
         reader = _Reader(store, resources, cancel, runtime)
 
-        def read(group, profiles, auto_rotate=True, manual_turns=None):
+        def read(group, profiles, auto_rotate=True, manual_turns=None, *, report=lambda _: None):
             check_cancel(cancel)
             selected = [pages[i] for i in group]
             store.require_operation(selected, 'copy')
@@ -662,7 +695,7 @@ def preview_reader(store, pages, cancel):
                     angle = reader._continuation_turn(pages[row])
                 return Suggestion('', '', profile_index=0, turns=((row, angle),))
             first = reader.cover(pages, group, profiles)
-            return reader.group(pages, group, profiles, lambda _: None, first)
+            return reader.group(pages, group, profiles, report, first)
 
         yield read
 
@@ -691,7 +724,7 @@ def recognize_groups(store, pages, groups, profiles, progress=None, cancel=None,
     def report(page):
         if progress:
             with lock:
-                progress(completed, len(groups), tr('正在识别第 {p0} 页文字', p0=page+1))
+                progress(completed, len(groups), tr('正在处理第 {p0} 页', p0=page+1))
 
     def take():
         with lock:

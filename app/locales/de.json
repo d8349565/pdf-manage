@@ -3986,5 +3986,13 @@
   "查看详情": "Details anzeigen",
   "跳过：{p0}": "Übersprungen: {p0}",
   "转换结束": "Konvertierung beendet",
-  "编辑器已停止。只能将已同步的步骤另存为新流程，原流程会保留。": "Der Editor wurde beendet. Nur synchronisierte Schritte können als neuer Ablauf gespeichert werden. Das Original bleibt erhalten."
+  "编辑器已停止。只能将已同步的步骤另存为新流程，原流程会保留。": "Der Editor wurde beendet. Nur synchronisierte Schritte können als neuer Ablauf gespeichert werden. Das Original bleibt erhalten.",
+  "不拆分（整份输出）": "Nicht teilen",
+  "识别并重命名": "Lesen und umbenennen",
+  "逐页自动转正": "Seiten automatisch drehen",
+  "逐页判断文字方向，包括不参与命名的页面。保留手动旋转，只调整预览和输出副本。": "Prüft die Textrichtung auf jeder Seite, auch wenn sie nicht zur Benennung dient. Manuelle Drehungen bleiben erhalten. Nur Vorschau und Ausgabekopien ändern sich.",
+  "新建输出文件夹": "Ausgabeordner erstellen",
+  "每次输出前核对文件名": "Dateinamen vor dem Speichern immer prüfen",
+  "仅本次输出使用这些修改？如需保留，请先保存修改。": "Änderungen nur für diese Ausgabe verwenden? Um sie zu behalten, speichern Sie sie zuerst.",
+  "正在处理第 {p0} 页": "Seite {p0} wird verarbeitet"
 }
