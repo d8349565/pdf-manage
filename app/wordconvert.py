@@ -17,6 +17,7 @@ from pathlib import Path
 from app.output import OperationCancelled, check_cancel, commit_file, output_tempdir, stamp
 
 WORD_SUFFIXES = {".doc", ".docx"}
+WORD_COMMAND_FAILED = -2146824090  # 0x800A1066, Word error 4198
 TIMEOUT_SECONDS = 180
 DIRECTIONS = {"word_to_pdf": (WORD_SUFFIXES, ".pdf"), "pdf_to_word": ({".pdf"}, ".docx")}
 
@@ -389,6 +390,33 @@ def _word_process_id(window, before_pids):
     raise RuntimeError("无法确认这是独立 Word 进程，已停止；不会结束用户已打开的 Word。")
 
 
+def _open_word_document(documents, source, version, direction, cancel):
+    import pythoncom
+
+    # Deliberately incorrect, ephemeral password prevents a password dialog waiting forever.
+    password = uuid.uuid4().hex
+    options = dict(FileName=source, ConfirmConversions=False, ReadOnly=True,
+                   AddToRecentFiles=False, NoEncodingDialog=True, Visible=False,
+                   PasswordDocument=password, PasswordTemplate=password,
+                   WritePasswordDocument=password, WritePasswordTemplate=password)
+    # Allow up to two seconds for Word 2010 to finish starting. Retry only in
+    # our empty, isolated instance, never a partially opened file or export.
+    for wait_ticks in (5, 15):
+        try:
+            return documents.Open(**options)
+        except pythoncom.com_error as exc:
+            code = (exc.excepinfo and exc.excepinfo[5]) or exc.hresult
+            if (direction != "word_to_pdf" or version != "14.0"
+                    or code != WORD_COMMAND_FAILED or documents.Count != 0):
+                raise
+        for _ in range(wait_ticks):
+            check_cancel(cancel)
+            time.sleep(.1)
+        check_cancel(cancel)
+    # Suppress the interactive repair prompt without requesting a repair.
+    return documents.OpenNoRepairDialog(OpenAndRepair=False, **options)
+
+
 def worker_main(folder):
     """Worker entry: COM stays on this process's STA; no Qt window is created."""
     import pythoncom
@@ -471,12 +499,7 @@ def worker_main(folder):
         check_cancel(cancel)
         original = stamp(source)
         phase("正在只读打开文档（禁用宏与外链更新）", pid)
-        # Deliberately incorrect, ephemeral password prevents a password dialog waiting forever.
-        inaccessible_password = uuid.uuid4().hex
-        document = word.Documents.Open(FileName=source, ConfirmConversions=False, ReadOnly=True,
-            AddToRecentFiles=False, NoEncodingDialog=True, Visible=False,
-            PasswordDocument=inaccessible_password, PasswordTemplate=inaccessible_password,
-            WritePasswordDocument=inaccessible_password, WritePasswordTemplate=inaccessible_password)
+        document = _open_word_document(word.Documents, source, result["word_version"], direction, cancel)
         check_cancel(cancel)
         if direction == "pdf_to_word":
             phase("正在重排 PDF 并保存为可编辑 Word", pid)

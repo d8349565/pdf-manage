@@ -1404,6 +1404,79 @@ def test_word_worker_closes_document_before_commit(tmp_path, monkeypatch, suffix
     assert target.exists()
 
 
+def _word_open_error(code=-2146824090):
+    pythoncom = pytest.importorskip("pythoncom")
+    return pythoncom.com_error(-2147352567, "Exception occurred.",
+                               (0, "Microsoft Word", "Command failed", "wdmain11.chm", 36966, code), None)
+
+
+@pytest.mark.parametrize("failures", [0, 1, 2, 3])
+def test_word_2010_open_bounded_recovery(monkeypatch, failures):
+    from unittest.mock import Mock, sentinel
+    from app import wordconvert
+
+    documents = Mock(Count=0)
+    error = _word_open_error()
+    documents.Open.side_effect = [error] * min(failures, 2) + [sentinel.document]
+    documents.OpenNoRepairDialog.side_effect = [error if failures == 3 else sentinel.document]
+    monkeypatch.setattr(wordconvert.time, "sleep", lambda seconds: None)
+
+    def run():
+        return wordconvert._open_word_document(documents, "example.docx", "14.0", "word_to_pdf", None)
+
+    if failures == 3:
+        with pytest.raises(type(error)) as caught:
+            run()
+        assert caught.value is error
+    else:
+        assert run() is sentinel.document
+    assert documents.Open.call_count == min(failures + 1, 2)
+    assert documents.OpenNoRepairDialog.call_count == int(failures >= 2)
+    if failures >= 2:
+        assert documents.OpenNoRepairDialog.call_args.kwargs == dict(
+            documents.Open.call_args.kwargs, OpenAndRepair=False)
+    for call in documents.method_calls:
+        options = call.kwargs
+        assert options["FileName"] == "example.docx" and options["ReadOnly"] is True
+        assert options["Visible"] is False and options["AddToRecentFiles"] is False
+        assert not options.get("OpenAndRepair")
+        assert all(options[k] for k in ("PasswordDocument", "PasswordTemplate",
+                                        "WritePasswordDocument", "WritePasswordTemplate"))
+
+
+@pytest.mark.parametrize("version, direction, code, opened", [
+    ("16.0", "word_to_pdf", -2146824090, 0),
+    ("14.0", "pdf_to_word", -2146824090, 0),
+    ("14.0", "word_to_pdf", -2146822880, 0),
+    ("14.0", "word_to_pdf", -2146824090, 1),
+])
+def test_word_open_does_not_retry_other_cases(version, direction, code, opened):
+    from unittest.mock import Mock
+    from app import wordconvert
+
+    error = _word_open_error(code)
+    documents = Mock(Count=opened)
+    documents.Open.side_effect = error
+    with pytest.raises(type(error)) as caught:
+        wordconvert._open_word_document(documents, "example.doc", version, direction, None)
+    assert caught.value is error
+    assert len(documents.method_calls) == 1
+
+
+def test_word_2010_can_cancel_before_reopening(monkeypatch):
+    from unittest.mock import Mock
+    from app import wordconvert
+
+    documents = Mock(Count=0)
+    documents.Open.side_effect = _word_open_error()
+    sleeps = []
+    monkeypatch.setattr(wordconvert.time, "sleep", sleeps.append)
+    with pytest.raises(OperationCancelled):
+        wordconvert._open_word_document(documents, "example.doc", "14.0", "word_to_pdf", lambda: bool(sleeps))
+    assert len(documents.method_calls) == 1
+    assert len(sleeps) == 1
+
+
 @pytest.mark.parametrize('matches', [(), (1,), (2, 3)])
 def test_legacy_word_process_must_be_new_and_unambiguous(monkeypatch, matches):
     from types import SimpleNamespace
