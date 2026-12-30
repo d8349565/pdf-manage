@@ -194,6 +194,70 @@ assert not router.start_or_forward(sys.argv[4:])
     assert not lock.exists()
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_lost_handoff_reply_only_checks_the_original_receipt(tmp_path, qapp, monkeypatch, accepted):
+    from PyQt6.QtNetwork import QLocalSocket
+    from app import instance
+
+    endpoint = 'ZhiXuPDF-receipt-' + uuid4().hex
+    lock = tmp_path / 'reader.lock'
+    monkeypatch.setattr(instance, 'instance_scope', lambda: (endpoint, lock))
+    router = instance.InstanceRouter(qapp)
+    path = str(pdf(tmp_path / '测试.pdf'))
+    window = MainWindow()
+    window._task_dialog = object()  # Keep accepted requests queued during the check.
+    replies = []
+    write = QLocalSocket.write
+
+    def drop_first_reply(socket, data):
+        replies.append(data)
+        if len(replies) == 1:
+            socket.abort()
+            return len(data)
+        return write(socket, data)
+
+    monkeypatch.setattr(QLocalSocket, 'write', drop_first_reply)
+    command = '''
+import json, sys, time
+from PyQt6.QtCore import QLockFile
+from PyQt6.QtNetwork import QLocalSocket
+from app import instance
+requests = []
+write = QLocalSocket.write
+def record(socket, data):
+    requests.append(json.loads(data))
+    return write(socket, data)
+QLocalSocket.write = record
+sock = QLocalSocket()
+sock.connectToServer(sys.argv[1])
+assert sock.waitForConnected(1000)
+accepted = sys.argv[4] == 'True'
+try:
+    result = instance._send(sock, QLockFile(sys.argv[2]), [sys.argv[3]], time.monotonic()+2,
+                            standby_only=not accepted)
+except RuntimeError:
+    assert not accepted
+else:
+    assert accepted and result
+first, check = requests
+assert first['paths'] == [sys.argv[3]]
+assert check['id'] == first['id'] and 'paths' not in check
+'''
+    try:
+        assert router.start_or_forward([])
+        router.attach(window)
+        with subprocess.Popen([sys.executable, '-c', command, endpoint, str(lock), path, str(accepted)],
+                              cwd=Path(__file__).resolve().parents[1], stderr=subprocess.PIPE) as process:
+            wait_until(qapp, lambda: process.poll() is not None)
+            assert process.returncode == 0, process.stderr.read().decode(errors='replace')
+        assert len(replies) == 2
+        assert [paths for paths, _ in router.pending] == ([[path]] if accepted else [])
+    finally:
+        router.close()
+        window._task_dialog = None
+        window.close()
+
+
 def test_closing_reader_releases_handoff_while_converter_stays_open(tmp_path, qapp, monkeypatch):
     from PyQt6 import sip
     from app import instance

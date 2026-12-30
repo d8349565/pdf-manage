@@ -122,10 +122,34 @@ def _send(socket, lock, paths, deadline, *, standby_only=False):
     payload = dict(version=1, id=identifier, paths=paths)
     if standby_only:
         payload['standbyOnly'] = True
-    socket.write(json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n')
+    name = socket.serverName()
+    accepted = _exchange(socket, payload, deadline)
+    if accepted is not None:
+        return accepted
+
+    # A busy reader may already have queued the file. Ask only about that ID,
+    # never submit the paths again or turn an unknown outcome into a new window.
+    from PyQt6.QtNetwork import QLocalSocket
+    check = QLocalSocket()
+    try:
+        check.connectToServer(name)
+        if check.waitForConnected(250):
+            query = dict(version=1, id=identifier, receiptOnly=True)
+            if _exchange(check, query, time.monotonic() + 2) is True:
+                return True
+    finally:
+        check.abort()
+        socket.abort()
+    raise RuntimeError('正在运行的纸序 PDF 未确认接收文件，请稍后重新打开。')
+
+
+def _exchange(socket, payload, deadline) -> bool | None:
+    packet = json.dumps(payload, ensure_ascii=False).encode('utf-8') + b'\n'
+    if socket.write(packet) != len(packet):
+        return None
     socket.waitForBytesWritten(max(1, int((deadline - time.monotonic()) * 1000)))
     data = bytearray()
-    while time.monotonic() < deadline:
+    while True:
         data.extend(bytes(socket.readAll()))
         if len(data) > 4096:
             break
@@ -135,17 +159,16 @@ def _send(socket, lock, paths, deadline, *, standby_only=False):
                 response = json.loads(data.split(b'\n', 1)[0])
             except (ValueError, UnicodeError):
                 break
-            if isinstance(response, dict) and response.get('id') == identifier:
-                if response.get('accepted') is True:
-                    return True
-                if response.get('accepted') is False:
-                    return False
+            if (isinstance(response, dict) and response.get('id') == payload['id']
+                    and isinstance(response.get('accepted'), bool)):
+                return response['accepted']
             break
-        if not socket.waitForReadyRead(max(1, int((deadline - time.monotonic()) * 1000))):
-            if not socket.bytesAvailable():
-                break
-    socket.abort()
-    raise RuntimeError('正在运行的纸序 PDF 未确认接收文件，请稍后重新打开。')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if not socket.waitForReadyRead(max(1, int(remaining * 1000))) and not socket.bytesAvailable():
+            break
+    return None
 
 
 def forward_if_running(paths):
@@ -307,6 +330,24 @@ class InstanceRouter(QObject):
             self.close()
             return False
 
+    def _accept_request(self, request, identifier):
+        if request.get('version') != 1 or not isinstance(identifier, str) or len(identifier) != 32:
+            return False
+        # A tray reader can already be awake by the time a receipt is checked.
+        if request.get('receiptOnly') is True:
+            return identifier in self.seen
+        paths = request.get('paths')
+        if (not isinstance(paths, list) or len(paths) > 512
+                or not all(isinstance(path, str) for path in paths)
+                or not self.server.isListening()
+                or (self.standby is None and (self.window is None or getattr(self.window, '_closing', False)))
+                or (request.get('standbyOnly') and (self.standby is None or self.pending))):
+            return False
+        if identifier not in self.seen:
+            self.enqueue(paths)
+            self.seen.append(identifier)
+        return True
+
     def _connected(self):
         while self.server.hasPendingConnections():
             socket = self.server.nextPendingConnection()
@@ -316,31 +357,26 @@ class InstanceRouter(QObject):
             timeout.timeout.connect(socket.abort)
             timeout.start(5000)
             def read(sock=socket, data=buffer, expiry=timeout):
+                if b'\n' in data:  # One request per connection.
+                    sock.abort()
+                    return
                 data.extend(bytes(sock.readAll()))
                 if len(data) > 1024 * 1024:
                     sock.abort()
                     return
                 if b'\n' not in data:
                     return
-                expiry.stop()
                 try:
                     request = json.loads(data.split(b'\n', 1)[0])
-                    paths, identifier = request['paths'], request['id']
-                    valid = (request.get('version') == 1 and isinstance(identifier, str)
-                             and len(identifier) == 32 and isinstance(paths, list)
-                             and len(paths) <= 512 and all(isinstance(path, str) for path in paths)
-                             and self.server.isListening()
-                             and (self.standby is not None or
-                                  (self.window is not None and not getattr(self.window, '_closing', False)))
-                             and (not request.get('standbyOnly') or
-                                  (self.standby is not None and not self.pending)))
+                    identifier = request['id']
                 except (ValueError, UnicodeError, KeyError, TypeError):
                     valid, identifier = False, ''
-                if valid and identifier not in self.seen:
-                    self.seen.append(identifier)
-                    self.enqueue(paths)
+                else:
+                    valid = self._accept_request(request, identifier)
+                # Let the sender close after reading. Bound the lifetime of abandoned pipes.
+                expiry.start(5000)
                 sock.write(json.dumps(dict(id=identifier, accepted=valid, pid=os.getpid())).encode() + b'\n')
-                sock.disconnectFromServer()
+                sock.flush()
             socket.readyRead.connect(read)
             socket.disconnected.connect(socket.deleteLater)
             read()

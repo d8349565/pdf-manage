@@ -193,6 +193,30 @@ def test_startup_pdf_paths_ignores_missing_files(tmp_path):
     assert startup_pdf_paths(["app.exe", str(tmp_path / "missing.pdf")]) == []
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows locks the current directory")
+def test_reader_releases_launch_directory_after_resolving_relative_paths(tmp_path, monkeypatch):
+    from app import __main__, instance, runtime
+
+    folder = tmp_path / "文档"
+    folder.mkdir()
+    source = folder / "相对路径.pdf"
+    source.write_bytes(b"test")
+    monkeypatch.setattr(runtime, "application_directory", lambda: tmp_path)
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sys, "argv", ["app.exe", source.name])
+    monkeypatch.setattr(__main__.QCoreApplication, "setApplicationName", lambda name: None)
+    monkeypatch.setattr(__main__.QCoreApplication, "setOrganizationName", lambda name: None)
+
+    def forward(paths):
+        assert paths == [str(source)] and Path(paths[0]).is_file()
+        assert Path.cwd() == tmp_path
+        return True
+
+    monkeypatch.setattr(instance, "forward_if_running", forward)
+    __main__.main()
+    folder.rename(tmp_path / "已改名")
+
+
 def test_pdf_registration_quotes_paths_and_leaves_user_choice_alone(tmp_path):
     from app.windows_integration import association_entries, APP_REG_NAME, PROG_ID
 

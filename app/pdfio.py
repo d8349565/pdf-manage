@@ -133,6 +133,20 @@ def _file_stamp(path):
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
+def _open_shared_pdf(path, flags):
+    import _winapi
+    import msvcrt
+
+    # Windows also requires FILE_SHARE_DELETE to allow renaming during the read.
+    share = 0x01 | 0x02 | 0x04  # READ | WRITE | DELETE
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, share, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        return msvcrt.open_osfhandle(handle, flags | os.O_BINARY | os.O_NOINHERIT)
+    except OSError:
+        _winapi.CloseHandle(handle)
+        raise
+
+
 _PIXEL_FORMATS = {
     1: QImage.Format.Format_Grayscale8,
     3: QImage.Format.Format_RGB888,
@@ -421,7 +435,7 @@ class PdfStore:
                         # uncaught exception from the image/PDF encoder.
                         raise PdfError(tr('无法导入图片 {name}：{error}', name=os.path.basename(path), error=str(exc))) from exc
                 else:
-                    with open(path, "rb") as fh:
+                    with open(path, "rb", opener=_open_shared_pdf if os.name == "nt" else None) as fh:
                         data = fh.read()
             if _file_stamp(path) != stamp:
                 raise PdfError("读取期间文件被其他程序修改，请重新打开。")

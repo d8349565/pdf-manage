@@ -152,6 +152,34 @@ def test_recovery_keeps_the_page_version_selected_by_the_original_index(tmp_path
         store.close_all()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+def test_rename_during_pdf_read_does_not_bypass_external_change_check(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from app import pdfio
+
+    source = tmp_path / "原件.pdf"
+    moved = tmp_path / "已改名.pdf"
+    replacement = tmp_path / "replacement.pdf"
+    _make_pdf(source, 1, "Original")
+    _make_pdf(replacement, 2, "Replacement")
+    original = source.read_bytes()
+
+    @contextmanager
+    def open_and_rename(*args, **kwargs):
+        with open(*args, **kwargs) as stream:
+            assert not os.get_inheritable(stream.fileno())
+            source.rename(moved)
+            replacement.rename(source)
+            yield stream
+
+    monkeypatch.setattr(pdfio, "open", open_and_rename, raising=False)
+    store = PdfStore()
+    with pytest.raises(PdfError, match="读取期间文件被其他程序修改"):
+        store.load(str(source))
+    assert not store._sources
+    assert moved.read_bytes() == original
+
+
 def test_external_change_distinguishes_own_save_from_replaced_file(qapp, tmp_path):
     source, replacement = tmp_path / 'source.pdf', tmp_path / 'replacement.pdf'
     _make_pdf(str(source), 1, 'Original')

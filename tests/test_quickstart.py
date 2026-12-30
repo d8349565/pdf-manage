@@ -1,4 +1,5 @@
 """Quick-start lifecycle with isolated reader settings and generated PDFs."""
+from pathlib import Path
 from uuid import uuid4
 
 import pymupdf
@@ -100,6 +101,7 @@ def test_close_releases_pages_and_opens_only_new_document(reader, app, tmp_path)
     store, cache = window.store, window._reading_cache
     source = next(iter(store._sources.values()))
     assert window.close()
+    Path(first).rename(tmp_path / 'renamed.pdf')
     assert not store._sources and source.closed and not source.data and source.password is None
     assert not window.ws.pages and not window.ws.path and window.ws.undo_stack.count() == 0
     assert window.ws._dirty_pages is None and window.ws._dirty_saved is None

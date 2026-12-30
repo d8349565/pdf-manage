@@ -83,6 +83,19 @@ def test_tab_bar_shows_close_button_for_single_and_multiple_files(window, tmp_pa
     assert window.isVisible()
 
 
+def test_closed_pdfs_can_be_renamed_immediately_while_reader_stays_open(window, tmp_path):
+    first, second = tmp_path / "甲.pdf", tmp_path / "乙.pdf"
+    for path in (first, second):
+        _make_pdf(path, 2, path.stem)
+    assert window.open_files_in_tabs([str(first), str(second)])
+    assert window.close_tab(window._tabs[0].tab_id)
+    first.rename(tmp_path / "甲-已关闭.pdf")
+    assert window.ws.path == str(second)
+    window.close_current_file()
+    assert window.isVisible() and not window.ws.pages
+    second.rename(tmp_path / "乙-已关闭.pdf")
+
+
 def test_single_tab_close_button_protects_unsaved_changes(window, tmp_path, monkeypatch):
     from app.workspace import PageEdit
     source = tmp_path / 'unsaved.pdf'

@@ -58,6 +58,19 @@ def startup_pdf_paths(argv: list[str]) -> list[str]:
     return paths
 
 
+def _release_document_directory(paths: list[str]) -> None:
+    """Windows keeps the launch folder locked even after the last tab closes."""
+    if sys.platform != "win32" or not paths:
+        return
+    from app.runtime import application_directory
+    try:
+        current = os.path.normcase(os.getcwd())
+        if any(os.path.normcase(os.path.dirname(path)) == current for path in paths):
+            os.chdir(application_directory())
+    except OSError:
+        pass  # The absolute document paths are still usable.
+
+
 def _warm_pdf_engine() -> None:
     from app.pdfio import prepare_pdf_engine
     try:
@@ -100,6 +113,7 @@ def main() -> None:
     plain = not any(arg.startswith('-') for arg in sys.argv[1:])
     direct_paths = startup_pdf_paths(sys.argv) if plain else []
     if plain and sys.platform == 'win32':
+        _release_document_directory(direct_paths)
         QCoreApplication.setApplicationName(APP_NAME)
         QCoreApplication.setOrganizationName(APP_ORGANIZATION)
         from app.instance import forward_if_running
@@ -180,9 +194,15 @@ def main() -> None:
         sys.exit(code)
     shell_mode = {"--split-pdf": "split", "--merge-pdf": "merge"}.get(sys.argv[1] if len(sys.argv) > 1 else "")
     force_new_window = "--new-window" in sys.argv[1:]
-    paths = sys.argv[2:] if shell_mode else (direct_paths if plain else startup_pdf_paths(sys.argv))
+    if shell_mode:
+        paths = [os.path.abspath(path) for path in sys.argv[2:]]
+    else:
+        paths = direct_paths if plain else startup_pdf_paths(sys.argv)
+    reader_mode = len(sys.argv) < 2 or sys.argv[1] not in ('--word-to-pdf', '--markdown-to-pdf')
+    if reader_mode and not plain:
+        _release_document_directory(paths)
     router = None
-    if not shell_mode and (len(sys.argv) < 2 or sys.argv[1] not in ('--word-to-pdf', '--markdown-to-pdf')):
+    if reader_mode and not shell_mode:
         from app.instance import InstanceRouter, opens_in_new_window
         if not force_new_window and not opens_in_new_window(prefs):
             from PyQt6.QtWidgets import QMessageBox
