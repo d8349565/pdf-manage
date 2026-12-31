@@ -1,4 +1,7 @@
 {
+  "自定义工具栏": "Customize toolbar",
+  "勾选要显示的按钮。隐藏按钮不影响菜单和快捷键。": "Select the buttons to show. Hiding buttons keeps menus and shortcuts available.",
+  "翻页与缩放": "Navigation and zoom",
   "拖入 PDF 立即执行，右键可改输出设置。": "Drop PDFs to run. Right-click for output settings.",
   "指定文件夹": "Specific folder",
   "已选择各自原文件夹，跳过此步骤。": "Skipped because files are saved in their original folders.",
