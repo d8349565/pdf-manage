@@ -3500,6 +3500,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr('默认视图已设为：{p0} · {p1}；新打开的文档将使用此设置。', p0=f'{layout}', p1=f'{zoom}'), 6000)
 
     def reset_ui_preferences(self):
+        self._hidden_toolbar_buttons.clear()
+        self._window_settings.remove('mainWindow/hiddenToolbarButtons')
+        self._fit_workbench()
         self.immersive.auto_action.setChecked(True)
         self.immersive.reset_width()
         self._window_settings.remove('reading/sidebarThumbWidth')
@@ -3775,6 +3778,8 @@ class MainWindow(QMainWindow):
             self.theme_menu.addAction(action)
             self.theme_actions[theme.key] = action
         view.addSection(tr('侧栏与面板'))
+        self.customize_toolbar_action = self._act(tr('自定义工具栏'), self._customize_toolbar)
+        view.addAction(self.customize_toolbar_action)
         self.outline_action = self._act(tr('大纲书签'), self.open_outline)
         self.attachments_action = self._act(tr('附件'), self.open_attachments)
         view.addActions([self.act_pages, self.outline_action, self.attachments_action,
@@ -4080,6 +4085,11 @@ class MainWindow(QMainWindow):
     def _workbench_bar(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("workbench")
+        bar.addAction(self.customize_toolbar_action)
+        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        hidden = self._window_settings.value('mainWindow/hiddenToolbarButtons', '')
+        self._hidden_toolbar_buttons = set(hidden.split()) if isinstance(hidden, str) else set()
+        self._toolbar_buttons = {}
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(6, 2, 6, 2)
         layout.setSpacing(2)
@@ -4094,6 +4104,7 @@ class MainWindow(QMainWindow):
             (self.undo_action, "undo", 20), (self.redo_action, "redo", 20),
         ):
             button = self._icon_btn(icon, action.text(), action.trigger, source_size=source_size)
+            self._toolbar_buttons[icon] = button
             button.setFixedSize(28, 28)
             actions.addWidget(button)
             def sync(a=action, b=button):
@@ -4146,6 +4157,10 @@ class MainWindow(QMainWindow):
         self.translation_button = self._action_btn(self.act_translation)
         self.translation_button.setFixedSize(28, 28)
         document.addWidget(self.translation_button)
+        self._toolbar_buttons.update({
+            'review': self.review_button, 'search': self.search_button,
+            'read-aloud': self.aloud_button, 'translate': self.translation_button,
+        })
         self.document_name = QLabel(bar)
         self.document_name.setObjectName("documentName")
         self.document_name.setMinimumWidth(80)
@@ -4163,6 +4178,7 @@ class MainWindow(QMainWindow):
             button = self._icon_btn(icon, label, slot, danger=icon == "delete-page", source_size=ICON_PX)
             button.setFixedSize(28, 28)
             self.top_page_buttons.append(button)
+            self._toolbar_buttons[icon] = button
             self._selection_buttons.append(button)
             if icon == "delete-page":
                 self._delete_buttons.append(button)
@@ -4175,13 +4191,21 @@ class MainWindow(QMainWindow):
         self.merge_open_button.setFixedSize(28, 28)
         self.merge_open_button.hide()
         self._file_tools.layout().addWidget(self.merge_open_button)
+        self._toolbar_buttons.update({
+            'split-file': self.split_tool_button, 'merge-open': self.merge_open_button,
+            'first': self.first_page, 'previous': self.previous_page, 'next': self.next_page,
+            'last': self.last_page, 'zoom-out': self.zoom_out_button, 'zoom-in': self.zoom_in_button,
+            'zoom-fit': self.zoom_fit_button, 'page-layout': self.reading_layout_button,
+        })
         layout.addWidget(self._file_tools)
         layout.addStretch()
         layout.addWidget(self.navigation_bar)
         self._view_tools = self._workbench_group(bar)
         views = self._view_tools.layout()
-        for action in (self.find_command_action, self.act_pages, self.act_tools):
+        for key, action in (('commands', self.find_command_action), ('pages', self.act_pages),
+                            ('tools', self.act_tools)):
             button = self._action_btn(action)
+            self._toolbar_buttons[key] = button
             button.setFixedSize(28, 28)
             views.addWidget(button)
         self.theme_button = QToolButton(self._view_tools)
@@ -4201,8 +4225,26 @@ class MainWindow(QMainWindow):
             QToolButton#themeSwitch::menu-indicator { image: none; }
         """)
         views.addWidget(self.theme_button)
+        self._toolbar_buttons['theme'] = self.theme_button
         layout.addWidget(self._view_tools)
         return bar
+
+    def _customize_toolbar(self):
+        from app.toolbarsettings import ToolbarSettings
+        from app.savesettings import save_preferences
+
+        dialog = ToolbarSettings(self, self._toolbar_buttons, self._hidden_toolbar_buttons)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            hidden = {key for key, check in dialog.checks.items() if not check.isChecked()}
+            if not save_preferences(self._window_settings, {'mainWindow/hiddenToolbarButtons': ' '.join(sorted(hidden))}):
+                QMessageBox.warning(self, tr('设置未保存'), tr('无法保存设置，请检查当前用户的写入权限。'))
+                return
+            self._hidden_toolbar_buttons = hidden
+            self._fit_workbench()
+        finally:
+            dialog.deleteLater()
 
     def _ensure_aloud(self):
         if self._aloud is None:
@@ -4246,29 +4288,34 @@ class MainWindow(QMainWindow):
             if restore_focus:
                 focused.setFocus()
 
-        self.first_page.setVisible(self.width() >= 1050)
-        self.last_page.setVisible(self.width() >= 1050)
+        # User preferences only filter the toolbar. Menu actions and shortcuts stay available.
+        hidden = self._hidden_toolbar_buttons
+        conditional = {
+            self.first_page: self.width() >= 1050, self.last_page: self.width() >= 1050,
+            self.merge_open_button: self.merge_open_action.isEnabled(),
+            self.review_button: not arrange, self.search_button: not arrange,
+            self.aloud_button: not arrange and bool(self.ws.pages),
+            self.translation_button: not arrange and bool(self._translation_ready),
+            **{button: not arrange for button in self.top_page_buttons},
+        }
+        for key, button in self._toolbar_buttons.items():
+            if key != 'page-layout':
+                button.setVisible(key not in hidden and conditional.get(button, True))
         # Invalidate the nested width hints before measuring this resize, not the previous one.
         self._reader_page_controls.updateGeometry()
         self.navigation_bar.updateGeometry()
         if self._arrange_ready and hasattr(self, '_arrange_commands'):
             self._fit_arrange_commands()
-        for button in self.top_page_buttons:
-            button.setVisible(not arrange)
-        for button in (self.review_button, self.search_button):
-            button.setVisible(not arrange)
         show_speech = not arrange and bool(self.ws.pages)
-        self.aloud_button.setVisible(show_speech)
-        compact = show_speech and self.width() < 1200
+        compact = show_speech and 'read-aloud' not in hidden and self.width() < 1200
         bar.layout().setSpacing(0 if compact else 2)
         files.layout().setSpacing(bar.layout().spacing())
         self.navigation_bar.layout().setSpacing(4 if compact else 8)
         self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
-        self.translation_button.setVisible(not arrange and bool(self._translation_ready))
         self._document_actions.invalidate()
-        expanded = self.isMaximized() and not arrange and self.width() >= 1100
+        expanded = 'page-layout' not in hidden and self.isMaximized() and not arrange and self.width() >= 1100
         self.reading_layout_strip.setVisible(expanded)
-        self.reading_layout_button.setVisible(not expanded)
+        self.reading_layout_button.setVisible('page-layout' not in hidden and not expanded)
         self._reader_zoom_controls.updateGeometry()
         self.navigation_bar.updateGeometry()
         show_text = arrange or self.width() >= 1100
@@ -4806,13 +4853,13 @@ class MainWindow(QMainWindow):
         zoom_bar.setContentsMargins(0, 0, 0, 0)
         zoom_bar.setSpacing(4)
         zoom_bar.addStretch()
-        zoom_out_button = self._icon_btn("reader-zoom-out", tr('缩小'), self.zoom_out, source_size=ICON_PX)
-        zoom_bar.addWidget(zoom_out_button)
+        self.zoom_out_button = self._icon_btn("reader-zoom-out", tr('缩小'), self.zoom_out, source_size=ICON_PX)
+        zoom_bar.addWidget(self.zoom_out_button)
         self.zoom_label = _ZoomLabel()
         self.zoom_label.reset_requested.connect(lambda: self._set_zoom(1.0))
         zoom_bar.addWidget(self.zoom_label)
-        zoom_in_button = self._icon_btn("reader-zoom-in", tr('放大'), self.zoom_in, source_size=ICON_PX)
-        zoom_bar.addWidget(zoom_in_button)
+        self.zoom_in_button = self._icon_btn("reader-zoom-in", tr('放大'), self.zoom_in, source_size=ICON_PX)
+        zoom_bar.addWidget(self.zoom_in_button)
         self.zoom_fit_button = self._icon_btn("reader-fit-width", tr('适合宽度'), self.toggle_zoom_fit, source_size=ICON_PX)
         zoom_bar.addWidget(self.zoom_fit_button)
         self.reading_layout_button = QToolButton()
@@ -4940,8 +4987,8 @@ class MainWindow(QMainWindow):
                 button.setFixedSize(40, 28)
             else:
                 button.setFixedSize(28, 28)
-        focus_order = (self.previous_page, self.page_number, self.next_page, zoom_out_button,
-                       zoom_in_button, self.zoom_fit_button, self.reading_layout_button)
+        focus_order = (self.previous_page, self.page_number, self.next_page, self.zoom_out_button,
+                       self.zoom_in_button, self.zoom_fit_button, self.reading_layout_button)
         for before, after in zip(focus_order, focus_order[1:]):
             QWidget.setTabOrder(before, after)
         from app.searchui import SearchBar
@@ -7330,8 +7377,7 @@ class MainWindow(QMainWindow):
         if tab is not None and hasattr(self, "tab_bar"):
             self.tab_bar.sync_tabs(self._tabs, self._active_tab_id)
             can_merge = sum(is_pdf_workspace(tab.ws) for tab in self._tabs) >= 2
-            changed = self.merge_open_button.isHidden() == can_merge
-            self.merge_open_button.setVisible(can_merge)
+            changed = self.merge_open_action.isEnabled() != can_merge
             self.merge_open_action.setEnabled(can_merge)
             if changed:
                 self._file_tools.updateGeometry()

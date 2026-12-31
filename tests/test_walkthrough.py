@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QListView,
     QMenu,
     QMessageBox,
+    QTabBar,
     QToolButton,
 )
 
@@ -1621,7 +1622,13 @@ def test_icon_toolbar_has_names_and_tooltips(window):
              if btn.accessibleName() and btn.toolButtonStyle()==Qt.ToolButtonStyle.ToolButtonIconOnly]
     names = {btn.accessibleName() for btn in named}
     assert required <= names
+    assert window.customize_toolbar_action in window.view_menu.actions()
     for btn in named:
+        # Qt creates hidden, untranslated scroll arrows even when the sidebar disables scrolling.
+        parent = btn.parentWidget()
+        if isinstance(parent, QTabBar) and not parent.usesScrollButtons() and btn.isHidden():
+            assert btn.objectName() in ('ScrollLeftButton', 'ScrollRightButton')
+            continue
         assert btn.toolTip() or btn.text(),(btn.text(),btn.accessibleName(),btn.objectName())
         if btn.accessibleName() in required:
             assert btn.icon() and not btn.icon().isNull()

@@ -1,4 +1,7 @@
 {
+  "自定义工具栏": "Personnaliser la barre d’outils",
+  "勾选要显示的按钮。隐藏按钮不影响菜单和快捷键。": "Cochez les boutons à afficher. Les menus et les raccourcis restent disponibles.",
+  "翻页与缩放": "Navigation et zoom",
   "拖入 PDF 立即执行，右键可改输出设置。": "Déposez les PDF. Clic droit pour régler la sortie.",
   "指定文件夹": "Dossier spécifique",
   "已选择各自原文件夹，跳过此步骤。": "Étape ignorée lors de l’enregistrement dans les dossiers d’origine.",

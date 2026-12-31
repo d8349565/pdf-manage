@@ -1,4 +1,7 @@
 {
+  "自定义工具栏": "Symbolleiste anpassen",
+  "勾选要显示的按钮。隐藏按钮不影响菜单和快捷键。": "Wählen Sie die sichtbaren Schaltflächen aus. Menüs und Tastenkürzel bleiben verfügbar.",
+  "翻页与缩放": "Navigation und Zoom",
   "拖入 PDF 立即执行，右键可改输出设置。": "PDFs ablegen. Rechtsklick für Ausgabeoptionen.",
   "指定文件夹": "Bestimmter Ordner",
   "已选择各自原文件夹，跳过此步骤。": "Dieser Schritt entfällt beim Speichern im jeweiligen Quellordner.",
