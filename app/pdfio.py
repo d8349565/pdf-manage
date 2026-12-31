@@ -177,6 +177,140 @@ def _to_qimage(pix: pymupdf.Pixmap) -> QImage:
         QImage.Format.Format_RGB32)
 
 
+def _has_dense_thin_strokes(display):
+    """Inspect a bounded sample of the page, independent of the visible tile."""
+    from pymupdf import mupdf as m
+    required = 128
+
+    class StrokeSample(m.FzDevice2):
+        def __init__(self):
+            super().__init__()
+            self.use_virtual_stroke_path()
+            self.cookie = m.FzCookie()
+            self.seen = self.thin = 0
+
+        def stroke_path(self, ctx, path, stroke, ctm, *args):
+            self.seen += 1
+            if stroke.linewidth * m.ll_fz_matrix_expansion(ctm) <= 1:
+                self.thin += 1
+            if self.thin >= required or self.seen >= 512:
+                self.cookie.set_abort()
+
+    sample = StrokeSample()
+    try:
+        m.fz_run_display_list(display.this, sample, m.FzMatrix(), m.FzRect(m.FzRect.Fixed_INFINITE), sample.cookie)
+    finally:
+        m.fz_close_device(sample)
+    return sample.thin >= required
+
+
+def _reader_min_line_width(display, scale):
+    # Skip ordinary paper sizes and thumbnails. Use the full sheet size even
+    # for clipped tiles, fading the effect in with size and out at high zoom.
+    rect = display.rect
+    long_edge = max(rect.width, rect.height) * scale
+    # Fade from the low-zoom cap near .65 px/pt to native rendering at 100% (96 dpi).
+    minimum = min(.85, (long_edge - 600) / 200, 1.25 * (96 / 72 - scale))
+    if minimum <= 0 or min(rect.width, rect.height) < 1000:
+        return 0
+    # All tiles of this immutable display list share the same sample. A new
+    # list after editing starts fresh, without retaining the old page.
+    dense = getattr(display, '_reader_dense_thin_strokes', None)
+    if dense is None:
+        dense = _has_dense_thin_strokes(display)
+        display._reader_dense_thin_strokes = dense
+    return minimum if dense else 0
+
+
+def _draw_reader_paths(display, device, scissor, minimum):
+    """Widen only path strokes in this replay. Never change MuPDF's shared graphics settings."""
+    from pymupdf import mupdf as m
+
+    class ReaderDevice(m.FzDevice2):
+        def __init__(self, target):
+            super().__init__()
+            self.target = target
+            self.use_virtual_stroke_path()
+            # Forward the other drawing operations in order, including clips and masks.
+            # The raw callbacks pass color pointers, not the tuples expected by ll_fz_fill_text.
+            names = {'begin_tile': 'begin_tile_tid', 'end_mask': 'end_mask_tr'}
+            for hook in dir(m.FzDevice2):
+                if not hook.startswith('use_virtual_'):
+                    continue
+                op = hook.removeprefix('use_virtual_')
+                if op in ('close_device', 'drop_device', 'stroke_path'):
+                    continue
+                send = getattr(m._mupdf, 'll_fz_' + names.get(op, op))
+                setattr(self, op, lambda ctx, *args, send=send: send(target, *args))
+                getattr(self, hook)()
+
+        def stroke_path(self, ctx, path, stroke, ctm, *args):
+            expansion = m.ll_fz_matrix_expansion(ctm)
+            if expansion <= 0 or stroke.linewidth * expansion >= minimum:
+                return m.ll_fz_stroke_path(self.target, path, stroke, ctm, *args)
+            # The display list can also be used for printing. Its stroke state is borrowed.
+            local = m.ll_fz_clone_stroke_state(stroke)
+            try:
+                local.linewidth = minimum / expansion
+                m.ll_fz_stroke_path(self.target, path, local, ctm, *args)
+            finally:
+                m.ll_fz_drop_stroke_state(local)
+
+    cookie = m.FzCookie()
+    proxy = ReaderDevice(device.m_internal)
+    try:
+        m.fz_run_display_list(display.this, proxy, m.FzMatrix(), scissor, cookie)
+    finally:
+        m.fz_close_device(proxy)
+    return not cookie.errors()
+
+
+def _display_pixmap(display, matrix, *, reader, clip=None, supersample=1.0):
+    if reader:
+        from pymupdf import mupdf as m
+        scale = math.hypot(matrix.a, matrix.b)
+        try:
+            minimum = _reader_min_line_width(display, scale / supersample) * supersample
+            if minimum:
+                pix = _reader_pixmap(display, matrix, clip, minimum, scale)
+                if pix is not None:
+                    return pix
+        except (AttributeError, TypeError, ValueError, RuntimeError, m.FzErrorBase):
+            # A binding or replay error must not prevent a readable page from opening.
+            pass
+    return display.get_pixmap(matrix=matrix, clip=clip, alpha=False)
+
+
+def _reader_pixmap(display, matrix, clip, minimum, scale):
+    import pymupdf as p
+    m = p.mupdf
+    # Match DisplayList.get_pixmap's device-space rounding, including rotated clips.
+    transform = m.FzMatrix(*matrix)
+    scissor = m.FzRect(*clip) if clip is not None else m.FzRect(m.FzRect.Fixed_INFINITE)
+    bounds = m.fz_intersect_rect(m.fz_bound_display_list(display.this), scissor)
+    bbox = m.fz_round_rect(m.fz_transform_rect(bounds, transform))
+    # Rasterize one extra pixel around tiles so anti-aliasing can cross the edge.
+    # Include strokes that reach the padded tile only after widening.
+    area = bbox
+    if clip is not None:
+        area = m.fz_expand_irect(bbox, 1)
+        scissor = m.fz_expand_rect(scissor, (2 + minimum / 2) / scale)
+    pix = m.fz_new_pixmap_with_bbox(p.csRGB.this, area, m.FzSeparations(), 0)
+    m.fz_clear_pixmap_with_value(pix, 255)
+    device = m.fz_new_draw_device_with_bbox(transform, pix, area)
+    try:
+        if not _draw_reader_paths(display, device, scissor, minimum / scale):
+            return None
+    finally:
+        m.fz_close_device(device)
+    if clip is not None:
+        # MuPDF 1.28.2's sub-pixmap view offsets RGB rows by bytes instead of pixels.
+        tile = m.fz_new_pixmap_with_bbox(p.csRGB.this, bbox, m.FzSeparations(), 0)
+        m.fz_copy_pixmap_rect(tile, pix, bbox, m.FzDefaultColorspaces(None))
+        pix = tile
+    return p.Pixmap('raw', pix)
+
+
 def _display_without_annotations(page, xrefs):
     # Keep the draft intact while Qt draws the selected artwork separately.
     import pymupdf as p
@@ -1138,7 +1272,8 @@ class PdfStore:
             elif target_w * target_h * 2.25 <= 16_000_000:
                 supersample_factor = 1.5
         render_w = max(target_w + 1, round(target_w * supersample_factor)) if supersample_factor > 1.0 else target_w
-        image = self.render_qimage(ref, render_w, prepare_annotations=False, reader=True)
+        image = self.render_qimage(ref, render_w, prepare_annotations=False, reader=True,
+                                   reader_supersample=render_w / target_w)
         if supersample_factor > 1.0 and image.width() > target_w and image.height() > target_h:
             pil_image = _pil_image()
             rgb = image.convertToFormat(QImage.Format.Format_RGB888)
@@ -1159,11 +1294,11 @@ class PdfStore:
         return pymupdf.Matrix(zoom, zoom).prerotate(rotation)
 
     def render_qimage(self, ref: PageRef, width: int, *, prepare_annotations=True, reader=False,
-                      for_print=False) -> QImage:
+                      for_print=False, reader_supersample=1.0) -> QImage:
         with self._render_page(ref) as page:
             matrix = self._page_matrix(page, ref.rotation, width)
             display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
-            pix = display.get_pixmap(matrix=matrix, alpha=False)
+            pix = _display_pixmap(display, matrix, reader=reader and not for_print, supersample=reader_supersample)
             if for_print:
                 # Annotations are already painted by the display list. Printing
                 # needs no hit-test metadata. Trim before allocating RGB32.
@@ -1471,7 +1606,7 @@ class PdfStore:
                         8190 / max(area.width, area.height))
             matrix = rotation * pymupdf.Matrix(scale, scale)
             display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
-            pix = display.get_pixmap(matrix=matrix, clip=area * ~rotation, alpha=False)
+            pix = _display_pixmap(display, matrix, reader=reader, clip=area * ~rotation)
         return _to_qimage(pix), (pix.x / scale, pix.y / scale), scale
 
     def _clear_edit_caches(self):

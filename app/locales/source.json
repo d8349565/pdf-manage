@@ -2838,7 +2838,7 @@
     "app/compression.py:131"
   ],
   "压缩结果仍超过大小限制，未导出文件。": [
-    "app/pdfio.py:1780"
+    "app/pdfio.py:1915"
   ],
   "压缩结果没有变小，仍要另存吗？": [
     "app/compression.py:753"
@@ -6794,8 +6794,8 @@
   ],
   "找不到此附件。": [
     "app/pdfattachments.py:193",
-    "app/pdfio.py:778",
-    "app/pdfio.py:807"
+    "app/pdfio.py:912",
+    "app/pdfio.py:941"
   ],
   "找到 {p0} 组水印。点击列表中的已有水印，再修改或删除。": [
     "app/watermarkui.py:385"
@@ -7988,14 +7988,14 @@
     "app/pdfcontentcompareui.py:376"
   ],
   "无法导入图片 {name}：{error}": [
-    "app/pdfio.py:436"
+    "app/pdfio.py:570"
   ],
   "无法嵌入所选字体，请改用“自动”或其他字体。": [
     "app/pagenumbers.py:71"
   ],
   "无法应用页面修改：{error}": [
-    "app/pdfio.py:1526",
-    "app/pdfio.py:1576"
+    "app/pdfio.py:1661",
+    "app/pdfio.py:1711"
   ],
   "无法打开": [
     "app/ui.py:8050",
@@ -9305,11 +9305,11 @@
   ],
   "正在查找批注…": [
     "app/annotationui.py:81",
-    "app/pdfio.py:694"
+    "app/pdfio.py:828"
   ],
   "正在查找附件…": [
     "app/attachmentui.py:160",
-    "app/pdfio.py:739"
+    "app/pdfio.py:873"
   ],
   "正在校验并安装语音包…": [
     "app/voicepack.py:155"
@@ -9494,7 +9494,7 @@
     "app/shortcuts.py:51"
   ],
   "此操作只能另存副本，不能覆盖来源文件。": [
-    "app/pdfio.py:1773"
+    "app/pdfio.py:1908"
   ],
   "此操作在输入框内使用，请选择不占用文字输入和原生编辑的组合或功能键。": [
     "app/shortcuts.py:56"
@@ -10707,7 +10707,7 @@
   ],
   "第 {p0} 页 · {p1}": [
     "app/pagetoolsui.py:372",
-    "app/pdfio.py:547",
+    "app/pdfio.py:681",
     "app/scanwhiteui.py:519"
   ],
   "第 {p0} 页 · 区域 {p1}": [
@@ -10751,7 +10751,7 @@
   ],
   "第 {p0} 页：{p1}": [
     "app/pagetoolsui.py:370",
-    "app/pdfio.py:554"
+    "app/pdfio.py:688"
   ],
   "第{p0}页": [
     "app/savesettings.py:333",
@@ -12138,7 +12138,7 @@
   ],
   "请至少分成两页。": [
     "app/pagegeometry.py:26",
-    "app/pdfio.py:509"
+    "app/pdfio.py:643"
   ],
   "请至少添加一个分支。": [
     "app/workflow.py:347"
@@ -12260,8 +12260,8 @@
     "app/pdfcontentcompareui.py:372"
   ],
   "请重新生成压缩预览。": [
-    "app/pdfio.py:1778",
-    "app/pdfio.py:1792"
+    "app/pdfio.py:1913",
+    "app/pdfio.py:1927"
   ],
   "请重新运行安装程序，并勾选右键快捷工具。": [
     "app/__main__.py:191"
