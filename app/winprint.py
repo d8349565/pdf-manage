@@ -704,6 +704,7 @@ def print_faces_with_devmode(
 ) -> None:
     """使用用户确认的 Windows DEVMODE 通过原生 GDI 执行打印，完整保留驱动私有设置。"""
     from PyQt6.QtCore import QRectF
+    from app.i18n import tr
     from app.output import check_cancel
     from app.pdfio import PdfError
     from app.printing import (
@@ -738,6 +739,8 @@ def print_faces_with_devmode(
             except Exception as exc:
                 raise PdfError(str(exc)) from exc
             require_orientation(portrait, info.orientation)
+            if options.manual_side and info.duplex not in (None, "none"):
+                raise PdfError(tr('请在打印机属性中关闭自动双面打印。'))
             if duplex != "none" and info.duplex != duplex:
                 raise PdfError("打印机未接受所选的双面装订方式。请检查纸张大小和打印机驱动中的双面设置后重试。")
             if copies > 1 and info.copies != copies:
@@ -803,6 +806,7 @@ def print_faces_with_devmode(
                         (width_pt, height_pt),
                         draw_rect.width() / geometry.content_width,
                         "fit" if options.booklet else options.scale_mode,
+                        options.scale_percent,
                     )
                     wanted = int(geometry.content_width / 25.4 * PRINT_DPI * target.width() / draw_rect.width())
                     render_w = max(1, min(wanted, int(target.width()), MAX_PRINT_PX))

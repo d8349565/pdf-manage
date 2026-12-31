@@ -52,6 +52,11 @@ class WorkflowPrintDialog(PrintDialog):
         if not self.preview_only:
             super().do_print()
 
+    def _update_batch_controls(self, options, preview_sheets):
+        super()._update_batch_controls(options, preview_sheets)
+        if self.preview_only:
+            self.btn_print.setEnabled(False)
+
     def _restore_print_settings(self):
         c = self.preset
         if c['printer']:
@@ -74,12 +79,8 @@ class WorkflowPrintDialog(PrintDialog):
         if c['scope'] == 'all' and not c['combine']:
             self.combo_page_subset.setCurrentIndex(self.combo_page_subset.findData(c['subset']))
 
-    def _submit_print_job(self, work):
-        if self.preview_only:
-            raise OperationCancelled(tr('仅预览，不会发送到打印机。'))
-        # Called only by the dialog's Print button. Native handling keeps track of
-        # submitted/interrupted jobs and requests confirmation before a retry.
-        run_operation(self, tr('发送打印任务'), work, cancellable=True, show_delay_ms=0)
+    def _print_submitted(self):
+        # A workflow has its own preset and must not overwrite standalone print settings.
         self.submitted = len(self._batch_jobs(self._collect_options())) + sum(
             f.submission == 'submitted' for f in self.original_files)
 
