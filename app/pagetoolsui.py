@@ -128,6 +128,7 @@ class ElidedButton(QPushButton):
     """Keep a full accessible label when a translated action is wider than its slot."""
     def __init__(self, text):
         super().__init__(text)
+        self._fit_cache = None
         self.setAccessibleName(text)
         self.setToolTip(text)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -137,10 +138,22 @@ class ElidedButton(QPushButton):
         super().resizeEvent(event)
         self.fit_text()
 
+    def changeEvent(self, event):
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._fit_cache = None
+        super().changeEvent(event)
+
     def fit_text(self):
-        padding = max(0, self.sizeHint().width() - self.fontMetrics().horizontalAdvance(self.text()))
-        self.setText(self.fontMetrics().elidedText(
-            self.accessibleName(), Qt.TextElideMode.ElideRight, max(0, self.width() - padding)))
+        name = self.accessibleName()
+        key = (self.width(), name, self.font().key())
+        if key == self._fit_cache:
+            return
+        self._fit_cache = key
+        metrics = self.fontMetrics()
+        padding = max(0, self.sizeHint().width() - metrics.horizontalAdvance(self.text()))
+        elided = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(0, self.width() - padding))
+        if elided != self.text():
+            self.setText(elided)
 
 
 def _draw_spin_controls(widget):

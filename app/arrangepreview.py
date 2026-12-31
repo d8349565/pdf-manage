@@ -162,9 +162,35 @@ class ArrangePreview(QObject):
         view.viewport().setMouseTracking(True)
         view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         view.customContextMenuRequested.connect(self.context_menu)
-        QApplication.instance().installEventFilter(self)
+        self._global_filter = False
+        view.installEventFilter(self)
+        view.viewport().installEventFilter(self)
+        if view.isVisible():
+            self._set_global_filter(True)
         view.verticalScrollBar().valueChanged.connect(self.hide)
         view.horizontalScrollBar().valueChanged.connect(self.hide)
+
+    def _set_global_filter(self, active):
+        if self._global_filter == active:
+            return
+        app = QApplication.instance()
+        if app is None:
+            self._global_filter = False
+            return
+        if active:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+        self._global_filter = active
+
+    def shutdown(self):
+        self.hide()
+        self._set_global_filter(False)
+        for target in (self.view, self.view.viewport()):
+            try:
+                target.removeEventFilter(self)
+            except RuntimeError:
+                pass
 
     def hide(self, *_):
         self.timer.stop()
@@ -238,6 +264,15 @@ class ArrangePreview(QObject):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if watched is self.view:
+            if kind == QEvent.Type.Show:
+                self._set_global_filter(True)
+            elif kind == QEvent.Type.Hide:
+                self._set_global_filter(False)
+                self.alt = False
+                if self.key is not None:
+                    self.hide()
+                return False
         if watched is self.view.viewport():
             if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.Hide):
                 self.selection_bar.dismiss()

@@ -1,8 +1,8 @@
 from __future__ import annotations
 from app.i18n import tr
 from app.themes import (
-    CommandMenu, THEMES, UI_FONT_FAMILIES, current_theme, ensure_chevron_icons, initialize_theme,
-    scaled_font_pixels, set_theme_style, theme_manager, theme_swatch, ui_color,
+    CommandMenu, THEMES, UI_FONT_FAMILIES, current_font_scale, current_theme, ensure_chevron_icons,
+    initialize_theme, scaled_font_pixels, set_theme_style, theme_manager, theme_swatch, ui_color,
 )
 
 import ctypes
@@ -149,7 +149,31 @@ _INPUT_EVENTS = frozenset((
     QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd,
     QEvent.Type.TabletPress, QEvent.Type.TabletMove, QEvent.Type.TabletRelease,
 ))
-_MAIN_EVENTS = _INPUT_EVENTS | {QEvent.Type.MouseMove, QEvent.Type.Paint, QEvent.Type.Resize, QEvent.Type.Show}
+_MAIN_EVENTS = _INPUT_EVENTS | {QEvent.Type.MouseMove}
+_EV_SHORTCUT_OVERRIDE = QEvent.Type.ShortcutOverride
+_EV_KEY_PRESS = QEvent.Type.KeyPress
+_EV_MOUSE_PRESS = QEvent.Type.MouseButtonPress
+_EV_TABLET_PRESS = QEvent.Type.TabletPress
+_EV_TOUCH_BEGIN = QEvent.Type.TouchBegin
+_EV_MOUSE_MOVE = QEvent.Type.MouseMove
+_EV_PAINT = QEvent.Type.Paint
+_EV_RESIZE = QEvent.Type.Resize
+_EV_SHOW = QEvent.Type.Show
+_EV_UPDATE_REQUEST = QEvent.Type.UpdateRequest
+
+
+class _ViewportEventFilter(QObject):
+    """Handle Paint/Resize/Show directly on preview & sidebar viewports without QApplication overhead."""
+
+    def __init__(self, host: MainWindow) -> None:
+        super().__init__(host)
+        self._host = host
+
+    def eventFilter(self, obj, event) -> bool:
+        kind = event.type()
+        if kind not in (_EV_PAINT, _EV_RESIZE, _EV_SHOW):
+            return False
+        return self._host._handle_viewport_event(obj, kind)
 
 
 def resize_hit_test(x: int, y: int, width: int, height: int, border: int) -> int:
@@ -181,6 +205,7 @@ ICON_PX = 22
 # 标题栏按钮的字形只占 24px 画布的中间一半，名义尺寸要和工具栏图标同级，
 # 落到屏幕上才是系统窗口按钮那种约 10px 的笔画。
 CAPTION_PX = 22
+WM_ERASEBKGND = 0x0014
 WM_MOUSEMOVE = 0x0200
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
@@ -188,9 +213,83 @@ WM_NCMOUSEMOVE = 0x00A0
 WM_NCLBUTTONDOWN = 0x00A1
 WM_NCLBUTTONUP = 0x00A2
 WM_NCLBUTTONDBLCLK = 0x00A3
+WM_ENTERSIZEMOVE = 0x0231
+WM_EXITSIZEMOVE = 0x0232
+HTCAPTION = 2
 HTMAXBUTTON = 9
+WVR_ALIGNTOP = 0x0010
+WVR_ALIGNLEFT = 0x0020
+WVR_ALIGNBOTTOM = 0x0040
+WVR_ALIGNRIGHT = 0x0080
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
+_HANDLED_WIN32_MSGS = frozenset((
+    WM_ERASEBKGND,
+    WM_NCCALCSIZE,
+    WM_MOUSEMOVE,
+    WM_NCMOUSEMOVE,
+    WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP,
+    WM_NCLBUTTONDBLCLK,
+    WM_NCHITTEST,
+    WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE,
+))
+if sys.platform == "win32":
+    import ctypes.wintypes as _wintypes
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", _wintypes.DWORD),
+            ("rcMonitor", _wintypes.RECT),
+            ("rcWork", _wintypes.RECT),
+            ("dwFlags", _wintypes.DWORD),
+        ]
+
+    class _MARGINS(ctypes.Structure):
+        _fields_ = [
+            ("cxLeftWidth", ctypes.c_int),
+            ("cxRightWidth", ctypes.c_int),
+            ("cyTopHeight", ctypes.c_int),
+            ("cyBottomHeight", ctypes.c_int),
+        ]
+
+    class _NCCALCSIZE_PARAMS(ctypes.Structure):
+        _fields_ = [
+            ("rgrc", _wintypes.RECT * 3),
+            ("lppos", ctypes.c_void_p),
+        ]
+
+    _MSG_ID_OFFSET = _wintypes.MSG.message.offset
+    _FRAME_MARGINS = _MARGINS(1, 1, 1, 1)
+    try:
+        _u32 = ctypes.windll.user32
+        _u32.ShowWindow.argtypes = [_wintypes.HWND, ctypes.c_int]
+        _u32.ShowWindow.restype = _wintypes.BOOL
+        _u32.GetWindowLongPtrW.argtypes = [_wintypes.HWND, ctypes.c_int]
+        _u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        _u32.SetWindowLongPtrW.argtypes = [_wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        _u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        _u32.SetWindowPos.argtypes = [
+            _wintypes.HWND, _wintypes.HWND,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, _wintypes.UINT,
+        ]
+        _u32.SetWindowPos.restype = _wintypes.BOOL
+        _u32.IsZoomed.argtypes = [_wintypes.HWND]
+        _u32.IsZoomed.restype = _wintypes.BOOL
+        _u32.MonitorFromWindow.argtypes = [_wintypes.HWND, _wintypes.DWORD]
+        _u32.MonitorFromWindow.restype = _wintypes.HANDLE
+        _u32.GetMonitorInfoW.argtypes = [_wintypes.HANDLE, ctypes.POINTER(_MONITORINFO)]
+        _u32.GetMonitorInfoW.restype = _wintypes.BOOL
+        _u32.ScreenToClient.argtypes = [_wintypes.HWND, ctypes.POINTER(_wintypes.POINT)]
+        _u32.ScreenToClient.restype = _wintypes.BOOL
+        _u32.GetClientRect.argtypes = [_wintypes.HWND, ctypes.POINTER(_wintypes.RECT)]
+        _u32.GetClientRect.restype = _wintypes.BOOL
+        _dwm_extend = ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
+        _dwm_extend.argtypes = [_wintypes.HWND, ctypes.POINTER(_MARGINS)]
+        _dwm_extend.restype = ctypes.c_long
+    except Exception:
+        pass
 
 
 def sidebar_thumb_width(view_w: int, scrollbar_w: int) -> int:
@@ -943,6 +1042,46 @@ class PageThumbDelegate(QStyledItemDelegate):
     footer_height = 0
     inset = 3
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._style_cache = None
+        self._font_cache = None
+
+    def _theme_paint_cache(self):
+        key = current_theme().key
+        if self._style_cache is not None and self._style_cache[0] == key:
+            return self._style_cache[1]
+        accent = QColor(ui_color("#0F766E"))
+        hover_bg = QColor(ui_color("#F0FDFA"))
+        check_pen = QPen(QColor(ui_color("on_accent")), 2)
+        check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        check_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        bundle = (
+            QPen(accent, 2),
+            hover_bg,
+            QPen(QColor(ui_color("#5EEAD4")), 2),
+            QPen(QColor(ui_color("#E1E7EB")), 1),
+            QColor(ui_color("#FFFFFF")),
+            accent,
+            QColor(ui_color("#4D6B67")),
+            check_pen,
+            QPen(QColor(ui_color('accent')), 1.5, Qt.PenStyle.DashLine),
+        )
+        self._style_cache = (key, bundle)
+        return bundle
+
+    def _label_font(self, base_font, bold: bool) -> QFont:
+        key = (base_font.key(), current_font_scale())
+        if self._font_cache is None or self._font_cache[0] != key:
+            px = scaled_font_pixels(12, key[1])
+            normal = QFont(base_font)
+            normal.setPixelSize(px)
+            normal.setBold(False)
+            heavy = QFont(normal)
+            heavy.setBold(True)
+            self._font_cache = (key, (normal, heavy))
+        return self._font_cache[1][1 if bold else 0]
+
     def card_rect(self, slot, *, centered=True):
         pad = self.inset
         view = self.parent()
@@ -959,19 +1098,21 @@ class PageThumbDelegate(QStyledItemDelegate):
         rect = self.card_rect(option.rect)
         if rect.width() < 8 or rect.height() < 8:
             return
+        (sel_pen, hover_bg, hover_pen, idle_pen, idle_bg,
+         accent_color, muted_color, check_pen, focus_pen) = self._theme_paint_cache()
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         if selected:
-            painter.setPen(QPen(QColor(ui_color("#0F766E")), 2))
-            painter.setBrush(QColor(ui_color("#F0FDFA")))
+            painter.setPen(sel_pen)
+            painter.setBrush(hover_bg)
         elif hover:
-            painter.setPen(QPen(QColor(ui_color("#5EEAD4")), 2))
-            painter.setBrush(QColor(ui_color("#F0FDFA")))
+            painter.setPen(hover_pen)
+            painter.setBrush(hover_bg)
         else:
-            painter.setPen(QPen(QColor(ui_color("#E1E7EB")), 1))
-            painter.setBrush(QColor(ui_color("#FFFFFF")))
+            painter.setPen(idle_pen)
+            painter.setBrush(idle_bg)
         painter.drawRoundedRect(QRectF(rect), 10, 10)
 
         label_h = 22
@@ -981,7 +1122,8 @@ class PageThumbDelegate(QStyledItemDelegate):
             max(1, rect.width() - 16),
             max(1, rect.height() - 16 - label_h),
         )
-        resizing = self.parent()._resize_anchor is not None
+        view = self.parent()
+        resizing = view._resize_anchor is not None or view._zoom_settling
         pix = index.data(PageListModel.ResizePreviewRole if resizing else Qt.ItemDataRole.DecorationRole)
         if isinstance(pix, QPixmap) and not pix.isNull():
             dpr = pix.devicePixelRatioF() or 1.0
@@ -1010,11 +1152,8 @@ class PageThumbDelegate(QStyledItemDelegate):
                 painter.restore()
 
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
-        font = QFont(option.font)
-        font.setPixelSize(scaled_font_pixels(12))
-        font.setBold(selected)
-        painter.setFont(font)
-        painter.setPen(QColor(ui_color("#0F766E")) if selected else QColor(ui_color("#4D6B67")))
+        painter.setFont(self._label_font(option.font, selected))
+        painter.setPen(accent_color if selected else muted_color)
         label_rect = QRect(rect.x() + 4, rect.bottom() - label_h, rect.width() - 8, label_h)
         painter.drawText(
             label_rect,
@@ -1027,12 +1166,9 @@ class PageThumbDelegate(QStyledItemDelegate):
             cx = rect.right() - 12
             cy = rect.top() + 12
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(ui_color("#0F766E")))
+            painter.setBrush(accent_color)
             painter.drawEllipse(QPointF(cx, cy), r, r)
-            pen = QPen(QColor(ui_color("on_accent")), 2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
+            painter.setPen(check_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             mark = QPainterPath()
             mark.moveTo(cx - r * 0.45, cy)
@@ -1042,7 +1178,7 @@ class PageThumbDelegate(QStyledItemDelegate):
         # Clicking a gap leaves Qt's current index on the previous page.
         # Only the insertion line should mark the active paste location.
         if focused and not (self.parent().isWrapping() and self.parent().paste_gap() is not None):
-            painter.setPen(QPen(QColor(ui_color('accent')), 1.5, Qt.PenStyle.DashLine))
+            painter.setPen(focus_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(rect.adjusted(4, 4, -4, -4)), 8, 8)
 
@@ -1062,6 +1198,11 @@ class PageListView(QListView):
         self._arrange = arrange
         self._host = None
         self._resize_anchor = None
+        self._zoom_settling = False
+        self._zoom_settle_timer = QTimer(self)
+        self._zoom_settle_timer.setSingleShot(True)
+        self._zoom_settle_timer.setInterval(120)
+        self._zoom_settle_timer.timeout.connect(self._finish_thumb_zoom)
         self._acc = 0
         self._drop_row: int | None = None
         self._drop_after = False
@@ -1472,8 +1613,21 @@ class PageListView(QListView):
     def sidebar_width(self):
         return sidebar_thumb_width(self.width(), self.verticalScrollBar().sizeHint().width())
 
+    def begin_thumb_zoom(self):
+        self._zoom_settling = True
+        self._zoom_settle_timer.start()
+
+    def _finish_thumb_zoom(self):
+        if not self._zoom_settling:
+            return
+        self._zoom_settling = False
+        if self.isVisible():
+            self.viewport().update()
+
     def reset(self):
         self._resize_anchor = None
+        self._zoom_settling = False
+        self._zoom_settle_timer.stop()
         super().reset()
 
     def paintEvent(self, event) -> None:
@@ -1548,7 +1702,9 @@ class PreviewView(QGraphicsView):
         self.reading_colors = ReadingColors()
         self.borderless = False
         self._reading_color_cache = OrderedDict()
+        self._reading_color_pixmaps = OrderedDict()
         self._reading_color_pending = None
+        self._bg_cache = None
         self._reading_color_signals = RenderSignals(self)
         self._reading_color_signals.done.connect(self._on_reading_color, Qt.ConnectionType.QueuedConnection)
         self._item = ReadingPixmapItem(self)
@@ -1561,7 +1717,7 @@ class PreviewView(QGraphicsView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setProperty("themeCanvas", "#F4F7F6")
-        self.setBackgroundBrush(QColor(ui_color("#F4F7F6")))
+        self._apply_canvas_background(QColor(ui_color("#F4F7F6")))
         # 画布每帧都填充底色；允许 Qt 在平移时复用屏幕上已有的像素。
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         # 缩放时平滑复用页图；选区变化时整幅刷新视口，避免局部采样取整导致文字偏移一个像素。
@@ -1598,23 +1754,56 @@ class PreviewView(QGraphicsView):
         if rtl:
             dx = -dx
         canvas = self.viewport()
-        # 两侧各留出悬浮按钮和阴影的宽度，否则 Qt 会因画布边缘被遮挡而整幅重画。
-        middle = canvas.rect().adjusted(80, 0, -80, 0)
+        # 仅按实际可见的悬浮按钮收窄滚动矩形，避免无悬浮遮挡时整幅重画。
+        left_inset = 0
+        right_inset = 0
+        host = self.window()
+        immersive = getattr(host, 'immersive', None)
+        if immersive is not None and immersive.edge.isVisible():
+            left_inset = max(left_inset, immersive.edge.x() + immersive.edge.width() + 2)
+        orb = getattr(host, 'reading_orb', None)
+        if orb is not None and orb.isVisible():
+            orb_rect = orb.geometry().translated(-canvas.pos())
+            if orb_rect.center().x() < canvas.width() / 2:
+                left_inset = max(left_inset, orb_rect.right() + 4)
+            else:
+                right_inset = max(right_inset, canvas.width() - orb_rect.left() + 4)
+        middle = canvas.rect().adjusted(left_inset, 0, -right_inset, 0)
         if middle.isEmpty() or not canvas.childrenRegion().isEmpty():
             canvas.update()
+        elif left_inset == 0 and right_inset == 0:
+            canvas.scroll(dx, dy)
         else:
             canvas.scroll(dx, dy, middle)
             canvas.update(QRegion(canvas.rect()).subtracted(QRegion(middle)))
         self.view_changed.emit()
 
+    def setBackgroundBrush(self, brush) -> None:
+        self._bg_cache = None
+        super().setBackgroundBrush(brush)
+        color = brush.color() if hasattr(brush, 'color') else QColor(brush)
+        if color.isValid():
+            pal = self.palette()
+            if pal.color(pal.ColorRole.Window) != color or pal.color(pal.ColorRole.Base) != color:
+                pal.setColor(pal.ColorRole.Window, color)
+                pal.setColor(pal.ColorRole.Base, color)
+                self.setPalette(pal)
+            if not self.autoFillBackground():
+                self.setAutoFillBackground(True)
+
+    def _apply_canvas_background(self, color: QColor) -> None:
+        self.setBackgroundBrush(color)
+
     def set_reading_colors(self, colors):
         if colors != self.reading_colors:
             self.reading_colors = colors
             self._reading_color_cache.clear()
+            self._reading_color_pixmaps.clear()
             self.reading_colors_changed.emit()
+        self._bg_cache = None
         background = ((colors.paper if colors.enabled else '#FFFFFF') if self.borderless else
                       colors.canvas if colors.enabled else ui_color('#F4F7F6'))
-        self.setBackgroundBrush(QColor(background))
+        self._apply_canvas_background(QColor(background))
         self.resetCachedContent()
         self.viewport().update()
 
@@ -1642,14 +1831,34 @@ class PreviewView(QGraphicsView):
                 self.reading_colors, image, self._reading_color_pending, self._reading_color_signals))
         return image
 
+    def reading_pixmap(self, pixmap):
+        """已换色页面缓存为原生 QPixmap，避免每帧对 Indexed8 做软件调色板查表。"""
+        key = pixmap.cacheKey()
+        pm = self._reading_color_pixmaps.get(key)
+        if pm is not None:
+            self._reading_color_pixmaps.move_to_end(key)
+            return pm
+        cached = self._reading_color_cache.get(key)
+        if cached is not None:
+            self._reading_color_cache.move_to_end(key)
+            pm = QPixmap.fromImage(cached)
+            pm.setDevicePixelRatio(cached.devicePixelRatio())
+            self._reading_color_pixmaps[key] = pm
+            while len(self._reading_color_pixmaps) > 6:
+                self._reading_color_pixmaps.popitem(last=False)
+            return pm
+        return self.reading_image(pixmap)
+
     def _on_reading_color(self, key, image):
         self._reading_color_pending = None
         # Keep the indexed image: Qt draws it directly without a full-page QPixmap conversion.
         if key[1] == self.reading_colors and self.reading_colors.enabled and image.sizeInBytes() <= READING_CACHE_BYTES:
             self._reading_color_cache[key[0]] = image
+            self._reading_color_pixmaps.pop(key[0], None)
             while (len(self._reading_color_cache) > 32 or sum(
                     item.sizeInBytes() for item in self._reading_color_cache.values()) > READING_CACHE_BYTES):
-                self._reading_color_cache.popitem(last=False)
+                evicted, _ = self._reading_color_cache.popitem(last=False)
+                self._reading_color_pixmaps.pop(evicted, None)
         self.viewport().update()
 
     def set_pages(self, signature, sizes, *, spread=False, columns=None) -> bool:
@@ -1790,23 +1999,75 @@ class PreviewView(QGraphicsView):
         self.resetCachedContent()
         self.viewport().update()
 
+    def _page_has_opaque_pixmap(self, index: int) -> bool:
+        item = self._item if index == self.active_page else self.neighbors.get(index)
+        if item is None or not item.isVisible():
+            return False
+        pm = item.pixmap()
+        return not pm.isNull() and not pm.hasAlphaChannel()
+
+    def _bg_paint_cache(self):
+        key = (current_theme().key, self.reading_colors)
+        if self._bg_cache is not None and self._bg_cache[0] == key:
+            return self._bg_cache[1]
+        paper = QColor(self.reading_colors.paper) if self.reading_colors.enabled else QColor(Qt.GlobalColor.white)
+        shadow = QColor(ui_color("#E4EAE7"))
+        pen = QPen(QColor(ui_color("#D7E3DF")))
+        pen.setCosmetic(True)
+        bundle = (paper, shadow, pen)
+        self._bg_cache = (key, bundle)
+        return bundle
+
     def drawBackground(self, painter, rect) -> None:
-        super().drawBackground(painter, rect)
+        visible = list(self.visible_pages(rect))
+        # 放大浏览时若单页不透明位图已完全覆盖曝光区域，跳过背景、阴影和白底四重过度绘制。
+        if len(visible) == 1:
+            only = visible[0]
+            page = self.page_rects[only]
+            if page.contains(rect) and self._page_has_opaque_pixmap(only):
+                return
+        paper_color, shadow_color, border_pen = self._bg_paint_cache()
+        bg_brush = self.backgroundBrush()
+        # 单页占据视口主体时，只填充页外四周留白，跳过已被页面位图覆盖的中心区域。
+        if len(visible) == 1 and self._page_has_opaque_pixmap(visible[0]):
+            page = self.page_rects[visible[0]]
+            if rect.top() < page.top():
+                painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), page.top() - rect.top()), bg_brush)
+            if rect.bottom() > page.bottom():
+                painter.fillRect(QRectF(rect.left(), page.bottom(), rect.width(), rect.bottom() - page.bottom()), bg_brush)
+            mid_top = max(rect.top(), page.top())
+            mid_bot = min(rect.bottom(), page.bottom())
+            if mid_bot > mid_top:
+                if rect.left() < page.left():
+                    painter.fillRect(QRectF(rect.left(), mid_top, page.left() - rect.left(), mid_bot - mid_top), bg_brush)
+                if rect.right() > page.right():
+                    painter.fillRect(QRectF(page.right(), mid_top, rect.right() - page.right(), mid_bot - mid_top), bg_brush)
+        else:
+            super().drawBackground(painter, rect)
+        if not visible:
+            return
         painter.save()
         painter.setBrush(Qt.BrushStyle.NoBrush)
         scale = max(self.transform().m11(), .001)
-        for index in self.visible_pages(rect):
+        sx, sy = 2.0 / scale, 3.0 / scale
+        for index in visible:
             page = self.page_rects[index]
-            if page.intersects(rect):
-                if self.borderless:
-                    painter.fillRect(page, QColor(self.reading_colors.paper) if self.reading_colors.enabled else Qt.GlobalColor.white)
-                    continue
-                painter.fillRect(page.translated(2 / scale, 3 / scale), QColor(ui_color("#E4EAE7")))
-                painter.fillRect(page, QColor(self.reading_colors.paper) if self.reading_colors.enabled else Qt.GlobalColor.white)
-                pen = QPen(QColor(ui_color("#D7E3DF")))
-                pen.setCosmetic(True)
-                painter.setPen(pen)
-                painter.drawRect(page)
+            opaque = self._page_has_opaque_pixmap(index)
+            if self.borderless:
+                if not opaque:
+                    painter.fillRect(page.intersected(rect), paper_color)
+                continue
+            # 仅绘制右侧与底部可见阴影条，避免填满整页面积后再被页面覆盖。
+            right_shadow = QRectF(page.right(), page.top() + sy, sx, page.height())
+            if right_shadow.intersects(rect):
+                painter.fillRect(right_shadow, shadow_color)
+            bottom_shadow = QRectF(page.left() + sx, page.bottom(), page.width(), sy)
+            if bottom_shadow.intersects(rect):
+                painter.fillRect(bottom_shadow, shadow_color)
+            if not opaque:
+                painter.fillRect(page.intersected(rect), paper_color)
+            painter.setPen(border_pen)
+            painter.drawRect(page)
         painter.restore()
 
     def jump_to_page(self, index) -> None:
@@ -1824,6 +2085,7 @@ class PreviewView(QGraphicsView):
             item = ReadingPixmapItem(self)
             self._scene.addItem(item)
             self.neighbors[index] = item
+        item._neighbor_index = index
         rect = self.page_rects[index]
         item.setPixmap(QPixmap.fromImage(image))
         item.setTransform(QTransform.fromScale(rect.width() / image.width(), rect.height() / image.height()))
@@ -2429,12 +2691,38 @@ class _ZoomLabel(QLabel):
     reset_requested = pyqtSignal()
 
     def __init__(self):
-        super().__init__('100%')
+        super().__init__('')
+        self._zoom_text = '100%'
         self.setObjectName('hint')
-        self.setMinimumWidth(48)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.setFixedWidth(52)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tr('实际大小（100%）'))
+
+    def text(self) -> str:
+        return self._zoom_text
+
+    def setText(self, text: str) -> None:
+        text = str(text)
+        if text == self._zoom_text:
+            return
+        self._zoom_text = text
+        # 仅重绘标签自身，避免每次缩放数字变化都触发工具栏与主窗口级联重排。
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        self.style().drawItemText(
+            painter,
+            self.contentsRect(),
+            int(self.alignment()),
+            self.palette(),
+            self.isEnabled(),
+            self._zoom_text,
+            self.foregroundRole(),
+        )
+        painter.end()
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -2448,13 +2736,20 @@ class ElidedTitleLabel(QLabel):
     def __init__(self, text: str = "", parent=None) -> None:
         super().__init__("", parent)
         self._full_text = text
+        self._elided_text = ""
+        self._elided_width = -1
+        self._elided_font_key = ""
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(40)
         self._update_elided()
 
     def setFullText(self, text: str) -> None:
+        if text == self._full_text:
+            return
         self._full_text = text
-        self.setToolTip(text)
+        if self.toolTip() != text:
+            self.setToolTip(text)
+        self._elided_width = -1
         self._update_elided()
 
     def fullText(self) -> str:
@@ -2462,15 +2757,29 @@ class ElidedTitleLabel(QLabel):
 
     def _update_elided(self) -> None:
         avail_w = max(20, self.width() - 8)
+        font_key = self.font().key()
+        if avail_w == self._elided_width and font_key == self._elided_font_key:
+            return
+        self._elided_width = avail_w
+        self._elided_font_key = font_key
         elided = self.fontMetrics().elidedText(self._full_text, Qt.TextElideMode.ElideMiddle, avail_w)
-        super().setText(elided)
+        if elided != self._elided_text:
+            self._elided_text = elided
+            super().setText(elided)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._update_elided()
 
+    def changeEvent(self, event) -> None:
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._elided_width = -1
+            self._update_elided()
+        super().changeEvent(event)
+
     def paintEvent(self, event) -> None:
-        self._update_elided()
+        if self._elided_width < 0:
+            self._update_elided()
         super().paintEvent(event)
 
 
@@ -3060,13 +3369,20 @@ class MainWindow(QMainWindow):
         self._sidebar_thumb_w = self._saved_sidebar_thumb_width()
         self._sidebar_w = THUMB_W
         self._last_vp_w = 0
+        self._last_left_view_w = 0
+        self._interactive_size_move = False
+        self._deferred_resize_preview = False
+        self._deferred_resize_thumbs = False
+        if sys.platform == "win32":
+            self._ht_point = _wintypes.POINT()
+            self._ht_rect = _wintypes.RECT()
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(180)
         self._preview_timer.timeout.connect(self._update_preview)
         self._view_zoom_timer = QTimer(self)
         self._view_zoom_timer.setSingleShot(True)
-        self._view_zoom_timer.setInterval(16)
+        self._view_zoom_timer.setInterval(0)
         self._view_zoom_timer.timeout.connect(self._apply_view_zoom)
         self._zoom_animation = QVariantAnimation(self)
         self._zoom_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -3082,6 +3398,7 @@ class MainWindow(QMainWindow):
         self._thumb_timer.setInterval(120)
         self._thumb_timer.timeout.connect(self._fit_thumbs)
         mark("window_state_ready")
+        self._viewport_filter = _ViewportEventFilter(self)
         self._build()
         self.model.thumb_visible = self._thumb_visible
         for view in (self.left_view, self.arrange_view):
@@ -3107,10 +3424,9 @@ class MainWindow(QMainWindow):
         self.refresh()
         # The reading stack transfers focus to the document when its first page opens.
         self.preview_stack.currentWidget().setFocus(Qt.FocusReason.OtherFocusReason)
-        # 全局过滤器按原顺序安装，在首次显示前就绪，跳过构建控件和绑定动作时的事件。
-        app = QApplication.instance()
-        for handler in (self.reader_interaction, self.immersive, self):
-            app.installEventFilter(handler)
+        # 仅将主窗口输入级过滤器装到 QApplication，阅读交互与侧栏直接挂在目标控件上。
+        self._promote_reader_filters()
+        QApplication.instance().installEventFilter(self)
         mark("window_ready")
         if not standby:
             self.schedule_startup_tasks()
@@ -4266,8 +4582,27 @@ class MainWindow(QMainWindow):
     def _fit_workbench(self):
         if not hasattr(self, 'workbench_bar'):
             return
-        arrange = self._in_arrange()
         bar = self.workbench_bar
+        if bar.isHidden():
+            self._wb_cache_key = None
+            return
+        w = self.width()
+        arrange = self._in_arrange()
+        has_pages = bool(self.ws.pages)
+        maximized = self.isMaximized()
+        hidden = self._hidden_toolbar_buttons
+        merge_enabled = self.merge_open_action.isEnabled()
+        trans_ready = bool(self._translation_ready)
+        font_scale = current_font_scale()
+        static_key = (
+            arrange, has_pages, maximized, frozenset(hidden), merge_enabled, trans_ready,
+            self._arrange_ready, font_scale, self.mode_buttons[0].accessibleName(),
+        )
+        cached = getattr(self, '_wb_cache_key', None)
+        if cached is not None and cached[0] == static_key and cached[1] <= w < cached[2]:
+            if arrange and self._arrange_ready and hasattr(self, '_arrange_commands'):
+                self._fit_arrange_commands()
+            return
         views, files = self._view_tools, self._file_tools
 
         def row_width():
@@ -4278,9 +4613,13 @@ class MainWindow(QMainWindow):
                     width += group.sizeHint().width() + bar.layout().spacing()
             return width
 
+        moved = False
+
         def place(group, target, index):
+            nonlocal moved
             if group.parentWidget() is target:
                 return
+            moved = True
             focused = group.focusWidget()
             restore_focus = focused is not None and focused.hasFocus()
             target.layout().insertWidget(index, group)
@@ -4289,64 +4628,128 @@ class MainWindow(QMainWindow):
                 focused.setFocus()
 
         # User preferences only filter the toolbar. Menu actions and shortcuts stay available.
-        hidden = self._hidden_toolbar_buttons
         conditional = {
-            self.first_page: self.width() >= 1050, self.last_page: self.width() >= 1050,
-            self.merge_open_button: self.merge_open_action.isEnabled(),
+            self.first_page: w >= 1050, self.last_page: w >= 1050,
+            self.merge_open_button: merge_enabled,
             self.review_button: not arrange, self.search_button: not arrange,
-            self.aloud_button: not arrange and bool(self.ws.pages),
-            self.translation_button: not arrange and bool(self._translation_ready),
+            self.aloud_button: not arrange and has_pages,
+            self.translation_button: not arrange and trans_ready,
             **{button: not arrange for button in self.top_page_buttons},
         }
+        vis_changed = False
         for key, button in self._toolbar_buttons.items():
             if key != 'page-layout':
-                button.setVisible(key not in hidden and conditional.get(button, True))
-        # Invalidate the nested width hints before measuring this resize, not the previous one.
-        self._reader_page_controls.updateGeometry()
-        self.navigation_bar.updateGeometry()
-        if self._arrange_ready and hasattr(self, '_arrange_commands'):
+                want = key not in hidden and conditional.get(button, True)
+                if button.isHidden() == want:
+                    button.setVisible(want)
+                    vis_changed = True
+        if vis_changed:
+            # Invalidate the nested width hints before measuring this resize, not the previous one.
+            self._reader_page_controls.updateGeometry()
+            self.navigation_bar.updateGeometry()
+        if arrange and self._arrange_ready and hasattr(self, '_arrange_commands'):
             self._fit_arrange_commands()
-        show_speech = not arrange and bool(self.ws.pages)
-        compact = show_speech and 'read-aloud' not in hidden and self.width() < 1200
-        bar.layout().setSpacing(0 if compact else 2)
-        files.layout().setSpacing(bar.layout().spacing())
-        self.navigation_bar.layout().setSpacing(4 if compact else 8)
-        self._reader_zoom_controls.layout().setSpacing(2 if compact else 4)
-        self._document_actions.invalidate()
-        expanded = 'page-layout' not in hidden and self.isMaximized() and not arrange and self.width() >= 1100
-        self.reading_layout_strip.setVisible(expanded)
-        self.reading_layout_button.setVisible('page-layout' not in hidden and not expanded)
-        self._reader_zoom_controls.updateGeometry()
-        self.navigation_bar.updateGeometry()
-        show_text = arrange or self.width() >= 1100
-        if show_text:
-            mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
-            available = self.width() - row_width()
-            show_text = sum(mode_widths) <= available + sum(b.minimumWidth() for b in self.mode_buttons) - 6
-        else:
-            mode_widths = [28] * len(self.mode_buttons)
-        for button, width in zip(self.mode_buttons, mode_widths):
-            button.setText(button.accessibleName() if show_text else '')
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_text
-                                      else Qt.ToolButtonStyle.ToolButtonIconOnly)
-            button.setFixedSize(width if show_text else 28, 28)
-        self.mode_switch.updateGeometry()
-        if expanded and row_width() > self.width():
-            self.reading_layout_strip.hide()
-            self.reading_layout_button.show()
+        show_speech = not arrange and has_pages
+        compact = show_speech and 'read-aloud' not in hidden and w < 1200
+        spacing_changed = False
+        bar_sp = 0 if compact else 2
+        if bar.layout().spacing() != bar_sp:
+            bar.layout().setSpacing(bar_sp)
+            spacing_changed = True
+        if files.layout().spacing() != bar_sp:
+            files.layout().setSpacing(bar_sp)
+            spacing_changed = True
+        nav_sp = 4 if compact else 8
+        if self.navigation_bar.layout().spacing() != nav_sp:
+            self.navigation_bar.layout().setSpacing(nav_sp)
+            spacing_changed = True
+        zoom_sp = 2 if compact else 4
+        if self._reader_zoom_controls.layout().spacing() != zoom_sp:
+            self._reader_zoom_controls.layout().setSpacing(zoom_sp)
+            spacing_changed = True
+        if vis_changed or spacing_changed:
+            self._document_actions.invalidate()
+        expanded = 'page-layout' not in hidden and maximized and not arrange and w >= 1100
+        strip_changed = False
+        if self.reading_layout_strip.isHidden() == expanded:
+            self.reading_layout_strip.setVisible(expanded)
+            strip_changed = True
+        want_layout_btn = 'page-layout' not in hidden and not expanded
+        if self.reading_layout_button.isHidden() == want_layout_btn:
+            self.reading_layout_button.setVisible(want_layout_btn)
+            strip_changed = True
+        if strip_changed or spacing_changed:
             self._reader_zoom_controls.updateGeometry()
             self.navigation_bar.updateGeometry()
+        show_text = arrange or w >= 1100
+        mode_min_req = 0
+        if show_text:
+            mode_widths = [b.fontMetrics().horizontalAdvance(b.accessibleName()) + 40 for b in self.mode_buttons]
+            base_row_w = row_width()
+            delta_mode = sum(mode_widths) - sum(b.minimumWidth() for b in self.mode_buttons) + 6
+            mode_min_req = base_row_w + delta_mode
+            show_text = w >= mode_min_req
+        else:
+            mode_widths = [28] * len(self.mode_buttons)
+        mode_changed = False
+        for button, width in zip(self.mode_buttons, mode_widths):
+            want_text = button.accessibleName() if show_text else ''
+            want_style = (Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_text
+                          else Qt.ToolButtonStyle.ToolButtonIconOnly)
+            want_w = width if show_text else 28
+            if button.text() != want_text:
+                button.setText(want_text)
+                mode_changed = True
+            if button.toolButtonStyle() != want_style:
+                button.setToolButtonStyle(want_style)
+                mode_changed = True
+            if button.width() != want_w or button.minimumWidth() != want_w or button.maximumWidth() != want_w:
+                button.setFixedSize(want_w, 28)
+                mode_changed = True
+        if mode_changed:
+            self.mode_switch.updateGeometry()
+        expanded_req = 0
+        expanded_reverted = False
+        if expanded:
+            expanded_req = row_width()
+            if expanded_req > w:
+                self.reading_layout_strip.hide()
+                self.reading_layout_button.show()
+                self._reader_zoom_controls.updateGeometry()
+                self.navigation_bar.updateGeometry()
+                expanded_reverted = True
         # 窄窗口借用标签栏已有的空位，旋转、删除、提取和朗读仍可直接点击。
         required = row_width()
-        if show_speech and required > self.width():
+        views_w = views.sizeHint().width() + bar_sp
+        files_req = required - views_w
+        if show_speech and required > w:
             place(views, self.tab_bar, -1)
-            required -= views.sizeHint().width() + bar.layout().spacing()
         else:
             place(views, bar, -1)
-        if show_speech and required > self.width():
+        if show_speech and files_req > w:
             place(files, self.tab_bar, self.tab_bar.layout().indexOf(views))
         else:
             place(files, bar, bar.layout().indexOf(self.top_page_buttons[-1]) + 1)
+        # 同步激活工具栏与主窗口布局，避免 Windows WM_SIZE 同步首帧绘制旧布局后又在 LayoutRequest 跳变。
+        if vis_changed or spacing_changed or strip_changed or mode_changed or expanded_reverted or moved:
+            if bar.layout() is not None:
+                bar.layout().activate()
+            if moved and self.tab_bar.layout() is not None:
+                self.tab_bar.layout().activate()
+            if self.layout() is not None:
+                self.layout().activate()
+        # 计算本次布局结论保持不变的安全宽度区间，区间内继续拖动缩放直接 O(1) 返回。
+        breakpoints = [1050, 1100, 1200]
+        if mode_min_req > 0:
+            breakpoints.append(mode_min_req)
+        if expanded_req > 0:
+            breakpoints.append(expanded_req + 1)
+        if show_speech:
+            breakpoints.append(required + 1)
+            breakpoints.append(files_req + 1)
+        lo = max((bp for bp in breakpoints if bp <= w), default=0)
+        hi = min((bp for bp in breakpoints if bp > w), default=1 << 20)
+        self._wb_cache_key = (static_key, lo, hi)
 
     def open_export_tool(self, index: int) -> None:
         self._ensure_tools()
@@ -4877,7 +5280,7 @@ class MainWindow(QMainWindow):
         self.preview_view.page_step.connect(self.step_page)
         self.preview_view.view_changed.connect(self._detail_timer.start)
         self.preview_view.view_changed.connect(self._reading_view_changed)
-        self.preview_view.viewport().installEventFilter(self)
+        self.preview_view.viewport().installEventFilter(self._viewport_filter)
         self.preview_stack = QStackedWidget()
         self.preview_stack.addWidget(self.preview_view)
         self.preview_loading = QLabel(tr('正在打开 PDF…'))
@@ -5102,13 +5505,15 @@ class MainWindow(QMainWindow):
         commands = self._arrange_commands
         widths = {b: b.sizeHint().width() + 4 for b in commands}
         overflow = remaining < sum(widths.values())
-        self.arrange_more.setVisible(overflow)
+        if self.arrange_more.isHidden() == overflow:
+            self.arrange_more.setVisible(overflow)
         if overflow:
             remaining -= self.arrange_more.width() + 4
         # Keep the deletion count visible even with large fonts or long translations.
         for button in sorted(commands, key=lambda b: b is not self.arrange_delete):
             fits = widths[button] <= remaining
-            button.setVisible(fits)
+            if button.isHidden() == fits:
+                button.setVisible(fits)
             if fits:
                 remaining -= widths[button]
 
@@ -5306,7 +5711,7 @@ class MainWindow(QMainWindow):
         view.selectionModel().selectionChanged.connect(self._on_selection_changed)
         view.selectionModel().selectionChanged.connect(view.selection_paste_changed)
         if not arrange:
-            view.viewport().installEventFilter(self)
+            view.viewport().installEventFilter(self._viewport_filter)
         return view
 
     def _caption(self, text: str) -> QLabel:
@@ -5612,17 +6017,71 @@ class MainWindow(QMainWindow):
         if self._in_arrange() and self.arrange_preview is not None:
             self.arrange_preview.selection_bar.show_for_selection()
 
+    def _handle_viewport_event(self, obj, kind) -> bool:
+        view = getattr(self, 'preview_view', None)
+        if view is not None and obj is view.viewport():
+            if kind == _EV_PAINT:
+                self._show_cached_visible_pages()
+                if self._preview_image is not None and not self._readable_paint_pending:
+                    index = self.ws.preview_index()
+                    if index is not None and self.ws.pages[index].source_id not in self._readable_sources:
+                        key = self.ws.pages[index].render_key
+                        self._readable_paint_pending = True
+                        QTimer.singleShot(0, lambda k=key: self._first_readable_painted(k))
+                return False
+            if kind == _EV_RESIZE and not getattr(self, '_applying_zoom', False):
+                self._zoom_animation.stop()
+                pending = getattr(self, '_pending_anchor_pin', None)
+                if pending is not None:
+                    scene_anchor, viewport_anchor, factor, generation, deadline = pending
+                    if time.monotonic() > deadline:
+                        self._pending_anchor_pin = None
+                    elif (view.layout_generation == generation
+                            and abs(view.transform().m11() - factor) <= 0.0001):
+                        self._pending_anchor_pin = None
+                        QTimer.singleShot(0, lambda sa=scene_anchor, va=viewport_anchor, f=factor, g=generation:
+                                          self._apply_pending_anchor_pin(sa, va, f, g))
+                # 等 Qt 完成本轮滚动条布局再缩放，避免在 Resize 内改变场景后反复触发 Resize。
+                # 使用 0ms 在下一拍绘制前即刻落位，消除 16ms 滞后抖动。
+                if not self._view_zoom_timer.isActive():
+                    self._view_zoom_timer.start()
+                width = view.viewport().width()
+                if abs(width - self._last_vp_w) >= 40 or self._reading_layout != 'single':
+                    self._last_vp_w = width
+                    if self._interactive_size_move:
+                        self._deferred_resize_preview = True
+                        self._preview_timer.stop()
+                        self._detail_timer.stop()
+                    else:
+                        self._preview_timer.start()
+            return False
+        left_vp = getattr(self, "left_view", None)
+        if left_vp is not None and obj is left_vp.viewport() and kind in (_EV_RESIZE, _EV_SHOW):
+            if left_vp._resize_anchor is not None:
+                # 合并同一帧内的移动并在本帧绘制前落位，避免侧栏缩略图滞后 16ms 晃动。
+                if not self._thumb_timer.isActive():
+                    self._thumb_timer.start(0)
+            else:
+                left_w = left_vp.width()
+                if kind == _EV_SHOW or left_w != self._last_left_view_w:
+                    self._last_left_view_w = left_w
+                    if self._interactive_size_move and kind == _EV_RESIZE:
+                        self._deferred_resize_thumbs = True
+                    else:
+                        self._thumb_timer.start(0 if kind == _EV_SHOW else 120)
+        return False
+
     def eventFilter(self, obj, event) -> bool:
         kind = event.type()
         if kind not in _MAIN_EVENTS:
-            return super().eventFilter(obj, event)
-        if kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and self._handle_review_paste(obj, event):
+            return False
+        if kind in (_EV_SHORTCUT_OVERRIDE, _EV_KEY_PRESS) and self._handle_review_paste(obj, event):
             return True
-        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.TabletPress, QEvent.Type.TouchBegin):
+        if kind in (_EV_MOUSE_PRESS, _EV_TABLET_PRESS, _EV_TOUCH_BEGIN):
             help_button = getattr(self, 'help_button', None)
             if help_button is not None:
                 help_button.set_keyboard_cue(False)
-        if (kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+        if (kind in (_EV_SHORTCUT_OVERRIDE, _EV_KEY_PRESS)
                 and event.key() == Qt.Key.Key_Escape
                 and not QApplication.activePopupWidget() and not QApplication.activeModalWidget()):
             tools = getattr(self, 'annotation_tools', None)
@@ -5631,62 +6090,17 @@ class MainWindow(QMainWindow):
                          or tools.isAncestorOf(obj) or tools.view.viewport().isAncestorOf(obj))
                     and tools.cancel_tool(event)):
                 return True
-        if (kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
+        if (kind == _EV_KEY_PRESS and event.key() == Qt.Key.Key_Escape
                 and hasattr(self, 'immersive') and self.immersive.borderless
                 and isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj))
                 and not QApplication.activePopupWidget() and not QApplication.activeModalWidget()):
             self.immersive.borderless_action.setChecked(False)
             event.accept()
             return True
-        if kind in _INPUT_EVENTS or (kind == QEvent.Type.MouseMove and event.buttons()):
+        if kind in _INPUT_EVENTS or (kind == _EV_MOUSE_MOVE and event.buttons()):
             if isinstance(obj, QWidget) and (obj is self or self.isAncestorOf(obj)):
                 self.rendering.defer_background(READING_SETTLE_MS)
-        view = getattr(self, 'preview_view', None)
-        if view is not None and obj is view.viewport() and kind == QEvent.Type.Paint:
-            self._show_cached_visible_pages()
-        if (view is not None and obj is view.viewport()
-                and event.type() == QEvent.Type.Paint and self._preview_image is not None
-                and not self._readable_paint_pending):
-            index = self.ws.preview_index()
-            if index is not None and self.ws.pages[index].source_id not in self._readable_sources:
-                key = self.ws.pages[index].render_key
-                self._readable_paint_pending = True
-                QTimer.singleShot(0, lambda k=key: self._first_readable_painted(k))
-        left_vp = getattr(self, "left_view", None)
-        if left_vp is not None and obj is left_vp.viewport() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            if left_vp._resize_anchor is not None:
-                # 合并同一帧内的移动，不把重排推迟到鼠标松开。
-                if not self._thumb_timer.isActive():
-                    self._thumb_timer.start(16)
-            else:
-                self._thumb_timer.start(0 if event.type() == QEvent.Type.Show else 120)
-        preview = getattr(self, "preview_view", None)
-        if (
-            preview is not None
-            and obj is preview.viewport()
-            and event.type() == QEvent.Type.Resize
-            and not getattr(self, '_applying_zoom', False)
-        ):
-            self._zoom_animation.stop()
-            pending = getattr(self, '_pending_anchor_pin', None)
-            if pending is not None:
-                scene_anchor, viewport_anchor, factor, generation, deadline = pending
-                if time.monotonic() > deadline:
-                    self._pending_anchor_pin = None
-                elif (preview.layout_generation == generation
-                        and abs(preview.transform().m11() - factor) <= 0.0001):
-                    self._pending_anchor_pin = None
-                    QTimer.singleShot(0, lambda sa=scene_anchor, va=viewport_anchor, f=factor, g=generation:
-                                      self._apply_pending_anchor_pin(sa, va, f, g))
-            # 等 Qt 完成本轮滚动条布局再缩放，避免在 Resize 内改变场景后反复触发 Resize。
-            # 连续拖动时每帧合并一次，不反复推迟到拖动结束。
-            if not self._view_zoom_timer.isActive():
-                self._view_zoom_timer.start()
-            width = preview.viewport().width()
-            if abs(width - self._last_vp_w) >= 40 or self._reading_layout != 'single':
-                self._last_vp_w = width
-                self._preview_timer.start()
-        return super().eventFilter(obj, event)
+        return False
 
     def setWindowTitle(self, title: str) -> None:
         super().setWindowTitle(title)
@@ -5716,13 +6130,9 @@ class MainWindow(QMainWindow):
     def _toggle_max(self) -> None:
         if sys.platform == 'win32' and QGuiApplication.platformName() == 'windows':
             try:
-                from ctypes import wintypes
                 self._enable_native_frame()
-                show = ctypes.windll.user32.ShowWindow
-                show.argtypes = [wintypes.HWND, ctypes.c_int]
-                show.restype = wintypes.BOOL
                 # Qt 的无边框最大化用 MoveWindow，绕过了系统过渡动画。
-                show(int(self.winId()), 9 if self.isMaximized() else 3)  # SW_RESTORE / SW_MAXIMIZE
+                ctypes.windll.user32.ShowWindow(int(self.winId()), 9 if self.isMaximized() else 3)  # SW_RESTORE / SW_MAXIMIZE
                 self._sync_chrome()
                 return
             except (AttributeError, OSError):
@@ -5749,6 +6159,20 @@ class MainWindow(QMainWindow):
             btn.setStatusTip(label)
             btn.setAccessibleName(label)
 
+    def event(self, event) -> bool:
+        if event.type() == _EV_UPDATE_REQUEST:
+            timer = getattr(self, '_view_zoom_timer', None)
+            if timer is not None and timer.isActive():
+                timer.stop()
+                self._apply_view_zoom()
+            left_vp = getattr(self, 'left_view', None)
+            thumb_timer = getattr(self, '_thumb_timer', None)
+            if (left_vp is not None and left_vp._resize_anchor is not None
+                    and thumb_timer is not None and thumb_timer.isActive()):
+                thumb_timer.stop()
+                self._fit_thumbs()
+        return super().event(event)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.rendering.defer_background(READING_SETTLE_MS)
@@ -5758,8 +6182,17 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._elide_title()
+        label = getattr(self, "title_label", None)
+        if label is not None and not hasattr(label, "setFullText"):
+            self._elide_title()
         self._fit_workbench()
+        # Windows WM_SIZE 结束前会立即同步绘制首帧；在此落位缩放，消除“旧倍率首帧 -> 新倍率二帧”双画晃动。
+        timer = getattr(self, '_view_zoom_timer', None)
+        if (timer is not None and timer.isActive()
+                and hasattr(self, 'preview_view') and self.preview_view.isVisible()
+                and not self._in_arrange()):
+            timer.stop()
+            self._apply_view_zoom()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and not (
@@ -5784,108 +6217,136 @@ class MainWindow(QMainWindow):
                 or self.isFullScreen()):
             return
         try:
-            from ctypes import wintypes
-
             hwnd = int(self.winId())
             user32 = ctypes.windll.user32
-            user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-            user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
-            user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-            user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
-            user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
-                                           ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-            user32.SetWindowPos.restype = wintypes.BOOL
             style = user32.GetWindowLongPtrW(hwnd, -16)
             # 保留系统动画和拖拽所需的窗口样式；Qt 仍负责隐藏原生标题栏。
             frame_style = WS_CAPTION | WS_THICKFRAME
             if style & frame_style != frame_style:
                 user32.SetWindowLongPtrW(hwnd, -16, style | frame_style)
                 user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)
-            class MARGINS(ctypes.Structure):
-                _fields_ = [
-                    ("cxLeftWidth", ctypes.c_int),
-                    ("cxRightWidth", ctypes.c_int),
-                    ("cyTopHeight", ctypes.c_int),
-                    ("cyBottomHeight", ctypes.c_int),
-                ]
-
-            extend = ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
-            extend.argtypes = [wintypes.HWND, ctypes.POINTER(MARGINS)]
-            extend.restype = ctypes.c_long
-            extend(hwnd, ctypes.byref(MARGINS(1, 1, 1, 1)))
+            ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(_FRAME_MARGINS))
         except Exception:
             pass
 
     def nativeEvent(self, event_type: bytes, message: int) -> tuple[bool, int]:
         if sys.platform != "win32":
             return super().nativeEvent(event_type, message)
-        if event_type == b"windows_generic_MSG":
-            try:
-                import ctypes.wintypes
-
-                msg = ctypes.wintypes.MSG.from_address(int(message))
-                if msg.message == WM_NCCALCSIZE and msg.wParam and not self.isFullScreen():
+        if event_type != b"windows_generic_MSG":
+            return False, 0
+        try:
+            addr = int(message)
+            msg_id = ctypes.c_uint.from_address(addr + _MSG_ID_OFFSET).value
+            if msg_id not in _HANDLED_WIN32_MSGS:
+                return False, 0
+            if msg_id == WM_ERASEBKGND:
+                return True, 1
+            if msg_id == WM_MOUSEMOVE:
+                if self._max_hover:
+                    self._set_max_hover(False)
+                return False, 0
+            if msg_id == WM_ENTERSIZEMOVE:
+                self._interactive_size_move = True
+                self.rendering.defer_background(1000)
+                return False, 0
+            if msg_id == WM_EXITSIZEMOVE:
+                self._interactive_size_move = False
+                if self._deferred_resize_preview:
+                    self._deferred_resize_preview = False
+                    if self.ws.pages and not self._in_arrange():
+                        self._preview_timer.start(0)
+                if self._deferred_resize_thumbs:
+                    self._deferred_resize_thumbs = False
+                    self._thumb_timer.start(0)
+                if self.ws.pages and not self._in_arrange() and not self._detail_timer.isActive():
+                    self._detail_timer.start(30)
+                return False, 0
+            msg = _wintypes.MSG.from_address(addr)
+            if msg_id == WM_NCCALCSIZE:
+                if msg.wParam and not self.isFullScreen():
                     user32 = ctypes.windll.user32
-                    user32.IsZoomed.argtypes = [ctypes.wintypes.HWND]
-                    user32.IsZoomed.restype = ctypes.wintypes.BOOL
                     if user32.IsZoomed(msg.hWnd):
                         # 原生最大化的外框可越过屏幕工作区，内容必须留在任务栏以内。
-                        class MONITORINFO(ctypes.Structure):
-                            _fields_ = [('cbSize', ctypes.wintypes.DWORD),
-                                        ('rcMonitor', ctypes.wintypes.RECT),
-                                        ('rcWork', ctypes.wintypes.RECT),
-                                        ('dwFlags', ctypes.wintypes.DWORD)]
-                        user32.MonitorFromWindow.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.DWORD]
-                        user32.MonitorFromWindow.restype = ctypes.wintypes.HANDLE
-                        user32.GetMonitorInfoW.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
-                        user32.GetMonitorInfoW.restype = ctypes.wintypes.BOOL
-                        monitor = MONITORINFO()
-                        monitor.cbSize = ctypes.sizeof(monitor)
+                        monitor = _MONITORINFO()
+                        monitor.cbSize = ctypes.sizeof(_MONITORINFO)
                         if user32.GetMonitorInfoW(user32.MonitorFromWindow(msg.hWnd, 2), ctypes.byref(monitor)):
-                            rect = ctypes.wintypes.RECT.from_address(msg.lParam)
+                            rect = _wintypes.RECT.from_address(msg.lParam)
                             work = monitor.rcWork
                             rect.left, rect.top = max(rect.left, work.left), max(rect.top, work.top)
                             rect.right, rect.bottom = min(rect.right, work.right), min(rect.bottom, work.bottom)
                             return True, 0
-                # 最大化按钮交给系统做命中测试后，Qt 收不到这块区域的鼠标移动，
-                # 悬停底色得按非客户区消息自己同步，否则三个按钮的反馈会不一致。
-                if msg.message in (WM_MOUSEMOVE, WM_NCMOUSEMOVE):
-                    self._set_max_hover(msg.message == WM_NCMOUSEMOVE and msg.wParam == HTMAXBUTTON)
-                # 点击仍由自己执行：交给 DefWindowProc 会进入标题栏按钮的模态循环，
-                # 也就无从确认最大化到底有没有发生。
-                if msg.wParam == HTMAXBUTTON:
-                    if msg.message in (WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK):
-                        QTimer.singleShot(0, self._toggle_max)
+                    else:
+                        # 拖拽左/上边缘缩放时将保留像素锚定到静止对边，消除左/上拉框时的整屏跳动。
+                        params = _NCCALCSIZE_PARAMS.from_address(msg.lParam)
+                        new_r, old_r = params.rgrc[0], params.rgrc[1]
+                        left_moved = new_r.left != old_r.left and new_r.right == old_r.right
+                        top_moved = new_r.top != old_r.top and new_r.bottom == old_r.bottom
+                        if left_moved or top_moved:
+                            flags = (WVR_ALIGNRIGHT if left_moved else WVR_ALIGNLEFT) | (
+                                WVR_ALIGNBOTTOM if top_moved else WVR_ALIGNTOP)
+                            return True, flags
                         return True, 0
-                    if msg.message == WM_NCLBUTTONUP:
-                        return True, 0
-                if msg.message == WM_NCHITTEST:
-                    if not self.isMaximized() and not self.isFullScreen():
-                        # WM_NCHITTEST 使用原生屏幕像素；Qt mapFromGlobal 使用逻辑像素。
-                        # 全程在 Win32 客户区物理像素中判断，避免 DPI 缩放把按钮判成边缘。
-                        x = ctypes.c_short(msg.lParam & 0xFFFF).value
-                        y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
-                        point = ctypes.wintypes.POINT(x, y)
-                        rect = ctypes.wintypes.RECT()
-                        user32 = ctypes.windll.user32
-                        user32.ScreenToClient.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.POINT)]
-                        user32.ScreenToClient.restype = ctypes.wintypes.BOOL
-                        user32.GetClientRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
-                        user32.GetClientRect.restype = ctypes.wintypes.BOOL
-                        if user32.ScreenToClient(msg.hWnd, ctypes.byref(point)) and user32.GetClientRect(msg.hWnd, ctypes.byref(rect)):
-                            hit = resize_hit_test(
-                                point.x, point.y, rect.right, rect.bottom,
-                                max(1, round(RESIZE_BORDER * self.devicePixelRatioF())),
-                            )
-                            if hit:
-                                return True, hit
-                            if self._over_max_button(point.x, point.y):
-                                # 命中最大化按钮：系统据此在悬停时弹出 Win11 贴靠布局，
-                                # 这块区域的鼠标消息随之变成非客户区，见上方两个分支。
-                                return True, HTMAXBUTTON
-            except Exception:
-                pass
+                return False, 0
+            # 最大化按钮交给系统做命中测试后，Qt 收不到这块区域的鼠标移动，
+            # 悬停底色得按非客户区消息自己同步，否则三个按钮的反馈会不一致。
+            if msg_id == WM_NCMOUSEMOVE:
+                self._set_max_hover(msg.wParam == HTMAXBUTTON)
+                return False, 0
+            # 点击仍由自己执行：交给 DefWindowProc 会进入标题栏按钮的模态循环，
+            # 也就无从确认最大化到底有没有发生。
+            if msg.wParam == HTMAXBUTTON:
+                if msg_id in (WM_NCLBUTTONDOWN, WM_NCLBUTTONDBLCLK):
+                    QTimer.singleShot(0, self._toggle_max)
+                    return True, 0
+                if msg_id == WM_NCLBUTTONUP:
+                    return True, 0
+            if msg_id == WM_NCLBUTTONDBLCLK and msg.wParam == HTCAPTION:
+                QTimer.singleShot(0, self._toggle_max)
+                return True, 0
+            if msg_id == WM_NCHITTEST and not self.isFullScreen():
+                # WM_NCHITTEST 使用原生屏幕像素；Qt mapFromGlobal 使用逻辑像素。
+                # 全程在 Win32 客户区物理像素中判断，避免 DPI 缩放把按钮判成边缘。
+                lparam = msg.lParam
+                point = self._ht_point
+                point.x = ctypes.c_short(lparam & 0xFFFF).value
+                point.y = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                rect = self._ht_rect
+                user32 = ctypes.windll.user32
+                if user32.ScreenToClient(msg.hWnd, ctypes.byref(point)) and user32.GetClientRect(msg.hWnd, ctypes.byref(rect)):
+                    dpr = self.devicePixelRatioF()
+                    if not self.isMaximized():
+                        hit = resize_hit_test(
+                            point.x, point.y, rect.right, rect.bottom,
+                            max(1, round(RESIZE_BORDER * dpr)),
+                        )
+                        if hit:
+                            return True, hit
+                    # 标题栏高度 40px 以下的客户区直接放行，免去标题栏与最大化按钮坐标换算。
+                    if point.y >= round(40 * dpr):
+                        return False, 0
+                    if not self.isMaximized() and self._over_max_button(point.x, point.y):
+                        # 命中最大化按钮：系统据此在悬停时弹出 Win11 贴靠布局，
+                        # 这块区域的鼠标消息随之变成非客户区，见上方两个分支。
+                        return True, HTMAXBUTTON
+                    if self._over_title_drag(point.x, point.y):
+                        return True, HTCAPTION
+        except Exception:
+            pass
         return False, 0
+
+    def _over_title_drag(self, x: int, y: int) -> bool:
+        """标题栏空白拖动区域返回 HTCAPTION，由系统 DWM 原生接管拖动与贴靠。"""
+        bar = self.menuWidget()
+        if bar is None or not bar.isVisible():
+            return False
+        if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return False
+        dpr = self.devicePixelRatioF() or 1.0
+        lx, ly = x / dpr, y / dpr
+        geom = bar.geometry()
+        if not (geom.left() <= lx < geom.right() + 1 and geom.top() <= ly < geom.bottom() + 1):
+            return False
+        return bar.childAt(int(lx - geom.left()), int(ly - geom.top())) is None
 
     def _over_max_button(self, x: int, y: int) -> bool:
         """x/y 为客户区物理像素，与 WM_NCHITTEST 的坐标系一致。"""
@@ -6060,6 +6521,14 @@ class MainWindow(QMainWindow):
         if not hasattr(self, 'zoom_fit_button') or not hasattr(self, 'reading_layout_button'):
             return
         available = bool(self.ws.pages)
+        fallback_vis = self.reading_fallback_notice.isVisible()
+        state = (
+            available, self._zoom_mode, self._reading_layout, fallback_vis, current_theme().key,
+            getattr(self.shortcut_manager, '_revision', 0),
+        )
+        if getattr(self, '_reading_toolbar_state', None) == state:
+            return
+        self._reading_toolbar_state = state
         color = self._icon_color(False, False)
         if self._zoom_mode == 'width':
             fit_icon, fit_name = 'reader-fit-page', tr('适合页面')
@@ -6097,10 +6566,15 @@ class MainWindow(QMainWindow):
     def _set_zoom_mode(self, mode, *, animate=False, anchor: QPointF | None = None) -> None:
         self._zoom_animation.stop()
         self._zoom_anchor = None
+        if self._scrolling or self._reading_settle_timer.isActive():
+            self._reading_settle_timer.start()
+        self._detail_timer.stop()
+        self.rendering.defer_background(READING_SETTLE_MS)
         if mode != 'custom':
             self._custom_zoom_padding = (0.0, 0.0)
         self._zoom_mode = mode
-        self.reading_zoom_actions[mode].setChecked(True)
+        if not self.reading_zoom_actions[mode].isChecked():
+            self.reading_zoom_actions[mode].setChecked(True)
         self._sync_reading_view_toolbar()
         self.reading_orb.sync()
         self._apply_view_zoom(animate=animate, anchor=anchor)
@@ -6142,6 +6616,7 @@ class MainWindow(QMainWindow):
             return
         self._arrange_zoom = zoom
         self.arrange_zoom_label.setText(f"{int(round(zoom * 100))}%")
+        self.arrange_view.begin_thumb_zoom()
         self._apply_thumb_size()
 
     def _on_sidebar_zoom_steps(self, steps: int) -> None:
@@ -6152,6 +6627,7 @@ class MainWindow(QMainWindow):
             return
         self._sidebar_thumb_w = width
         self._window_settings.setValue('reading/sidebarThumbWidth', width)
+        self.left_view.begin_thumb_zoom()
         self._apply_thumb_size()
 
     def _preview_viewport_width(self) -> int:
@@ -6401,6 +6877,7 @@ class MainWindow(QMainWindow):
     def _reading_preload_ready(self) -> bool:
         return (bool(self.ws.pages) and self.preview_view.isVisible() and not self.isMinimized()
                 and not self._in_arrange() and not self._scrolling
+                and not getattr(self, '_interactive_size_move', False)
                 and not self._preview_busy and not self._detail_busy and not self._other_detail_pending
                 and not self._detail_timer.isActive() and not self._view_zoom_timer.isActive()
                 and not self._zoom_animation_running()
@@ -7172,21 +7649,27 @@ class MainWindow(QMainWindow):
             one_page_width = mode == 'width' and one_page
             # 连续双页按整份布局适宽，跨组刷新预览时不改变缩放与横向范围。
             rect = view._scene.sceneRect() if view.spread and mode == 'width' else view.spread_rect(index)
-            view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            want_hpol = (Qt.ScrollBarPolicy.ScrollBarAlwaysOff
                 if view.borderless or one_page_fit or one_page_width or (view.spread and mode in ('page', 'width'))
                 else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            if view.horizontalScrollBarPolicy() != want_hpol:
+                view.setHorizontalScrollBarPolicy(want_hpol)
+            want_vpol = (Qt.ScrollBarPolicy.ScrollBarAlwaysOff
                 if view.borderless or one_page_fit else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            if view.verticalScrollBarPolicy() != want_vpol:
+                view.setVerticalScrollBarPolicy(want_vpol)
             factor = self._reading_scale(index)
             if mode in ('width', 'page'):
                 self._zoom = factor / PDF_LOGICAL_SCALE
             view.fit_page = mode == 'page'
             view.update_page_visibility()
             self.zoom_label.setText(f"{self._zoom * 100:.0f}%")
-            self.reading_zoom_actions[mode].setChecked(True)
+            if not self.reading_zoom_actions[mode].isChecked():
+                self.reading_zoom_actions[mode].setChecked(True)
             self._sync_reading_view_toolbar()
             self.reading_orb.sync()
-            center = view.mapToScene(view.viewport().rect().center())
+            vp = view.viewport()
+            center = self._scene_anchor_at(QPointF(vp.width() / 2.0, vp.height() / 2.0))
             bounds = view._scene.sceneRect()
             if view.spread and mode in ('page', 'width'):
                 bounds = QRectF(rect.left(), bounds.top(), rect.width(), bounds.height())
@@ -7221,16 +7704,18 @@ class MainWindow(QMainWindow):
             bounds = bounds.adjusted(-horizontal_padding, -vertical_padding,
                                      horizontal_padding, vertical_padding)
             bounds_changed = view.sceneRect() != bounds
-            if bounds_changed:
-                view.setSceneRect(bounds)
             keep_center = self._scroll_navigation or self.reader_interaction.busy_gesture()
             if abs(view.transform().m11() - factor) <= 0.00001:
                 if bounds_changed:
-                    if zoom_anchor is not None:
-                        view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
-                        self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
-                    else:
-                        view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
+                    with QSignalBlocker(view):
+                        view.setSceneRect(bounds)
+                        QCoreApplication.sendPostedEvents(view, QEvent.Type.MetaCall)
+                        if zoom_anchor is not None:
+                            view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+                            self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
+                        else:
+                            view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
+                    view.view_changed.emit()
                 return
             view.clear_detail()
             self._invalidate_detail_requests()
@@ -7243,9 +7728,13 @@ class MainWindow(QMainWindow):
                 self._zoom_end_center = rect.center() if mode == 'page' and not keep_center else center
                 if mode == 'width':
                     self._zoom_end_center = QPointF(rect.center().x(), rect.top() + view.viewport().height() / factor / 2 - 4)
-                if bounds_changed and zoom_anchor is not None:
-                    view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], view.transform().m11()))
-                    self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
+                if bounds_changed:
+                    with QSignalBlocker(view):
+                        view.setSceneRect(bounds)
+                        if zoom_anchor is not None:
+                            view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], view.transform().m11()))
+                            self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
+                    view.view_changed.emit()
                 self._zoom_animation_context = (id(self.ws), view.layout_generation, index, mode, factor)
                 self._zoom_animation.setDuration(duration)
                 # 对数插值让大跨度缩放也按相近的视觉速度变化。
@@ -7253,17 +7742,23 @@ class MainWindow(QMainWindow):
                 self._zoom_animation.setEndValue(math.log(factor))
                 self._zoom_animation.start()
                 return
-            view.setTransform(QTransform.fromScale(factor, factor))
-            if zoom_anchor is not None:
-                view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
-                self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
-                # 滚动条显隐触发的 viewport Resize 可能晚于下一拍到达，保留 180ms 窗口兜底补偿并在超时后清理。
-                token = (zoom_anchor[0], zoom_anchor[1], factor, view.layout_generation, time.monotonic() + 0.18)
-                self._pending_anchor_pin = token
-                QTimer.singleShot(200, lambda t=token: self._clear_pending_anchor_pin(t))
-            else:
-                self._pending_anchor_pin = None
-                view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
+            with QSignalBlocker(view):
+                if bounds_changed:
+                    view.setSceneRect(bounds)
+                view.setTransform(QTransform.fromScale(factor, factor))
+                # 同步派发 QAbstractScrollArea 队列中的滚动条显隐 MetaCall，
+                # 让 viewport 尺寸在 centerOn 与锚点校准前即刻稳定，消除滚动条显隐造成的 4px 跳动。
+                QCoreApplication.sendPostedEvents(view, QEvent.Type.MetaCall)
+                if zoom_anchor is not None:
+                    view.centerOn(self._zoom_center_for_anchor(zoom_anchor[0], zoom_anchor[1], factor))
+                    self._pin_scene_anchor(zoom_anchor[0], zoom_anchor[1])
+                    # 滚动条显隐触发的 viewport Resize 可能晚于下一拍到达，保留 180ms 窗口兜底补偿并在超时后清理。
+                    token = (zoom_anchor[0], zoom_anchor[1], factor, view.layout_generation, time.monotonic() + 0.18)
+                    self._pending_anchor_pin = token
+                    QTimer.singleShot(200, lambda t=token: self._clear_pending_anchor_pin(t))
+                else:
+                    self._pending_anchor_pin = None
+                    view.centerOn(rect.center() if mode == 'page' and not keep_center else center)
             view.view_changed.emit()
         finally:
             self._reader_updating = updating
@@ -8604,6 +9099,13 @@ class MainWindow(QMainWindow):
         self.immersive.reveal(keyboard=True)
         self.attachments_panel.tree.setFocus()
 
+    def _promote_reader_filters(self):
+        """保持事件过滤器原有优先级：image_tools -> reader_interaction -> annotation_tools -> text_selection。"""
+        if hasattr(self, "reader_interaction"):
+            self.reader_interaction.attach_filters()
+        if hasattr(self, "image_tools"):
+            self.image_tools.attach_filters()
+
     def _ensure_annotation_tools(self):
         if not hasattr(self, "annotation_tools"):
             from app.editingui import AnnotationTools
@@ -8612,6 +9114,7 @@ class MainWindow(QMainWindow):
             self.image_tools = ImageTools(self)
             self._reader_layout.insertWidget(0, self.annotation_tools)
             self.annotation_tools.hide()
+            self._promote_reader_filters()
         return self.annotation_tools
 
     def toggle_annotation_tools(self):
@@ -9347,8 +9850,9 @@ class MainWindow(QMainWindow):
             QApplication.instance().removeEventFilter(self)
             self._preparation_timer.stop()
             if self.arrange_preview is not None:
-                self.arrange_preview.hide()
-                QGuiApplication.instance().removeEventFilter(self.arrange_preview)
+                self.arrange_preview.shutdown()
+            self.preview_view.viewport().removeEventFilter(self._viewport_filter)
+            self.left_view.viewport().removeEventFilter(self._viewport_filter)
             self.updates.stop()
             self.reading_orb.shutdown()
             self.immersive.shutdown()
@@ -9366,6 +9870,9 @@ class MainWindow(QMainWindow):
             self._render_hide_timer.stop()
             if hasattr(self, "arrange_view"):
                 self.arrange_view._drop_fade.stop()
+                self.arrange_view._zoom_settle_timer.stop()
+            if hasattr(self, "left_view"):
+                self.left_view._zoom_settle_timer.stop()
             self._neighbor_pending.clear()
             self._preview_key = None
             self._invalidate_detail_requests()
@@ -9378,6 +9885,9 @@ class MainWindow(QMainWindow):
             for handler in (self.text_selection, self.search_bar):
                 self.preview_view.removeEventFilter(handler)
                 self.preview_view.viewport().removeEventFilter(handler)
+            self.reader_interaction.detach_filters()
+            if hasattr(self, 'image_tools'):
+                self.image_tools.detach_filters()
             for handler in (self.reader_interaction, getattr(self, 'image_tools', None)):
                 if handler is not None:
                     QGuiApplication.instance().removeEventFilter(handler)

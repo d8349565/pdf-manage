@@ -16,6 +16,7 @@ class ReaderInteraction(QObject):
         self.space = False
         self.origin = None
         self._middle_drag = False
+        self._global_filter = False
         self.previous_cursor = None
         self.hand_press = None
         self.link_press = self.link_jump = None
@@ -23,6 +24,34 @@ class ReaderInteraction(QObject):
         self.signals = RenderSignals(self)
         self.signals.done.connect(self._metadata_ready, Qt.ConnectionType.QueuedConnection)
         self.view.viewport().setMouseTracking(True)
+        self.attach_filters()
+
+    def attach_filters(self):
+        self.detach_filters()
+        self.host.installEventFilter(self)
+        self.view.installEventFilter(self)
+        self.view.viewport().installEventFilter(self)
+
+    def detach_filters(self):
+        self._set_global_filter(False)
+        for target in (self.host, self.view, self.view.viewport()):
+            try:
+                target.removeEventFilter(self)
+            except RuntimeError:
+                pass
+
+    def _set_global_filter(self, active):
+        if self._global_filter == active:
+            return
+        app = QApplication.instance()
+        if app is None:
+            self._global_filter = False
+            return
+        if active:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+        self._global_filter = active
 
     @property
     def panning(self):
@@ -30,6 +59,7 @@ class ReaderInteraction(QObject):
 
     def _end_pan(self):
         self._middle_drag = False
+        self._set_global_filter(False)
         if self.origin is not None:
             self.origin = None
             self.view.viewport().update()
@@ -352,6 +382,8 @@ class ReaderInteraction(QObject):
                          or (getattr(self.host, '_reading_tool', 'select') == 'hand' and self.links_enabled())))
         if (middle_press or left_pan) and not self.busy_gesture(buttons=False):
             self._middle_drag = middle_press
+            if middle_press:
+                self._set_global_filter(True)
             if self.previous_cursor is None:
                 self.previous_cursor = self.view.viewport().cursor()
             self.origin = event.globalPosition().toPoint()

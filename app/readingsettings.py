@@ -1,10 +1,10 @@
 """A draggable, session-only menu of reading options."""
 from app.i18n import tr
-from app.themes import set_theme_style, theme_manager, ui_color
+from app.themes import current_theme, set_theme_style, theme_manager, ui_color
 from PyQt6.QtCore import QEvent, QPoint, QPropertyAnimation, QEasingCurve, QRect, QSize, QTimer, Qt
 from PyQt6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPen, QRegion
 from PyQt6.QtWidgets import (
-    QApplication, QGraphicsDropShadowEffect, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
+    QApplication, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
 )
 
 from app.icons import toolbar_icon
@@ -26,6 +26,9 @@ class ReadingSettingsOrb(QToolButton):
         self._press_position = None
         self._drag_offset = QPoint()
         self._dragging = False
+        self._sync_cache = None
+        self._mask_cache = None
+        self._chevron_pen = None
         self.setObjectName('readingSettingsOrb')
         self.setFixedSize(self.SIZE, self.SIZE)
         self._reading_icon = toolbar_icon('reading-settings', '#0F766E', 24)
@@ -41,11 +44,6 @@ class ReadingSettingsOrb(QToolButton):
             QToolButton#readingSettingsOrb:hover { background: #F0FAF5; border-color: #99C7B2; }
             QToolButton#readingSettingsOrb:pressed { background: #E2F2E9; border-color: #80B69E; }
         ''')
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(14)
-        shadow.setOffset(0, 3)
-        shadow.setColor(QColor(19, 78, 74, 22))
-        self.setGraphicsEffect(shadow)
         self.animation = QPropertyAnimation(self, b'pos', self)
         duration = QApplication.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration)
         self._motion_duration = min(200, duration) if duration > 0 else 0
@@ -77,9 +75,9 @@ class ReadingSettingsOrb(QToolButton):
     def _refresh_theme(self, *_args):
         self._reading_icon = toolbar_icon('reading-settings', '#0F766E', 24)
         self.restore_action.setIcon(self._reading_icon)
-        shadow = QColor(ui_color('text'))
-        shadow.setAlpha(22)
-        self.graphicsEffect().setColor(shadow)
+        self._chevron_pen = QPen(QColor(ui_color('#0F766E')), 1.6, Qt.PenStyle.SolidLine,
+                                 Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        self._sync_cache = None
         self.update()
 
     def _target(self, expanded=None):
@@ -209,22 +207,45 @@ class ReadingSettingsOrb(QToolButton):
 
     def sync(self):
         available = bool(self.host.ws.pages)
-        self.host.default_reading_view_action.setEnabled(available and self.host._zoom_mode in ('page', 'width'))
-        self.host.default_reading_view_action.setToolTip(
+        zoom_mode = self.host._zoom_mode
+        layout_mode = self.host._reading_layout
+        fallback_vis = self.host.reading_fallback_notice.isVisible()
+        borderless = hasattr(self.host, 'immersive') and self.host.immersive.borderless
+        parent_vis = self.parentWidget().isVisible()
+        visible = available and parent_vis and not self.temporarily_hidden and not borderless
+        sync_key = (
+            available, zoom_mode, layout_mode, fallback_vis, self.temporarily_hidden,
+            borderless, visible, current_theme().key,
+            getattr(self.host.shortcut_manager, '_revision', 0),
+        )
+        if sync_key == self._sync_cache and (not visible or not self.isHidden()):
+            return
+        self._sync_cache = sync_key
+        can_default = available and zoom_mode in ('page', 'width')
+        if self.host.default_reading_view_action.isEnabled() != can_default:
+            self.host.default_reading_view_action.setEnabled(can_default)
+        default_tip = (
             tr('保存当前页面布局和适配方式，新打开的文档使用此设置')
-            if self.host._zoom_mode in ('page', 'width') else tr('先选择“适合页面”或“适合宽度”，再设为默认'))
-        self.restore_action.setEnabled(available)
-        self.hide_action.setEnabled(available and not self.temporarily_hidden)
-        self.visibility_action.setEnabled(available)
-        self.visibility_action.setChecked(not self.temporarily_hidden)
-        layout = self.host.reading_layout_actions[self.host._reading_layout].text()
-        zoom = self.host.reading_zoom_actions[self.host._zoom_mode].text()
-        hint = tr('\n阅读区较窄，当前暂用单页。') if self.host.reading_fallback_notice.isVisible() else ''
+            if zoom_mode in ('page', 'width') else tr('先选择“适合页面”或“适合宽度”，再设为默认'))
+        if self.host.default_reading_view_action.toolTip() != default_tip:
+            self.host.default_reading_view_action.setToolTip(default_tip)
+        if self.restore_action.isEnabled() != available:
+            self.restore_action.setEnabled(available)
+        can_hide = available and not self.temporarily_hidden
+        if self.hide_action.isEnabled() != can_hide:
+            self.hide_action.setEnabled(can_hide)
+        if self.visibility_action.isEnabled() != available:
+            self.visibility_action.setEnabled(available)
+        if self.visibility_action.isChecked() != (not self.temporarily_hidden):
+            self.visibility_action.setChecked(not self.temporarily_hidden)
+        layout = self.host.reading_layout_actions[layout_mode].text()
+        zoom = self.host.reading_zoom_actions[zoom_mode].text()
+        hint = tr('\n阅读区较窄，当前暂用单页。') if fallback_vis else ''
         keys = ' · '.join(self.host.shortcut_manager.hint('reader.' + key, label)
                           for key, label in (('single', tr('单页')), ('spread', tr('双页')), ('four', tr('四页'))))
-        self.setToolTip(tr('阅读设置\n{p0} · {p1}{p2}\n按住拖动可调整位置（本次运行有效）\n{p3}', p0=f'{layout}', p1=f'{zoom}', p2=f'{hint}', p3=f'{keys}'))
-        visible = (available and self.parentWidget().isVisible() and not self.temporarily_hidden
-                   and not (hasattr(self.host, 'immersive') and self.host.immersive.borderless))
+        tip = tr('阅读设置\n{p0} · {p1}{p2}\n按住拖动可调整位置（本次运行有效）\n{p3}', p0=f'{layout}', p1=f'{zoom}', p2=f'{hint}', p3=f'{keys}')
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
         if not visible:
             self.animation.stop()
             self.hide_timer.stop()
@@ -292,7 +313,13 @@ class ReadingSettingsOrb(QToolButton):
     def moveEvent(self, event):
         # 保留贴边裁切，同时让滚动条仍能接收点击与拖动。
         bounds = self.view.viewport().geometry().translated(-self.pos())
-        self.setMask(QRegion(self.rect().intersected(bounds)))
+        clipped = self.rect().intersected(bounds)
+        if clipped != self._mask_cache:
+            self._mask_cache = clipped
+            if clipped == self.rect():
+                self.clearMask()
+            else:
+                self.setMask(QRegion(clipped))
         super().moveEvent(event)
 
     def paintEvent(self, event):
@@ -308,8 +335,7 @@ class ReadingSettingsOrb(QToolButton):
         opacity = max(0.0, min(1.0, progress))
         if opacity < 1:
             painter.setOpacity(1 - opacity)
-            painter.setPen(QPen(QColor(ui_color('#0F766E')), 1.6, Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setPen(self._chevron_pen)
             start, tip = (8, 5) if closed.x() >= opened.x() else (self.SIZE - 8, self.SIZE - 5)
             painter.drawLine(start, 17, tip, 21)
             painter.drawLine(tip, 21, start, 25)

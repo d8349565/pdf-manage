@@ -235,6 +235,8 @@ class ImmersiveReading(QObject):
         except (TypeError, ValueError):
             self._preferred_width = 0
         self._resizing = False
+        self._global_filter = False
+        self._split_handle = None
         host.reader_split.setOpaqueResize(True)
         host.reader_split.splitterMoved.connect(self._remember_width)
         self.overlay = QWidget(self.surface)
@@ -374,8 +376,37 @@ class ImmersiveReading(QObject):
             if self.host.left_view.isVisible() and self.host._sidebar_thumb_w:
                 self.host._window_settings.setValue('reading/sidebarThumbWidth', self.host._sidebar_thumb_w)
 
+    def _sync_global_filter(self):
+        need = self._active and (self.expanded or self._resizing)
+        if self._global_filter == need:
+            return
+        app = QApplication.instance()
+        if app is None:
+            self._global_filter = False
+            return
+        if need:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+        self._global_filter = need
+
+    def _sync_split_handle(self):
+        split = self.host.reader_split
+        handle = split.handle(1) if split.count() > 1 and split.widget(0) is self.panel else None
+        if handle is self._split_handle:
+            return
+        if self._split_handle is not None:
+            try:
+                self._split_handle.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        self._split_handle = handle
+        if handle is not None:
+            handle.installEventFilter(self)
+
     def _finish_resize(self):
         self._resizing = False
+        self._sync_global_filter()
         self._remember_width(0, 1)
         self.host.left_view.finish_sidebar_resize()
         if self.host._preview_timer.isActive():
@@ -411,6 +442,8 @@ class ImmersiveReading(QObject):
             split.insertWidget(0, self.panel)
             split.setSizes([self._preferred_width or self.overlay.width(), *sizes])
             self.host.act_pages.setChecked(True)
+        self._sync_split_handle()
+        self._sync_global_filter()
         self.sync()
         self._sync_pages_action()
         self.host._thumb_timer.start(0)
@@ -568,11 +601,11 @@ class ImmersiveReading(QObject):
             return
         self.hide_timer.stop()
         self.reveal_timer.stop()
-        QApplication.instance().installEventFilter(self)
         self._keyboard_reveal |= keyboard
         if not self.expanded:
             self._position()
             self.expanded = True
+            self._sync_global_filter()
             # A hidden panel starts outside its clipping container.
             if self.overlay.isHidden():
                 self.panel.move(-self.overlay.width(), 0)
@@ -611,6 +644,7 @@ class ImmersiveReading(QObject):
     def _finished(self):
         if not self.expanded:
             self.overlay.hide()
+            self._sync_global_filter()
         self._sync_edge()
 
     def _hide_if_away(self):
@@ -674,6 +708,7 @@ class ImmersiveReading(QObject):
             host.stack.setCurrentIndex(self._borderless_mode)
             host.reader_split.setSizes(self._borderless_split)
             host._sync_tab_bar()
+            host._fit_workbench()
         self.borderless_action.setChecked(enabled)
         self.sync()
         if enabled and fit_width:
@@ -720,6 +755,7 @@ class ImmersiveReading(QObject):
             host.act_pages.setChecked(self._pages_visible)
             host.stack.setCurrentIndex(self._mode)
             host._sync_tab_bar()
+            host._fit_workbench()
             self._saved_chrome = []
         self.fullscreen_action.setChecked(enabled)
         self.sync()
@@ -738,6 +774,7 @@ class ImmersiveReading(QObject):
                 and watched is self.host.reader_split.handle(1)
                 and self.host.reader_split.widget(0) is self.panel):
             self._resizing = True
+            self._sync_global_filter()
             self.host.left_view.begin_sidebar_resize()
         elif self._resizing and (
                 (kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton)
@@ -784,6 +821,14 @@ class ImmersiveReading(QObject):
 
     def shutdown(self):
         self._active = False
+        self._resizing = False
+        self._sync_global_filter()
+        if self._split_handle is not None:
+            try:
+                self._split_handle.removeEventFilter(self)
+            except RuntimeError:
+                pass
+            self._split_handle = None
         self.fullscreen_bar.sync(False)
         QApplication.instance().removeEventFilter(self)
         for widget in (self.edge, self.surface, self.panel, self.host):

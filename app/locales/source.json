@@ -1,7 +1,7 @@
 {
   "\n修改仍保留在当前窗口，原件未改动。": [
     "app/colorcleanupui.py:1679",
-    "app/ui.py:8823"
+    "app/ui.py:9326"
   ],
   "\n原文件、导出结果和当前 OCR 组件保留。": [
     "app/storageui.py:359"
@@ -10,7 +10,7 @@
     "app/wordui.py:904"
   ],
   "\n已完整写出的文件会保留。": [
-    "app/ui.py:9053"
+    "app/ui.py:9556"
   ],
   "\n当前显示已保存的同版更新说明。": [
     "app/updateui.py:617"
@@ -22,7 +22,7 @@
     "app/mergeopenui.py:433"
   ],
   "\n提示：有 {p0} 条提示，可展开详细信息查看。": [
-    "app/ui.py:9254"
+    "app/ui.py:9757"
   ],
   "\n文件权限：": [
     "app/signatureui.py:106"
@@ -32,16 +32,16 @@
     "app/updateui.py:682"
   ],
   "\n无法打开：": [
-    "app/ui.py:7967"
+    "app/ui.py:8462"
   ],
   "\n至少选择 2 份 PDF。": [
     "app/mergeopenui.py:384"
   ],
   "\n阅读区较窄，当前暂用单页。": [
-    "app/readingsettings.py:222"
+    "app/readingsettings.py:243"
   ],
   " · 保存期间的修改仍待保存": [
-    "app/ui.py:8859"
+    "app/ui.py:9362"
   ],
   " · 已命中缓存": [
     "app/translation/ui.py:2638"
@@ -50,17 +50,17 @@
     "app/pdfcompareui.py:454"
   ],
   " · 文件 {p0} / {p1}": [
-    "app/ui.py:8101"
+    "app/ui.py:8596"
   ],
   " · 源文件已旋转 {p0}°": [
-    "app/ui.py:2144",
-    "app/ui.py:6353"
+    "app/ui.py:2406",
+    "app/ui.py:6829"
   ],
   " · 第 {p0} 页": [
     "app/pdfcontentcompareui.py:299"
   ],
   " · 阅读器标签：{p0}": [
-    "app/ui.py:6356"
+    "app/ui.py:6832"
   ],
   " 文字和矢量内容保留；黑白图片不降采样。": [
     "app/compression.py:477"
@@ -68,14 +68,14 @@
   " 页": [
     "app/filesplitui.py:37",
     "app/namingstudio.py:721",
-    "app/pagetoolsui.py:258",
+    "app/pagetoolsui.py:271",
     "app/workflownaming.py:333"
   ],
   "+": [
     "app/shortcutcommands.py:compression.zoom_in"
   ],
   "+{p0}页到此文件": [
-    "app/ui.py:2735"
+    "app/ui.py:3044"
   ],
   "0 份": [
     "app/wordui.py:202"
@@ -151,7 +151,7 @@
   ],
   "Ctrl+滚轮缩放": [
     "app/pdfcompareui.py:347",
-    "app/ui.py:1083"
+    "app/ui.py:1224"
   ],
   "Ctrl+滚轮缩放，拖动图片查看；复制和保存始终使用完整图片": [
     "app/regioncapture.py:230"
@@ -169,7 +169,7 @@
     "app/translation/config.py:65"
   ],
   "Enter 应用修改 · Esc 取消": [
-    "app/editingui.py:3176"
+    "app/editingui.py:3179"
   ],
   "Enter 换行 · Ctrl+Enter 保存 · Esc 取消": [
     "app/editingui.py:122"
@@ -187,7 +187,7 @@
     "app/exportdialogs.py:833"
   ],
   "Excel 工作簿 (*.xlsx)": [
-    "app/ui.py:9175"
+    "app/ui.py:9678"
   ],
   "GIF 第一帧全透明，请换一张图片。": [
     "app/pdfimages.py:40"
@@ -226,7 +226,7 @@
     "app/shortcutcommands.py:convert.markdown_pdf"
   ],
   "Markdown 转 PDF…": [
-    "app/ui.py:3725"
+    "app/ui.py:4041"
   ],
   "Markdown 转换窗口": [
     "app/shortcutcommands.py:markdown.add",
@@ -260,7 +260,7 @@
     "app/ocrui.py:86"
   ],
   "OCR 后转换（推荐）": [
-    "app/ui.py:9129"
+    "app/ui.py:9632"
   ],
   "OCR 已取消，原 PDF 保留，临时文件已清理。": [
     "app/ocrui.py:343"
@@ -279,7 +279,7 @@
     "app/ocrui.py:345"
   ],
   "OCR 未完成，未生成 Excel。\n{p0}": [
-    "app/ui.py:2048"
+    "app/ui.py:2310"
   ],
   "OCR 组件": [
     "app/storageui.py:153"
@@ -297,18 +297,18 @@
     "app/commandui.py:89"
   ],
   "OFD 工作副本 · 原件保留": [
-    "app/ui.py:4604"
+    "app/ui.py:5007"
   ],
   "OFD 转换提示": [
-    "app/ui.py:8109"
+    "app/ui.py:8604"
   ],
   "OpenAI 兼容": [
     "app/translation/config.py:70"
   ],
   "PDF / OFD / 图片 (*.pdf *.ofd *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)": [
-    "app/ui.py:7558",
-    "app/ui.py:7995",
-    "app/ui.py:7872"
+    "app/ui.py:8053",
+    "app/ui.py:8490",
+    "app/ui.py:8367"
   ],
   "PDF 加密格式": [
     "app/exportdialogs.py:90"
@@ -328,7 +328,7 @@
   "PDF 文件 (*.pdf)": [
     "app/ocrui.py:237",
     "app/printing.py:1556",
-    "app/ui.py:8883"
+    "app/ui.py:9386"
   ],
   "PDF 文字": [
     "app/namingdiagnostics.py:156"
@@ -338,41 +338,41 @@
   ],
   "PDF 转 Excel": [
     "app/exportdialogs.py:896",
-    "app/ui.py:5244",
-    "app/ui.py:9200",
+    "app/ui.py:5649",
+    "app/ui.py:9703",
     "app/shortcutcommands.py:convert.pdf_excel",
     "app/shortcutcommands.py:convert.pdf_excel",
     "app/shortcutcommands.py:export_excel.apply",
     "app/shortcutcommands.py:export_excel.apply"
   ],
   "PDF 转 Excel…": [
-    "app/ui.py:3729"
+    "app/ui.py:4045"
   ],
   "PDF 转 TXT": [
     "app/shortcutcommands.py:convert.pdf_text",
     "app/shortcutcommands.py:convert.pdf_text"
   ],
   "PDF 转 TXT…": [
-    "app/ui.py:3733"
+    "app/ui.py:4049"
   ],
   "PDF 转 Word": [
-    "app/ui.py:5243",
+    "app/ui.py:5648",
     "app/wordui.py:158",
     "app/shortcutcommands.py:convert.pdf_word",
     "app/shortcutcommands.py:convert.pdf_word"
   ],
   "PDF 转 Word…": [
-    "app/ui.py:3727"
+    "app/ui.py:4043"
   ],
   "PDF 转图片": [
     "app/exportdialogs.py:597",
-    "app/ui.py:5264",
-    "app/ui.py:8376",
+    "app/ui.py:5669",
+    "app/ui.py:8871",
     "app/shortcutcommands.py:convert.pdf_images",
     "app/shortcutcommands.py:convert.pdf_images"
   ],
   "PDF 转图片…": [
-    "app/ui.py:3730"
+    "app/ui.py:4046"
   ],
   "PDF 转图片版": [
     "app/rasterui.py:36",
@@ -380,7 +380,7 @@
     "app/shortcutcommands.py:convert.pdf_raster"
   ],
   "PDF 转图片版…": [
-    "app/ui.py:3731"
+    "app/ui.py:4047"
   ],
   "PDF 转图片窗口": [
     "app/shortcutcommands.py:export_images.apply",
@@ -429,7 +429,7 @@
     "app/shortcutcommands.py:convert.word_pdf"
   ],
   "Word 转 PDF…": [
-    "app/ui.py:3723"
+    "app/ui.py:4039"
   ],
   "Word 转换窗口": [
     "app/shortcutcommands.py:word.word_pdf",
@@ -470,56 +470,56 @@
     "app/workflowui.py:946"
   ],
   "_副本.pdf": [
-    "app/ui.py:8789",
-    "app/ui.py:8246",
-    "app/ui.py:8221",
+    "app/ui.py:9292",
+    "app/ui.py:8741",
+    "app/ui.py:8716",
     "app/workflow.py:589"
   ],
   "_加密.pdf": [
-    "app/ui.py:8419"
+    "app/ui.py:8914"
   ],
   "_压缩.pdf": [
     "app/compression.py:758",
     "app/workflow.py:589"
   ],
   "_可编辑副本.pdf": [
-    "app/ui.py:8504"
+    "app/ui.py:8999"
   ],
   "_增强.png": [
     "app/scanwhiteui.py:681"
   ],
   "_解密.pdf": [
-    "app/ui.py:8462"
+    "app/ui.py:8957"
   ],
   "_长图": [
     "app/imaging.py:249"
   ],
   "{action}（{scope}）": [
-    "app/editingui.py:2502"
+    "app/editingui.py:2505"
   ],
   "{count} 页因页面过小未插入。": [
-    "app/editingui.py:2510"
+    "app/editingui.py:2513"
   ],
   "{error} 原配置已保留，本次使用默认快捷键。": [
-    "app/shortcuts.py:165"
+    "app/shortcuts.py:166"
   ],
   "{key} 同时用于“{left}”和“{right}”，生效位置重叠（{left_scope}／{right_scope}）。": [
-    "app/shortcuts.py:229"
+    "app/shortcuts.py:230"
   ],
   "{name} · 第 {page} 页": [
     "app/mergeopenui.py:265"
   ],
   "{p0}\n{p1}\n\n请单独打开阅读。": [
-    "app/ui.py:8159"
+    "app/ui.py:8654"
   ],
   "{p0}\n无法自动打开文件夹：{p1}": [
-    "app/ui.py:8719"
+    "app/ui.py:9222"
   ],
   "{p0}  /  任务进度": [
     "app/progress.py:75"
   ],
   "{p0}  ·  第 {p1} 页": [
-    "app/recentui.py:1149"
+    "app/recentui.py:1351"
   ],
   "{p0} + 时间戳": [
     "app/savesettings.py:338"
@@ -528,7 +528,7 @@
     "app/imagequick.py:49"
   ],
   "{p0} / {p1} 条记录": [
-    "app/recentui.py:1492"
+    "app/recentui.py:1740"
   ],
   "{p0} PDF 路径": [
     "app/pdfcompareui.py:295",
@@ -582,7 +582,7 @@
     "app/readaloudui.py:657"
   ],
   "{p0} 原第 {p1} 页 · 本次旋转 {p2}°{p3}": [
-    "app/ui.py:2145"
+    "app/ui.py:2407"
   ],
   "{p0} 处差异区域；缩放仅放大预览，重要细节请核对原文件。": [
     "app/pdfcompareui.py:491"
@@ -610,11 +610,11 @@
     "app/wordui.py:387"
   ],
   "{p0} 限制了文档权限，请输入管理密码：": [
-    "app/ui.py:8448"
+    "app/ui.py:8943"
   ],
   "{p0} 需要密码": [
     "app/printing.py:1622",
-    "app/ui.py:8120",
+    "app/ui.py:8615",
     "app/workflownaming.py:113",
     "app/workflowui.py:118"
   ],
@@ -622,7 +622,7 @@
     "app/mergeopenui.py:191",
     "app/mergeopenui.py:107",
     "app/printing.py:1695",
-    "app/ui.py:5461"
+    "app/ui.py:5866"
   ],
   "{p0} 页 · 可拖到页面任意位置 · 图片盖章，不提供数字签名或验签": [
     "app/seamstampui.py:586"
@@ -640,10 +640,10 @@
     "app/annotcropui.py:540"
   ],
   "{p0}{p1}\n覆盖会替换这些文件；签名与权限检查不通过的目标不会覆盖。": [
-    "app/ui.py:9061"
+    "app/ui.py:9564"
   ],
   "{p0}。旋转、删除、抽取作用于已选页面。": [
-    "app/ui.py:6333"
+    "app/ui.py:6809"
   ],
   "{p0}位置": [
     "app/pdfcontentcompareui.py:157"
@@ -669,7 +669,7 @@
     "app/pdfcontentcompareui.py:307"
   ],
   "{p0}模式": [
-    "app/ui.py:4134"
+    "app/ui.py:4450"
   ],
   "{p0}第 {p1} 页尚未识别": [
     "app/pdfcontentcompareui.py:255"
@@ -679,7 +679,7 @@
   ],
   "{p0}（有未保存修改）": [
     "app/mergeopenui.py:193",
-    "app/ui.py:2676"
+    "app/ui.py:2985"
   ],
   "{p0}（识别值）": [
     "app/workflow.py:165"
@@ -699,22 +699,22 @@
     "app/updateui.py:197"
   ],
   "“{label}”的一个异常绑定已停用。": [
-    "app/shortcuts.py:186"
+    "app/shortcuts.py:187"
   ],
   "“{label}”的冲突绑定 {key} 已停用。": [
-    "app/shortcuts.py:195"
+    "app/shortcuts.py:196"
   ],
   "“{label}”的异常绑定已停用。": [
-    "app/shortcuts.py:175"
+    "app/shortcuts.py:176"
   ],
   "“{label}”的快捷键需要是一个列表。": [
-    "app/shortcuts.py:210"
+    "app/shortcuts.py:211"
   ],
   "“{label}”：{error}": [
-    "app/shortcuts.py:216"
+    "app/shortcuts.py:217"
   ],
   "“{p0}”已存在，是否覆盖？": [
-    "app/ui.py:9195"
+    "app/ui.py:9698"
   ],
   "“全部内容”按页保留文字、表格和图片。扫描文字请先完成 OCR。": [
     "app/exportdialogs.py:852"
@@ -776,8 +776,8 @@
     "app/quickstartui.py:142"
   ],
   "上一组页面": [
-    "app/editingui.py:2231",
-    "app/ui.py:4661"
+    "app/editingui.py:2234",
+    "app/ui.py:5064"
   ],
   "上一页": [
     "app/annotcroppreview.py:338",
@@ -785,14 +785,14 @@
     "app/colorcleanupui.py:907",
     "app/compression.py:267",
     "app/compression.py:268",
-    "app/editingui.py:2231",
+    "app/editingui.py:2234",
     "app/mergeopenui.py:277",
     "app/mergeopenui.py:278",
     "app/namingstudio.py:451",
     "app/pagecropui.py:186",
     "app/pagesplitui.py:294",
-    "app/ui.py:4830",
-    "app/ui.py:4661",
+    "app/ui.py:5233",
+    "app/ui.py:5064",
     "app/shortcutcommands.py:crop.previous",
     "app/shortcutcommands.py:cleanup.previous",
     "app/shortcutcommands.py:cleanup.previous"
@@ -870,8 +870,8 @@
     "app/quickstartui.py:165"
   ],
   "下一组页面": [
-    "app/editingui.py:2232",
-    "app/ui.py:4662"
+    "app/editingui.py:2235",
+    "app/ui.py:5065"
   ],
   "下一页": [
     "app/annotcroppreview.py:347",
@@ -879,15 +879,15 @@
     "app/colorcleanupui.py:908",
     "app/compression.py:289",
     "app/compression.py:290",
-    "app/editingui.py:2232",
+    "app/editingui.py:2235",
     "app/mergeopenui.py:287",
     "app/mergeopenui.py:288",
     "app/namingstudio.py:452",
     "app/pagecropui.py:187",
     "app/pagesplitui.py:295",
     "app/readaloudui.py:60",
-    "app/ui.py:4846",
-    "app/ui.py:4662",
+    "app/ui.py:5249",
+    "app/ui.py:5065",
     "app/shortcutcommands.py:crop.next",
     "app/shortcutcommands.py:cleanup.next",
     "app/shortcutcommands.py:cleanup.next"
@@ -955,7 +955,7 @@
     "app/workflow_web/editor.js:43"
   ],
   "不保存": [
-    "app/ui.py:7314"
+    "app/ui.py:7809"
   ],
   "不再显示": [
     "app/translation/ui.py:1120"
@@ -985,10 +985,10 @@
     "app/workflow_web/editor.js:43"
   ],
   "不能合并只读文档": [
-    "app/ui.py:8160"
+    "app/ui.py:8655"
   ],
   "不能覆盖原件": [
-    "app/ui.py:8799"
+    "app/ui.py:9302"
   ],
   "不能覆盖已打开的原图或 PDF。": [
     "app/scanwhiteui.py:685"
@@ -1000,9 +1000,9 @@
   ],
   "不能覆盖来源": [
     "app/namedsplitui.py:627",
-    "app/ui.py:8946",
-    "app/ui.py:9032",
-    "app/ui.py:9188",
+    "app/ui.py:9449",
+    "app/ui.py:9535",
+    "app/ui.py:9691",
     "app/workflowjobs.py:415"
   ],
   "不透明度": [
@@ -1012,7 +1012,7 @@
     "app/namingdiagnostics.py:24"
   ],
   "专注阅读与界面": [
-    "app/ui.py:3823"
+    "app/ui.py:4139"
   ],
   "两份 PDF 对比": [
     "app/pdfcompareui.py:278",
@@ -1027,7 +1027,7 @@
     "app/shortcutcommands.py:document.compare"
   ],
   "两份 PDF 对比（实验）…": [
-    "app/ui.py:3710"
+    "app/ui.py:4026"
   ],
   "两份文件已选齐，请拖到旧版或新版文件框替换对应文件。": [
     "app/pdfcompareui.py:133"
@@ -1191,7 +1191,7 @@
   ],
   "主题": [
     "app/toolbarsettings.py:50",
-    "app/ui.py:4213"
+    "app/ui.py:4529"
   ],
   "也可以把 PDF 拖到这里。原文件会保留。": [
     "app/workflow_web/editor.js:1140"
@@ -1206,28 +1206,28 @@
     "app/editingui.py:623"
   ],
   "交互方式": [
-    "app/ui.py:4924"
+    "app/ui.py:5327"
   ],
   "交叉合并两个 PDF": [
     "app/mergeopenui.py:141",
-    "app/ui.py:7928",
+    "app/ui.py:8423",
     "app/shortcutcommands.py:pages.interleave",
     "app/shortcutcommands.py:pages.interleave"
   ],
   "交叉合并两个 PDF…": [
-    "app/ui.py:3676"
+    "app/ui.py:3992"
   ],
   "交叉合并需要勾选两份 PDF。": [
     "app/mergeopenui.py:38",
     "app/mergeopenui.py:337",
     "app/mergeopenui.py:404",
-    "app/ui.py:7928"
+    "app/ui.py:8423"
   ],
   "交易日期": [
     "app/workflow_web/editor.js:38"
   ],
   "亮黄": [
-    "app/editingui.py:2152"
+    "app/editingui.py:2155"
   ],
   "仅供预览，不保存副本。": [
     "app/workflowreview.py:870"
@@ -1243,7 +1243,7 @@
     "app/workflow_web/editor.js:897"
   ],
   "仅删除当前页": [
-    "app/editingui.py:2015"
+    "app/editingui.py:2018"
   ],
   "仅反面": [
     "app/printing.py:2660",
@@ -1279,7 +1279,7 @@
     "app/pdfedits.py:891"
   ],
   "仅改变阅读显示，保存、导出和打印仍用原色。\n图片、扫描页和批注也会按明暗换色，不单独识别文字。": [
-    "app/readingcolors.py:271"
+    "app/readingcolors.py:321"
   ],
   "仅本次输出使用这些修改？如需保留，请先保存修改。": [
     "app/namingstudio.py:1793"
@@ -1328,7 +1328,7 @@
     "app/savesettings.py:216"
   ],
   "从 PDF 导出": [
-    "app/ui.py:3726"
+    "app/ui.py:4042"
   ],
   "从剪贴板插入": [
     "app/editingui.py:1205"
@@ -1354,13 +1354,13 @@
     "app/aboutui.py:420"
   ],
   "从本机字体中选择，应用于当前框选的文字": [
-    "app/editingui.py:3232"
+    "app/editingui.py:3235"
   ],
   "从本机移除“{p0}”？PDF 上已经盖好的章会保留。": [
     "app/stampimagesui.py:122"
   ],
   "从这里朗读": [
-    "app/editingui.py:2228"
+    "app/editingui.py:2231"
   ],
   "从选区开头往下读": [
     "app/textselection.py:452"
@@ -1375,7 +1375,7 @@
     "app/workflow_web/editor.js:873"
   ],
   "从首页隐藏": [
-    "app/recentui.py:637"
+    "app/recentui.py:690"
   ],
   "以下仅为转换后的 PDF 工作副本信息，不代表 OFD 原件的签名状态。\n": [
     "app/signatureui.py:100"
@@ -1495,7 +1495,7 @@
     "app/naminglibrary.py:64"
   ],
   "使用顶部加减或 Ctrl+滚轮调整": [
-    "app/ui.py:4950"
+    "app/ui.py:5353"
   ],
   "例如 1-3, 5": [
     "app/printing.py:1876"
@@ -1503,7 +1503,7 @@
   "例如 1-3,5": [
     "app/exportdialogs.py:641",
     "app/namingstudio.py:724",
-    "app/ui.py:5199",
+    "app/ui.py:5604",
     "app/watermarkui.py:268",
     "app/workflownaming.py:336",
     "app/workflow_web/editor.js:1077"
@@ -1514,7 +1514,7 @@
     "app/workflow_web/editor.js:851"
   ],
   "例如 1-3，5": [
-    "app/pagetoolsui.py:206"
+    "app/pagetoolsui.py:219"
   ],
   "例如 1.5": [
     "app/workflow_web/editor.js:798"
@@ -1538,13 +1538,13 @@
     "app/workflowfields.py:123"
   ],
   "侧栏与面板": [
-    "app/ui.py:3780"
+    "app/ui.py:4096"
   ],
   "侧栏对照": [
     "app/translation/ui.py:2256"
   ],
   "侧栏自动隐藏": [
-    "app/immersivereading.py:262",
+    "app/immersivereading.py:264",
     "app/shortcutcommands.py:view.auto_sidebar",
     "app/shortcutcommands.py:view.auto_sidebar"
   ],
@@ -1555,7 +1555,7 @@
     "app/annotationui.py:117",
     "app/editingui.py:105",
     "app/editingui.py:971",
-    "app/editingui.py:3595",
+    "app/editingui.py:3598",
     "app/shortcutcommands.py:review.note"
   ],
   "便签所在页已改变，草稿未保存。": [
@@ -1568,7 +1568,7 @@
     "app/shortcutcommands.py:note.delete"
   ],
   "便签还未保存。关闭将丢弃草稿。": [
-    "app/editingui.py:1879"
+    "app/editingui.py:1882"
   ],
   "保存": [
     "app/editingui.py:130",
@@ -1576,9 +1576,9 @@
     "app/settingsui.py:994",
     "app/shortcutui.py:268",
     "app/translation/ui.py:811",
-    "app/ui.py:3615",
-    "app/ui.py:4625",
-    "app/ui.py:7313",
+    "app/ui.py:3931",
+    "app/ui.py:5028",
+    "app/ui.py:7808",
     "app/shortcutcommands.py:file.save",
     "app/shortcutcommands.py:file.save"
   ],
@@ -1586,8 +1586,8 @@
     "app/ocrui.py:237"
   ],
   "保存 PDF": [
-    "app/ui.py:8816",
-    "app/ui.py:8790"
+    "app/ui.py:9319",
+    "app/ui.py:9293"
   ],
   "保存 {p0} 份副本": [
     "app/workflowreview.py:859",
@@ -1629,7 +1629,7 @@
     "app/translation/ui.py:677"
   ],
   "保存到 {p0}": [
-    "app/ui.py:4613"
+    "app/ui.py:5016"
   ],
   "保存到「{p0}」": [
     "app/workflowlibrary.py:245",
@@ -1664,11 +1664,11 @@
     "app/regioncapture.py:334"
   ],
   "保存失败": [
-    "app/ui.py:8825",
-    "app/ui.py:8822"
+    "app/ui.py:9328",
+    "app/ui.py:9325"
   ],
   "保存完成，请留意以下信息：\n": [
-    "app/ui.py:8636"
+    "app/ui.py:9139"
   ],
   "保存对工作流的修改？": [
     "app/workflowui.py:1020"
@@ -1692,8 +1692,8 @@
     "app/workflow_web/editor.js:127"
   ],
   "保存当前页面布局和适配方式，新打开的文档使用此设置": [
-    "app/readingsettings.py:214",
-    "app/ui.py:4961"
+    "app/readingsettings.py:228",
+    "app/ui.py:5364"
   ],
   "保存影像副本": [
     "app/rasterui.py:131"
@@ -1708,11 +1708,11 @@
     "app/settingsui.py:382"
   ],
   "保存时会移除所选旧文字并写入新文字。请核对字体和位置。": [
-    "app/editingui.py:3614"
+    "app/editingui.py:3617"
   ],
   "保存时选择新文件位置": [
-    "app/ui.py:4597",
-    "app/ui.py:4620"
+    "app/ui.py:5000",
+    "app/ui.py:5023"
   ],
   "保存流程": [
     "app/workflowui.py:363",
@@ -1795,7 +1795,7 @@
     "app/workflownaming.py:351"
   ],
   "保留混合样式": [
-    "app/editingui.py:3309"
+    "app/editingui.py:3312"
   ],
   "保留的原组件及缓存位置": [
     "app/storageui.py:227"
@@ -1811,7 +1811,7 @@
     "app/shortcutcommands.py:context.repair"
   ],
   "修改仍保留在当前窗口，可另存到其他位置，或取消后继续编辑。": [
-    "app/ui.py:8826"
+    "app/ui.py:9329"
   ],
   "修改内容": [
     "app/signatureui.py:103"
@@ -1821,8 +1821,8 @@
     "app/pdfcontentcompareui.py:294"
   ],
   "修改未应用": [
-    "app/editingui.py:3431",
-    "app/editingui.py:3429"
+    "app/editingui.py:3434",
+    "app/editingui.py:3432"
   ],
   "修正字段后重新分类，所有分支共用同一个输出根目录。": [
     "app/workflow_web/editor.js:1703"
@@ -1847,7 +1847,7 @@
     "app/mosaic.py:12"
   ],
   "像素块大小": [
-    "app/editingui.py:1650",
+    "app/editingui.py:1653",
     "app/mosaicui.py:132"
   ],
   "允许": [
@@ -1864,7 +1864,7 @@
   ],
   "先保存当前文档": [
     "app/ocrui.py:314",
-    "app/ui.py:8291",
+    "app/ui.py:8786",
     "app/workflowui.py:46"
   ],
   "先取「{p0}」一页，再取「{p1}」一页，交替到末尾。多出的页接在最后。": [
@@ -1874,7 +1874,7 @@
     "app/printing.py:2753"
   ],
   "先在页面中选中批注": [
-    "app/editingui.py:1779"
+    "app/editingui.py:1782"
   ],
   "先在页面或下拉框中选中批注": [
     "app/editingui.py:1336"
@@ -1912,7 +1912,7 @@
     "app/workflow_web/editor.js:1138"
   ],
   "先选择“适合页面”或“适合宽度”，再设为默认": [
-    "app/readingsettings.py:215"
+    "app/readingsettings.py:229"
   ],
   "先选择印章图片，再确认盖章范围。": [
     "app/seamstampui.py:521"
@@ -1921,20 +1921,20 @@
     "app/exportdialogs.py:81"
   ],
   "免费开源 · 无需激活 · 官方下载": [
-    "app/recentui.py:974"
+    "app/recentui.py:1067"
   ],
   "免费开源声明": [
     "app/aboutui.py:239"
   ],
   "全屏阅读": [
-    "app/immersivereading.py:299",
+    "app/immersivereading.py:301",
     "app/shortcutcommands.py:view.fullscreen",
     "app/shortcutcommands.py:view.fullscreen"
   ],
   "全文搜索": [
     "app/settingsui.py:996",
-    "app/ui.py:3242",
-    "app/ui.py:3244",
+    "app/ui.py:3558",
+    "app/ui.py:3560",
     "app/shortcutcommands.py:search.open",
     "app/shortcutcommands.py:search.open"
   ],
@@ -1947,9 +1947,9 @@
   "全选": [
     "app/mergeopenui.py:181",
     "app/mergeopenui.py:387",
-    "app/ui.py:3646",
-    "app/ui.py:5159",
-    "app/ui.py:5053",
+    "app/ui.py:3962",
+    "app/ui.py:5564",
+    "app/ui.py:5456",
     "app/shortcutcommands.py:edit.select_all",
     "app/shortcutcommands.py:edit.select_all"
   ],
@@ -1966,7 +1966,7 @@
     "app/exportdialogs.py:830"
   ],
   "全部功能": [
-    "app/recentui.py:1085",
+    "app/recentui.py:1276",
     "app/shortcutui.py:158"
   ],
   "全部可自定义快捷键": [
@@ -1980,7 +1980,7 @@
     "app/ocrui.py:172"
   ],
   "全部最近阅读记录": [
-    "app/recentui.py:1415"
+    "app/recentui.py:1663"
   ],
   "全部样本": [
     "app/workflownaming.py:343"
@@ -1992,14 +1992,14 @@
     "app/colorcleanupui.py:1025"
   ],
   "全部记录": [
-    "app/recentui.py:1260"
+    "app/recentui.py:1497"
   ],
   "全部页": [
     "app/printing.py:1886",
     "app/workflow_web/editor.js:897"
   ],
   "全部页面": [
-    "app/editingui.py:2443",
+    "app/editingui.py:2446",
     "app/exportdialogs.py:838",
     "app/rasterui.py:48",
     "app/textboxui.py:210"
@@ -2007,7 +2007,7 @@
   "全部页面（{p0} 页）": [
     "app/exportdialogs.py:621",
     "app/ocrui.py:146",
-    "app/pagetoolsui.py:202",
+    "app/pagetoolsui.py:215",
     "app/watermarkui.py:262"
   ],
   "全部（{p0} 页）": [
@@ -2042,7 +2042,7 @@
     "app/settingsui.py:1027"
   ],
   "共导出页面：{p0} 页\n": [
-    "app/ui.py:9249"
+    "app/ui.py:9752"
   ],
   "关于": [
     "app/aboutui.py:175"
@@ -2051,7 +2051,7 @@
     "app/aboutui.py:176"
   ],
   "关于{p0}": [
-    "app/ui.py:3794"
+    "app/ui.py:4110"
   ],
   "关于窗口": [
     "app/shortcutcommands.py:about.updates",
@@ -2079,17 +2079,17 @@
     "app/outputui.py:551",
     "app/rasterui.py:189",
     "app/readaloudui.py:118",
-    "app/recentui.py:1454",
+    "app/recentui.py:1702",
     "app/regioncapture.py:342",
     "app/settingsui.py:358",
     "app/signatureui.py:71",
     "app/stampimagesui.py:57",
     "app/storageui.py:391",
-    "app/ui.py:2554",
-    "app/ui.py:2555",
-    "app/ui.py:2556",
-    "app/ui.py:8673",
-    "app/ui.py:8674",
+    "app/ui.py:2863",
+    "app/ui.py:2864",
+    "app/ui.py:2865",
+    "app/ui.py:9176",
+    "app/ui.py:9177",
     "app/updateui.py:190",
     "app/updateui.py:191",
     "app/updateui.py:324",
@@ -2103,7 +2103,7 @@
     "app/aboutui.py:175"
   ],
   "关闭其他标签页": [
-    "app/ui.py:2717"
+    "app/ui.py:3026"
   ],
   "关闭前要保存并应用修改吗？": [
     "app/settingsui.py:573"
@@ -2121,23 +2121,23 @@
     "app/readaloudui.py:665"
   ],
   "关闭当前文件": [
-    "app/ui.py:3617",
+    "app/ui.py:3933",
     "app/shortcutcommands.py:file.close",
     "app/shortcutcommands.py:file.close"
   ],
   "关闭当前文件并返回首页": [
-    "app/ui.py:3618"
+    "app/ui.py:3934"
   ],
   "关闭或打开其他文件前，选择是否写入当前文档。": [
-    "app/ui.py:7312"
+    "app/ui.py:7807"
   ],
   "关闭搜索 (Esc)": [
     "app/searchui.py:138"
   ],
   "关闭此标签页": [
-    "app/ui.py:2646",
-    "app/ui.py:2647",
-    "app/ui.py:2715"
+    "app/ui.py:2955",
+    "app/ui.py:2956",
+    "app/ui.py:3024"
   ],
   "关闭版本更新窗口": [
     "app/updateui.py:325"
@@ -2199,14 +2199,14 @@
     "app/shortcutcommands.py:compare.zoom_out"
   ],
   "内容导出.xlsx": [
-    "app/ui.py:9163"
+    "app/ui.py:9666"
   ],
   "内容核对说明": [
     "app/pdfcontentcompareui.py:445"
   ],
   "内置模板": [
-    "app/recentui.py:799",
-    "app/recentui.py:800",
+    "app/recentui.py:858",
+    "app/recentui.py:859",
     "app/workflowrun.py:57",
     "app/workflowui.py:351"
   ],
@@ -2217,10 +2217,10 @@
     "app/colorcleanupui.py:1664"
   ],
   "准备离线 OCR": [
-    "app/ui.py:2041"
+    "app/ui.py:2303"
   ],
   "准备编辑功能": [
-    "app/ui.py:8181"
+    "app/ui.py:8676"
   ],
   "准备翻译第 {p0} 页": [
     "app/translation/ui.py:2588"
@@ -2279,8 +2279,8 @@
     "app/shortcutcommands.py:pages.split_page"
   ],
   "分割页面…": [
-    "app/ui.py:3680",
-    "app/ui.py:5040"
+    "app/ui.py:3996",
+    "app/ui.py:5443"
   ],
   "分割页面窗口": [
     "app/shortcutcommands.py:split_page.apply",
@@ -2336,13 +2336,13 @@
     "app/shortcutcommands.py:word.word_pdf"
   ],
   "切换为适合宽度（当前：适合页面）": [
-    "app/ui.py:6069"
+    "app/ui.py:6538"
   ],
   "切换为适合页面（当前：适合宽度）": [
-    "app/ui.py:6066"
+    "app/ui.py:6535"
   ],
   "切换阅读／整理页面": [
-    "app/ui.py:3751",
+    "app/ui.py:4067",
     "app/shortcutcommands.py:reader.mode"
   ],
   "划词 浮条 快捷浮条 提示框 选择文字 选字": [
@@ -2366,7 +2366,7 @@
   "划词时显示快捷浮条": [
     "app/settingsui.py:712",
     "app/translation/ui.py:733",
-    "app/ui.py:3815",
+    "app/ui.py:4131",
     "app/shortcutcommands.py:view.toggle_selection_bar",
     "app/shortcutcommands.py:view.toggle_selection_bar"
   ],
@@ -2392,20 +2392,20 @@
     "app/namingdiagnostics.py:162"
   ],
   "删除": [
-    "app/editingui.py:2300",
+    "app/editingui.py:2303",
     "app/imageui.py:179",
     "app/naminglibrary.py:43",
     "app/naminglibrary.py:157",
     "app/namingstudio.py:603",
-    "app/ui.py:5168",
+    "app/ui.py:5573",
     "app/workflowui.py:371",
     "app/workflowui.py:988",
     "app/workflowui.py:996",
     "app/workflow_web/editor.js:514"
   ],
   "删除 {p0} 页": [
-    "app/ui.py:5496",
-    "app/ui.py:5503"
+    "app/ui.py:5901",
+    "app/ui.py:5908"
   ],
   "删除书签（含子项）": [
     "app/shortcutcommands.py:outline.delete"
@@ -2414,9 +2414,9 @@
     "app/shortcutcommands.py:note.delete"
   ],
   "删除全部页同组文本框": [
-    "app/editingui.py:2056",
-    "app/editingui.py:2016",
-    "app/editingui.py:2302"
+    "app/editingui.py:2059",
+    "app/editingui.py:2019",
+    "app/editingui.py:2305"
   ],
   "删除图片（Delete）": [
     "app/imageui.py:181"
@@ -2441,8 +2441,8 @@
     "app/shortcutcommands.py:watermark.delete"
   ],
   "删除所选页": [
-    "app/ui.py:4175",
-    "app/ui.py:5503"
+    "app/ui.py:4491",
+    "app/ui.py:5908"
   ],
   "删除文本框": [
     "app/editingui.py:1371",
@@ -2480,9 +2480,9 @@
     "app/naminglibrary.py:157"
   ],
   "删除页面": [
-    "app/ui.py:3672",
-    "app/ui.py:5029",
-    "app/ui.py:5496",
+    "app/ui.py:3988",
+    "app/ui.py:5432",
+    "app/ui.py:5901",
     "app/shortcutcommands.py:pages.delete",
     "app/shortcutcommands.py:pages.delete"
   ],
@@ -2496,9 +2496,9 @@
     "app/namingdiagnostics.py:20"
   ],
   "制作可编辑副本": [
-    "app/ui.py:4515",
-    "app/ui.py:8509",
-    "app/ui.py:4519",
+    "app/ui.py:4918",
+    "app/ui.py:9004",
+    "app/ui.py:4922",
     "app/shortcutcommands.py:document.editable_copy",
     "app/shortcutcommands.py:document.editable_copy",
     "app/shortcutcommands.py:signature.editable",
@@ -2506,13 +2506,13 @@
   ],
   "制作可编辑副本…": [
     "app/signatureui.py:64",
-    "app/ui.py:3718",
-    "app/ui.py:5274"
+    "app/ui.py:4034",
+    "app/ui.py:5679"
   ],
   "制作影像副本": [
     "app/rasterui.py:36",
-    "app/ui.py:4515",
-    "app/ui.py:4519",
+    "app/ui.py:4918",
+    "app/ui.py:4922",
     "app/shortcutcommands.py:signature.raster",
     "app/shortcutcommands.py:signature.raster"
   ],
@@ -2530,21 +2530,21 @@
     "app/imageui.py:42"
   ],
   "剪贴板里没有图片，请先截图或复制图片。": [
-    "app/imageui.py:303"
+    "app/imageui.py:316"
   ],
   "副本文件名": [
     "app/workflowreview.py:489",
     "app/workflowreview.py:552"
   ],
   "副本未完成": [
-    "app/ui.py:8526"
+    "app/ui.py:9021"
   ],
   "功能": [
-    "app/recentui.py:1096"
+    "app/recentui.py:1292"
   ],
   "功能全览": [
-    "app/ui.py:3790",
-    "app/ui.py:3895",
+    "app/ui.py:4106",
+    "app/ui.py:4211",
     "app/shortcutcommands.py:app.feature_overview",
     "app/shortcutcommands.py:app.feature_overview"
   ],
@@ -2555,7 +2555,7 @@
     "app/workflow_web/editor.js:148"
   ],
   "加密 PDF": [
-    "app/ui.py:8119",
+    "app/ui.py:8614",
     "app/workflownaming.py:112",
     "app/workflowrun.py:531",
     "app/workflowui.py:118",
@@ -2567,20 +2567,20 @@
   ],
   "加密另存": [
     "app/exportdialogs.py:72",
-    "app/ui.py:8419",
-    "app/ui.py:8423",
+    "app/ui.py:8914",
+    "app/ui.py:8918",
     "app/shortcutcommands.py:document.encrypt",
     "app/shortcutcommands.py:document.encrypt"
   ],
   "加密另存…": [
-    "app/ui.py:3716",
-    "app/ui.py:5272"
+    "app/ui.py:4032",
+    "app/ui.py:5677"
   ],
   "加密另存完成": [
-    "app/ui.py:8426"
+    "app/ui.py:8921"
   ],
   "加密未完成": [
-    "app/ui.py:8431"
+    "app/ui.py:8926"
   ],
   "加密来源需要重新选择输出保护，请另存副本。": [
     "app/annotcrop.py:57"
@@ -2589,7 +2589,7 @@
     "app/exportdialogs.py:97"
   ],
   "加粗": [
-    "app/editingui.py:3253"
+    "app/editingui.py:3256"
   ],
   "加载已取消，点击左侧这一项可重试。": [
     "app/pdfcontentcompareui.py:366"
@@ -2598,14 +2598,14 @@
     "app/naminglibrary.py:32"
   ],
   "勾选已打开的 PDF，默认合并另存，也可覆盖指定文件": [
-    "app/ui.py:3670"
+    "app/ui.py:3986"
   ],
   "勾选筛选结果": [
     "app/colorcleanupui.py:1028",
     "app/shortcutcommands.py:cleanup.select_annotations"
   ],
   "勾选要在首页显示的工作流": [
-    "app/recentui.py:799"
+    "app/recentui.py:858"
   ],
   "勾选要显示的按钮。隐藏按钮不影响菜单和快捷键。": [
     "app/toolbarsettings.py:29"
@@ -2656,7 +2656,7 @@
     "app/shortcutcommands.py:document.crop"
   ],
   "区域摘录…": [
-    "app/ui.py:3663"
+    "app/ui.py:3979"
   ],
   "区域摘录完成": [
     "app/annotcropui.py:598"
@@ -2712,7 +2712,7 @@
     "app/readaloudui.py:241"
   ],
   "单击选择一页；Ctrl+单击加选或取消，Shift+单击连续选择。拖动调整顺序，Ctrl+拖动复制页面。": [
-    "app/ui.py:1081"
+    "app/ui.py:1222"
   ],
   "单双面": [
     "app/workflow_web/editor.js:888"
@@ -2728,7 +2728,7 @@
     "app/workflow_web/editor.js:1430"
   ],
   "单行文字修正": [
-    "app/editingui.py:3531",
+    "app/editingui.py:3534",
     "app/shortcutcommands.py:review.replace"
   ],
   "单面": [
@@ -2740,14 +2740,14 @@
     "app/printing.py:2656"
   ],
   "单页": [
-    "app/readingsettings.py:224"
+    "app/readingsettings.py:245"
   ],
   "单页盖章": [
     "app/seamstampui.py:202",
     "app/seamstampui.py:142"
   ],
   "单页连续": [
-    "app/ui.py:4929",
+    "app/ui.py:5332",
     "app/shortcutcommands.py:reader.single",
     "app/shortcutcommands.py:reader.single"
   ],
@@ -2768,17 +2768,17 @@
     "app/seamstamp.py:164"
   ],
   "印记与核对": [
-    "app/ui.py:3704"
+    "app/ui.py:4020"
   ],
   "压缩": [
     "app/imagequick.py:132",
-    "app/recentui.py:1047"
+    "app/recentui.py:1219"
   ],
   "压缩 PDF": [
     "app/compression.py:110",
     "app/compression.py:667",
-    "app/recentui.py:927",
-    "app/ui.py:5251",
+    "app/recentui.py:1020",
+    "app/ui.py:5656",
     "app/workflow_web/editor.js:138",
     "app/shortcutcommands.py:document.compress",
     "app/shortcutcommands.py:document.compress"
@@ -2794,10 +2794,10 @@
     "app/shortcutcommands.py:compression.zoom_out"
   ],
   "压缩 PDF…": [
-    "app/ui.py:3712"
+    "app/ui.py:4028"
   ],
   "压缩与安全": [
-    "app/ui.py:3711"
+    "app/ui.py:4027"
   ],
   "压缩前": [
     "app/compression.py:329"
@@ -2818,10 +2818,10 @@
     "app/shortcutcommands.py:document.compress_image"
   ],
   "压缩图片…": [
-    "app/ui.py:3738"
+    "app/ui.py:4054"
   ],
   "压缩并预览…": [
-    "app/ui.py:5256"
+    "app/ui.py:5661"
   ],
   "压缩方式": [
     "app/workflow_web/editor.js:782"
@@ -2869,7 +2869,7 @@
     "app/signatureui.py:96"
   ],
   "原件保留。副本保留签章外观，不含原数字签名。": [
-    "app/ui.py:8492",
+    "app/ui.py:8987",
     "app/workflowjobs.py:382",
     "app/workflowjobs.py:406",
     "app/workflowreview.py:430"
@@ -2881,7 +2881,7 @@
     "app/workflownaming.py:341"
   ],
   "原加密不能沿用 · 请选择输出保护": [
-    "app/ui.py:8228",
+    "app/ui.py:8723",
     "app/workflowcommit.py:20"
   ],
   "原图": [
@@ -2894,7 +2894,7 @@
     "app/shortcutcommands.py:whitening.compare"
   ],
   "原处文字修改": [
-    "app/editingui.py:3175"
+    "app/editingui.py:3178"
   ],
   "原工作区已改变，未保存，请重新打开清理工具。": [
     "app/colorcleanupui.py:1666"
@@ -2944,13 +2944,13 @@
     "app/pdfcontentcompareui.py:364"
   ],
   "原文字体": [
-    "app/editingui.py:3231"
+    "app/editingui.py:3234"
   ],
   "原文字号": [
-    "app/editingui.py:3243"
+    "app/editingui.py:3246"
   ],
   "原文颜色": [
-    "app/editingui.py:3273"
+    "app/editingui.py:3276"
   ],
   "原有 OCR 组件保留。": [
     "app/ocrui.py:84"
@@ -3004,7 +3004,7 @@
     "app/colorcleanupui.py:882"
   ],
   "去除彩色笔迹…": [
-    "app/ui.py:3697"
+    "app/ui.py:4013"
   ],
   "去除彩色笔迹窗口": [
     "app/shortcutcommands.py:cleanup.undo",
@@ -3073,7 +3073,7 @@
     "app/seamstampui.py:178"
   ],
   "参考页面": [
-    "app/pagetoolsui.py:261"
+    "app/pagetoolsui.py:274"
   ],
   "双击定位文件": [
     "app/wordui.py:768"
@@ -3085,7 +3085,7 @@
     "app/settingsui.py:651"
   ],
   "双击文件，或选中后按 Enter，回到上次阅读的位置。": [
-    "app/recentui.py:1403"
+    "app/recentui.py:1651"
   ],
   "双击第二列可单独指定保存位置 · 选中按 Delete 移除": [
     "app/wordui.py:265"
@@ -3118,10 +3118,10 @@
     "app/workflow_web/editor.js:885"
   ],
   "双页": [
-    "app/readingsettings.py:224"
+    "app/readingsettings.py:245"
   ],
   "双页对开": [
-    "app/ui.py:4930",
+    "app/ui.py:5333",
     "app/shortcutcommands.py:reader.spread",
     "app/shortcutcommands.py:reader.spread"
   ],
@@ -3134,7 +3134,7 @@
     "app/workflow_web/editor.js:905"
   ],
   "发现扫描页": [
-    "app/ui.py:9125"
+    "app/ui.py:9628"
   ],
   "发现文字差异，对应位置需要确认": [
     "app/pdfcontentcompareui.py:46"
@@ -3143,7 +3143,7 @@
     "app/aboutui.py:358"
   ],
   "发现新版本 {p0}，点击“查看更新”了解更新内容。": [
-    "app/ui.py:4055"
+    "app/ui.py:4371"
   ],
   "发送打印任务": [
     "app/printing.py:2834",
@@ -3160,7 +3160,7 @@
     "app/colorcleanupui.py:1064",
     "app/deskewui.py:74",
     "app/editingui.py:119",
-    "app/editingui.py:3633",
+    "app/editingui.py:3636",
     "app/exportdialogs.py:62",
     "app/imagequick.py:137",
     "app/imagequick.py:204",
@@ -3172,11 +3172,11 @@
     "app/namingstudio.py:745",
     "app/pagecropui.py:204",
     "app/pagesplitui.py:317",
-    "app/pagetoolsui.py:291",
+    "app/pagetoolsui.py:304",
     "app/pdfcompareui.py:186",
     "app/printing.py:2107",
     "app/rasterui.py:81",
-    "app/readingcolors.py:288",
+    "app/readingcolors.py:338",
     "app/savesettings.py:78",
     "app/savesettings.py:137",
     "app/savesettings.py:208",
@@ -3186,11 +3186,11 @@
     "app/storageui.py:114",
     "app/toolbarsettings.py:84",
     "app/translation/ui.py:752",
-    "app/ui.py:9064",
-    "app/ui.py:7315",
-    "app/ui.py:8495",
-    "app/ui.py:8828",
-    "app/ui.py:8238",
+    "app/ui.py:9567",
+    "app/ui.py:7810",
+    "app/ui.py:8990",
+    "app/ui.py:9331",
+    "app/ui.py:8733",
     "app/workflowcommit.py:37",
     "app/workflowfields.py:89",
     "app/workflowfields.py:90",
@@ -3199,7 +3199,7 @@
     "app/workflow_web/editor.js:1937"
   ],
   "取消 (Esc)": [
-    "app/editingui.py:3300"
+    "app/editingui.py:3303"
   ],
   "取消中": [
     "app/printing.py:2927",
@@ -3217,10 +3217,10 @@
     "app/namedsplitui.py:83"
   ],
   "取消固定，回到正文后自动收起；下次打开沿用选择": [
-    "app/immersivereading.py:402"
+    "app/immersivereading.py:433"
   ],
   "取消文字修改": [
-    "app/editingui.py:3299"
+    "app/editingui.py:3302"
   ],
   "取消文本框输入": [
     "app/textboxui.py:227"
@@ -3255,20 +3255,20 @@
     "app/workflowlibrary.py:332"
   ],
   "另存为": [
-    "app/ui.py:3616",
+    "app/ui.py:3932",
     "app/shortcutcommands.py:file.save_as",
     "app/shortcutcommands.py:file.save_as"
   ],
   "另存为 PDF": [
-    "app/ui.py:4625",
-    "app/ui.py:8790"
+    "app/ui.py:5028",
+    "app/ui.py:9293"
   ],
   "另存为 PDF…": [
     "app/exportdialogs.py:320"
   ],
   "另存为…": [
     "app/annotcropui.py:263",
-    "app/ui.py:8827",
+    "app/ui.py:9330",
     "app/workflowui.py:369",
     "app/workflowui.py:1008"
   ],
@@ -3280,18 +3280,18 @@
   "另存副本": [
     "app/namedsplitui.py:373",
     "app/namedsplitui.py:628",
-    "app/ui.py:8246",
-    "app/ui.py:8221"
+    "app/ui.py:8741",
+    "app/ui.py:8716"
   ],
   "另存副本前确认": [
-    "app/ui.py:8236",
+    "app/ui.py:8731",
     "app/workflowcommit.py:34"
   ],
   "另存副本并继续": [
     "app/ocrui.py:316"
   ],
   "另存副本（不含原数字签名）": [
-    "app/ui.py:8790"
+    "app/ui.py:9293"
   ],
   "另存压缩结果": [
     "app/compression.py:758",
@@ -3303,7 +3303,7 @@
     "app/compression.py:383"
   ],
   "另存可编辑副本": [
-    "app/ui.py:8505"
+    "app/ui.py:9000"
   ],
   "另存并使用": [
     "app/workflownaming.py:466"
@@ -3312,7 +3312,7 @@
     "app/signatureui.py:82"
   ],
   "另存未加密副本；有权限限制时需输入管理密码。": [
-    "app/ui.py:4511"
+    "app/ui.py:4914"
   ],
   "另存清理副本": [
     "app/colorcleanupui.py:1065",
@@ -3372,7 +3372,7 @@
     "app/shortcutcommands.py:reader.show_orb"
   ],
   "只显示页面，页面外背景跟随纸面颜色；按 Esc 退出": [
-    "app/immersivereading.py:305"
+    "app/immersivereading.py:307"
   ],
   "只清理彩色批注": [
     "app/colorcleanupui.py:1000"
@@ -3385,7 +3385,7 @@
     "app/shortcutcommands.py:cleanup.region"
   ],
   "只清空本机阅读记录，原文件保留。是否继续？": [
-    "app/recentui.py:1518"
+    "app/recentui.py:1766"
   ],
   "只生成流程": [
     "app/workflownaming.py:242"
@@ -3394,7 +3394,7 @@
     "app/namedsplitui.py:320"
   ],
   "只读": [
-    "app/ui.py:4600"
+    "app/ui.py:5003"
   ],
   "只调整未完成项的输出位置，已生成的文件保留在原处。": [
     "app/wordui.py:459"
@@ -3491,7 +3491,7 @@
   ],
   "可重试，或前往蓝奏云手动更新。": [
     "app/aboutui.py:368",
-    "app/ui.py:9332"
+    "app/ui.py:9835"
   ],
   "右侧": [
     "app/seamstampui.py:246"
@@ -3505,11 +3505,11 @@
     "app/watermarkui.py:185"
   ],
   "右转": [
-    "app/ui.py:5028",
-    "app/ui.py:5167"
+    "app/ui.py:5431",
+    "app/ui.py:5572"
   ],
   "右转所选页": [
-    "app/ui.py:4174"
+    "app/ui.py:4490"
   ],
   "右边": [
     "app/pagecropui.py:164"
@@ -3550,13 +3550,13 @@
     "app/settingsui.py:863"
   ],
   "合并": [
-    "app/recentui.py:1047"
+    "app/recentui.py:1219"
   ],
   "合并 PDF / 图片": [
-    "app/ui.py:7871"
+    "app/ui.py:8366"
   ],
   "合并与插入": [
-    "app/ui.py:3674"
+    "app/ui.py:3990"
   ],
   "合并为副本": [
     "app/mergeopenui.py:424"
@@ -3583,7 +3583,7 @@
     "app/mergeopenui.py:563"
   ],
   "合并已打开文件": [
-    "app/ui.py:3668",
+    "app/ui.py:3984",
     "app/shortcutcommands.py:pages.merge_open",
     "app/shortcutcommands.py:pages.merge_open"
   ],
@@ -3611,7 +3611,7 @@
     "app/mergeopenui.py:428"
   ],
   "合并文件": [
-    "app/recentui.py:925",
+    "app/recentui.py:1018",
     "app/shortcutcommands.py:pages.append",
     "app/shortcutcommands.py:pages.append"
   ],
@@ -3619,7 +3619,7 @@
     "app/mergeopenui.py:470"
   ],
   "合并文件…": [
-    "app/ui.py:3667"
+    "app/ui.py:3983"
   ],
   "合并结果保存方式": [
     "app/mergeopenui.py:231"
@@ -3663,7 +3663,7 @@
     "app/workflow_web/editor.js:1689"
   ],
   "同步文本框": [
-    "app/editingui.py:2442"
+    "app/editingui.py:2445"
   ],
   "同类单据放进同一个文件夹": [
     "app/workflow_web/editor.js:1025"
@@ -3691,7 +3691,7 @@
   "向右旋转 90°": [
     "app/namedsplitui.py:367",
     "app/namingstudio.py:456",
-    "app/ui.py:3688",
+    "app/ui.py:4004",
     "app/workflowreview.py:282",
     "app/shortcutcommands.py:pages.rotate_right",
     "app/shortcutcommands.py:pages.rotate_right"
@@ -3699,13 +3699,13 @@
   "向左旋转 90°": [
     "app/namedsplitui.py:367",
     "app/namingstudio.py:455",
-    "app/ui.py:3687",
+    "app/ui.py:4003",
     "app/workflowreview.py:281",
     "app/shortcutcommands.py:pages.rotate_left",
     "app/shortcutcommands.py:pages.rotate_left"
   ],
   "启动时继续上次阅读": [
-    "app/recentui.py:1290",
+    "app/recentui.py:1527",
     "app/settingsui.py:695"
   ],
   "启用": [
@@ -3719,12 +3719,12 @@
     "app/namingdiagnostics.py:21"
   ],
   "命名并拆分": [
-    "app/recentui.py:1048"
+    "app/recentui.py:1220"
   ],
   "命名格式": [
     "app/namingstudio.py:583",
     "app/settingsui.py:832",
-    "app/ui.py:5203",
+    "app/ui.py:5608",
     "app/workflowui.py:143"
   ],
   "命名设置": [
@@ -3764,10 +3764,10 @@
     "app/scanwhiteui.py:294"
   ],
   "四页": [
-    "app/readingsettings.py:224"
+    "app/readingsettings.py:245"
   ],
   "四页预览（2×2）": [
-    "app/ui.py:4931",
+    "app/ui.py:5334",
     "app/shortcutcommands.py:reader.four",
     "app/shortcutcommands.py:reader.four"
   ],
@@ -3775,16 +3775,16 @@
     "app/shortcuts.py:53"
   ],
   "固定": [
-    "app/immersivereading.py:284"
+    "app/immersivereading.py:286"
   ],
   "固定侧栏，阅读时保持展开；下次打开沿用选择": [
-    "app/immersivereading.py:403"
+    "app/immersivereading.py:434"
   ],
   "固定到侧栏": [
     "app/translation/ui.py:1244"
   ],
   "固定文件": [
-    "app/recentui.py:1256"
+    "app/recentui.py:1493"
   ],
   "固定文字": [
     "app/extractnameui.py:69",
@@ -3806,7 +3806,7 @@
     "app/watermarkui.py:199"
   ],
   "图片 (*.png *.jpg *.jpeg)": [
-    "app/imageui.py:293",
+    "app/imageui.py:306",
     "app/watermarkui.py:610"
   ],
   "图片上移": [
@@ -3818,10 +3818,10 @@
     "app/shortcutcommands.py:import_images.down"
   ],
   "图片修改已应用；Ctrl+Z 撤销，Ctrl+S 保存。": [
-    "app/imageui.py:463"
+    "app/imageui.py:476"
   ],
   "图片修改未应用": [
-    "app/imageui.py:467"
+    "app/imageui.py:480"
   ],
   "图片内容变化": [
     "app/pdfcontentcompareui.py:30"
@@ -3834,10 +3834,10 @@
     "app/signatureui.py:137"
   ],
   "图片另存为 PDF": [
-    "app/ui.py:8324"
+    "app/ui.py:8819"
   ],
   "图片合并.pdf": [
-    "app/ui.py:8324"
+    "app/ui.py:8819"
   ],
   "图片导入窗口的图片列表": [
     "app/shortcutcommands.py:import_images.remove"
@@ -3846,7 +3846,7 @@
     "app/exportdialogs.py:642"
   ],
   "图片已作为页面加入；可继续拖入 PDF 或图片，保存时另存 PDF。": [
-    "app/ui.py:7657"
+    "app/ui.py:8152"
   ],
   "图片已经比较紧凑，本次没有找到更小的结果，原图保留。": [
     "app/imagequick.py:275"
@@ -3872,10 +3872,10 @@
     "app/regioncapture.py:376"
   ],
   "图片未插入": [
-    "app/imageui.py:352"
+    "app/imageui.py:365"
   ],
   "图片未选中": [
-    "app/imageui.py:387"
+    "app/imageui.py:400"
   ],
   "图片格式": [
     "app/exportdialogs.py:682"
@@ -3906,10 +3906,10 @@
   ],
   "图片转 PDF": [
     "app/exportdialogs.py:206",
-    "app/recentui.py:928",
-    "app/recentui.py:1047",
-    "app/ui.py:5258",
-    "app/ui.py:8328",
+    "app/recentui.py:1021",
+    "app/recentui.py:1219",
+    "app/ui.py:5663",
+    "app/ui.py:8823",
     "app/shortcutcommands.py:convert.images_pdf",
     "app/shortcutcommands.py:convert.images_pdf"
   ],
@@ -3927,10 +3927,10 @@
     "app/shortcutcommands.py:import_images.apply"
   ],
   "图片转 PDF…": [
-    "app/ui.py:3724"
+    "app/ui.py:4040"
   ],
   "图片转换未完成": [
-    "app/ui.py:8341"
+    "app/ui.py:8836"
   ],
   "图片输出为空": [
     "app/imaging.py:197"
@@ -3960,7 +3960,7 @@
     "app/workflow_web/editor.js:1084"
   ],
   "在「我的工作流」里保存常用操作，下次把 PDF 拖到这里就能运行。": [
-    "app/recentui.py:695"
+    "app/recentui.py:750"
   ],
   "在一页内拖动框选区域，松开后预览并复制或保存图片；Esc 取消。": [
     "app/regioncapture.py:418"
@@ -4004,14 +4004,14 @@
     "app/editingui.py:353"
   ],
   "在当前页拖选或绘制；Esc 取消工具。": [
-    "app/editingui.py:1620"
+    "app/editingui.py:1623"
   ],
   "在当前页点击放置图片；Esc 取消。": [
-    "app/imageui.py:347"
+    "app/imageui.py:360"
   ],
   "在当前页盖一枚章，也可多页盖章或做骑缝章": [
-    "app/ui.py:3707",
-    "app/ui.py:3708"
+    "app/ui.py:4023",
+    "app/ui.py:4024"
   ],
   "在所选范围内，按当前文档从 1 开始的页码筛选，不按纸张正反面筛选。": [
     "app/printing.py:1890"
@@ -4027,10 +4027,10 @@
     "app/textselection.py:453"
   ],
   "在文档开头粘贴为页面": [
-    "app/ui.py:1217"
+    "app/ui.py:1358"
   ],
   "在新窗口中打开": [
-    "app/ui.py:2706"
+    "app/ui.py:3015"
   ],
   "在浏览器中打开建议模板，填写后由你提交。": [
     "app/aboutui.py:276"
@@ -4039,13 +4039,13 @@
     "app/settingsui.py:982"
   ],
   "在第 {p0} 页后粘贴为页面": [
-    "app/ui.py:1217"
+    "app/ui.py:1358"
   ],
   "在线翻译": [
     "app/translation/ui.py:2424"
   ],
   "在软件内查看本次更新内容与下载入口": [
-    "app/ui.py:3585"
+    "app/ui.py:3901"
   ],
   "在预览上单击或拖动添加方框，按 Esc 取消。": [
     "app/namingstudio.py:1457",
@@ -4055,7 +4055,7 @@
     "app/seamstampui.py:561"
   ],
   "在马赛克按钮旁的下拉中选定样式，在一页内框选区域，松开即应用；Esc 取消工具。": [
-    "app/editingui.py:1615"
+    "app/editingui.py:1618"
   ],
   "均衡 · 200 DPI": [
     "app/compression.py:133",
@@ -4122,7 +4122,7 @@
     "app/deskewui.py:26",
     "app/pagecropui.py:152",
     "app/pagesplitui.py:200",
-    "app/pagetoolsui.py:244",
+    "app/pagetoolsui.py:257",
     "app/scanwhiteui.py:267"
   ],
   "处理说明": [
@@ -4140,7 +4140,7 @@
     "app/colorcleanupui.py:913"
   ],
   "处理页面范围": [
-    "app/pagetoolsui.py:204"
+    "app/pagetoolsui.py:217"
   ],
   "备用快捷键": [
     "app/shortcutui.py:370",
@@ -4170,7 +4170,7 @@
     "app/aboutui.py:296"
   ],
   "复制所选页面，可粘贴到本文件或本窗口的其他标签页。": [
-    "app/ui.py:3639"
+    "app/ui.py:3955"
   ],
   "复制整张图片，包括下方所有批注说明": [
     "app/regioncapture.py:331"
@@ -4198,7 +4198,7 @@
     "app/translation/ui.py:2040"
   ],
   "复制页面": [
-    "app/ui.py:3637",
+    "app/ui.py:3953",
     "app/shortcutcommands.py:edit.copy_pages",
     "app/shortcutcommands.py:edit.copy_pages"
   ],
@@ -4261,7 +4261,7 @@
   ],
   "大纲书签": [
     "app/immersivereading.py:27",
-    "app/ui.py:3783",
+    "app/ui.py:4099",
     "app/shortcutcommands.py:view.outline",
     "app/shortcutcommands.py:view.outline",
     "app/shortcutcommands.py:outline.add",
@@ -4343,7 +4343,7 @@
     "app/settingsui.py:619"
   ],
   "字号（pt）": [
-    "app/editingui.py:3242"
+    "app/editingui.py:3245"
   ],
   "字段名称": [
     "app/namingstudio.py:150",
@@ -4414,8 +4414,8 @@
     "app/pdfcontentcompareui.py:284"
   ],
   "安全与副本": [
-    "app/ui.py:3715",
-    "app/ui.py:5271",
+    "app/ui.py:4031",
+    "app/ui.py:5676",
     "app/shortcutcommands.py:document.encrypt",
     "app/shortcutcommands.py:document.decrypt",
     "app/shortcutcommands.py:document.editable_copy"
@@ -4531,7 +4531,7 @@
   ],
   "官方下载": [
     "app/aboutui.py:202",
-    "app/recentui.py:1083"
+    "app/recentui.py:1274"
   ],
   "定位修改处": [
     "app/pdfcontentcompareui.py:406"
@@ -4573,24 +4573,24 @@
     "app/colorcleanupui.py:938"
   ],
   "实际大小（100%）": [
-    "app/editingui.py:2238",
+    "app/editingui.py:2241",
     "app/printing.py:1916",
-    "app/ui.py:2437",
+    "app/ui.py:2701",
     "app/workflow_web/editor.js:890"
   ],
   "实际宽高": [
-    "app/pagetoolsui.py:274"
+    "app/pagetoolsui.py:287"
   ],
   "审阅与文字修正": [
-    "app/ui.py:4143",
+    "app/ui.py:4459",
     "app/shortcutcommands.py:review.open",
     "app/shortcutcommands.py:review.open"
   ],
   "审阅与文字修正…": [
-    "app/ui.py:3650"
+    "app/ui.py:3966"
   ],
   "审阅与框选处理": [
-    "app/ui.py:3649"
+    "app/ui.py:3965"
   ],
   "审阅工具": [
     "app/editingui.py:1169",
@@ -4620,7 +4620,7 @@
   ],
   "宽": [
     "app/pagesplitui.py:283",
-    "app/pagetoolsui.py:270"
+    "app/pagetoolsui.py:283"
   ],
   "宽和高都要至少保留 5%。": [
     "app/pagegeometry.py:68",
@@ -4650,7 +4650,7 @@
     "app/exportdialogs.py:77"
   ],
   "密码验证未通过": [
-    "app/ui.py:8455"
+    "app/ui.py:8950"
   ],
   "对 {p0} 份 PDF 应用当前页码设置？": [
     "app/outputui.py:703"
@@ -4690,9 +4690,9 @@
     "app/workflowtransfer.py:62"
   ],
   "导入图片": [
-    "app/ui.py:8099",
-    "app/ui.py:8042",
-    "app/ui.py:8046"
+    "app/ui.py:8594",
+    "app/ui.py:8537",
+    "app/ui.py:8541"
   ],
   "导入工作流": [
     "app/workflowtransfer.py:86",
@@ -4700,7 +4700,7 @@
     "app/workflow_web/editor.js:977"
   ],
   "导入工作流…": [
-    "app/recentui.py:788",
+    "app/recentui.py:847",
     "app/workflowui.py:366"
   ],
   "导入并保存…": [
@@ -4729,10 +4729,10 @@
     "app/shortcutui.py:527"
   ],
   "导出 Excel": [
-    "app/ui.py:9175"
+    "app/ui.py:9678"
   ],
   "导出 TXT": [
-    "app/ui.py:8294"
+    "app/ui.py:8789"
   ],
   "导出全部方案…": [
     "app/namingstudio.py:534",
@@ -4742,13 +4742,13 @@
     "app/exportdialogs.py:828"
   ],
   "导出分享": [
-    "app/recentui.py:789",
+    "app/recentui.py:848",
     "app/workflowtransfer.py:104",
     "app/workflowtransfer.py:142",
     "app/workflowtransfer.py:150"
   ],
   "导出分享…": [
-    "app/recentui.py:636",
+    "app/recentui.py:689",
     "app/workflowui.py:367"
   ],
   "导出到文件夹…": [
@@ -4772,7 +4772,7 @@
     "app/shortcutcommands.py:whitening.png"
   ],
   "导出文字": [
-    "app/ui.py:8301"
+    "app/ui.py:8796"
   ],
   "导出新 PDF": [
     "app/shortcutcommands.py:crop.export"
@@ -4781,13 +4781,13 @@
     "app/exportdialogs.py:666"
   ],
   "导出未完成": [
-    "app/ui.py:8406",
+    "app/ui.py:8901",
     "app/workflowjobs.py:398",
     "app/workflowjobs.py:428",
     "app/workflowrun.py:618"
   ],
   "导出结束": [
-    "app/ui.py:8389"
+    "app/ui.py:8884"
   ],
   "导出范围": [
     "app/exportdialogs.py:615"
@@ -4800,10 +4800,10 @@
     "app/namingstudio.py:741"
   ],
   "将复制的 PDF、图片文件或截图粘贴为新页面；可先点击缩略图或页面间隙。": [
-    "app/ui.py:3644"
+    "app/ui.py:3960"
   ],
   "将当前视图设为默认": [
-    "app/ui.py:4960",
+    "app/ui.py:5363",
     "app/shortcutcommands.py:reader.save_view",
     "app/shortcutcommands.py:reader.save_view"
   ],
@@ -4817,7 +4817,7 @@
     "app/shortcutui.py:496"
   ],
   "将调整 {p0} 页 · {p1} × {p2} mm": [
-    "app/pagetoolsui.py:336"
+    "app/pagetoolsui.py:349"
   ],
   "小": [
     "app/settingsui.py:605"
@@ -4847,10 +4847,10 @@
     "app/ocrui.py:204"
   ],
   "尚未安装本地 OCR 包。是否选择官方离线 ZIP 安装？安装成功后将继续本次转换。": [
-    "app/ui.py:9150"
+    "app/ui.py:9653"
   ],
   "尚未打开文档": [
-    "app/ui.py:4595"
+    "app/ui.py:4998"
   ],
   "尚未设置统一输出目录，可在每个导出窗口中查看并选择位置。": [
     "app/storageui.py:316"
@@ -4883,8 +4883,8 @@
     "app/printing.py:2089"
   ],
   "展开页面与大纲侧栏": [
-    "app/immersivereading.py:244",
-    "app/immersivereading.py:523"
+    "app/immersivereading.py:246",
+    "app/immersivereading.py:556"
   ],
   "展开／收起更多设置": [
     "app/shortcutcommands.py:print.advanced",
@@ -4894,22 +4894,22 @@
     "app/printing.py:1835"
   ],
   "工作区已改变，请重新应用修改。": [
-    "app/editingui.py:2425",
-    "app/editingui.py:2080",
-    "app/editingui.py:2496"
+    "app/editingui.py:2428",
+    "app/editingui.py:2083",
+    "app/editingui.py:2499"
   ],
   "工作区已改变，请重新选择插入位置。": [
-    "app/ui.py:7683"
+    "app/ui.py:8178"
   ],
   "工作区已改变，请重新选择粘贴位置。": [
-    "app/ui.py:7774"
+    "app/ui.py:8269"
   ],
   "工作区已改变，请重新选择页面。": [
     "app/pagecropui.py:294",
     "app/pagesplitui.py:593"
   ],
   "工作区没有页面": [
-    "app/ui.py:9015",
+    "app/ui.py:9518",
     "app/workflow.py:658",
     "app/workflowmodules.py:95",
     "app/workflownaming.py:118",
@@ -4917,27 +4917,27 @@
     "app/workspace.py:108"
   ],
   "工作区没有页面可供打印": [
-    "app/ui.py:8872"
+    "app/ui.py:9375"
   ],
   "工作区没有页面，请先打开或拖入 PDF。": [
-    "app/ui.py:9079"
+    "app/ui.py:9582"
   ],
   "工作区第 {p0} / {p1} 页 · 来自 {p2} 原第 {p3} 页 · {p4}×{p5} pt · 本次旋转 {p6}°{p7}": [
-    "app/ui.py:6358"
+    "app/ui.py:6834"
   ],
   "工作区第 {p0} 页": [
-    "app/ui.py:6361"
+    "app/ui.py:6837"
   ],
   "工作区页面已变化，请重新打开识别命名并拆分。": [
     "app/namedsplitui.py:551"
   ],
   "工作模式": [
-    "app/ui.py:3742",
-    "app/ui.py:4120",
-    "app/ui.py:5408"
+    "app/ui.py:4058",
+    "app/ui.py:4436",
+    "app/ui.py:5813"
   ],
   "工作模式 · {key} 切换": [
-    "app/ui.py:5408"
+    "app/ui.py:5813"
   ],
   "工作流名称已存在，请换一个名称。": [
     "app/workflowlibrary.py:355",
@@ -4979,7 +4979,7 @@
     "app/workflowui.py:608"
   ],
   "工具": [
-    "app/ui.py:3693",
+    "app/ui.py:4009",
     "app/shortcutcommands.py:document.compare",
     "app/shortcutcommands.py:document.compare",
     "app/shortcutcommands.py:document.signature",
@@ -5013,8 +5013,8 @@
     "app/shortcutui.py:171"
   ],
   "工具面板": [
-    "app/ui.py:3252",
-    "app/ui.py:3256",
+    "app/ui.py:3568",
+    "app/ui.py:3572",
     "app/shortcutcommands.py:view.tools",
     "app/shortcutcommands.py:view.tools",
     "app/shortcutcommands.py:tools.extract",
@@ -5040,11 +5040,11 @@
     "app/watermarkui.py:185"
   ],
   "左转": [
-    "app/ui.py:5027",
-    "app/ui.py:5166"
+    "app/ui.py:5430",
+    "app/ui.py:5571"
   ],
   "左转所选页": [
-    "app/ui.py:4173"
+    "app/ui.py:4489"
   ],
   "左边": [
     "app/pagecropui.py:164"
@@ -5062,20 +5062,20 @@
     "app/pdfcompareui.py:342"
   ],
   "已交给默认应用打开链接。": [
-    "app/readerinteraction.py:189"
+    "app/readerinteraction.py:219"
   ],
   "已交给默认应用打开附件。": [
     "app/attachmentui.py:56"
   ],
   "已从 {count} 页删除同组文本框。": [
-    "app/editingui.py:2091"
+    "app/editingui.py:2094"
   ],
   "已使用 {p0} 加密，原件保留：\n{p1}": [
-    "app/ui.py:8426"
+    "app/ui.py:8921"
   ],
   "已保存": [
     "app/namingstudio.py:1779",
-    "app/ui.py:4623",
+    "app/ui.py:5026",
     "app/workflowui.py:983"
   ],
   "已保存 {p0} 份副本": [
@@ -5087,9 +5087,9 @@
   ],
   "已保存到 {p0}": [
     "app/annotcropui.py:610",
-    "app/ui.py:8857",
-    "app/ui.py:8522",
-    "app/ui.py:8518"
+    "app/ui.py:9360",
+    "app/ui.py:9017",
+    "app/ui.py:9013"
   ],
   "已保存到首页": [
     "app/workflow_web/editor.js:1099"
@@ -5105,7 +5105,7 @@
     "app/imagequick.py:271"
   ],
   "已保存无需密码的 PDF 副本，原加密文件保留：\n{p0}": [
-    "app/ui.py:8469"
+    "app/ui.py:8964"
   ],
   "已保存的发布说明": [
     "app/updateui.py:589"
@@ -5132,17 +5132,17 @@
   "已关闭划词快捷浮条；可在所选文字右键或“视图 → 划词时显示快捷浮条”中重新开启。": [
     "app/translation/ui.py:3267",
     "app/translation/ui.py:3245",
-    "app/ui.py:3369"
+    "app/ui.py:3685"
   ],
   "已关闭当前文件，返回首页": [
-    "app/ui.py:7536"
+    "app/ui.py:8031"
   ],
   "已关闭标签页": [
-    "app/ui.py:7548"
+    "app/ui.py:8043"
   ],
   "已写出 {p0} 个文件，工作区未改动": [
     "app/namedsplitui.py:638",
-    "app/ui.py:9047"
+    "app/ui.py:9550"
   ],
   "已分割为 {p0} 页；可撤销。": [
     "app/pagesplitui.py:597"
@@ -5151,10 +5151,10 @@
     "app/seamstampui.py:832"
   ],
   "已切换为“{p0}”主题，下次打开时继续使用。": [
-    "app/ui.py:3990"
+    "app/ui.py:4306"
   ],
   "已切换为“{p0}”主题，但无法保存设置，本次运行有效。": [
-    "app/ui.py:3990"
+    "app/ui.py:4306"
   ],
   "已加密 · 当前为阅读权限": [
     "app/signatureui.py:105"
@@ -5163,17 +5163,17 @@
     "app/signatureui.py:16"
   ],
   "已发送打印任务": [
-    "app/ui.py:8880",
-    "app/ui.py:8888"
+    "app/ui.py:9383",
+    "app/ui.py:9391"
   ],
   "已取消": [
     "app/compression.py:774",
     "app/namingstudio.py:1822",
     "app/outputui.py:153",
-    "app/ui.py:8389",
-    "app/ui.py:8338",
-    "app/ui.py:8429",
-    "app/ui.py:8472",
+    "app/ui.py:8884",
+    "app/ui.py:8833",
+    "app/ui.py:8924",
+    "app/ui.py:8967",
     "app/wordui.py:898",
     "app/workflowcompute.py:178",
     "app/workflowreview.py:31",
@@ -5190,8 +5190,8 @@
     "app/workflowui.py:1152"
   ],
   "已取消任务。": [
-    "app/editingui.py:2093",
-    "app/editingui.py:2515"
+    "app/editingui.py:2096",
+    "app/editingui.py:2518"
   ],
   "已取消保存，修改仍保留，可继续编辑。": [
     "app/colorcleanupui.py:1674"
@@ -5207,7 +5207,7 @@
     "app/scanwhiteui.py:759"
   ],
   "已取消当前工具，返回浏览。": [
-    "app/editingui.py:2584"
+    "app/editingui.py:2587"
   ],
   "已取消打印": [
     "app/printing.py:2838",
@@ -5222,8 +5222,8 @@
     "app/workflowrun.py:579"
   ],
   "已取消打开，原文件未修改": [
-    "app/ui.py:8048",
-    "app/ui.py:8114"
+    "app/ui.py:8543",
+    "app/ui.py:8609"
   ],
   "已取消框选。": [
     "app/regioncapture.py:482"
@@ -5233,13 +5233,13 @@
     "app/translation/ui.py:1562"
   ],
   "已取消检查扫描页，未生成 Excel。": [
-    "app/ui.py:9117"
+    "app/ui.py:9620"
   ],
   "已取消生成区域图片。": [
     "app/regioncapture.py:552"
   ],
   "已取消解密，原加密文件保留。": [
-    "app/ui.py:8472"
+    "app/ui.py:8967"
   ],
   "已取消读取签名信息，原文件保持不变。": [
     "app/signatureui.py:159"
@@ -5251,11 +5251,11 @@
     "app/compression.py:774"
   ],
   "已取消，完成 0 个导出文件，原件保留。": [
-    "app/ui.py:8338"
+    "app/ui.py:8833"
   ],
   "已取消，完成 0 个输出文件。": [
-    "app/ui.py:8429",
-    "app/ui.py:8524"
+    "app/ui.py:8924",
+    "app/ui.py:9019"
   ],
   "已取消，已保存 {p0} 份副本。": [
     "app/workflowrun.py:616"
@@ -5264,7 +5264,7 @@
     "app/deskewui.py:256",
     "app/pagecropui.py:300",
     "app/pagesplitui.py:600",
-    "app/pagetoolsui.py:404",
+    "app/pagetoolsui.py:417",
     "app/seamstampui.py:840"
   ],
   "已取消；请重新比较已变化的来源文件。": [
@@ -5295,10 +5295,10 @@
     "app/translation/ui.py:2016"
   ],
   "已在 {count} 页同步文本框。": [
-    "app/editingui.py:2507"
+    "app/editingui.py:2510"
   ],
   "已在 {count} 页插入文本框。": [
-    "app/editingui.py:2508"
+    "app/editingui.py:2511"
   ],
   "已在「{p0}」开启自动转正。": [
     "app/workflow_web/editor.js:1416"
@@ -5307,17 +5307,17 @@
     "app/seamstampui.py:834"
   ],
   "已在新窗口中打开此文档。": [
-    "app/ui.py:3968",
-    "app/ui.py:3972"
+    "app/ui.py:4284",
+    "app/ui.py:4288"
   ],
   "已在新窗口打开已保存的原文件。": [
-    "app/ui.py:3970"
+    "app/ui.py:4286"
   ],
   "已在末尾插入 {p0} 页 · 可拖动调整顺序": [
-    "app/ui.py:8011"
+    "app/ui.py:8506"
   ],
   "已在第 {p0} 页后插入 {p1} 页 · 可拖动排序，或在「页面工具」中匹配尺寸": [
-    "app/ui.py:8009"
+    "app/ui.py:8504"
   ],
   "已增强 {p0} 页；Ctrl+Z 可撤销，保存时另存 PDF。": [
     "app/scanwhiteui.py:757"
@@ -5329,10 +5329,10 @@
     "app/textselection.py:381"
   ],
   "已复制 {p0} 页 · 可撤销": [
-    "app/ui.py:7857"
+    "app/ui.py:8352"
   ],
   "已复制 {p0} 页 · 可粘贴到本文件或其他标签页": [
-    "app/ui.py:7816"
+    "app/ui.py:8311"
   ],
   "已复制当前页全部译文（{p0} 段）。": [
     "app/translation/ui.py:3858"
@@ -5359,21 +5359,21 @@
     "app/ocr/service.py:782"
   ],
   "已完整导出 1 个 PDF：\n{p0}": [
-    "app/ui.py:8332"
+    "app/ui.py:8827"
   ],
   "已完整导出 1 个文件：\n{p0}\n大小：{p1}": [
     "app/compression.py:770"
   ],
   "已完整输出 {p0} 张图片，其中自动改名 {p1} 张，失败 {p2} 张。\n{p3}": [
-    "app/ui.py:8378"
+    "app/ui.py:8873"
   ],
   "已导出": [
     "app/compression.py:770",
     "app/namingstudio.py:1741",
-    "app/ui.py:8652"
+    "app/ui.py:9155"
   ],
   "已导出 Excel: {p0}": [
-    "app/ui.py:9244"
+    "app/ui.py:9747"
   ],
   "已导出 {p0} 个区域，共 {p1} 页：\n{p2}": [
     "app/annotcropui.py:599"
@@ -5390,16 +5390,16 @@
   ],
   "已开启划词快捷浮条；可在所选文字右键或“视图”菜单中随时关闭。": [
     "app/translation/ui.py:3242",
-    "app/ui.py:3366"
+    "app/ui.py:3682"
   ],
   "已恢复文档原色。": [
-    "app/ui.py:4035"
+    "app/ui.py:4351"
   ],
   "已手动旋转": [
     "app/namingstudio.py:776"
   ],
   "已抽取到 {p0}": [
-    "app/ui.py:8961"
+    "app/ui.py:9464"
   ],
   "已按定时设置停止朗读": [
     "app/readaloudui.py:703"
@@ -5414,13 +5414,13 @@
     "app/workflowprint.py:282"
   ],
   "已提取到 {p0}。文档或选区已变化，未删除页面。": [
-    "app/ui.py:8964"
+    "app/ui.py:9467"
   ],
   "已提取到 {p0}，已从当前文档删除所选页，可撤销": [
-    "app/ui.py:8970"
+    "app/ui.py:9473"
   ],
   "已插入 {p0} 页 · 可拖动调整顺序或撤销": [
-    "app/ui.py:7713"
+    "app/ui.py:8208"
   ],
   "已收集 {p0} 份 {p1}{p2}，确认输出位置后点击“开始转换”。": [
     "app/wordui.py:587"
@@ -5478,7 +5478,7 @@
     "app/contextmenuui.py:94"
   ],
   "已粘贴 {p0} 页 · 可撤销，原文件保留。": [
-    "app/ui.py:7779"
+    "app/ui.py:8274"
   ],
   "已纠偏 {p0} 页；Ctrl+Z 可撤销，保存时另存副本。": [
     "app/deskewui.py:254"
@@ -5505,7 +5505,7 @@
     "app/printing.py:2838"
   ],
   "已调整 {p0} 页；Ctrl+Z 可撤销，保存时另存副本。": [
-    "app/pagetoolsui.py:402"
+    "app/pagetoolsui.py:415"
   ],
   "已调整副本方向，请核对文件名。": [
     "app/namedsplitui.py:485"
@@ -5518,10 +5518,10 @@
     "app/workflowrun.py:605"
   ],
   "已跳过无法识别的命令：": [
-    "app/shortcuts.py:170"
+    "app/shortcuts.py:171"
   ],
   "已载入 {p0} 个 PDF，共 {p1} 页 · 检查顺序后保存": [
-    "app/ui.py:7988"
+    "app/ui.py:8483"
   ],
   "已输出：": [
     "app/outputui.py:672"
@@ -5543,12 +5543,12 @@
   ],
   "已选 {p0} 页": [
     "app/ocrui.py:228",
-    "app/ui.py:5487",
-    "app/ui.py:4778",
-    "app/ui.py:5463"
+    "app/ui.py:5892",
+    "app/ui.py:5181",
+    "app/ui.py:5868"
   ],
   "已选全部 {p0} 页": [
-    "app/ui.py:5483"
+    "app/ui.py:5888"
   ],
   "已选区域": [
     "app/annotcropui.py:238"
@@ -5572,7 +5572,7 @@
     "app/seamstampui.py:465"
   ],
   "已选第 {p0} 页": [
-    "app/ui.py:5486"
+    "app/ui.py:5891"
   ],
   "已选（{p0} 页）": [
     "app/printing.py:1856"
@@ -5587,15 +5587,15 @@
     "app/namedsplitui.py:474"
   ],
   "已重新读取磁盘上的最新文件": [
-    "app/ui.py:7601"
+    "app/ui.py:8096"
   ],
   "希望新增或改进什么？": [
     "app/aboutui.py:30"
   ],
   "帮助": [
-    "app/recentui.py:1094",
-    "app/shortcuts.py:558",
-    "app/ui.py:2544",
+    "app/recentui.py:1290",
+    "app/shortcuts.py:563",
+    "app/ui.py:2853",
     "app/shortcutcommands.py:app.quick_start",
     "app/shortcutcommands.py:app.quick_start",
     "app/shortcutcommands.py:app.feature_overview",
@@ -5608,13 +5608,13 @@
     "app/shortcutcommands.py:app.about"
   ],
   "帮助与关于": [
-    "app/ui.py:2540",
-    "app/ui.py:2541"
+    "app/ui.py:2849",
+    "app/ui.py:2850"
   ],
   "常用工作流": [
-    "app/recentui.py:664",
-    "app/recentui.py:707",
-    "app/recentui.py:780"
+    "app/recentui.py:719",
+    "app/recentui.py:762",
+    "app/recentui.py:839"
   ],
   "常用快捷键": [
     "app/settingsui.py:985"
@@ -5639,17 +5639,17 @@
   "应用": [
     "app/deskewui.py:36",
     "app/namingstudio.py:195",
-    "app/readingcolors.py:285",
+    "app/readingcolors.py:335",
     "app/workflow_web/editor.js:1606"
   ],
   "应用仅连接本机接口。离线使用请确认服务未开启云端转发。": [
     "app/translation/ui.py:707"
   ],
   "应用修改": [
-    "app/editingui.py:3631"
+    "app/editingui.py:3634"
   ],
   "应用修改 (Enter)": [
-    "app/editingui.py:3292"
+    "app/editingui.py:3295"
   ],
   "应用到其他页": [
     "app/pagesplitui.py:258"
@@ -5662,7 +5662,7 @@
     "app/scanwhiteui.py:422"
   ],
   "应用到页面": [
-    "app/pagetoolsui.py:290"
+    "app/pagetoolsui.py:303"
   ],
   "应用后可 Ctrl+Z 撤销，保存后写入文件。\n移除范围仅限纸序添加的水印。": [
     "app/watermarkui.py:303"
@@ -5674,13 +5674,13 @@
     "app/deskewui.py:73"
   ],
   "应用当前选择的颜色与线宽": [
-    "app/editingui.py:2296"
+    "app/editingui.py:2299"
   ],
   "应用文件名": [
     "app/workflowreview.py:502"
   ],
   "应用文字修改": [
-    "app/editingui.py:3291"
+    "app/editingui.py:3294"
   ],
   "应用更新由 Microsoft Store 提供。": [
     "app/aboutui.py:250",
@@ -5693,8 +5693,8 @@
     "app/settingsui.py:252",
     "app/settingsui.py:276",
     "app/settingsui.py:997",
-    "app/ui.py:3626",
-    "app/ui.py:3101",
+    "app/ui.py:3942",
+    "app/ui.py:3418",
     "app/shortcutcommands.py:app.settings",
     "app/shortcutcommands.py:app.settings",
     "app/shortcutcommands.py:app.settings",
@@ -5788,7 +5788,7 @@
     "app/ocrui.py:315"
   ],
   "当前工作区有未保存的更改。": [
-    "app/ui.py:7311"
+    "app/ui.py:7806"
   ],
   "当前工作流仍在使用，本次未添加文件。": [
     "app/workflowhost.py:92",
@@ -5814,10 +5814,10 @@
     "app/signatureui.py:165"
   ],
   "当前文档未加密。": [
-    "app/ui.py:8438"
+    "app/ui.py:8933"
   ],
   "当前文档未加密，无需解密。": [
-    "app/ui.py:4512"
+    "app/ui.py:4915"
   ],
   "当前文档没有可覆盖的 PDF 文件，请另存副本。": [
     "app/annotcrop.py:47",
@@ -5834,13 +5834,13 @@
     "app/signatureui.py:130"
   ],
   "当前显示为转换后的 PDF，不提供 OFD 原件签名验证。": [
-    "app/ui.py:4629"
+    "app/ui.py:5032"
   ],
   "当前显示已保存的更新说明": [
     "app/updateui.py:583"
   ],
   "当前标签页有未保存修改，请先保存后再移至新窗口。": [
-    "app/ui.py:3961"
+    "app/ui.py:4277"
   ],
   "当前样式": [
     "app/arrowstyleui.py:295"
@@ -5885,7 +5885,7 @@
     "app/translation/client.py:161"
   ],
   "当前选区包含不同样式；调整字号将统一当前选区的字号（pt）": [
-    "app/editingui.py:3311"
+    "app/editingui.py:3314"
   ],
   "当前页": [
     "app/exportdialogs.py:620",
@@ -5894,7 +5894,7 @@
     "app/watermarkui.py:264"
   ],
   "当前页、所选页或页码范围；PNG / JPEG，150 / 300 DPI。": [
-    "app/ui.py:5265"
+    "app/ui.py:5670"
   ],
   "当前页不在拆分范围内。": [
     "app/namingstudio.py:941",
@@ -5902,7 +5902,7 @@
     "app/namingstudio.py:1177"
   ],
   "当前页及之后": [
-    "app/editingui.py:2443",
+    "app/editingui.py:2446",
     "app/textboxui.py:210"
   ],
   "当前页批注": [
@@ -5917,7 +5917,7 @@
     "app/textselection.py:274"
   ],
   "当前页暂无批注": [
-    "app/editingui.py:1761"
+    "app/editingui.py:1764"
   ],
   "当前页未检测到可翻译的文字段落。": [
     "app/translation/ui.py:3601"
@@ -5935,7 +5935,7 @@
     "app/editingui.py:1323"
   ],
   "当前页面预览": [
-    "app/readingcolors.py:263"
+    "app/readingcolors.py:313"
   ],
   "当前页（第 {p0} 页）": [
     "app/colorcleanupui.py:782",
@@ -6051,11 +6051,11 @@
     "app/workflow.py:519"
   ],
   "快捷工具": [
-    "app/recentui.py:919",
-    "app/ui.py:5178"
+    "app/recentui.py:1012",
+    "app/ui.py:5583"
   ],
   "快捷工具面板": [
-    "app/ui.py:5180"
+    "app/ui.py:5585"
   ],
   "快捷键": [
     "app/settingsui.py:45",
@@ -6072,13 +6072,13 @@
   ],
   "快捷键已保存，当前窗口立即生效。": [
     "app/settingsui.py:1046",
-    "app/ui.py:3198"
+    "app/ui.py:3514"
   ],
   "快捷键有未保存的修改。": [
     "app/shortcutui.py:564"
   ],
   "快捷键未保存，仍使用原设置。请检查设置目录的写入权限。{error}": [
-    "app/shortcuts.py:264"
+    "app/shortcuts.py:265"
   ],
   "快捷键概览": [
     "app/settingsui.py:963"
@@ -6121,7 +6121,7 @@
     "app/shortcutcommands.py:watermark.nudge_left_fast"
   ],
   "忽略并直接转换": [
-    "app/ui.py:9130"
+    "app/ui.py:9633"
   ],
   "怎么拆分？": [
     "app/workflow_web/editor.js:1029"
@@ -6143,11 +6143,11 @@
     "app/naminglibrary.py:168"
   ],
   "恢复原样式": [
-    "app/editingui.py:3283",
-    "app/editingui.py:3284"
+    "app/editingui.py:3286",
+    "app/editingui.py:3287"
   ],
   "恢复原色": [
-    "app/readingcolors.py:280",
+    "app/readingcolors.py:330",
     "app/shortcutcommands.py:colors.reset",
     "app/shortcutcommands.py:colors.reset"
   ],
@@ -6168,7 +6168,7 @@
     "app/shortcutcommands.py:cleanup.whole"
   ],
   "恢复文档原色": [
-    "app/ui.py:4966",
+    "app/ui.py:5369",
     "app/shortcutcommands.py:reader.original_colors",
     "app/shortcutcommands.py:reader.original_colors"
   ],
@@ -6176,12 +6176,12 @@
     "app/shortcutui.py:223"
   ],
   "恢复界面布局": [
-    "app/ui.py:3826",
+    "app/ui.py:4142",
     "app/shortcutcommands.py:view.reset",
     "app/shortcutcommands.py:view.reset"
   ],
   "恢复缩略图默认大小": [
-    "app/ui.py:3752",
+    "app/ui.py:4068",
     "app/shortcutcommands.py:view.fit"
   ],
   "恢复默认": [
@@ -6203,7 +6203,7 @@
     "app/aboutui.py:265"
   ],
   "感谢为项目提供建议和问题反馈的朋友": [
-    "app/ui.py:3792"
+    "app/ui.py:4108"
   ],
   "感谢每一份参与": [
     "app/contributionui.py:46"
@@ -6240,8 +6240,8 @@
     "app/aboutui.py:421"
   ],
   "我的工作流": [
-    "app/recentui.py:959",
-    "app/recentui.py:800",
+    "app/recentui.py:1052",
+    "app/recentui.py:859",
     "app/workflowhost.py:50",
     "app/workflowui.py:326",
     "app/workflowui.py:41",
@@ -6252,10 +6252,10 @@
     "app/shortcutcommands.py:app.workflow"
   ],
   "我的工作流…": [
-    "app/ui.py:3700"
+    "app/ui.py:4016"
   ],
   "或点击选择文件": [
-    "app/recentui.py:538"
+    "app/recentui.py:577"
   ],
   "截至 {p0}，共 {p1} 次代码提交": [
     "app/aboutui.py:410"
@@ -6267,10 +6267,10 @@
     "app/wordui.py:451"
   ],
   "所有阅读标签共用此配色。\n点击应用后记住选择，下次继续使用。": [
-    "app/readingcolors.py:254"
+    "app/readingcolors.py:304"
   ],
   "所选 {p0} 页中有 {p1} 页可能是扫描件。": [
-    "app/ui.py:9126"
+    "app/ui.py:9629"
   ],
   "所选文件已在列表中。": [
     "app/printing.py:1595"
@@ -6285,7 +6285,7 @@
     "app/watermarkui.py:261"
   ],
   "所选第 {p0} 页：{p1}": [
-    "app/ui.py:2050"
+    "app/ui.py:2312"
   ],
   "所选范围内没有偶数页": [
     "app/printing.py:2524"
@@ -6308,7 +6308,7 @@
     "app/rasterui.py:50"
   ],
   "所选页面中未检测到可提取的表格，未生成或覆盖 Excel 文件。\n跳过页面：{p0}。\n可选择“全部内容”保留正文与图片；扫描文字需先完成 OCR。": [
-    "app/ui.py:9239"
+    "app/ui.py:9742"
   ],
   "所选页面尺寸异常，请缩小导出范围后重试。": [
     "app/imaging.py:51",
@@ -6322,7 +6322,7 @@
   "所选页面（{p0} 页）": [
     "app/exportdialogs.py:622",
     "app/ocrui.py:149",
-    "app/pagetoolsui.py:201",
+    "app/pagetoolsui.py:214",
     "app/rasterui.py:50",
     "app/watermarkui.py:263"
   ],
@@ -6339,7 +6339,7 @@
     "app/namingcomposer.py:158"
   ],
   "手动缩放": [
-    "app/ui.py:4945",
+    "app/ui.py:5348",
     "app/shortcutcommands.py:reader.zoom_manual",
     "app/shortcutcommands.py:reader.zoom_manual"
   ],
@@ -6353,7 +6353,7 @@
     "app/colorcleanupui.py:989"
   ],
   "手形拖动": [
-    "app/ui.py:4908",
+    "app/ui.py:5311",
     "app/shortcutcommands.py:reader.hand",
     "app/shortcutcommands.py:reader.hand"
   ],
@@ -6363,7 +6363,7 @@
     "app/printing.py:1738",
     "app/settingsui.py:995",
     "app/signatureui.py:102",
-    "app/ui.py:3622",
+    "app/ui.py:3938",
     "app/shortcutcommands.py:file.print",
     "app/shortcutcommands.py:file.print"
   ],
@@ -6453,7 +6453,7 @@
     "app/workflow_web/editor.js:1884"
   ],
   "打开": [
-    "app/recentui.py:1457",
+    "app/recentui.py:1705",
     "app/storageui.py:231",
     "app/shortcutcommands.py:history.open",
     "app/shortcutcommands.py:storage.previous"
@@ -6465,25 +6465,25 @@
     "app/updateui.py:435"
   ],
   "打开 OFD": [
-    "app/ui.py:8099"
+    "app/ui.py:8594"
   ],
   "打开 PDF": [
     "app/imagequick.py:123",
-    "app/ui.py:8099",
+    "app/ui.py:8594",
     "app/shortcutcommands.py:quick_image.open_pdf"
   ],
   "打开 PDF / OFD / 图片": [
     "app/settingsui.py:992",
-    "app/ui.py:3605",
-    "app/ui.py:7557",
+    "app/ui.py:3921",
+    "app/ui.py:8052",
     "app/shortcutcommands.py:file.open",
     "app/shortcutcommands.py:file.open"
   ],
   "打开 PDF 后即可高亮、备注、绘图或修正文字。": [
-    "app/ui.py:8625"
+    "app/ui.py:9128"
   ],
   "打开 PDF、OFD 和图片": [
-    "app/recentui.py:910"
+    "app/recentui.py:1003"
   ],
   "打开OCR 组件目录": [
     "app/shortcutcommands.py:storage.ocr_open"
@@ -6495,10 +6495,10 @@
     "app/contextmenuui.py:42"
   ],
   "打开一个独立的纸序 PDF 窗口，便于并排核对不同文档": [
-    "app/ui.py:3608"
+    "app/ui.py:3924"
   ],
   "打开一份文档，下次可以从这里继续。": [
-    "app/recentui.py:1432"
+    "app/recentui.py:1680"
   ],
   "打开任务缓存目录": [
     "app/shortcutcommands.py:storage.cache_open"
@@ -6528,8 +6528,8 @@
     "app/shortcutcommands.py:app.shortcuts"
   ],
   "打开或拖入 PDF、OFD 和图片": [
-    "app/recentui.py:911",
-    "app/recentui.py:952"
+    "app/recentui.py:1004",
+    "app/recentui.py:1045"
   ],
   "打开所选旧组件目录": [
     "app/shortcutcommands.py:storage.previous"
@@ -6542,9 +6542,9 @@
     "app/quickstartui.py:86"
   ],
   "打开文件": [
-    "app/recentui.py:906",
+    "app/recentui.py:999",
     "app/settingsui.py:621",
-    "app/ui.py:8654"
+    "app/ui.py:9157"
   ],
   "打开文件夹": [
     "app/batchresults.py:106",
@@ -6553,17 +6553,17 @@
     "app/outputui.py:248",
     "app/outputui.py:336",
     "app/rasterui.py:188",
-    "app/ui.py:8660",
-    "app/ui.py:8708",
-    "app/ui.py:8400"
+    "app/ui.py:9163",
+    "app/ui.py:9211",
+    "app/ui.py:8895"
   ],
   "打开新 PDF": [
     "app/annotcropui.py:601"
   ],
   "打开新 PDF 标签页": [
-    "app/ui.py:2811",
-    "app/ui.py:2812",
-    "app/ui.py:5418"
+    "app/ui.py:3120",
+    "app/ui.py:3121",
+    "app/ui.py:5823"
   ],
   "打开源 {p0} 所在目录": [
     "app/wordui.py:552"
@@ -6608,7 +6608,7 @@
     "app/attachmentui.py:51",
     "app/attachmentui.py:119",
     "app/attachmentui.py:62",
-    "app/readerinteraction.py:260"
+    "app/readerinteraction.py:290"
   ],
   "打开默认输出目录": [
     "app/shortcutcommands.py:storage.output_open"
@@ -6641,7 +6641,7 @@
     "app/shortcutcommands.py:scan.whiten"
   ],
   "扫描件增强…": [
-    "app/ui.py:3695"
+    "app/ui.py:4011"
   ],
   "扫描件增强窗口": [
     "app/shortcutcommands.py:whitening.more",
@@ -6689,7 +6689,7 @@
     "app/shortcutcommands.py:whitening.nudge_down_fast"
   ],
   "扫描件处理与识别": [
-    "app/ui.py:3694"
+    "app/ui.py:4010"
   ],
   "扫描图片上的文字无法直接修改。OCR 识别文字可用于搜索和复制。要修改正文，请使用「转换 → PDF 转 Word」。只需补充说明时，可用「文本框」。": [
     "app/pdfedits.py:903"
@@ -6703,7 +6703,7 @@
     "app/shortcutcommands.py:scan.deskew"
   ],
   "扫描纠偏…": [
-    "app/ui.py:3696"
+    "app/ui.py:4012"
   ],
   "扫描纠偏窗口": [
     "app/shortcutcommands.py:deskew.analyze",
@@ -6747,10 +6747,10 @@
   "批量打印": [
     "app/printing.py:1538",
     "app/printing.py:1229",
-    "app/recentui.py:930",
-    "app/recentui.py:1048",
-    "app/ui.py:8883",
-    "app/ui.py:3624",
+    "app/recentui.py:1023",
+    "app/recentui.py:1220",
+    "app/ui.py:9386",
+    "app/ui.py:3940",
     "app/workflowui.py:948",
     "app/workflow_web/editor.js:1253",
     "app/shortcutcommands.py:file.batch_print",
@@ -6777,7 +6777,7 @@
     "app/shortcutcommands.py:pages.crop"
   ],
   "批量裁剪…": [
-    "app/ui.py:3683"
+    "app/ui.py:3999"
   ],
   "批量裁剪窗口": [
     "app/shortcutcommands.py:page_crop.apply",
@@ -6835,51 +6835,51 @@
     "app/colorcleanupui.py:43"
   ],
   "抽取": [
-    "app/ui.py:8927"
+    "app/ui.py:9430"
   ],
   "抽取.pdf": [
     "app/extractnameui.py:71",
     "app/savesettings.py:311"
   ],
   "抽取为": [
-    "app/ui.py:8932"
+    "app/ui.py:9435"
   ],
   "抽取写出的是另一个文件，不能覆盖当前文档或本次用过的源文件。请另选位置。": [
-    "app/ui.py:8947"
+    "app/ui.py:9450"
   ],
   "抽取失败": [
-    "app/ui.py:8954"
+    "app/ui.py:9457"
   ],
   "抽取页面": [
-    "app/ui.py:8952"
+    "app/ui.py:9455"
   ],
   "拆分": [
     "app/namedsplitui.py:512",
-    "app/recentui.py:1047",
-    "app/ui.py:9015",
-    "app/ui.py:9020",
-    "app/ui.py:9025"
+    "app/recentui.py:1219",
+    "app/ui.py:9518",
+    "app/ui.py:9523",
+    "app/ui.py:9528"
   ],
   "拆分 PDF": [
     "app/namedsplitui.py:628",
-    "app/ui.py:9045",
+    "app/ui.py:9548",
     "app/workflowmodules.py:194"
   ],
   "拆分PDF": [
     "app/commandui.py:91"
   ],
   "拆分与提取": [
-    "app/ui.py:3677"
+    "app/ui.py:3993"
   ],
   "拆分为 {p0} 个文件": [
     "app/namedsplitui.py:373"
   ],
   "拆分写出的是新文件，不能覆盖当前文档或本次用过的源文件。\n受阻：{p0}": [
-    "app/ui.py:9033"
+    "app/ui.py:9536"
   ],
   "拆分到文件夹…": [
-    "app/ui.py:5239",
-    "app/ui.py:4368"
+    "app/ui.py:5644",
+    "app/ui.py:4771"
   ],
   "拆分后的文件名": [
     "app/workflow_web/editor.js:757"
@@ -6887,18 +6887,18 @@
   "拆分失败": [
     "app/namedsplitui.py:551",
     "app/namedsplitui.py:653",
-    "app/ui.py:9053"
+    "app/ui.py:9556"
   ],
   "拆分文件": [
-    "app/recentui.py:926",
-    "app/ui.py:4187",
-    "app/ui.py:5237",
-    "app/ui.py:4367",
+    "app/recentui.py:1019",
+    "app/ui.py:4503",
+    "app/ui.py:5642",
+    "app/ui.py:4770",
     "app/shortcutcommands.py:pages.split",
     "app/shortcutcommands.py:pages.split"
   ],
   "拆分文件…": [
-    "app/ui.py:3679"
+    "app/ui.py:3995"
   ],
   "拆分方式": [
     "app/namingstudio.py:715",
@@ -6917,26 +6917,26 @@
     "app/workflow_web/editor.js:1275"
   ],
   "拖入 PDF 直接打印": [
-    "app/recentui.py:537"
+    "app/recentui.py:576"
   ],
   "拖入 PDF 立即执行": [
-    "app/recentui.py:535",
-    "app/recentui.py:852",
+    "app/recentui.py:574",
+    "app/recentui.py:934",
     "app/workflow_web/editor.js:1993"
   ],
   "拖入 PDF 立即执行，也可以点击选择文件。": [
-    "app/recentui.py:447"
+    "app/recentui.py:486"
   ],
   "拖入 PDF 立即执行，右键可改输出设置。": [
-    "app/recentui.py:850"
+    "app/recentui.py:932"
   ],
   "拖入 PDF，使用上面的配置试读": [
     "app/workflowui.py:157",
     "app/workflowui.py:202"
   ],
   "拖入 PDF，预览后打印": [
-    "app/recentui.py:535",
-    "app/recentui.py:452",
+    "app/recentui.py:574",
+    "app/recentui.py:491",
     "app/workflow_web/editor.js:1993"
   ],
   "拖入 {p0} 文件或文件夹，或点击上方按钮添加。": [
@@ -6953,11 +6953,11 @@
     "app/workflowjobs.py:186"
   ],
   "拖入直接打印，点击选文件可先预览。": [
-    "app/recentui.py:449",
+    "app/recentui.py:488",
     "app/workflow_web/editor.js:874"
   ],
   "拖动使用画笔；按住 Shift 画直线；Esc 取消工具。": [
-    "app/editingui.py:1618"
+    "app/editingui.py:1621"
   ],
   "拖动印章可沿页面边缘移动。": [
     "app/seamstampui.py:566"
@@ -6988,7 +6988,7 @@
     "app/namingcomposer.py:52"
   ],
   "拖动排序，双击阅读。按住 Alt 悬停可放大，或右键选择放大预览。Ctrl 加选，Shift 连选；Ctrl + 滚轮缩放。": [
-    "app/ui.py:5077"
+    "app/ui.py:5480"
   ],
   "拖动文件或选中后点上移／下移排序。\n包含未保存修改，原文件和原标签保持不变。": [
     "app/mergeopenui.py:216",
@@ -7012,10 +7012,10 @@
     "app/watermarkpreview.py:61"
   ],
   "拖动绘制椭圆；按住 Shift 画正圆；Esc 取消工具。": [
-    "app/editingui.py:1617"
+    "app/editingui.py:1620"
   ],
   "拖动绘制矩形；按住 Shift 画正方形；Esc 取消工具。": [
-    "app/editingui.py:1619"
+    "app/editingui.py:1622"
   ],
   "拖动缩略图，调整页序": [
     "app/quickstartui.py:79"
@@ -7053,8 +7053,8 @@
   "指定页码": [
     "app/ocrui.py:147",
     "app/ocrui.py:156",
-    "app/pagetoolsui.py:203",
-    "app/pagetoolsui.py:207",
+    "app/pagetoolsui.py:216",
+    "app/pagetoolsui.py:220",
     "app/printing.py:1858",
     "app/rasterui.py:51",
     "app/rasterui.py:59",
@@ -7100,10 +7100,10 @@
     "app/workflow_web/editor.js:1166"
   ],
   "按分割线或网格切分所选页面，可逐页调整": [
-    "app/ui.py:5041"
+    "app/ui.py:5444"
   ],
   "按列表顺序生成页面，多帧 TIFF 按帧展开。": [
-    "app/ui.py:5259"
+    "app/ui.py:5664"
   ],
   "按单据类型处理": [
     "app/workflow_web/editor.js:143"
@@ -7137,8 +7137,8 @@
   ],
   "按文件排序": [
     "app/mergeopenui.py:95",
-    "app/ui.py:5091",
-    "app/ui.py:7913"
+    "app/ui.py:5494",
+    "app/ui.py:8408"
   ],
   "按文件顺序合并": [
     "app/mergeopenui.py:222"
@@ -7241,26 +7241,26 @@
     "app/shortcutcommands.py:outline.raise"
   ],
   "提取到新 PDF…": [
-    "app/ui.py:5235"
+    "app/ui.py:5640"
   ],
   "提取后的默认文件名": [
     "app/settingsui.py:823",
-    "app/ui.py:5208"
+    "app/ui.py:5613"
   ],
   "提取多项": [
     "app/namingstudio.py:160"
   ],
   "提取并删除页面": [
     "app/arrangepreview.py:47",
-    "app/ui.py:8932"
+    "app/ui.py:9435"
   ],
   "提取所选页": [
     "app/arrangepreview.py:46",
-    "app/ui.py:4176",
+    "app/ui.py:4492",
     "app/shortcutcommands.py:pages.extract_selected"
   ],
   "提取所选页…": [
-    "app/ui.py:5054"
+    "app/ui.py:5457"
   ],
   "提取文件名": [
     "app/settingsui.py:821"
@@ -7279,31 +7279,31 @@
     "app/namingstudio.py:1652"
   ],
   "提取页码范围": [
-    "app/ui.py:5200"
+    "app/ui.py:5605"
   ],
   "提取页面": [
-    "app/ui.py:5193",
+    "app/ui.py:5598",
     "app/shortcutcommands.py:pages.extract",
     "app/shortcutcommands.py:pages.extract"
   ],
   "提取页面…": [
-    "app/ui.py:3678"
+    "app/ui.py:3994"
   ],
   "插入": [
     "app/extractnameui.py:29"
   ],
   "插入 PDF / 图片": [
-    "app/ui.py:7994"
+    "app/ui.py:8489"
   ],
   "插入 PDF 页面（已选页面后或末尾）": [
-    "app/ui.py:5038"
+    "app/ui.py:5441"
   ],
   "插入到文件名": [
     "app/namingstudio.py:650"
   ],
   "插入图片": [
     "app/editingui.py:1233",
-    "app/imageui.py:293",
+    "app/imageui.py:306",
     "app/shortcutcommands.py:review.image"
   ],
   "插入图片（点击选择文件，下拉从剪贴板插入）": [
@@ -7317,15 +7317,15 @@
     "app/workflow_web/editor.js:1648"
   ],
   "插入文本框": [
-    "app/editingui.py:2442"
+    "app/editingui.py:2445"
   ],
   "插入页面": [
     "app/shortcutcommands.py:pages.insert",
     "app/shortcutcommands.py:pages.insert"
   ],
   "插入页面…": [
-    "app/ui.py:3666",
-    "app/ui.py:5037"
+    "app/ui.py:3982",
+    "app/ui.py:5440"
   ],
   "搜索全文": [
     "app/searchui.py:106"
@@ -7360,7 +7360,7 @@
   "撤销": [
     "app/colorcleanupui.py:965",
     "app/namingstudio.py:425",
-    "app/ui.py:3632",
+    "app/ui.py:3948",
     "app/workflowui.py:360",
     "app/shortcutcommands.py:edit.undo",
     "app/shortcutcommands.py:edit.undo"
@@ -7369,7 +7369,7 @@
     "app/shortcutcommands.py:cleanup.undo"
   ],
   "撤销删除": [
-    "app/ui.py:4446"
+    "app/ui.py:4849"
   ],
   "撤销选区操作": [
     "app/annotcropui.py:247",
@@ -7382,7 +7382,7 @@
     "app/imagequick.py:252"
   ],
   "操作指南": [
-    "app/ui.py:3788",
+    "app/ui.py:4104",
     "app/shortcutcommands.py:app.quick_start",
     "app/shortcutcommands.py:app.quick_start"
   ],
@@ -7408,7 +7408,7 @@
   "支持作者": [
     "app/aboutui.py:283",
     "app/aboutui.py:392",
-    "app/ui.py:3793",
+    "app/ui.py:4109",
     "app/shortcutcommands.py:app.support",
     "app/shortcutcommands.py:app.support"
   ],
@@ -7416,7 +7416,7 @@
     "app/updateui.py:570"
   ],
   "收起侧栏": [
-    "app/immersivereading.py:528"
+    "app/immersivereading.py:561"
   ],
   "收起审阅工具": [
     "app/editingui.py:1353",
@@ -7433,7 +7433,7 @@
     "app/namingstudio.py:691"
   ],
   "收起页面与大纲侧栏": [
-    "app/immersivereading.py:523"
+    "app/immersivereading.py:556"
   ],
   "改为另存副本": [
     "app/savesettings.py:143",
@@ -7453,9 +7453,9 @@
     "app/colorcleanupui.py:942",
     "app/pdfcontentcompareui.py:133",
     "app/printing.py:1399",
-    "app/ui.py:4861",
-    "app/ui.py:4958",
-    "app/ui.py:5074",
+    "app/ui.py:5264",
+    "app/ui.py:5361",
+    "app/ui.py:5477",
     "app/shortcutcommands.py:view.zoom_in",
     "app/shortcutcommands.py:view.zoom_in",
     "app/shortcutcommands.py:print.zoom_in",
@@ -7489,7 +7489,7 @@
     "app/shortcutcommands.py:compression.zoom_in"
   ],
   "放大预览（Esc 关闭）": [
-    "app/arrangepreview.py:232"
+    "app/arrangepreview.py:258"
   ],
   "放弃未保存的配置修改？": [
     "app/namingstudio.py:1788"
@@ -7498,7 +7498,7 @@
     "app/scanwhiteui.py:260"
   ],
   "数值越大，遮挡越强；效果按页面尺寸计算，不受阅读缩放影响。": [
-    "app/editingui.py:1675",
+    "app/editingui.py:1678",
     "app/mosaicui.py:133"
   ],
   "数值越小，水印越淡": [
@@ -7523,13 +7523,13 @@
     "app/workflow_web/editor.js:1268"
   ],
   "整理工作区": [
-    "app/ui.py:8172"
+    "app/ui.py:8667"
   ],
   "整理页面": [
     "app/signatureui.py:103",
     "app/toolbarsettings.py:53",
-    "app/ui.py:3745",
-    "app/ui.py:4129",
+    "app/ui.py:4061",
+    "app/ui.py:4445",
     "app/shortcutcommands.py:reader.arrange",
     "app/shortcutcommands.py:reader.arrange"
   ],
@@ -7547,7 +7547,7 @@
   ],
   "文件": [
     "app/toolbarsettings.py:52",
-    "app/ui.py:3604",
+    "app/ui.py:3920",
     "app/shortcutcommands.py:file.open",
     "app/shortcutcommands.py:file.open",
     "app/shortcutcommands.py:file.new_window",
@@ -7591,8 +7591,8 @@
     "app/workflow_web/editor.js:878"
   ],
   "文件保护": [
-    "app/ui.py:8189",
-    "app/ui.py:8442"
+    "app/ui.py:8684",
+    "app/ui.py:8937"
   ],
   "文件名": [
     "app/filenameview.py:18",
@@ -7644,21 +7644,21 @@
   "文件已保存": [
     "app/annotcropui.py:612",
     "app/savesettings.py:239",
-    "app/ui.py:8863"
+    "app/ui.py:9366"
   ],
   "文件已保存到：\n{p0}": [
     "app/rasterui.py:185"
   ],
   "文件已写出": [
-    "app/ui.py:8636",
-    "app/ui.py:8332"
+    "app/ui.py:9139",
+    "app/ui.py:8827"
   ],
   "文件已存在": [
-    "app/ui.py:9057"
+    "app/ui.py:9560"
   ],
   "文件已成功保存到：\n{p0}\n界面刷新未完成，请重新打开该文件查看。": [
     "app/annotcropui.py:612",
-    "app/ui.py:8863"
+    "app/ui.py:9366"
   ],
   "文件顺序": [
     "app/mergeopenui.py:175",
@@ -7678,32 +7678,32 @@
     "app/textboxui.py:583"
   ],
   "文字与纸面的颜色太接近，请调整后应用。": [
-    "app/readingcolors.py:342"
+    "app/readingcolors.py:392"
   ],
   "文字修改": [
     "app/pdfcontentcompareui.py:29"
   ],
   "文字修正预览": [
-    "app/editingui.py:3609"
+    "app/editingui.py:3612"
   ],
   "文字和表格": [
     "app/exportdialogs.py:831"
   ],
   "文字导出已取消。": [
-    "app/ui.py:8308"
+    "app/ui.py:8803"
   ],
   "文字差异仍需核对。": [
     "app/pdfcontentcompareui.py:282"
   ],
   "文字已导出：{p0}": [
-    "app/ui.py:8303"
+    "app/ui.py:8798"
   ],
   "文字未导出": [
-    "app/ui.py:8311"
+    "app/ui.py:8806"
   ],
   "文字识别": [
-    "app/recentui.py:929",
-    "app/recentui.py:1047"
+    "app/recentui.py:1022",
+    "app/recentui.py:1219"
   ],
   "文字识别窗口": [
     "app/shortcutcommands.py:ocr.install",
@@ -7721,17 +7721,17 @@
     "app/shortcutcommands.py:scan.ocr"
   ],
   "文字识别（OCR）…": [
-    "app/ui.py:3698"
+    "app/ui.py:4014"
   ],
   "文字超出页面，请减小字号、增大框宽或减少内容。": [
     "app/textboxui.py:396"
   ],
   "文字颜色": [
-    "app/editingui.py:3269",
+    "app/editingui.py:3272",
     "app/outputui.py:476",
     "app/outputui.py:477",
     "app/outputui.py:593",
-    "app/readingcolors.py:243",
+    "app/readingcolors.py:293",
     "app/textboxui.py:308"
   ],
   "文字高亮": [
@@ -7742,7 +7742,7 @@
     "app/namingstudio.py:157"
   ],
   "文本文件 (*.txt)": [
-    "app/ui.py:8295"
+    "app/ui.py:8790"
   ],
   "文本框字体": [
     "app/textboxui.py:169"
@@ -7761,13 +7761,13 @@
     "app/attachmentui.py:200"
   ],
   "文档.pdf": [
-    "app/ui.py:8361",
-    "app/ui.py:8419",
-    "app/ui.py:8462",
-    "app/ui.py:8504"
+    "app/ui.py:8856",
+    "app/ui.py:8914",
+    "app/ui.py:8957",
+    "app/ui.py:8999"
   ],
   "文档原色": [
-    "app/readingcolors.py:214"
+    "app/readingcolors.py:264"
   ],
   "文档大纲书签": [
     "app/editingui.py:337"
@@ -7779,16 +7779,16 @@
     "app/annotcropui.py:544"
   ],
   "文档末尾": [
-    "app/ui.py:1172"
+    "app/ui.py:1313"
   ],
   "文档翻译": [
-    "app/ui.py:3265"
+    "app/ui.py:3581"
   ],
   "文档预览": [
     "app/pdfcompareui.py:349"
   ],
   "斜体": [
-    "app/editingui.py:3254"
+    "app/editingui.py:3257"
   ],
   "新 PDF 的排版方式": [
     "app/annotcropui.py:227"
@@ -7822,7 +7822,7 @@
   ],
   "新建窗口": [
     "app/settingsui.py:993",
-    "app/ui.py:3607",
+    "app/ui.py:3923",
     "app/shortcutcommands.py:file.new_window",
     "app/shortcutcommands.py:file.new_window"
   ],
@@ -7841,7 +7841,7 @@
     "app/namingstudio.py:306"
   ],
   "新标签页": [
-    "app/ui.py:2669"
+    "app/ui.py:2978"
   ],
   "新版": [
     "app/pdfcompareui.py:287",
@@ -7933,19 +7933,19 @@
     "app/searchui.py:270"
   ],
   "无法保存": [
-    "app/ui.py:8763"
+    "app/ui.py:9266"
   ],
   "无法保存设置，请检查当前用户的写入权限。": [
     "app/savesettings.py:93",
     "app/settingsui.py:475",
     "app/translation/config.py:410",
-    "app/ui.py:3357",
-    "app/ui.py:4737",
-    "app/ui.py:4746",
-    "app/ui.py:4242"
+    "app/ui.py:3673",
+    "app/ui.py:5140",
+    "app/ui.py:5149",
+    "app/ui.py:4558"
   ],
   "无法保存首页显示设置。": [
-    "app/recentui.py:780"
+    "app/recentui.py:839"
   ],
   "无法修改已保存的印章，请检查文件是否仍可访问。": [
     "app/stampimagesui.py:111",
@@ -7958,7 +7958,7 @@
     "app/deskewui.py:155"
   ],
   "无法创建压缩缓存": [
-    "app/ui.py:8257"
+    "app/ui.py:8752"
   ],
   "无法加载差异页": [
     "app/pdfcompareui.py:496"
@@ -7971,8 +7971,8 @@
   ],
   "无法同步设置，请稍后重试。": [
     "app/namingconfig.py:110",
-    "app/recentui.py:1514",
-    "app/recentui.py:1522",
+    "app/recentui.py:1762",
+    "app/recentui.py:1770",
     "app/runtime.py:226"
   ],
   "无法启动识别进程，请重试。原文件已保留。": [
@@ -7998,19 +7998,19 @@
     "app/pdfio.py:1711"
   ],
   "无法打开": [
-    "app/ui.py:8050",
-    "app/ui.py:8131",
-    "app/ui.py:8128"
+    "app/ui.py:8545",
+    "app/ui.py:8626",
+    "app/ui.py:8623"
   ],
   "无法打开「{p0}」。文件可能不完整或不是有效的 PDF，请重新下载或换一个文件。": [
     "app/workflowjobs.py:38"
   ],
   "无法打开功能全览。请检查安装文件和默认浏览器设置。": [
-    "app/ui.py:3895"
+    "app/ui.py:4211"
   ],
   "无法打开右键入口": [
-    "app/ui.py:7960",
-    "app/ui.py:7968"
+    "app/ui.py:8455",
+    "app/ui.py:8463"
   ],
   "无法打开合并入口": [
     "app/pdfshell.py:161"
@@ -8033,7 +8033,7 @@
     "app/workflowprint.py:276"
   ],
   "无法新建窗口": [
-    "app/ui.py:3946"
+    "app/ui.py:4262"
   ],
   "无法更新已保存的 API Key，原密钥已保留。请重试。": [
     "app/translation/config.py:382"
@@ -8049,7 +8049,7 @@
     "app/imaging.py:201"
   ],
   "无法检查转换页面：{p0}": [
-    "app/ui.py:9120"
+    "app/ui.py:9623"
   ],
   "无法比较": [
     "app/pdfcompareui.py:464",
@@ -8059,7 +8059,7 @@
     "app/translation/config.py:374"
   ],
   "无法直接修改此处文字": [
-    "app/editingui.py:2914"
+    "app/editingui.py:2917"
   ],
   "无法确认对应的标签或列": [
     "app/namedsplitui.py:30",
@@ -8079,11 +8079,11 @@
     "app/translation/client.py:177"
   ],
   "无法识别扫描页": [
-    "app/ui.py:9143",
-    "app/ui.py:9157"
+    "app/ui.py:9646",
+    "app/ui.py:9660"
   ],
   "无法识别此操作，请重新选择拆分或合并。": [
-    "app/ui.py:7960"
+    "app/ui.py:8455"
   ],
   "无法识别页码「{p0}」": [
     "app/workflowmodules.py:117",
@@ -8139,7 +8139,7 @@
     "app/pdfstructure.py:251"
   ],
   "无法调整页面大小": [
-    "app/pagetoolsui.py:406"
+    "app/pagetoolsui.py:419"
   ],
   "无法连接 {p0}，请检查网络后重试，或打开发布页。": [
     "app/updates.py:629"
@@ -8162,7 +8162,7 @@
     "app/settingsui.py:674"
   ],
   "无边框模式": [
-    "app/immersivereading.py:303",
+    "app/immersivereading.py:305",
     "app/shortcutcommands.py:view.borderless",
     "app/shortcutcommands.py:view.borderless"
   ],
@@ -8171,7 +8171,7 @@
     "app/workflow_web/editor.js:900"
   ],
   "无需解密": [
-    "app/ui.py:8438"
+    "app/ui.py:8933"
   ],
   "日期": [
     "app/namingstudio.py:157",
@@ -8229,10 +8229,10 @@
     "app/storageui.py:112"
   ],
   "旧配置本次已读取，但迁移未保存：": [
-    "app/shortcuts.py:199"
+    "app/shortcuts.py:200"
   ],
   "旧阅读快捷键配置无法读取。": [
-    "app/shortcuts.py:157"
+    "app/shortcuts.py:158"
   ],
   "时间": [
     "app/savesettings.py:272"
@@ -8267,13 +8267,13 @@
     "app/settingsui.py:686"
   ],
   "显示或隐藏右侧工具面板": [
-    "app/ui.py:3257"
+    "app/ui.py:3573"
   ],
   "显示或隐藏右侧文档翻译面板": [
-    "app/ui.py:3266"
+    "app/ui.py:3582"
   ],
   "显示或隐藏左侧页面栏": [
-    "app/ui.py:3250"
+    "app/ui.py:3566"
   ],
   "显示水平参考线": [
     "app/deskewui.py:58"
@@ -8282,8 +8282,8 @@
     "app/colorcleanupui.py:1011"
   ],
   "显示阅读悬浮球": [
+    "app/readingsettings.py:61",
     "app/readingsettings.py:63",
-    "app/readingsettings.py:65",
     "app/shortcutcommands.py:view.toggle_orb",
     "app/shortcutcommands.py:view.toggle_orb"
   ],
@@ -8329,8 +8329,8 @@
   ],
   "更多操作": [
     "app/shortcutui.py:245",
-    "app/ui.py:5061",
-    "app/ui.py:5062",
+    "app/ui.py:5464",
+    "app/ui.py:5465",
     "app/workflow_web/editor.js:551"
   ],
   "更多设置": [
@@ -8385,7 +8385,7 @@
     "app/shortcutcommands.py:updates.lanzou"
   ],
   "更新尚未安装，可稍后从更新窗口继续。": [
-    "app/ui.py:9303"
+    "app/ui.py:9806"
   ],
   "更新设置": [
     "app/settingsui.py:1088",
@@ -8406,7 +8406,7 @@
     "app/workflow_web/editor.js:749"
   ],
   "最后一页": [
-    "app/ui.py:4848",
+    "app/ui.py:5251",
     "app/shortcutcommands.py:reader.last"
   ],
   "最多 64 套方案。": [
@@ -8414,7 +8414,7 @@
     "app/namingstudio.py:1608"
   ],
   "最多固定 9 份文件": [
-    "app/recentui.py:1320"
+    "app/recentui.py:1568"
   ],
   "最多提取": [
     "app/namingstudio.py:172"
@@ -8423,28 +8423,28 @@
     "app/settingsui.py:605"
   ],
   "最大化": [
-    "app/ui.py:2550",
-    "app/ui.py:5746"
+    "app/ui.py:2859",
+    "app/ui.py:6156"
   ],
   "最小": [
     "app/settingsui.py:605"
   ],
   "最小化": [
-    "app/ui.py:2549"
+    "app/ui.py:2858"
   ],
   "最少位数": [
     "app/workflow_web/editor.js:1620"
   ],
   "最近阅读": [
-    "app/recentui.py:1250"
+    "app/recentui.py:1487"
   ],
   "最近阅读记录": [
-    "app/recentui.py:1385",
+    "app/recentui.py:1633",
     "app/shortcutcommands.py:file.recent",
     "app/shortcutcommands.py:file.recent"
   ],
   "最近阅读记录…": [
-    "app/ui.py:3610"
+    "app/ui.py:3926"
   ],
   "最近阅读记录窗口": [
     "app/shortcutcommands.py:history.open",
@@ -8455,7 +8455,7 @@
     "app/shortcutcommands.py:history.clear"
   ],
   "最近阅读，单击打开，最多显示 10 条": [
-    "app/recentui.py:1276"
+    "app/recentui.py:1513"
   ],
   "有冲突": [
     "app/shortcutui.py:145"
@@ -8507,7 +8507,7 @@
     "app/readaloudui.py:20",
     "app/readaloudui.py:243",
     "app/toolbarsettings.py:51",
-    "app/ui.py:4151"
+    "app/ui.py:4467"
   ],
   "朗读完成": [
     "app/readaloudui.py:623"
@@ -8518,17 +8518,17 @@
   ],
   "未保存": [
     "app/namingstudio.py:1231",
-    "app/ui.py:5467"
+    "app/ui.py:5872"
   ],
   "未保存 · 保存为新文件": [
-    "app/ui.py:4610"
+    "app/ui.py:5013"
   ],
   "未保存的文件": [
     "app/workflow_web/editor.js:1958"
   ],
   "未保存的更改": [
-    "app/editingui.py:1879",
-    "app/ui.py:7310"
+    "app/editingui.py:1882",
+    "app/ui.py:7805"
   ],
   "未加密": [
     "app/signatureui.py:105"
@@ -8560,18 +8560,18 @@
   ],
   "未命名": [
     "app/savesettings.py:319",
-    "app/ui.py:2530",
-    "app/ui.py:5446",
+    "app/ui.py:2839",
+    "app/ui.py:5851",
     "app/workflow.py:40",
     "app/workflowmodules.py:241",
     "app/workflow_web/editor.js:72"
   ],
   "未命名.pdf": [
-    "app/ui.py:8789"
+    "app/ui.py:9292"
   ],
   "未命名文档": [
-    "app/ui.py:2669",
-    "app/ui.py:4594"
+    "app/ui.py:2978",
+    "app/ui.py:4997"
   ],
   "未处理": [
     "app/wordui.py:881",
@@ -8579,7 +8579,7 @@
     "app/wordui.py:907"
   ],
   "未安装 OCR 包，本次转换未开始。": [
-    "app/ui.py:9153"
+    "app/ui.py:9656"
   ],
   "未安装语音包": [
     "app/voicepackui.py:58"
@@ -8628,7 +8628,7 @@
     "app/pdfcontentcompareui.py:384"
   ],
   "未找到需要删除的同组文本框。": [
-    "app/editingui.py:2082"
+    "app/editingui.py:2085"
   ],
   "未提供": [
     "app/signatureui.py:131",
@@ -8653,7 +8653,7 @@
     "app/wordui.py:783"
   ],
   "未检测到表格": [
-    "app/ui.py:9238"
+    "app/ui.py:9741"
   ],
   "未绑定": [
     "app/namingstudio.py:1461",
@@ -8661,10 +8661,10 @@
     "app/namingstudio.py:1392"
   ],
   "未能启动更新": [
-    "app/ui.py:9332"
+    "app/ui.py:9835"
   ],
   "未能在所选页面插入文本框。": [
-    "app/editingui.py:2498"
+    "app/editingui.py:2501"
   ],
   "未能复制密码，请手动输入：{p0}。": [
     "app/updateui.py:42"
@@ -8686,7 +8686,7 @@
     "app/namingdiagnostics.py:22"
   ],
   "未选中文字，请拖动框选文字。": [
-    "app/editingui.py:3552"
+    "app/editingui.py:3555"
   ],
   "未选择笔迹颜色，可点选颜色、取色或直接手工擦除": [
     "app/colorcleanupui.py:1425"
@@ -8729,10 +8729,10 @@
     "app/translation/config.py:167"
   ],
   "本机处理": [
-    "app/ui.py:4623"
+    "app/ui.py:5026"
   ],
   "本机处理文件，在线翻译会发送待译文字": [
-    "app/recentui.py:1295"
+    "app/recentui.py:1532"
   ],
   "本机接口": [
     "app/translation/ui.py:2424"
@@ -8753,9 +8753,9 @@
     "app/printing.py:1998"
   ],
   "本次操作未应用": [
-    "app/editingui.py:2095",
-    "app/editingui.py:2914",
-    "app/editingui.py:3686"
+    "app/editingui.py:2098",
+    "app/editingui.py:2917",
+    "app/editingui.py:3689"
   ],
   "本次未检出正文修改": [
     "app/pdfcontentcompareui.py:307",
@@ -8771,11 +8771,11 @@
     "app/translation/ui.py:3254"
   ],
   "本次运行隐藏悬浮球": [
-    "app/readingsettings.py:61",
+    "app/readingsettings.py:59",
     "app/shortcutcommands.py:reader.hide_orb"
   ],
   "本窗口已隐藏阅读悬浮球，可在“视图 → 显示阅读悬浮球”中重新勾选。": [
-    "app/readingsettings.py:186"
+    "app/readingsettings.py:184"
   ],
   "本页 {p0} 个水印（含边缘部分） · ": [
     "app/watermarkui.py:827"
@@ -8811,7 +8811,7 @@
     "app/workflow_web/editor.js:1521"
   ],
   "来源工作区已改变，请重新选择合并文件。": [
-    "app/ui.py:7907"
+    "app/ui.py:8402"
   ],
   "来源或预览状态已变化，请重新比较": [
     "app/pdfcontentcompareui.py:371"
@@ -8824,7 +8824,7 @@
     "app/pdfcompareui.py:489"
   ],
   "来源文档": [
-    "app/ui.py:7842"
+    "app/ui.py:8337"
   ],
   "松开鼠标放置选区，按 Esc 取消这次移动。": [
     "app/annotcropui.py:488"
@@ -8845,8 +8845,8 @@
   "查找功能": [
     "app/commandui.py:24",
     "app/commandui.py:38",
-    "app/recentui.py:904",
-    "app/ui.py:3804",
+    "app/recentui.py:997",
+    "app/ui.py:4120",
     "app/shortcutcommands.py:app.find_command"
   ],
   "查看": [
@@ -8871,13 +8871,13 @@
     "app/workflowui.py:139"
   ],
   "查看和管理最近 50 条记录": [
-    "app/recentui.py:1262"
+    "app/recentui.py:1499"
   ],
   "查看常用快捷键与自定义状态，进入完整按键管理": [
     "app/settingsui.py:45"
   ],
   "查看拖入文件、缩放、移动页面与侧栏的常用操作": [
-    "app/ui.py:3789"
+    "app/ui.py:4105"
   ],
   "查看整页": [
     "app/pdfcontentcompareui.py:129",
@@ -8893,7 +8893,7 @@
     "app/pdfcontentcompareui.py:67"
   ],
   "查看新版本的更新内容": [
-    "app/ui.py:3584"
+    "app/ui.py:3900"
   ],
   "查看旧备份": [
     "app/storageui.py:204",
@@ -8902,7 +8902,7 @@
     "app/shortcutcommands.py:storage.backups"
   ],
   "查看更新 {p0}": [
-    "app/ui.py:4052"
+    "app/ui.py:4368"
   ],
   "查看更新内容": [
     "app/aboutui.py:317",
@@ -8922,10 +8922,10 @@
     "app/shortcutcommands.py:cleanup.cleaned"
   ],
   "查看版本、检查更新、项目地址与赞赏信息": [
-    "app/ui.py:3795"
+    "app/ui.py:4111"
   ],
   "查看版本、项目地址与赞赏信息": [
-    "app/ui.py:3100"
+    "app/ui.py:3417"
   ],
   "查看结果": [
     "app/batchresults.py:41",
@@ -8943,7 +8943,7 @@
     "app/outputui.py:61"
   ],
   "查看／修改批注备注": [
-    "app/editingui.py:2291",
+    "app/editingui.py:2294",
     "app/shortcutcommands.py:annotation.note_text"
   ],
   "查看／微调识别原文": [
@@ -8976,7 +8976,7 @@
     "app/editingui.py:1239"
   ],
   "样式设置作用于当前框选的已有文字；可直接应用，无需重新输入": [
-    "app/editingui.py:3195"
+    "app/editingui.py:3198"
   ],
   "样本 PDF": [
     "app/workflownaming.py:311",
@@ -9023,19 +9023,19 @@
     "app/translation/ui.py:1598"
   ],
   "框选原文、图表或扫描区域，自动提取文字或本地 OCR 并翻译": [
-    "app/ui.py:3661"
+    "app/ui.py:3977"
   ],
   "框选原文，连同批注说明复制或保存为图片": [
-    "app/ui.py:3654"
+    "app/ui.py:3970"
   ],
   "框选原文，连同批注说明直接复制为图片，不打开预览": [
-    "app/ui.py:3657"
+    "app/ui.py:3973"
   ],
   "框选后，这里会显示保存效果。": [
     "app/annotcropui.py:389"
   ],
   "框选图片": [
-    "app/ui.py:3651",
+    "app/ui.py:3967",
     "app/shortcutcommands.py:reader.capture",
     "app/shortcutcommands.py:reader.capture_copy"
   ],
@@ -9048,7 +9048,7 @@
     "app/shortcutcommands.py:capture.again"
   ],
   "框选并复制图片": [
-    "app/ui.py:3655",
+    "app/ui.py:3971",
     "app/shortcutcommands.py:reader.capture_copy",
     "app/shortcutcommands.py:reader.capture_copy"
   ],
@@ -9070,7 +9070,7 @@
     "app/translation/ui.py:3496"
   ],
   "框选翻译…": [
-    "app/ui.py:3659"
+    "app/ui.py:3975"
   ],
   "框选自动清理范围，其他区域保留；按住 Alt 可临时取色": [
     "app/colorcleanupui.py:1281"
@@ -9079,7 +9079,7 @@
     "app/pagecropui.py:158"
   ],
   "检查 Excel 转换页面": [
-    "app/ui.py:9112"
+    "app/ui.py:9615"
   ],
   "检查更新": [
     "app/aboutui.py:321",
@@ -9127,13 +9127,13 @@
     "app/workflowtransfer.py:152"
   ],
   "模糊强度": [
-    "app/editingui.py:1649",
+    "app/editingui.py:1652",
     "app/mosaicui.py:132"
   ],
   "横向": [
     "app/pagesplitui.py:277",
     "app/pagesplitui.py:549",
-    "app/pagetoolsui.py:264",
+    "app/pagetoolsui.py:277",
     "app/printing.py:1114",
     "app/printing.py:2269",
     "app/printing.py:2271",
@@ -9165,7 +9165,7 @@
     "app/workflowcommit.py:56"
   ],
   "正在保存，请在保存结束后切换或打开文档。": [
-    "app/ui.py:7408"
+    "app/ui.py:7903"
   ],
   "正在停止，原图保留…": [
     "app/imagequick.py:293"
@@ -9184,7 +9184,7 @@
     "app/scanwhiteui.py:667"
   ],
   "正在准备工作簿": [
-    "app/ui.py:2060"
+    "app/ui.py:2322"
   ],
   "正在准备当前页文字…": [
     "app/textselection.py:170",
@@ -9195,7 +9195,7 @@
     "app/readaloudui.py:520"
   ],
   "正在准备转换页面...": [
-    "app/ui.py:2022"
+    "app/ui.py:2284"
   ],
   "正在准备页面…": [
     "app/compressionpreview.py:420",
@@ -9206,8 +9206,8 @@
   ],
   "正在准备预览…": [
     "app/compressionpreview.py:113",
-    "app/editingui.py:2380",
-    "app/editingui.py:3768",
+    "app/editingui.py:2383",
+    "app/editingui.py:3771",
     "app/mosaicui.py:91"
   ],
   "正在分析第 {p0} 页版面与段落…": [
@@ -9236,18 +9236,18 @@
     "app/progress.py:172"
   ],
   "正在取消转换，结束后可关闭窗口": [
-    "app/ui.py:9314"
+    "app/ui.py:9817"
   ],
   "正在后台处理，可以继续阅读 PDF。": [
     "app/workflow_web/editor.js:1946"
   ],
   "正在启动更新安装程序": [
-    "app/ui.py:9329"
+    "app/ui.py:9832"
   ],
   "正在处理本次操作，请稍候。": [
-    "app/editingui.py:2418",
-    "app/editingui.py:2049",
-    "app/editingui.py:3593"
+    "app/editingui.py:2421",
+    "app/editingui.py:2052",
+    "app/editingui.py:3596"
   ],
   "正在处理第 {p0} 页": [
     "app/namingstudio.py:872",
@@ -9259,8 +9259,8 @@
     "app/progress.py:101"
   ],
   "正在打开 PDF": [
-    "app/ui.py:4007",
-    "app/ui.py:6917",
+    "app/ui.py:4323",
+    "app/ui.py:7394",
     "app/workflowjobs.py:195",
     "app/workflownaming.py:106",
     "app/workflowprint.py:93",
@@ -9268,21 +9268,21 @@
   ],
   "正在打开 PDF…": [
     "app/printing.py:1653",
-    "app/ui.py:4883"
+    "app/ui.py:5286"
   ],
   "正在打开 PDF…\n{p0}": [
-    "app/ui.py:6315"
+    "app/ui.py:6791"
   ],
   "正在打开 · {p0}": [
     "app/printing.py:1634",
-    "app/ui.py:5456",
-    "app/ui.py:8038"
+    "app/ui.py:5861",
+    "app/ui.py:8533"
   ],
   "正在打开…": [
     "app/printing.py:1695",
     "app/printing.py:1504",
     "app/printing.py:1593",
-    "app/ui.py:4602"
+    "app/ui.py:5005"
   ],
   "正在提取框选区域文字（扫描区将自动尝试本地 OCR）…": [
     "app/translation/ui.py:3499"
@@ -9330,7 +9330,7 @@
     "app/signatureui.py:15"
   ],
   "正在检查原文件保护信息": [
-    "app/ui.py:8180"
+    "app/ui.py:8675"
   ],
   "正在检查图片文字 · 第 {p0}/{p1} 页": [
     "app/ocr/word_scan.py:323"
@@ -9354,13 +9354,13 @@
     "app/translation/ui.py:987"
   ],
   "正在渲染页面": [
-    "app/ui.py:3558",
-    "app/ui.py:4007",
-    "app/ui.py:6932",
-    "app/ui.py:6938"
+    "app/ui.py:3874",
+    "app/ui.py:4323",
+    "app/ui.py:7409",
+    "app/ui.py:7415"
   ],
   "正在生成清晰预览…": [
-    "app/arrangepreview.py:197",
+    "app/arrangepreview.py:223",
     "app/exportdialogs.py:339"
   ],
   "正在生成清理预览…": [
@@ -9373,8 +9373,8 @@
   ],
   "正在生成缩略图": [
     "app/fileorderui.py:95",
-    "app/ui.py:4007",
-    "app/ui.py:6924"
+    "app/ui.py:4323",
+    "app/ui.py:7401"
   ],
   "正在生成预览…": [
     "app/compression.py:447",
@@ -9467,7 +9467,7 @@
     "app/outputui.py:229"
   ],
   "正文显示效果\n纸序 PDF · Aa 0123456789": [
-    "app/readingcolors.py:265"
+    "app/readingcolors.py:315"
   ],
   "正面{p0}，背面{p1}": [
     "app/printing.py:2272"
@@ -9529,11 +9529,11 @@
     "app/attachmentui.py:223"
   ],
   "此链接类型暂不支持打开": [
-    "app/readerinteraction.py:263"
+    "app/readerinteraction.py:293"
   ],
   "此链接类型暂不支持打开。": [
-    "app/readerinteraction.py:186",
-    "app/readerinteraction.py:200"
+    "app/readerinteraction.py:216",
+    "app/readerinteraction.py:230"
   ],
   "此页无法生成预览，请尝试其他页或稍后重试。": [
     "app/watermarkui.py:739"
@@ -9711,7 +9711,7 @@
     "app/watermarkui.py:123"
   ],
   "水印…": [
-    "app/ui.py:3705"
+    "app/ui.py:4021"
   ],
   "水印宽度占页面宽度的比例": [
     "app/watermarkui.py:206"
@@ -9742,10 +9742,10 @@
     "app/shortcutcommands.py:watermark.nudge_down_fast"
   ],
   "水印请在「工具 → 水印」中调整。": [
-    "app/editingui.py:3703"
+    "app/editingui.py:3706"
   ],
   "水印请在「工具 → 水印」中选择后调整或删除。": [
-    "app/editingui.py:1837",
+    "app/editingui.py:1840",
     "app/pdfedits.py:1161"
   ],
   "水印页码范围": [
@@ -9819,8 +9819,8 @@
     "app/namingdiagnostics.py:26"
   ],
   "沿用原字体": [
-    "app/editingui.py:3228",
-    "app/editingui.py:3230"
+    "app/editingui.py:3231",
+    "app/editingui.py:3233"
   ],
   "沿用配置里的命名格式": [
     "app/workflow_web/editor.js:147"
@@ -9861,7 +9861,7 @@
     "app/workflow_web/editor.js:1255"
   ],
   "浅绿纸面": [
-    "app/readingcolors.py:216"
+    "app/readingcolors.py:266"
   ],
   "浅色笔迹识别强度": [
     "app/colorcleanupui.py:1004"
@@ -9892,7 +9892,7 @@
     "app/themes.py:night"
   ],
   "深色阅读": [
-    "app/readingcolors.py:217"
+    "app/readingcolors.py:267"
   ],
   "混合": [
     "app/namingcomposer.py:291"
@@ -9915,7 +9915,7 @@
     "app/editingui.py:310"
   ],
   "添加便签": [
-    "app/editingui.py:2241",
+    "app/editingui.py:2244",
     "app/textselection.py:461"
   ],
   "添加到方案": [
@@ -10061,7 +10061,7 @@
     "app/shortcutcommands.py:cleanup.blue"
   ],
   "清理记录后仍可打开原文件。": [
-    "app/recentui.py:1464"
+    "app/recentui.py:1712"
   ],
   "清空": [
     "app/exportdialogs.py:298",
@@ -10093,12 +10093,12 @@
     "app/shortcutcommands.py:cleanup.clear_manual"
   ],
   "清空记录": [
-    "app/recentui.py:1448",
+    "app/recentui.py:1696",
     "app/shortcutcommands.py:history.clear",
     "app/shortcutcommands.py:history.clear"
   ],
   "清空阅读记录": [
-    "app/recentui.py:1518"
+    "app/recentui.py:1766"
   ],
   "清除已存密钥": [
     "app/translation/ui.py:745"
@@ -10107,7 +10107,7 @@
     "app/colorcleanupui.py:1009"
   ],
   "源 PDF 在检查后发生变化，请重新打开后再转换。": [
-    "app/ui.py:2013",
+    "app/ui.py:2275",
     "app/workflowjobs.py:328",
     "app/workflowjobs.py:217"
   ],
@@ -10119,7 +10119,7 @@
     "app/contextmenuui.py:30"
   ],
   "滚轮查看上下页。只处理所选范围，内容等比居中，可能留白；可撤销，保存时另存副本。": [
-    "app/pagetoolsui.py:286"
+    "app/pagetoolsui.py:299"
   ],
   "满足任一": [
     "app/workflow_web/editor.js:1501"
@@ -10138,7 +10138,7 @@
     "app/workflow_web/editor.js:1278"
   ],
   "点一下添加便签；Esc 取消工具。": [
-    "app/editingui.py:1616"
+    "app/editingui.py:1619"
   ],
   "点击“统计用量”查看当前组件、可清理缓存和旧备份的占用空间。": [
     "app/storageui.py:197"
@@ -10153,11 +10153,11 @@
     "app/colorcleanupui.py:1280"
   ],
   "点击或框选一行可见文字来修改。扫描图片上的文字可转 Word 编辑。": [
-    "app/editingui.py:1612"
+    "app/editingui.py:1615"
   ],
   "点击朗读，右键下载或切换音色": [
     "app/readaloudui.py:244",
-    "app/ui.py:4153"
+    "app/ui.py:4469"
   ],
   "点击检查最新正式版。": [
     "app/updates.py:314",
@@ -10173,7 +10173,7 @@
     "app/namingdiagnostics.py:124"
   ],
   "点击选文件可先预览": [
-    "app/recentui.py:538"
+    "app/recentui.py:577"
   ],
   "点击链接跳转；拖动选择文字；": [
     "app/textselection.py:77"
@@ -10213,7 +10213,7 @@
     "app/settingsui.py:46"
   ],
   "版面与旋转": [
-    "app/ui.py:3682"
+    "app/ui.py:3998"
   ],
   "特别鸣谢": [
     "app/aboutui.py:460"
@@ -10226,7 +10226,7 @@
     "app/workflowreview.py:237"
   ],
   "独立图片工具": [
-    "app/ui.py:3737"
+    "app/ui.py:4053"
   ],
   "独立管理密码": [
     "app/exportdialogs.py:122"
@@ -10284,7 +10284,7 @@
   ],
   "界面主题": [
     "app/settingsui.py:745",
-    "app/ui.py:3756",
+    "app/ui.py:4072",
     "app/shortcutcommands.py:theme.graphite",
     "app/shortcutcommands.py:theme.forest",
     "app/shortcutcommands.py:theme.mountain",
@@ -10292,13 +10292,13 @@
     "app/shortcutcommands.py:theme.night"
   ],
   "界面主题，当前为{p0}": [
-    "app/ui.py:3999"
+    "app/ui.py:4315"
   ],
   "界面主题：{p0}": [
     "app/settingsui.py:759"
   ],
   "界面主题：{p0}，点击切换": [
-    "app/ui.py:3998"
+    "app/ui.py:4314"
   ],
   "界面字号": [
     "app/settingsui.py:615"
@@ -10310,7 +10310,7 @@
     "app/settingsui.py:610"
   ],
   "界面已恢复默认，文档与存储设置保留。": [
-    "app/ui.py:3527"
+    "app/ui.py:3843"
   ],
   "界面语言": [
     "app/languageui.py:19",
@@ -10325,7 +10325,7 @@
     "app/shortcutcommands.py:app.language"
   ],
   "留空使用所选页面，或输入页码范围。": [
-    "app/ui.py:5194"
+    "app/ui.py:5599"
   ],
   "白色": [
     "app/colorcleanupui.py:988"
@@ -10340,7 +10340,7 @@
     "app/shortcutcommands.py:document.seam_stamp"
   ],
   "盖章…": [
-    "app/ui.py:3706"
+    "app/ui.py:4022"
   ],
   "盖章方式": [
     "app/seamstampui.py:204",
@@ -10379,7 +10379,7 @@
     "app/editingui.py:332"
   ],
   "目标位置已有 {p0} 个同名文件。": [
-    "app/ui.py:9060"
+    "app/ui.py:9563"
   ],
   "目标文件": [
     "app/savesettings.py:120",
@@ -10392,16 +10392,16 @@
     "app/workflowreview.py:905"
   ],
   "目标纸张大小": [
-    "app/pagetoolsui.py:246"
+    "app/pagetoolsui.py:259"
   ],
   "目标页已删除；撤销删除可恢复跳转。": [
     "app/editingui.py:400"
   ],
   "目标页面宽度": [
-    "app/pagetoolsui.py:268"
+    "app/pagetoolsui.py:281"
   ],
   "目标页面高度": [
-    "app/pagetoolsui.py:269"
+    "app/pagetoolsui.py:282"
   ],
   "直接使用": [
     "app/quickstartui.py:139"
@@ -10413,7 +10413,7 @@
     "app/workflow_web/editor.js:1647"
   ],
   "直接打印": [
-    "app/recentui.py:450",
+    "app/recentui.py:489",
     "app/workflowlibrary.py:261",
     "app/workflowui.py:470",
     "app/workflowui.py:474",
@@ -10426,7 +10426,7 @@
     "app/namingstudio.py:1421"
   ],
   "直接转换可能无法提取这些页面的表格和可编辑文字。可先在本机识别，原 PDF 不会改动。": [
-    "app/ui.py:9128"
+    "app/ui.py:9631"
   ],
   "直线": [
     "app/annotationui.py:119",
@@ -10476,7 +10476,7 @@
     "app/savesettings.py:210"
   ],
   "确认并另存副本": [
-    "app/ui.py:8237",
+    "app/ui.py:8732",
     "app/workflowcommit.py:36"
   ],
   "确认当前页方向": [
@@ -10541,7 +10541,7 @@
     "app/ocrui.py:326"
   ],
   "磁盘文件已有变化；当前标签保留未保存修改。请先另存副本，再关闭并重新打开文件。": [
-    "app/ui.py:7591"
+    "app/ui.py:8086"
   ],
   "示例：{p0}": [
     "app/settingsui.py:866"
@@ -10566,7 +10566,7 @@
     "app/shortcutcommands.py:annotation.move"
   ],
   "移动批注": [
-    "app/editingui.py:2298"
+    "app/editingui.py:2301"
   ],
   "移动文本框": [
     "app/textboxui.py:163",
@@ -10576,7 +10576,7 @@
     "app/shortcutcommands.py:cleanup.move"
   ],
   "移至新窗口": [
-    "app/ui.py:2709"
+    "app/ui.py:3018"
   ],
   "移除": [
     "app/contextmenuui.py:52",
@@ -10595,7 +10595,7 @@
     "app/shortcutcommands.py:import_images.remove"
   ],
   "移除所选": [
-    "app/recentui.py:1446",
+    "app/recentui.py:1694",
     "app/wordui.py:251",
     "app/shortcutcommands.py:history.remove"
   ],
@@ -10661,7 +10661,7 @@
     "app/workflow.py:484"
   ],
   "第 ": [
-    "app/pagetoolsui.py:257"
+    "app/pagetoolsui.py:270"
   ],
   "第 1 / 1 张纸": [
     "app/printing.py:1409"
@@ -10696,17 +10696,17 @@
     "app/pdfcontentcompareui.py:292",
     "app/pdfcontentcompareui.py:384",
     "app/recentui.py:189",
-    "app/recentui.py:1188",
-    "app/recentui.py:1370",
+    "app/recentui.py:1425",
+    "app/recentui.py:1618",
     "app/workflowreview.py:112",
     "app/workflowreview.py:415",
     "app/workflowreview.py:273"
   ],
   "第 {p0} 页 / 表格 {p1}：{p2}": [
-    "app/ui.py:9258"
+    "app/ui.py:9761"
   ],
   "第 {p0} 页 · {p1}": [
-    "app/pagetoolsui.py:372",
+    "app/pagetoolsui.py:385",
     "app/pdfio.py:681",
     "app/scanwhiteui.py:519"
   ],
@@ -10729,7 +10729,7 @@
     "app/translation/ui.py:2634"
   ],
   "第 {p0} 页前": [
-    "app/ui.py:1172"
+    "app/ui.py:1313"
   ],
   "第 {p0} 页按阅读顺序共 {p1} 段": [
     "app/translation/ui.py:2636"
@@ -10750,7 +10750,7 @@
     "app/translation/ui.py:3638"
   ],
   "第 {p0} 页：{p1}": [
-    "app/pagetoolsui.py:370",
+    "app/pagetoolsui.py:383",
     "app/pdfio.py:688"
   ],
   "第{p0}页": [
@@ -10762,7 +10762,7 @@
     "app/pagesplitui.py:433"
   ],
   "第一页": [
-    "app/ui.py:4828",
+    "app/ui.py:5231",
     "app/shortcutcommands.py:reader.first"
   ],
   "第二条分割线的位置": [
@@ -10783,7 +10783,7 @@
     "app/shortcutcommands.py:document.signature"
   ],
   "签名与保护信息…": [
-    "app/ui.py:3713"
+    "app/ui.py:4029"
   ],
   "签名与保护信息窗口": [
     "app/shortcutcommands.py:signature.locate",
@@ -10794,7 +10794,7 @@
     "app/shortcutcommands.py:signature.raster"
   ],
   "签名原件只读。可编辑副本保留签名外观，原数字签名效力不会保留。": [
-    "app/ui.py:5282"
+    "app/ui.py:5687"
   ],
   "签名声明与检查原因详情": [
     "app/signatureui.py:56"
@@ -10857,13 +10857,13 @@
     "app/editingui.py:1308",
     "app/editingui.py:1383",
     "app/editingui.py:1384",
-    "app/editingui.py:2293"
+    "app/editingui.py:2296"
   ],
   "箭头高级设置…": [
-    "app/editingui.py:2294"
+    "app/editingui.py:2297"
   ],
   "米色纸面": [
-    "app/readingcolors.py:215"
+    "app/readingcolors.py:265"
   ],
   "类型": [
     "app/namingstudio.py:157",
@@ -10874,7 +10874,7 @@
     "app/namingdiagnostics.py:25"
   ],
   "粘贴为页面": [
-    "app/ui.py:3643",
+    "app/ui.py:3959",
     "app/shortcutcommands.py:edit.paste_pages",
     "app/shortcutcommands.py:edit.paste_pages"
   ],
@@ -10882,13 +10882,13 @@
     "app/translation/ui.py:884"
   ],
   "粘贴位置：{p0} · 粘贴为页面": [
-    "app/ui.py:1173"
+    "app/ui.py:1314"
   ],
   "粘贴图片为页面": [
-    "app/ui.py:7770"
+    "app/ui.py:8265"
   ],
   "粘贴已取消，页面未改变。": [
-    "app/ui.py:7784"
+    "app/ui.py:8279"
   ],
   "系统临时": [
     "app/storageui.py:223"
@@ -10914,7 +10914,7 @@
   "红色": [
     "app/arrowstyleui.py:101",
     "app/colorcleanupui.py:921",
-    "app/editingui.py:2153"
+    "app/editingui.py:2156"
   ],
   "纯色遮盖": [
     "app/mosaic.py:12"
@@ -10922,7 +10922,7 @@
   "纵向": [
     "app/pagesplitui.py:276",
     "app/pagesplitui.py:549",
-    "app/pagetoolsui.py:263",
+    "app/pagetoolsui.py:276",
     "app/printing.py:1114",
     "app/printing.py:2269",
     "app/printing.py:2271",
@@ -10942,7 +10942,7 @@
   ],
   "纸张大小": [
     "app/commandui.py:90",
-    "app/pagetoolsui.py:253",
+    "app/pagetoolsui.py:266",
     "app/printing.py:1903",
     "app/printing.py:1909",
     "app/workflow_web/editor.js:877"
@@ -10950,7 +10950,7 @@
   "纸张方向": [
     "app/outputui.py:225",
     "app/pagesplitui.py:283",
-    "app/pagetoolsui.py:265",
+    "app/pagetoolsui.py:278",
     "app/printing.py:2264",
     "app/printing.py:1109",
     "app/printing.py:1906",
@@ -10963,7 +10963,7 @@
     "app/scanwhiteui.py:514"
   ],
   "纸面底色": [
-    "app/readingcolors.py:243"
+    "app/readingcolors.py:293"
   ],
   "线型": [
     "app/arrowstyleui.py:180"
@@ -11021,14 +11021,14 @@
     "app/workflow_web/editor.js:1986"
   ],
   "继续阅读": [
-    "app/recentui.py:1396"
+    "app/recentui.py:1644"
   ],
   "续页无表头时沿用上一页的列": [
     "app/namingstudio.py:237"
   ],
   "绿色": [
     "app/arrowstyleui.py:102",
-    "app/editingui.py:2153"
+    "app/editingui.py:2156"
   ],
   "绿色版": [
     "app/contextmenuui.py:30"
@@ -11048,7 +11048,7 @@
   ],
   "编辑": [
     "app/quickstartui.py:70",
-    "app/ui.py:3631",
+    "app/ui.py:3947",
     "app/shortcutcommands.py:edit.undo",
     "app/shortcutcommands.py:edit.undo",
     "app/shortcutcommands.py:edit.redo",
@@ -11081,14 +11081,14 @@
     "app/shortcutcommands.py:image.delete"
   ],
   "编辑副本": [
-    "app/ui.py:8491",
-    "app/ui.py:8494"
+    "app/ui.py:8986",
+    "app/ui.py:8989"
   ],
   "编辑器已停止。只能将已同步的步骤另存为新流程，原流程会保留。": [
     "app/workflowui.py:1006"
   ],
   "编辑文本框": [
-    "app/editingui.py:2289"
+    "app/editingui.py:2292"
   ],
   "编辑方案": [
     "app/namingstudio.py:1239"
@@ -11100,9 +11100,9 @@
     "app/colorcleanupui.py:940",
     "app/pdfcontentcompareui.py:133",
     "app/printing.py:1398",
-    "app/ui.py:4856",
-    "app/ui.py:4959",
-    "app/ui.py:5071",
+    "app/ui.py:5259",
+    "app/ui.py:5362",
+    "app/ui.py:5474",
     "app/shortcutcommands.py:view.zoom_out",
     "app/shortcutcommands.py:view.zoom_out",
     "app/shortcutcommands.py:print.zoom_out",
@@ -11250,7 +11250,7 @@
     "app/translation/client.py:337"
   ],
   "翻译面板": [
-    "app/ui.py:3261",
+    "app/ui.py:3577",
     "app/shortcutcommands.py:view.translation",
     "app/shortcutcommands.py:view.translation"
   ],
@@ -11360,7 +11360,7 @@
   ],
   "自定义工具栏": [
     "app/toolbarsettings.py:23",
-    "app/ui.py:3781"
+    "app/ui.py:4097"
   ],
   "自定义比例": [
     "app/printing.py:1917",
@@ -11373,9 +11373,9 @@
   "自定义颜色": [
     "app/arrowstyleui.py:218",
     "app/arrowstyleui.py:360",
-    "app/editingui.py:2153",
-    "app/readingcolors.py:217",
-    "app/readingcolors.py:320"
+    "app/editingui.py:2156",
+    "app/readingcolors.py:267",
+    "app/readingcolors.py:370"
   ],
   "自定义（拖动）": [
     "app/watermarkui.py:226"
@@ -11405,11 +11405,11 @@
     "app/editingui.py:1116"
   ],
   "至少保留 1 页才能保存。": [
-    "app/ui.py:5465",
-    "app/ui.py:7293",
-    "app/ui.py:8763",
-    "app/ui.py:8930",
-    "app/ui.py:5502"
+    "app/ui.py:5870",
+    "app/ui.py:7788",
+    "app/ui.py:9266",
+    "app/ui.py:9433",
+    "app/ui.py:5907"
   ],
   "至少选择 2 份 PDF。": [
     "app/mergeopenui.py:337"
@@ -11488,7 +11488,7 @@
     "app/namingstudio.py:152"
   ],
   "表格导出.xlsx": [
-    "app/ui.py:9163"
+    "app/ui.py:9666"
   ],
   "表格排版无法读取，已按普通文字复制。": [
     "app/textselection.py:381"
@@ -11522,7 +11522,7 @@
     "app/savesettings.py:109"
   ],
   "覆盖": [
-    "app/ui.py:9062"
+    "app/ui.py:9565"
   ],
   "覆盖到": [
     "app/mergeopenui.py:236"
@@ -11542,10 +11542,10 @@
   "覆盖源文件": [
     "app/savesettings.py:59",
     "app/settingsui.py:788",
-    "app/ui.py:4618"
+    "app/ui.py:5021"
   ],
   "覆盖现有 Excel？": [
-    "app/ui.py:9194"
+    "app/ui.py:9697"
   ],
   "覆盖目标已改变，请重新选择。": [
     "app/annotcrop.py:312"
@@ -11558,7 +11558,7 @@
   ],
   "视图": [
     "app/toolbarsettings.py:54",
-    "app/ui.py:3741",
+    "app/ui.py:4057",
     "app/shortcutcommands.py:reader.read",
     "app/shortcutcommands.py:reader.read",
     "app/shortcutcommands.py:reader.arrange",
@@ -11636,29 +11636,29 @@
     "app/shortcutcommands.py:reader.next_group"
   ],
   "解密另存": [
-    "app/ui.py:8462",
-    "app/ui.py:8466",
+    "app/ui.py:8957",
+    "app/ui.py:8961",
     "app/shortcutcommands.py:document.decrypt",
     "app/shortcutcommands.py:document.decrypt"
   ],
   "解密另存…": [
-    "app/ui.py:3717",
-    "app/ui.py:5273"
+    "app/ui.py:4033",
+    "app/ui.py:5678"
   ],
   "解密另存完成": [
-    "app/ui.py:8469"
+    "app/ui.py:8964"
   ],
   "解密后另存为无需密码的副本，原加密文件保留；解除权限限制需要管理密码。": [
-    "app/ui.py:5278"
+    "app/ui.py:5683"
   ],
   "解密未完成": [
-    "app/ui.py:8474"
+    "app/ui.py:8969"
   ],
   "解密需要管理密码": [
-    "app/ui.py:8447"
+    "app/ui.py:8942"
   ],
   "触碰左侧边缘展开；取消勾选可固定侧栏，下次打开沿用选择": [
-    "app/immersivereading.py:265"
+    "app/immersivereading.py:267"
   ],
   "计算已取消，原件保留；可重新计算。": [
     "app/compression.py:725",
@@ -11690,7 +11690,7 @@
     "app/workflow_web/editor.js:1257"
   ],
   "设置位置无法写入": [
-    "app/shortcuts.py:254"
+    "app/shortcuts.py:255"
   ],
   "设置分类": [
     "app/settingsui.py:287"
@@ -11703,7 +11703,7 @@
   ],
   "设置已保存并应用。": [
     "app/settingsui.py:514",
-    "app/ui.py:4735"
+    "app/ui.py:5138"
   ],
   "设置已保存，下次翻译时将重试读取 API Key。": [
     "app/translation/ui.py:2877"
@@ -11711,7 +11711,7 @@
   "设置未保存": [
     "app/printing.py:2976",
     "app/savesettings.py:93",
-    "app/ui.py:4242"
+    "app/ui.py:4558"
   ],
   "证书详情：当前版本尚未解析证书，未验证签名有效性。": [
     "app/signatureui.py:135"
@@ -11741,7 +11741,7 @@
     "app/namedsplitui.py:598",
     "app/namingstudio.py:399",
     "app/namingstudio.py:1812",
-    "app/recentui.py:934",
+    "app/recentui.py:1027",
     "app/workflownaming.py:464",
     "app/workflownaming.py:470",
     "app/workflowrun.py:51",
@@ -11751,7 +11751,7 @@
     "app/shortcutcommands.py:scan.named_split"
   ],
   "识别命名并拆分…": [
-    "app/ui.py:3699"
+    "app/ui.py:4015"
   ],
   "识别图像、压缩预览和转换中间文件；任务结束或取消后自动清理。": [
     "app/storageui.py:154"
@@ -11782,7 +11782,7 @@
     "app/searchui.py:133"
   ],
   "识别扫描页 · {p0}": [
-    "app/ui.py:2039"
+    "app/ui.py:2301"
   ],
   "识别指定内容": [
     "app/workflowmodules.py:205"
@@ -11860,13 +11860,13 @@
     "app/__main__.py:190"
   ],
   "请先保存当前文档，再在新窗口中打开。": [
-    "app/ui.py:3952"
+    "app/ui.py:4268"
   ],
   "请先保存或取消正在编辑的便签。": [
-    "app/editingui.py:1861"
+    "app/editingui.py:1864"
   ],
   "请先保存或另存当前 PDF，再导出文字。": [
-    "app/ui.py:8291"
+    "app/ui.py:8786"
   ],
   "请先保存或另存来源文件，再运行工作流。": [
     "app/workflowui.py:46"
@@ -11875,8 +11875,8 @@
     "app/translation/ui.py:963"
   ],
   "请先另存附件，再在新窗口中打开。": [
-    "app/ui.py:2713",
-    "app/ui.py:3955"
+    "app/ui.py:3022",
+    "app/ui.py:4271"
   ],
   "请先在“翻译设置”中填写 API Key。": [
     "app/translation/client.py:256"
@@ -11913,7 +11913,7 @@
   "请先打开 PDF": [
     "app/annotationui.py:81",
     "app/exportdialogs.py:881",
-    "app/ui.py:8625"
+    "app/ui.py:9128"
   ],
   "请先打开 PDF。": [
     "app/rasterui.py:145"
@@ -11925,7 +11925,7 @@
     "app/outputui.py:641"
   ],
   "请先打开加密 PDF。": [
-    "app/ui.py:4510"
+    "app/ui.py:4913"
   ],
   "请先打开要识别的 PDF。": [
     "app/ocrui.py:309"
@@ -11966,8 +11966,8 @@
     "app/workflowreview.py:507"
   ],
   "请先选择页面": [
-    "app/ui.py:7278",
-    "app/ui.py:7290",
+    "app/ui.py:7773",
+    "app/ui.py:7785",
     "app/workflowjobs.py:254",
     "app/workflowjobs.py:324",
     "app/workflowjobs.py:301",
@@ -11984,13 +11984,13 @@
     "app/scanwhiteui.py:685"
   ],
   "请另选一个新文件，以保留本次用过的原件。": [
-    "app/ui.py:8799"
+    "app/ui.py:9302"
   ],
   "请只拖入 PDF 文件。": [
     "app/workflow_web/editor.js:1785"
   ],
   "请在 Windows 设置中将 .pdf 的默认应用选择为「{p0}」": [
-    "app/ui.py:8902"
+    "app/ui.py:9405"
   ],
   "请在「{p0}」中检查能否读到「{p1}」。": [
     "app/workflow.py:261"
@@ -12073,7 +12073,7 @@
     "app/exportdialogs.py:442"
   ],
   "请拖动绘制图形。": [
-    "app/editingui.py:3559"
+    "app/editingui.py:3562"
   ],
   "请指定有效的打印页码范围。": [
     "app/printing.py:2810"
@@ -12125,7 +12125,7 @@
     "app/imagequick.py:254"
   ],
   "请等待当前任务结束后再粘贴页面。": [
-    "app/ui.py:7733"
+    "app/ui.py:8228"
   ],
   "请等待当前文件任务结束，再更改位置或清理文件。": [
     "app/storageui.py:275"
@@ -12134,7 +12134,7 @@
     "app/settingsui.py:434"
   ],
   "请结束或取消转换后再关闭当前文件": [
-    "app/ui.py:7495"
+    "app/ui.py:7990"
   ],
   "请至少分成两页。": [
     "app/pagegeometry.py:26",
@@ -12188,7 +12188,7 @@
     "app/contextmenuui.py:72"
   ],
   "请运行打包后的 {p0}，再从此菜单设置默认应用。": [
-    "app/ui.py:8892"
+    "app/ui.py:9395"
   ],
   "请选择": [
     "app/workflowreview.py:453",
@@ -12207,7 +12207,7 @@
     "app/imaging.py:120"
   ],
   "请选择一个 PDF 进行拆分。": [
-    "app/ui.py:7965"
+    "app/ui.py:8460"
   ],
   "请选择可调整层级的书签。": [
     "app/editingui.py:742"
@@ -12228,20 +12228,20 @@
     "app/colorcleanupui.py:1050"
   ],
   "请选择新的 Excel 文件名，不能覆盖源文档。": [
-    "app/ui.py:9188"
+    "app/ui.py:9691"
   ],
   "请选择方案后重新测试。": [
     "app/namingstudio.py:1060"
   ],
   "请选择有效的 PDF 文件进行合并。": [
-    "app/ui.py:7965"
+    "app/ui.py:8460"
   ],
   "请选择要覆盖的文件": [
     "app/mergeopenui.py:371"
   ],
   "请选择要覆盖的源文件": [
     "app/savesettings.py:115",
-    "app/ui.py:4620"
+    "app/ui.py:5023"
   ],
   "请选择输出文件夹": [
     "app/workflowui.py:390",
@@ -12281,7 +12281,7 @@
     "app/workflow_web/editor.js:1343"
   ],
   "读取图片": [
-    "app/imageui.py:324"
+    "app/imageui.py:337"
   ],
   "读取大纲": [
     "app/readaloudui.py:682"
@@ -12317,12 +12317,12 @@
     "app/workflow_web/editor.js:1304"
   ],
   "调整页面大小": [
-    "app/pagetoolsui.py:239",
+    "app/pagetoolsui.py:252",
     "app/shortcutcommands.py:pages.resize",
     "app/shortcutcommands.py:pages.resize"
   ],
   "调整页面大小…": [
-    "app/ui.py:3685"
+    "app/ui.py:4001"
   ],
   "调整页面配对": [
     "app/pdfcompareui.py:155",
@@ -12337,7 +12337,7 @@
     "app/contributionui.py:58"
   ],
   "贡献者致谢": [
-    "app/ui.py:3791",
+    "app/ui.py:4107",
     "app/shortcutcommands.py:app.contributions",
     "app/shortcutcommands.py:app.contributions"
   ],
@@ -12381,16 +12381,16 @@
     "app/workflow_web/editor.js:878"
   ],
   "跳转到文档内页面": [
-    "app/readerinteraction.py:262"
+    "app/readerinteraction.py:292"
   ],
   "跳转到页码": [
-    "app/ui.py:4833"
+    "app/ui.py:5236"
   ],
   "跳转预览页": [
     "app/compression.py:279"
   ],
   "跳过": [
-    "app/ui.py:9063",
+    "app/ui.py:9566",
     "app/wordui.py:875",
     "app/wordui.py:727"
   ],
@@ -12415,7 +12415,7 @@
     "app/outputui.py:149"
   ],
   "转为 PDF": [
-    "app/ui.py:3722"
+    "app/ui.py:4038"
   ],
   "转为灰度（会移除颜色）": [
     "app/compression.py:168",
@@ -12428,7 +12428,7 @@
     "app/colorcleanupui.py:1001"
   ],
   "转换": [
-    "app/ui.py:3721",
+    "app/ui.py:4037",
     "app/shortcutcommands.py:document.compress_image",
     "app/shortcutcommands.py:document.compress_image",
     "app/shortcutcommands.py:convert.word_pdf",
@@ -12449,29 +12449,29 @@
     "app/shortcutcommands.py:convert.pdf_raster"
   ],
   "转换为 Excel": [
-    "app/ui.py:9079"
+    "app/ui.py:9582"
   ],
   "转换为 Excel · {p0}": [
-    "app/ui.py:2058"
+    "app/ui.py:2320"
   ],
   "转换为 Excel…": [
     "app/exportdialogs.py:903",
-    "app/ui.py:5249"
+    "app/ui.py:5654"
   ],
   "转换失败：{p0}": [
-    "app/ui.py:2075"
+    "app/ui.py:2337"
   ],
   "转换完成！\n已生成：{p0}\n{p1}共提取表格：{p2} 个\n转换摘要：{p3}": [
-    "app/ui.py:9251"
+    "app/ui.py:9754"
   ],
   "转换已被取消": [
-    "app/ui.py:2073"
+    "app/ui.py:2335"
   ],
   "转换提示": [
-    "app/ui.py:9261",
-    "app/ui.py:9120",
-    "app/ui.py:9191",
-    "app/ui.py:9232"
+    "app/ui.py:9764",
+    "app/ui.py:9623",
+    "app/ui.py:9694",
+    "app/ui.py:9735"
   ],
   "转换未启动": [
     "app/wordui.py:867"
@@ -12507,7 +12507,7 @@
     "app/workflow_web/editor.js:34"
   ],
   "输入任意页码，按 Enter 跳转到所在页面组": [
-    "app/ui.py:4668"
+    "app/ui.py:5071"
   ],
   "输入关键词搜索全文；": [
     "app/searchui.py:184"
@@ -12532,14 +12532,14 @@
     "app/extractnameui.py:71"
   ],
   "输入文字，拖动边框移动，拖动控制点调整大小。{apply}，Esc 取消。": [
-    "app/editingui.py:2391"
+    "app/editingui.py:2394"
   ],
   "输入水印文字，按 Enter 换行": [
     "app/watermarkui.py:61"
   ],
   "输入页码，按 Enter 跳转": [
-    "app/ui.py:4834",
-    "app/ui.py:4669"
+    "app/ui.py:5237",
+    "app/ui.py:5072"
   ],
   "输出 {p0} 文件": [
     "app/wordui.py:227",
@@ -12597,7 +12597,7 @@
   ],
   "输出设置": [
     "app/exportdialogs.py:659",
-    "app/recentui.py:635",
+    "app/recentui.py:688",
     "app/workflow_web/editor.js:2011"
   ],
   "迁移已取消，仍使用原位置。": [
@@ -12628,12 +12628,12 @@
     "app/wordui.py:817"
   ],
   "返回配色方案": [
-    "app/readingcolors.py:233",
+    "app/readingcolors.py:283",
     "app/shortcutcommands.py:colors.schemes",
     "app/shortcutcommands.py:colors.schemes"
   ],
   "还原": [
-    "app/ui.py:5746"
+    "app/ui.py:6156"
   ],
   "还原本页": [
     "app/pagesplitui.py:259"
@@ -12648,7 +12648,7 @@
     "app/stampimagesui.py:85"
   ],
   "还没有阅读记录": [
-    "app/recentui.py:1430"
+    "app/recentui.py:1678"
   ],
   "这个位置没有写入权限，请换一个位置保存": [
     "app/output.py:24"
@@ -12693,15 +12693,15 @@
     "app/pagepreviewlist.py:144"
   ],
   "退出": [
-    "app/ui.py:3630",
+    "app/ui.py:3946",
     "app/shortcutcommands.py:file.exit",
     "app/shortcutcommands.py:file.exit"
   ],
   "退出全屏": [
-    "app/immersivereading.py:529"
+    "app/immersivereading.py:562"
   ],
   "退出全屏阅读": [
-    "app/immersivereading.py:332"
+    "app/immersivereading.py:334"
   ],
   "适合印刷件。浅色正文和铅笔字也可能被去掉，请对比原图。": [
     "app/scanwhiteui.py:275"
@@ -12722,17 +12722,17 @@
     "app/colorcleanupui.py:938",
     "app/compression.py:306",
     "app/namingstudio.py:453",
-    "app/ui.py:4863",
-    "app/ui.py:4944",
-    "app/ui.py:6068",
-    "app/ui.py:6071",
+    "app/ui.py:5266",
+    "app/ui.py:5347",
+    "app/ui.py:6537",
+    "app/ui.py:6540",
     "app/workflowreview.py:311",
     "app/shortcutcommands.py:reader.fit_width",
     "app/shortcutcommands.py:reader.fit_width",
     "app/shortcutcommands.py:crop.fit_width"
   ],
   "适合宽度（再次点击切为适合页面）": [
-    "app/ui.py:6072"
+    "app/ui.py:6541"
   ],
   "适合拼印单页发票。不同文件可排在同一张纸上。": [
     "app/workflow_web/editor.js:879"
@@ -12744,7 +12744,7 @@
     "app/shortcutcommands.py:visual_compare.fit"
   ],
   "适合窗口": [
-    "app/ui.py:5075"
+    "app/ui.py:5478"
   ],
   "适合纸张": [
     "app/printing.py:1914",
@@ -12753,8 +12753,8 @@
   "适合页面": [
     "app/colorcleanupui.py:938",
     "app/compression.py:306",
-    "app/ui.py:4943",
-    "app/ui.py:6065",
+    "app/ui.py:5346",
+    "app/ui.py:6534",
     "app/workflowreview.py:280",
     "app/workflowreview.py:311",
     "app/shortcutcommands.py:reader.fit_page",
@@ -12775,7 +12775,7 @@
     "app/workflow_web/editor.js:2058"
   ],
   "选一个方案，直接看当前页面的变化。": [
-    "app/readingcolors.py:198"
+    "app/readingcolors.py:248"
   ],
   "选一份 PDF 试试": [
     "app/workflow_web/editor.js:1034"
@@ -12796,13 +12796,13 @@
     "app/workflowreview.py:485"
   ],
   "选中正文文字后在选区旁显示快捷浮条": [
-    "app/ui.py:3817"
+    "app/ui.py:4133"
   ],
   "选区内没有带备注的批注，将导出原文区域。": [
     "app/regioncapture.py:298"
   ],
   "选区含不同样式；只调整需要改变的属性，其余保留": [
-    "app/editingui.py:3310"
+    "app/editingui.py:3313"
   ],
   "选区含隐藏文字，无法直接修改。可通过「转换 → PDF 转 Word」编辑，或用「文本框」添加说明。": [
     "app/pdfedits.py:907"
@@ -12811,7 +12811,7 @@
     "app/annotcropui.py:223"
   ],
   "选区没有文字层；扫描图片或已转为线条的工程图纸可用画笔、文本框或便签标注。": [
-    "app/editingui.py:3554"
+    "app/editingui.py:3557"
   ],
   "选填": [
     "app/outputui.py:576"
@@ -12833,7 +12833,7 @@
     "app/workflowui.py:156"
   ],
   "选择 PDF…": [
-    "app/recentui.py:634",
+    "app/recentui.py:687",
     "app/workflow_web/editor.js:2002"
   ],
   "选择 PNG / JPG 图片…": [
@@ -12860,10 +12860,10 @@
     "app/workflowmodules.py:205"
   ],
   "选择与排列图片…": [
-    "app/ui.py:5263"
+    "app/ui.py:5668"
   ],
   "选择两份 PDF": [
-    "app/ui.py:7924"
+    "app/ui.py:8419"
   ],
   "选择两份文件后，点击“开始比较”": [
     "app/pdfcontentcompareui.py:105"
@@ -12891,7 +12891,7 @@
     "app/ocrui.py:33"
   ],
   "选择图片输出文件夹": [
-    "app/ui.py:8372"
+    "app/ui.py:8867"
   ],
   "选择字体（当前：{p0}）": [
     "app/textboxui.py:331"
@@ -12922,10 +12922,10 @@
     "app/watermarkui.py:162"
   ],
   "选择常用流程": [
-    "app/recentui.py:673"
+    "app/recentui.py:728"
   ],
   "选择当前页批注…": [
-    "app/editingui.py:1758"
+    "app/editingui.py:1761"
   ],
   "选择或拖入{p0} PDF": [
     "app/pdfcompareui.py:293",
@@ -12973,7 +12973,7 @@
     "app/mergeopenui.py:407"
   ],
   "选择文字": [
-    "app/ui.py:4908",
+    "app/ui.py:5311",
     "app/shortcutcommands.py:reader.select",
     "app/shortcutcommands.py:reader.select"
   ],
@@ -12993,7 +12993,7 @@
     "app/shortcutcommands.py:watermark.image"
   ],
   "选择画质或设置 MB 上限，自动预览后另存副本。": [
-    "app/ui.py:5252"
+    "app/ui.py:5657"
   ],
   "选择目录…": [
     "app/outputui.py:36",
@@ -13014,14 +13014,14 @@
     "app/translation/ui.py:612"
   ],
   "选择范围并导出…": [
-    "app/ui.py:5269"
+    "app/ui.py:5674"
   ],
   "选择要压缩的图片": [
-    "app/ui.py:8346"
+    "app/ui.py:8841"
   ],
   "选择要在首页显示的工作流。隐藏不会删除流程。": [
-    "app/recentui.py:678",
-    "app/recentui.py:738"
+    "app/recentui.py:733",
+    "app/recentui.py:796"
   ],
   "选择要对比的内容。只有所选信息都相同才会提示重复，文件会保留。": [
     "app/workflow_web/editor.js:1449"
@@ -13049,7 +13049,7 @@
   "选择输出目录": [
     "app/namedsplitui.py:503",
     "app/outputui.py:53",
-    "app/ui.py:9022",
+    "app/ui.py:9525",
     "app/shortcutcommands.py:word.choose_output",
     "app/shortcutcommands.py:markdown.output"
   ],
@@ -13065,8 +13065,8 @@
     "app/workflow_web/editor.js:187"
   ],
   "选择页面后可旋转或删除": [
-    "app/ui.py:5155",
-    "app/ui.py:5474"
+    "app/ui.py:5560",
+    "app/ui.py:5879"
   ],
   "选择页面批注": [
     "app/shortcutcommands.py:review.select"
@@ -13078,7 +13078,7 @@
     "app/mosaicui.py:130"
   ],
   "选择马赛克遮盖颜色": [
-    "app/editingui.py:1685"
+    "app/editingui.py:1688"
   ],
   "选择默认输出位置": [
     "app/shortcutcommands.py:storage.output_choose"
@@ -13106,13 +13106,13 @@
   ],
   "遮盖颜色…": [
     "app/editingui.py:1264",
-    "app/editingui.py:1643"
+    "app/editingui.py:1646"
   ],
   "部分快捷键设置需要检查，请打开“文件 → 应用设置 → 快捷键 → 打开快捷键管理”查看说明。": [
-    "app/ui.py:3129"
+    "app/ui.py:3445"
   ],
   "部分扫描页未完成识别，未生成 Excel。": [
-    "app/ui.py:2052"
+    "app/ui.py:2314"
   ],
   "部分方案缺少关键词或关键词相同，请在方案设置中区分后再混扫。": [
     "app/naminglibrary.py:144"
@@ -13177,12 +13177,12 @@
     "app/workflowweb.py:177"
   ],
   "配色方案": [
-    "app/readingcolors.py:207",
-    "app/readingcolors.py:330",
-    "app/readingcolors.py:320"
+    "app/readingcolors.py:257",
+    "app/readingcolors.py:380",
+    "app/readingcolors.py:370"
   ],
   "配色预览": [
-    "app/readingcolors.py:263"
+    "app/readingcolors.py:313"
   ],
   "采用独立文件名": [
     "app/wordui.py:816"
@@ -13190,7 +13190,7 @@
   "重做": [
     "app/colorcleanupui.py:966",
     "app/namingstudio.py:426",
-    "app/ui.py:3633",
+    "app/ui.py:3949",
     "app/workflowui.py:361",
     "app/shortcutcommands.py:edit.redo",
     "app/shortcutcommands.py:edit.redo"
@@ -13293,7 +13293,7 @@
     "app/workflow_web/editor.js:39"
   ],
   "金黄": [
-    "app/editingui.py:2152"
+    "app/editingui.py:2155"
   ],
   "银行回单": [
     "app/workflow_web/editor.js:1653"
@@ -13302,14 +13302,14 @@
     "app/aboutui.py:301"
   ],
   "链接指向的页面已不在当前文档中。": [
-    "app/readerinteraction.py:213",
-    "app/readerinteraction.py:195"
+    "app/readerinteraction.py:243",
+    "app/readerinteraction.py:225"
   ],
   "链接暂时无法读取，请重试。": [
-    "app/readerinteraction.py:111"
+    "app/readerinteraction.py:141"
   ],
   "链接未能打开，请检查系统默认浏览器或邮件应用。": [
-    "app/readerinteraction.py:190"
+    "app/readerinteraction.py:220"
   ],
   "锁定比例": [
     "app/imageui.py:176"
@@ -13322,7 +13322,7 @@
   ],
   "阅读": [
     "app/toolbarsettings.py:52",
-    "app/ui.py:4129"
+    "app/ui.py:4445"
   ],
   "阅读交互": [
     "app/settingsui.py:708"
@@ -13352,14 +13352,14 @@
     "app/shortcutcommands.py:SCOPE_LABELS"
   ],
   "阅读区较窄，当前暂用单页": [
-    "app/ui.py:4920"
+    "app/ui.py:5323"
   ],
   "阅读区选中的批注": [
     "app/shortcutcommands.py:annotation.delete",
     "app/shortcutcommands.py:SCOPE_LABELS"
   ],
   "阅读布局与适配": [
-    "app/ui.py:4917",
+    "app/ui.py:5320",
     "app/shortcutcommands.py:reader.single",
     "app/shortcutcommands.py:reader.spread",
     "app/shortcutcommands.py:reader.four",
@@ -13373,7 +13373,7 @@
     "app/shortcutcommands.py:view.zoom_out"
   ],
   "阅读模式": [
-    "app/ui.py:3744",
+    "app/ui.py:4060",
     "app/shortcutcommands.py:reader.read",
     "app/shortcutcommands.py:reader.read"
   ],
@@ -13381,21 +13381,21 @@
     "app/workflowhost.py:363"
   ],
   "阅读设置": [
-    "app/readingsettings.py:35",
-    "app/ui.py:4954"
+    "app/readingsettings.py:38",
+    "app/ui.py:5357"
   ],
   "阅读设置\n{p0} · {p1}{p2}\n按住拖动可调整位置（本次运行有效）\n{p3}": [
-    "app/readingsettings.py:225"
+    "app/readingsettings.py:246"
   ],
   "阅读配色": [
-    "app/readingcolors.py:172",
-    "app/readingcolors.py:194",
-    "app/ui.py:4965",
+    "app/readingcolors.py:222",
+    "app/readingcolors.py:244",
+    "app/ui.py:5368",
     "app/shortcutcommands.py:reader.colors",
     "app/shortcutcommands.py:reader.colors"
   ],
   "阅读配色方案": [
-    "app/readingcolors.py:211"
+    "app/readingcolors.py:261"
   ],
   "阅读配色窗口": [
     "app/shortcutcommands.py:colors.schemes",
@@ -13408,7 +13408,7 @@
   "附件": [
     "app/attachmentui.py:132",
     "app/immersivereading.py:28",
-    "app/ui.py:3784",
+    "app/ui.py:4100",
     "app/shortcutcommands.py:view.attachments",
     "app/shortcutcommands.py:view.attachments"
   ],
@@ -13440,7 +13440,7 @@
     "app/shortcutui.py:119"
   ],
   "集中管理常规、保存、存储、翻译、快捷键与更新设置": [
-    "app/ui.py:3627"
+    "app/ui.py:3943"
   ],
   "雾蓝底色，沉静清爽": [
     "app/themes.py:mountain"
@@ -13452,7 +13452,7 @@
     "app/wordui.py:783"
   ],
   "需要 OCR 包": [
-    "app/ui.py:9149"
+    "app/ui.py:9652"
   ],
   "需要先识别页面文字": [
     "app/translation/ui.py:2581"
@@ -13524,7 +13524,7 @@
     "app/outputui.py:417"
   ],
   "页码处理…": [
-    "app/ui.py:3686"
+    "app/ui.py:4002"
   ],
   "页码处理窗口": [
     "app/shortcutcommands.py:numbers.export",
@@ -13549,7 +13549,7 @@
     "app/outputui.py:435"
   ],
   "页码错误": [
-    "app/ui.py:9098"
+    "app/ui.py:9601"
   ],
   "页脚": [
     "app/outputui.py:489",
@@ -13574,8 +13574,8 @@
     "app/annotcropui.py:220"
   ],
   "页面": [
-    "app/ui.py:3673",
-    "app/ui.py:4800",
+    "app/ui.py:3989",
+    "app/ui.py:5203",
     "app/shortcutcommands.py:pages.insert",
     "app/shortcutcommands.py:pages.insert",
     "app/shortcutcommands.py:pages.append",
@@ -13605,8 +13605,8 @@
     "app/shortcutcommands.py:pages.extract_selected"
   ],
   "页面与大纲侧栏": [
-    "app/immersivereading.py:245",
-    "app/immersivereading.py:528"
+    "app/immersivereading.py:247",
+    "app/immersivereading.py:561"
   ],
   "页面分割线预览": [
     "app/pagesplitui.py:43"
@@ -13620,29 +13620,29 @@
     "app/pdfcompareui.py:493"
   ],
   "页面外背景": [
-    "app/readingcolors.py:243"
+    "app/readingcolors.py:293"
   ],
   "页面大小": [
-    "app/ui.py:5049"
+    "app/ui.py:5452"
   ],
   "页面大小窗口": [
     "app/shortcutcommands.py:page_size.apply",
     "app/shortcutcommands.py:page_size.apply"
   ],
   "页面已改变，请重新插入图片。": [
-    "app/imageui.py:327"
+    "app/imageui.py:340"
   ],
   "页面布局": [
     "app/toolbarsettings.py:51",
-    "app/ui.py:4926",
-    "app/ui.py:4972",
-    "app/ui.py:4973",
-    "app/ui.py:6040",
-    "app/ui.py:6085"
+    "app/ui.py:5329",
+    "app/ui.py:5375",
+    "app/ui.py:5376",
+    "app/ui.py:6501",
+    "app/ui.py:6554"
   ],
   "页面布局：{p0}": [
-    "app/ui.py:6081",
-    "app/ui.py:6087"
+    "app/ui.py:6550",
+    "app/ui.py:6556"
   ],
   "页面按所选顺序从上到下拼接，各页等比铺满最宽页的宽度。": [
     "app/exportdialogs.py:774"
@@ -13661,12 +13661,12 @@
     "app/ocr/named_split.py:655"
   ],
   "页面暂时无法加载，请重新选择该页重试。": [
-    "app/editingui.py:3598",
-    "app/ui.py:6780"
+    "app/editingui.py:3601",
+    "app/ui.py:7257"
   ],
   "页面栏": [
-    "app/ui.py:3245",
-    "app/ui.py:3249",
+    "app/ui.py:3561",
+    "app/ui.py:3565",
     "app/shortcutcommands.py:view.pages",
     "app/shortcutcommands.py:view.pages"
   ],
@@ -13683,11 +13683,11 @@
   ],
   "页面适配与缩放": [
     "app/toolbarsettings.py:50",
-    "app/ui.py:4940",
-    "app/ui.py:5410"
+    "app/ui.py:5343",
+    "app/ui.py:5815"
   ],
   "页面适配与缩放 · {key} 适配当前视图": [
-    "app/ui.py:5409"
+    "app/ui.py:5814"
   ],
   "页面适配方式": [
     "app/colorcleanupui.py:939"
@@ -13773,7 +13773,7 @@
     "app/workflow_web/editor.js:167"
   ],
   "预览未完成，请重试": [
-    "app/arrangepreview.py:218",
+    "app/arrangepreview.py:244",
     "app/exportdialogs.py:367"
   ],
   "预览未完成：{p0}": [
@@ -13790,7 +13790,7 @@
     "app/namingstudio.py:450"
   ],
   "预览／另存为 PNG": [
-    "app/ui.py:3652",
+    "app/ui.py:3968",
     "app/shortcutcommands.py:reader.capture",
     "app/shortcutcommands.py:reader.capture"
   ],
@@ -13872,7 +13872,7 @@
   ],
   "马赛克强度": [
     "app/editingui.py:1262",
-    "app/editingui.py:1650",
+    "app/editingui.py:1653",
     "app/mosaicui.py:58"
   ],
   "马赛克强度数值": [
@@ -13891,7 +13891,7 @@
     "app/printing.py:2360"
   ],
   "验证管理密码": [
-    "app/ui.py:8452"
+    "app/ui.py:8947"
   ],
   "骑缝章": [
     "app/seamstampui.py:144",
@@ -13902,20 +13902,20 @@
   ],
   "高": [
     "app/pagesplitui.py:283",
-    "app/pagetoolsui.py:272"
+    "app/pagetoolsui.py:285"
   ],
   "高亮": [
     "app/annotationui.py:123",
     "app/colorcleanupui.py:43"
   ],
   "高亮所选文字": [
-    "app/editingui.py:2166",
+    "app/editingui.py:2169",
     "app/textselection.py:461"
   ],
   "高亮颜色": [
-    "app/editingui.py:2117",
-    "app/editingui.py:2182",
-    "app/editingui.py:2148"
+    "app/editingui.py:2120",
+    "app/editingui.py:2185",
+    "app/editingui.py:2151"
   ],
   "高度": [
     "app/namingstudio.py:660"
@@ -13948,7 +13948,7 @@
   ],
   "默认 PDF 应用": [
     "app/settingsui.py:1063",
-    "app/ui.py:8892"
+    "app/ui.py:9395"
   ],
   "默认仅本次运行有效。": [
     "app/translation/ui.py:678"
@@ -13967,7 +13967,7 @@
     "app/settingsui.py:908"
   ],
   "默认应用设置": [
-    "app/ui.py:8904"
+    "app/ui.py:9407"
   ],
   "默认快捷键": [
     "app/shortcutui.py:180"
@@ -13987,7 +13987,7 @@
     "app/translation/ui.py:649"
   ],
   "默认视图已设为：{p0} · {p1}；新打开的文档将使用此设置。": [
-    "app/ui.py:3500"
+    "app/ui.py:3816"
   ],
   "默认输出": [
     "app/storageui.py:155"
@@ -14024,6 +14024,6 @@
     "app/seamstampui.py:139"
   ],
   "，点击立即切换并自动保存。": [
-    "app/ui.py:3775"
+    "app/ui.py:4091"
   ]
 }

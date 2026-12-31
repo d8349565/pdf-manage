@@ -1535,6 +1535,9 @@ class AnnotationTools(QWidget):
         self.view.viewport().installEventFilter(self)
         if hasattr(self.view, "installEventFilter"):
             self.view.installEventFilter(self)
+        promote = getattr(self.host, "_promote_reader_filters", None)
+        if promote is not None:
+            promote()
 
     def remove_view_filters(self):
         try:

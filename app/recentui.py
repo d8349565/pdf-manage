@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 from PyQt6 import sip
-from PyQt6.QtCore import QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QShortcut
+from PyQt6.QtCore import QEvent, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QDialog, QFileDialog, QFrame, QHBoxLayout,
@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 )
 from app.icons import brand_icon, toolbar_icon
 from app.settingwidgets import SettingSwitch
-from app.themes import CommandMenu, scaled_font_pixels, set_theme_style, ui_color, theme_manager
+from app.themes import CommandMenu, current_font_scale, current_theme, scaled_font_pixels, set_theme_style, ui_color, theme_manager
 from app import APP_NAME
 
 
@@ -217,38 +217,53 @@ class _PaperFolder(QWidget):
     """A scale-independent document illustration using the active theme."""
     def __init__(self):
         super().__init__()
+        self._cache_key = None
+        self._cache_pixmap = None
         self.setFixedSize(180, 112)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def paintEvent(self, event):
-        accent, tint, line = (ui_color(role) for role in ('accent', 'selected', 'strong_border'))
-        cover = 'M43 110 29 66Q27 59 34 59H88L100 69H175Q182 69 180 76L168 111Q166 117 159 117H53Q45 117 43 110Z'
-        svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 132">
-          <defs>
-            <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="{tint}" stop-opacity=".3"/>
-              <stop offset="1" stop-color="{tint}" stop-opacity=".05"/>
-            </linearGradient>
-          </defs>
-          <ellipse cx="105" cy="118" rx="78" ry="6" fill="{accent}" opacity=".09"/>
-          <path d="M42 107 33 44Q32 36 40 36H78L89 46H169Q177 46 176 54L169 109Z" fill="{accent}"/>
-          <g transform="rotate(-12 90 75)">
-            <rect x="54" y="22" width="76" height="86" rx="5" fill="{tint}" stroke="{line}"/>
-            <rect x="63" y="34" width="48" height="30" rx="3" fill="{accent}" opacity=".18"/>
-            <path d="M63 62 77 47 86 56 95 50 111 64H63Z" fill="{accent}" opacity=".6"/>
-            <circle cx="89" cy="42" r="4" fill="{accent}"/>
-          </g>
-          <g transform="rotate(10 124 65)">
-            <path d="M91 11H143L159 27V99H86V16Q86 11 91 11Z" fill="{ui_color('surface')}" stroke="{line}"/>
-            <path d="M143 11V23Q143 27 147 27H159" fill="{tint}" stroke="{line}"/>
-            <path d="M98 27H121" stroke="{accent}" stroke-width="5" stroke-linecap="round"/>
-            <path d="M98 39H145M98 47H145M98 55H128" stroke="{line}" stroke-width="3" stroke-linecap="round"/>
-          </g>
-          <path d="{cover}" fill="{accent}"/>
-          <path d="{cover}" fill="url(#cover)"/>
-          <path d="M92 91H117M96 98H113" stroke="{ui_color('on_accent')}" stroke-width="3.5" stroke-linecap="round"/>
-        </svg>'''
-        QSvgRenderer(svg.encode()).render(QPainter(self))
+        dpr = max(1.0, self.devicePixelRatioF())
+        key = (self.width(), self.height(), dpr, current_theme().key)
+        if key != self._cache_key or self._cache_pixmap is None:
+            accent, tint, line = (ui_color(role) for role in ('accent', 'selected', 'strong_border'))
+            cover = 'M43 110 29 66Q27 59 34 59H88L100 69H175Q182 69 180 76L168 111Q166 117 159 117H53Q45 117 43 110Z'
+            svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 132">
+              <defs>
+                <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="{tint}" stop-opacity=".3"/>
+                  <stop offset="1" stop-color="{tint}" stop-opacity=".05"/>
+                </linearGradient>
+              </defs>
+              <ellipse cx="105" cy="118" rx="78" ry="6" fill="{accent}" opacity=".09"/>
+              <path d="M42 107 33 44Q32 36 40 36H78L89 46H169Q177 46 176 54L169 109Z" fill="{accent}"/>
+              <g transform="rotate(-12 90 75)">
+                <rect x="54" y="22" width="76" height="86" rx="5" fill="{tint}" stroke="{line}"/>
+                <rect x="63" y="34" width="48" height="30" rx="3" fill="{accent}" opacity=".18"/>
+                <path d="M63 62 77 47 86 56 95 50 111 64H63Z" fill="{accent}" opacity=".6"/>
+                <circle cx="89" cy="42" r="4" fill="{accent}"/>
+              </g>
+              <g transform="rotate(10 124 65)">
+                <path d="M91 11H143L159 27V99H86V16Q86 11 91 11Z" fill="{ui_color('surface')}" stroke="{line}"/>
+                <path d="M143 11V23Q143 27 147 27H159" fill="{tint}" stroke="{line}"/>
+                <path d="M98 27H121" stroke="{accent}" stroke-width="5" stroke-linecap="round"/>
+                <path d="M98 39H145M98 47H145M98 55H128" stroke="{line}" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <path d="{cover}" fill="{accent}"/>
+              <path d="{cover}" fill="url(#cover)"/>
+              <path d="M92 91H117M96 98H113" stroke="{ui_color('on_accent')}" stroke-width="3.5" stroke-linecap="round"/>
+            </svg>'''
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            QSvgRenderer(svg.encode()).render(p, QRectF(0, 0, pm.width(), pm.height()))
+            p.end()
+            pm.setDevicePixelRatio(dpr)
+            self._cache_pixmap = pm
+            self._cache_key = key
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._cache_pixmap)
+        painter.end()
 
 
 def _history_watcher(parent, history):
@@ -267,6 +282,7 @@ class HomeTask(QPushButton):
     def __init__(self, host, task, icon, title):
         super().__init__(title)
         self.host, self.task, self.symbol = host, task, icon
+        self._title_cache = None
         self.setAccessibleName(title)
         if task == 'more':
             self.setObjectName('homeFind')
@@ -303,13 +319,23 @@ class HomeTask(QPushButton):
         if self.task not in ('more', 'workflow'):
             return  # Saved workflows and quick tools use their own eliding labels.
         title = self.accessibleName()
+        shortcut = self.host.shortcut_manager.label('app.find_command') if self.task == 'more' else ''
+        key = (self.width(), self.LABEL_INSET, title, shortcut, self.font().key())
+        if key == self._title_cache:
+            return
+        self._title_cache = key
         available = max(1, self.width() - self.LABEL_INSET)
+        metrics = self.fontMetrics()
         if self.task == 'more':
-            shortcut = self.host.shortcut_manager.label('app.find_command')
-            self.key_label.setText(shortcut)
-            space = available - self.fontMetrics().horizontalAdvance(title)
-            self.key_label.setVisible(bool(shortcut) and self.key_label.sizeHint().width() + 10 <= space)
-        self.setText(self.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, available))
+            if self.key_label.text() != shortcut:
+                self.key_label.setText(shortcut)
+            space = available - metrics.horizontalAdvance(title)
+            want_vis = bool(shortcut) and self.key_label.sizeHint().width() + 10 <= space
+            if self.key_label.isHidden() == want_vis:
+                self.key_label.setVisible(want_vis)
+        elided = metrics.elidedText(title, Qt.TextElideMode.ElideRight, available)
+        if self.text() != elided:
+            self.setText(elided)
 
     def highlight(self, active):
         self.setProperty('drop', active)
@@ -418,11 +444,24 @@ class _DropPaper(QWidget):
     def __init__(self):
         super().__init__()
         self._pdf = QSvgRenderer(str(Path(__file__).with_name('assets') / 'pdf.svg'), self)
+        self._cache_key = None
+        self._cache_pixmap = None
         self.setFixedSize(60, 60)
 
     def paintEvent(self, event):
+        dpr = max(1.0, self.devicePixelRatioF())
+        key = (self.width(), self.height(), dpr)
+        if key != self._cache_key or self._cache_pixmap is None:
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            self._pdf.render(p, QRectF(0, 0, pm.width(), pm.height()))
+            p.end()
+            pm.setDevicePixelRatio(dpr)
+            self._cache_pixmap = pm
+            self._cache_key = key
         painter = QPainter(self)
-        self._pdf.render(painter, QRectF(self.rect()))
+        painter.drawPixmap(0, 0, self._cache_pixmap)
         painter.end()
 
 
@@ -581,12 +620,17 @@ class _WorkflowButton(HomeTask):
                 QSize(20, 20), self.devicePixelRatioF()))
 
     def fit_height(self, height):
+        cache_key = (height, self.title_label.font().key())
+        if getattr(self, '_fit_height_key', None) == cache_key and self.minimumHeight() == height and self.maximumHeight() == height:
+            return
+        self._fit_height_key = cache_key
         self._height = height
         text_height = self.title_label.fontMetrics().height() + self.description.fontMetrics().height() + 2
         show_summary = bool(self.item.summary) and height >= text_height + 8
         if self.expanded:
             gap = 16 if self.solo else 12
-            self.body.setSpacing(gap)
+            if self.body.spacing() != gap:
+                self.body.setSpacing(gap)
             count = self.step_list.layout().count()
             # Allow space for the title, padding, and (only for a single workflow)
             # the separate file-drop cue. Never compress individual text rows.
@@ -594,18 +638,27 @@ class _WorkflowButton(HomeTask):
             budget = available - (gap + 96 if self.solo else 0)
             line = min(40 if self.solo else 36, budget // max(1, count))
             show_steps = count > 0 and line >= 28
-            self.step_list.setVisible(show_steps)
+            if self.step_list.isHidden() == show_steps:
+                self.step_list.setVisible(show_steps)
             show_summary = show_summary and not show_steps
             if show_steps:
-                self.step_list.setFixedHeight(count * line)
-                available -= count * line + gap
+                step_h = count * line
+                if self.step_list.minimumHeight() != step_h or self.step_list.maximumHeight() != step_h:
+                    self.step_list.setFixedHeight(step_h)
+                available -= step_h + gap
             elif show_summary:
                 available -= max(0, text_height - 32)
             if self.solo:
-                self.paper.setVisible(available >= 160)
-                self.drop_help.setVisible(available >= 80)
-        self.description.setVisible(show_summary)
-        self.setFixedHeight(height)
+                want_paper = available >= 160
+                want_help = available >= 80
+                if self.paper.isHidden() == want_paper:
+                    self.paper.setVisible(want_paper)
+                if self.drop_help.isHidden() == want_help:
+                    self.drop_help.setVisible(want_help)
+        if self.description.isHidden() == show_summary:
+            self.description.setVisible(show_summary)
+        if self.minimumHeight() != height or self.maximumHeight() != height:
+            self.setFixedHeight(height)
 
     def sizeHint(self):
         return QSize(100, self._height)
@@ -658,7 +711,9 @@ class _HomeWorkflows(QWidget):
         self.host = host
         self.setObjectName('homeWorkflows')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        self.setMinimumWidth(350)
+        self.setMaximumWidth(460)
         self.running = False
         self.items, self.shown = [], []
         self.setAccessibleName(tr('常用工作流'))
@@ -715,6 +770,9 @@ class _HomeWorkflows(QWidget):
         self.scroll.setWidget(self.list_body)
         layout.addWidget(self.scroll)
         layout.addStretch()
+        self._fit_key = None
+        self._launcher_icon_key = None
+        self._manage_compact = None
         theme_manager().changed.connect(self._fit)
 
     def refresh(self):
@@ -748,6 +806,7 @@ class _HomeWorkflows(QWidget):
         self.heading.setStretch(3, 1)
         self.scroll.setVisible(bool(self.shown))
         if self.shown != previous_items:
+            self._fit_key = None
             while self.row.count():
                 previous = self.row.takeAt(0).widget()
                 previous.hide()
@@ -828,35 +887,59 @@ class _HomeWorkflows(QWidget):
     def _fit(self):
         # Allocate the viewport first. A larger font must never push the sixth
         # named workflow below the fold just to make room for a description.
-        compact = self.height() < 460
+        w, h = self.width(), self.height()
+        count = self.row.count()
+        has_items = bool(self.items)
+        theme_key = current_theme().key
+        font_scale = current_font_scale()
+        hint_visible = not self.hint.isHidden()
+        fit_key = (w, h, count, has_items, theme_key, font_scale, hint_visible)
+        if fit_key == self._fit_key:
+            return
+        self._fit_key = fit_key
+        compact = h < 460
         inset = 12 if compact else 16
-        self.layout().setContentsMargins(inset, 10 if compact else 16, inset, inset)
-        width = self.width() - 2 * inset
-        self.launcher.LABEL_INSET = 32 if self.items else 58
-        self.launcher.setIcon(toolbar_icon('layout-grid', '#0F766E' if self.items else '#FFFFFF', 18))
+        top_m = 10 if compact else 16
+        lay = self.layout()
+        m = lay.contentsMargins()
+        if (m.left(), m.top(), m.right(), m.bottom()) != (inset, top_m, inset, inset):
+            lay.setContentsMargins(inset, top_m, inset, inset)
+        width = w - 2 * inset
+        self.launcher.LABEL_INSET = 32 if has_items else 58
+        icon_key = (has_items, theme_key)
+        if icon_key != self._launcher_icon_key:
+            self._launcher_icon_key = icon_key
+            self.launcher.setIcon(toolbar_icon('layout-grid', '#0F766E' if has_items else '#FFFFFF', 18))
         title_width = self.launcher.fontMetrics().horizontalAdvance(self.launcher.accessibleName())
         title_width += self.launcher.LABEL_INSET + 2
+        launcher_h = 34 if has_items else 44
         self.launcher.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.launcher.setFixedSize(title_width, 34 if self.items else 44)
+        if self.launcher.minimumWidth() != title_width or self.launcher.maximumWidth() != title_width or self.launcher.minimumHeight() != launcher_h or self.launcher.maximumHeight() != launcher_h:
+            self.launcher.setFixedSize(title_width, launcher_h)
         self.launcher.update_title()
-        self.manage.setFixedHeight(34)
+        if self.manage.minimumHeight() != 34 or self.manage.maximumHeight() != 34:
+            self.manage.setFixedHeight(34)
         manage_width = self.manage.fontMetrics().horizontalAdvance(self.manage.accessibleName()) + 20
-        if title_width + self.amount.sizeHint().width() + manage_width + 8 > width:
-            self.manage.setText('')
-            self.manage.setIcon(toolbar_icon('more-horizontal', '#0F766E', 18))
-        else:
-            self.manage.setText(self.manage.accessibleName())
-            self.manage.setIcon(QIcon())
+        manage_compact = (title_width + self.amount.sizeHint().width() + manage_width + 8 > width)
+        if self._manage_compact != (manage_compact, theme_key):
+            self._manage_compact = (manage_compact, theme_key)
+            if manage_compact:
+                self.manage.setText('')
+                self.manage.setIcon(toolbar_icon('more-horizontal', '#0F766E', 18))
+            else:
+                self.manage.setText(self.manage.accessibleName())
+                self.manage.setIcon(QIcon())
         long_hint = tr('拖入 PDF 立即执行，右键可改输出设置。')
         hint_width = self.hint.fontMetrics().horizontalAdvance(long_hint) + 20
         self.hint.setFullText(long_hint if hint_width <= width else tr('拖入 PDF 立即执行'))
-        self.hint.setContentsMargins(4, 0, 0, 0)
-        self.hint.setFixedHeight(max(21, self.hint.fontMetrics().height() + 4))
-        margins = self.layout().contentsMargins()
-        count = self.row.count()
-        room = self.height() - margins.top() - margins.bottom() - self.launcher.height() - 8
-        if not self.hint.isHidden():
-            room -= self.hint.height()
+        hint_h = max(21, self.hint.fontMetrics().height() + 4)
+        if self.hint.contentsMargins().left() != 4:
+            self.hint.setContentsMargins(4, 0, 0, 0)
+        if self.hint.minimumHeight() != hint_h or self.hint.maximumHeight() != hint_h:
+            self.hint.setFixedHeight(hint_h)
+        room = h - top_m - inset - launcher_h - 8
+        if hint_visible:
+            room -= hint_h
         preferred = max(64, scaled_font_pixels(72))
         capacity = max(self.VISIBLE_TARGETS, room // preferred)
         visible = min(count, capacity)
@@ -867,16 +950,25 @@ class _HomeWorkflows(QWidget):
             self._row_height = min(self._row_height, max(88, preferred) if count < 6 else preferred)
         for i in range(count):
             self.row.itemAt(i).widget().fit_height(self._row_height)
-        self.list_body.setFixedHeight(count * self._row_height)
-        self.scroll.setFixedHeight(visible * self._row_height)
-        self.scroll.verticalScrollBar().setSingleStep(self._row_height)
-        if count <= visible:
-            self.scroll.verticalScrollBar().setValue(0)
+        body_h = count * self._row_height
+        scroll_h = visible * self._row_height
+        if self.list_body.minimumHeight() != body_h or self.list_body.maximumHeight() != body_h:
+            self.list_body.setFixedHeight(body_h)
+        if self.scroll.minimumHeight() != scroll_h or self.scroll.maximumHeight() != scroll_h:
+            self.scroll.setFixedHeight(scroll_h)
+        vbar = self.scroll.verticalScrollBar()
+        if vbar.singleStep() != self._row_height:
+            vbar.setSingleStep(self._row_height)
+        if count <= visible and vbar.value() != 0:
+            vbar.setValue(0)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if event.size() != event.oldSize():
-            self._fit()
+            parent = self.parentWidget()
+            home = parent.parentWidget() if parent is not None else None
+            if not getattr(home, '_fitting', False):
+                self._fit()
 
 
 class ReadingHome(QWidget):
@@ -885,6 +977,7 @@ class ReadingHome(QWidget):
     def __init__(self, host):
         super().__init__()
         self.setObjectName('readingHome')
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         set_theme_style(self, HOME_STYLE)
         self.host = host
@@ -941,7 +1034,7 @@ class ReadingHome(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.content, 1)
         self.recent = RecentFiles(host)
-        body.addWidget(self.recent, 1)
+        body.addWidget(self.recent, 61)
         self.empty_view = QFrame()
         self.empty_view.setObjectName('homeDropPanel')
         empty = QVBoxLayout(self.empty_view)
@@ -955,10 +1048,10 @@ class ReadingHome(QWidget):
         self.subtitle.setWordWrap(True)
         empty.addWidget(self.subtitle)
         empty.addStretch()
-        body.addWidget(self.empty_view, 1)
+        body.addWidget(self.empty_view, 61)
         self.workflow = HomeTask(host, 'workflow', 'layout-grid', tr('我的工作流'))
         self.saved_workflows = _HomeWorkflows(host, self.workflow)
-        body.addWidget(self.saved_workflows)
+        body.addWidget(self.saved_workflows, 39)
 
         # All five links stay on the page, including at minimum window size.
         from app.pagetoolsui import ElidedButton
@@ -992,11 +1085,37 @@ class ReadingHome(QWidget):
                 links.addWidget(self.update_link)
                 links.addStretch()
         outer.addWidget(self.footer)
+        self._fitting = False
+        self._brand_icon_key = None
+        self._actions_fit_key = None
+        self._tools_fit_key = None
+        self._footer_fit_key = None
         host.reading_history.enabled_changed.connect(self.sync_home)
         host.reading_history.changed.connect(self.sync_home)
-        theme_manager().changed.connect(self._fit_actions)
+        theme_manager().changed.connect(self._on_theme_changed)
         self._watcher = _history_watcher(self, host.reading_history)
+        self._sync_brand_icons()
         self.sync_home()
+
+    def _on_theme_changed(self, *_args):
+        self._actions_fit_key = None
+        self._tools_fit_key = None
+        self._footer_fit_key = None
+        self._sync_brand_icons()
+        self._fit_actions()
+
+    def _sync_brand_icons(self):
+        key = (self.devicePixelRatioF(), current_theme().key)
+        if key == self._brand_icon_key:
+            return
+        self._brand_icon_key = key
+        self.logo.setPixmap(self._brand.pixmap(QSize(36, 36), key[0]))
+        self.open_button.setIcon(toolbar_icon('document-open', '#FFFFFF', 18))
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._sync_brand_icons()
+        super().changeEvent(event)
 
     def sync_home(self):
         history = self.host.reading_history
@@ -1006,38 +1125,91 @@ class ReadingHome(QWidget):
         self.content.setProperty('empty', empty)
         self.empty_view.setVisible(empty)
         self.recent.setVisible(not empty)
+        self._actions_fit_key = None
         self._fit_actions()
 
     def _fit_actions(self):
-        short = self.height() < 665
-        margin = max(20 if short else 28, (self.width() - 1240) // 2)
-        usable = self.width() - 2 * margin
-        self.layout().setContentsMargins(margin, 0, margin, 0)
-        pad = 12 if short else 18
-        self.header.setContentsMargins(0, pad, 0, pad)
-        self.logo.setPixmap(self._brand.pixmap(QSize(36, 36), self.devicePixelRatioF()))
-        size = 40 if short else 42
-        self.open_button.setIcon(toolbar_icon('document-open', '#FFFFFF', 18))
-        self.open_button.setFixedSize(max(144, self.open_button.sizeHint().width() + 16), size)
-        self.find_button.setFixedSize(min(usable // 3, max(208, scaled_font_pixels(210))), size)
-        self.find_button.update_title()
+        if self._fitting:
+            return
+        w, h = self.width(), self.height()
+        font_scale = current_font_scale()
+        theme_key = current_theme().key
+        update_vis = not self.update_link.isHidden()
+        key = (w, h, font_scale, theme_key, update_vis, self.update_link.accessibleName() if update_vis else '')
+        if key == self._actions_fit_key:
+            return
+        self._actions_fit_key = key
+        self._fitting = True
+        try:
+            short = h < 665
+            margin = max(20 if short else 28, (w - 1240) // 2)
+            usable = w - 2 * margin
+            outer = self.layout()
+            om = outer.contentsMargins()
+            if om.left() != margin or om.right() != margin or om.top() != 0 or om.bottom() != 0:
+                outer.setContentsMargins(margin, 0, margin, 0)
+            pad = 12 if short else 18
+            hm = self.header.contentsMargins()
+            if hm.top() != pad or hm.bottom() != pad:
+                self.header.setContentsMargins(0, pad, 0, pad)
+            size = 40 if short else 42
+            open_w = max(144, self.open_button.sizeHint().width() + 16)
+            if (self.open_button.minimumWidth() != open_w or self.open_button.maximumWidth() != open_w
+                    or self.open_button.minimumHeight() != size or self.open_button.maximumHeight() != size):
+                self.open_button.setFixedSize(open_w, size)
+            find_w = min(usable // 3, max(208, scaled_font_pixels(210)))
+            if (self.find_button.minimumWidth() != find_w or self.find_button.maximumWidth() != find_w
+                    or self.find_button.minimumHeight() != size or self.find_button.maximumHeight() != size):
+                self.find_button.setFixedSize(find_w, size)
+            self.find_button.update_title()
 
-        gap = 12 if short else 16
-        self.content.layout().setSpacing(gap)
-        self.content.layout().setContentsMargins(0, gap, 0, 0)
-        self.saved_workflows.setFixedWidth(min(460, max(350, scaled_font_pixels(315), round(usable * .39))))
-        self._fit_footer(short, usable)
-        self._fit_tools(short, usable)
-        self.recent.layout().setContentsMargins(16, 10 if short else 16, 16, 10)
-        self.recent.layout().setSpacing(6 if short else 8)
-        self.saved_workflows._fit()
-        self.recent.fit_options()
-        self.recent.files.fit_rows()
+            gap = 12 if short else 16
+            body = self.content.layout()
+            if body.spacing() != gap:
+                body.setSpacing(gap)
+            if body.contentsMargins().top() != gap:
+                body.setContentsMargins(0, gap, 0, 0)
+            wf_min = max(350, scaled_font_pixels(315))
+            if self.saved_workflows.minimumWidth() != wf_min:
+                self.saved_workflows.setMinimumWidth(wf_min)
+            if self.saved_workflows.maximumWidth() != 460:
+                self.saved_workflows.setMaximumWidth(460)
+            self._fit_footer(short, usable)
+            self._fit_tools(short, usable)
+            rec_lay = self.recent.layout()
+            rec_top = 10 if short else 16
+            rec_sp = 6 if short else 8
+            if rec_lay.contentsMargins().top() != rec_top:
+                rec_lay.setContentsMargins(16, rec_top, 16, 10)
+            if rec_lay.spacing() != rec_sp:
+                rec_lay.setSpacing(rec_sp)
+            # 同步激活外层与内容区布局，确保 Windows WM_SIZE 同步绘制首帧即落位，消除居中留白回弹晃动。
+            outer.activate()
+            body.activate()
+            if self.toolbox.layout() is not None:
+                self.toolbox.layout().activate()
+            if self.footer.layout() is not None:
+                self.footer.layout().activate()
+            self.saved_workflows._fit()
+            self.recent.fit_options()
+            self.recent.files.fit_rows()
+            if self.saved_workflows.layout() is not None:
+                self.saved_workflows.layout().activate()
+            if self.recent.layout() is not None:
+                self.recent.layout().activate()
+        finally:
+            self._fitting = False
 
     def _fit_tools(self, short, usable):
         # One line of tools. Give longer captions their share first, then
         # distribute the remaining space evenly across the shorter actions.
-        self.task_rows.setContentsMargins(8, 4 if short else 6, 8, 4 if short else 6)
+        t_key = (short, usable, current_font_scale())
+        if t_key == self._tools_fit_key:
+            return
+        self._tools_fit_key = t_key
+        v_pad = 4 if short else 6
+        if self.task_rows.contentsMargins().top() != v_pad:
+            self.task_rows.setContentsMargins(8, v_pad, 8, v_pad)
         tools = [*self.tasks, self.named_split]
         room = usable - 16 - self.task_rows.spacing() * (len(tools) - 1)
         titles = [b.accessibleName() for b in tools]
@@ -1054,27 +1226,46 @@ class ReadingHome(QWidget):
                     break
         fits = sum(widths) <= room
         left = len(tools)
-        for i in sorted(range(left), key=lambda i: widths[i], reverse=True):
-            share = max(room // left, widths[i]) if fits else widths[i]
-            self.task_rows.setStretch(i, share)
-            room -= share
-            left -= 1
-            tools[i].name.setFullText(titles[i])
-            tools[i].setFixedHeight(max(58 if short else 66, metrics.height() + 38))
+        tool_h = max(58 if short else 66, metrics.height() + 38)
+        uniform = fits and max(widths) <= room // left
+        if uniform:
+            for i in range(left):
+                if self.task_rows.stretch(i) != 1:
+                    self.task_rows.setStretch(i, 1)
+                tools[i].name.setFullText(titles[i])
+                if tools[i].minimumHeight() != tool_h or tools[i].maximumHeight() != tool_h:
+                    tools[i].setFixedHeight(tool_h)
+        else:
+            for i in sorted(range(left), key=lambda i: widths[i], reverse=True):
+                share = max(room // left, widths[i]) if fits else widths[i]
+                if self.task_rows.stretch(i) != share:
+                    self.task_rows.setStretch(i, share)
+                room -= share
+                left -= 1
+                tools[i].name.setFullText(titles[i])
+                if tools[i].minimumHeight() != tool_h or tools[i].maximumHeight() != tool_h:
+                    tools[i].setFixedHeight(tool_h)
 
     def _fit_footer(self, short, usable):
+        update = self.update_link
+        show_update = not update.isHidden()
+        f_key = (short, usable, show_update, update.accessibleName() if show_update else '', current_font_scale(), current_theme().key)
+        if f_key == self._footer_fit_key:
+            return
+        self._footer_fit_key = f_key
         links = self.footer.layout()
-        links.setContentsMargins(0, 8 if short else 12, 0, 6 if short else 9)
+        top_m, bot_m = (8, 6) if short else (12, 9)
+        fm = links.contentsMargins()
+        if fm.top() != top_m or fm.bottom() != bot_m:
+            links.setContentsMargins(0, top_m, 0, bot_m)
         titles = [button.toolTip() for button in self.footer_actions]
-        available = usable - links.contentsMargins().left() - links.contentsMargins().right()
+        available = usable - fm.left() - fm.right()
         available -= links.spacing() * (len(titles) - 1)
 
         def footer_width():
             return sum(b.fontMetrics().horizontalAdvance(t) + (42 if b.objectName() == 'homeSupport' else 24)
                        for b, t in zip(self.footer_actions, titles))
 
-        update = self.update_link
-        show_update = not update.isHidden()
         update_width = update.fontMetrics().horizontalAdvance(update.accessibleName()) + 20 if show_update else 0
         if show_update:
             available -= update_width + links.spacing()
@@ -1083,24 +1274,34 @@ class ReadingHome(QWidget):
             titles[0] = tr('官方下载')
         if footer_width() > available:
             titles[2] = tr('全部功能')
+        btn_h = 34 if short else 36
         if show_update:
             compact = footer_width() > available
             if compact:
                 available += update_width - 34
-            update.setText('' if compact else update.accessibleName())
+            want_text = '' if compact else update.accessibleName()
+            if update.text() != want_text:
+                update.setText(want_text)
             update.setIcon(toolbar_icon('refresh-cw', '#0F766E', 17) if compact else QIcon())
-            update.setFixedSize(34 if compact else update_width, 34 if short else 36)
+            uw = 34 if compact else update_width
+            if update.minimumWidth() != uw or update.maximumWidth() != uw or update.minimumHeight() != btn_h:
+                update.setFixedSize(uw, btn_h)
         if footer_width() > available:
             titles[1] = tr('帮助')
         if footer_width() > available:
             titles[2] = tr('功能')
         for button, title in zip(self.footer_actions, titles):
-            button.setAccessibleName(title)
+            if button.accessibleName() != title:
+                button.setAccessibleName(title)
             padding = 42 if button.objectName() == 'homeSupport' else 24
             natural = button.fontMetrics().horizontalAdvance(title) + padding
-            button.setMaximumWidth(natural)
-            button.setFixedHeight(34 if short else 36)
-            links.setStretchFactor(button, natural)
+            if button.maximumWidth() != natural:
+                button.setMaximumWidth(natural)
+            if button.minimumHeight() != btn_h or button.maximumHeight() != btn_h:
+                button.setFixedHeight(btn_h)
+            idx = links.indexOf(button)
+            if idx >= 0 and links.stretch(idx) != natural:
+                links.setStretch(idx, natural)
             button.fit_text()
 
     def resizeEvent(self, event):
@@ -1110,6 +1311,7 @@ class ReadingHome(QWidget):
 
     def refresh_workflows(self):
         self.saved_workflows.refresh()
+        self._actions_fit_key = None
         self._fit_actions()
 
     def _set_home_notice(self, active):
@@ -1159,34 +1361,68 @@ def fill_recent_list(widget, entries, *, row_height):
 class _HomeFileDelegate(QStyledItemDelegate):
     """Use the cached metadata. Painting the home page never opens a document."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._font_cache = None
+        self._color_cache = None
+
+    def _fonts(self, base_font):
+        key = (base_font.key(), current_font_scale())
+        if self._font_cache is not None and self._font_cache[0] == key:
+            return self._font_cache[1]
+        f13 = QFont(base_font)
+        f13.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        f13.setPixelSize(scaled_font_pixels(13, key[1]))
+        f13.setWeight(QFont.Weight.Normal)
+        m13 = QFontMetrics(f13)
+        f12 = QFont(f13)
+        f12.setPixelSize(scaled_font_pixels(12, key[1]))
+        m12 = QFontMetrics(f12)
+        f15 = QFont(f13)
+        f15.setPixelSize(scaled_font_pixels(15, key[1]))
+        f15.setWeight(QFont.Weight.Medium)
+        m15 = QFontMetrics(f15)
+        bundle = (f13, m13, f12, m12, f15, m15)
+        self._font_cache = (key, bundle)
+        return bundle
+
+    def _colors(self):
+        key = current_theme().key
+        if self._color_cache is not None and self._color_cache[0] == key:
+            return self._color_cache[1]
+        bundle = (
+            QColor(ui_color('#1E293B')),
+            QColor(ui_color('#536762')),
+            QPen(QColor(ui_color('accent')), 1.5),
+            QColor(ui_color('selected')),
+            QColor(ui_color('hover')),
+        )
+        self._color_cache = (key, bundle)
+        return bundle
+
     def paint(self, painter, option, index):
         path = index.data(Qt.ItemDataRole.UserRole)
         if not path:
             return
         painter.save()
         painter.setClipRect(option.rect)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         area = option.rect.adjusted(2, 2, -2, -2)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         focus = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        ink, muted, focus_pen, selected_bg, hover_bg = self._colors()
         if selected or hovered or focus:
-            painter.setPen(QPen(QColor(ui_color('accent')), 1.5) if focus else Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(ui_color('selected' if selected else 'hover')))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(focus_pen if focus else Qt.PenStyle.NoPen)
+            painter.setBrush(selected_bg if selected else hover_bg)
             painter.drawRoundedRect(QRectF(area), 8, 8)
-        ink = QColor(ui_color('#1E293B'))
-        muted = QColor(ui_color('#536762'))
         bounds = area.adjusted(6, 0, -8, 0)
         cy = bounds.center().y()
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        font = QFont(option.font)
-        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-        font.setPixelSize(scaled_font_pixels(13))
-        font.setWeight(QFont.Weight.Normal)
-        painter.setFont(font)
+        f13, page_metrics, f12, metrics, f15, title_metrics = self._fonts(option.font)
+        painter.setFont(f13)
         page = tr('第 {p0} 页', p0=(index.data(Qt.ItemDataRole.UserRole + 1) or 0) + 1)
-        page_metrics = painter.fontMetrics()
         page_width = min(max(60, page_metrics.horizontalAdvance(page) + 4), bounds.width() // 3)
         page_rect = QRect(bounds.right() - page_width + 1, bounds.top(), page_width, bounds.height())
         painter.setPen(ink if selected else muted)
@@ -1195,19 +1431,12 @@ class _HomeFileDelegate(QStyledItemDelegate):
         name = os.path.basename(path)
         x = bounds.left()
         width = _history_text_width(painter, index, x, page_rect.left() - 12, cy)
-        font.setPixelSize(scaled_font_pixels(12))
-        metrics = QFontMetrics(font)
-        font.setPixelSize(scaled_font_pixels(15))
-        font.setWeight(QFont.Weight.Medium)
-        painter.setFont(font)
-        title_metrics = painter.fontMetrics()
+        painter.setFont(f15)
         top = cy - (title_metrics.height() + metrics.height() + 2) // 2
         title_rect = QRect(x, top, width, title_metrics.height())
         painter.setPen(ink)
         painter.drawText(title_rect, left, title_metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, width))
-        font.setPixelSize(scaled_font_pixels(12))
-        font.setWeight(QFont.Weight.Normal)
-        painter.setFont(font)
+        painter.setFont(f12)
         painter.setPen(ink if selected else muted)
         folder = index.data(Qt.ItemDataRole.UserRole + 3) or os.path.dirname(path)
         location = QRect(x, title_rect.bottom()+3, width, metrics.height())
@@ -1218,19 +1447,27 @@ class _HomeFileDelegate(QStyledItemDelegate):
 class _HomeFiles(QListWidget):
     def __init__(self):
         super().__init__()
+        self._fit_rows_key = None
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
 
     def fit_rows(self):
-        if not self.count():
+        count = self.count()
+        if not count:
             return
         # Fit a whole number of rows. Short lists keep a normal rhythm.
         height = self.viewport().height()
-        minimum = max(48, scaled_font_pixels(50))
+        scale = current_font_scale()
+        key = (height, count, scale)
+        if key == self._fit_rows_key:
+            return
+        self._fit_rows_key = key
+        minimum = max(48, scaled_font_pixels(50, scale))
         slots = max(1, height // minimum)
-        step = min(max(minimum, scaled_font_pixels(66)), max(minimum, height // min(slots, self.count())))
+        step = min(max(minimum, scaled_font_pixels(66, scale)), max(minimum, height // min(slots, count)))
         if self.item(0).sizeHint().height() != step:
-            for i in range(self.count()):
-                self.item(i).setSizeHint(QSize(0, step))
+            hint = QSize(0, step)
+            for i in range(count):
+                self.item(i).setSizeHint(hint)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1298,17 +1535,28 @@ class RecentFiles(QFrame):
         privacy.setObjectName('homePrivacy')
         footer.addWidget(privacy, 2)
         layout.addLayout(footer)
+        self._options_stacked = None
         host.reading_history.changed.connect(self.refresh_if_visible)
         self.refresh()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fit_options()
+        parent = self.parentWidget()
+        home = parent.parentWidget() if parent is not None else None
+        if not getattr(home, '_fitting', False):
+            self.fit_options()
 
     def fit_options(self):
         available = self.contentsRect().width() - 32
+        opt_key = (available, current_font_scale())
+        if getattr(self, '_options_key', None) == opt_key:
+            return
+        self._options_key = opt_key
         width = self.privacy.fontMetrics().horizontalAdvance(self.privacy.text())
         stacked = self.resume.sizeHint().width() + width + 24 > available
+        if stacked == self._options_stacked:
+            return
+        self._options_stacked = stacked
         self.options.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         self.options.setSpacing(2 if stacked else 8)
         self.privacy.setAlignment(Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if stacked

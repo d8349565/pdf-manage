@@ -319,6 +319,39 @@ class _ComboItemDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _ComboPopupFilter(QObject):
+    """Add 4px gap and accidental double-click guard directly on QComboBox popup containers."""
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind not in (_EV_SHOW, _EV_MOUSE_PRESS, _EV_MOUSE_DBLCLICK):
+            return False
+        combo = watched.property("_ownerCombo")
+        if isinstance(combo, QComboBox) and not combo.isEditable():
+            if kind == _EV_SHOW:
+                watched.setProperty("_shownAt", monotonic())
+                combo_top = combo.mapToGlobal(QPoint(0, 0)).y()
+                combo_bottom = combo_top + combo.height()
+                if watched.y() >= combo_bottom - 2:
+                    watched.move(watched.x(), watched.y() + 4)
+                elif watched.y() + watched.height() <= combo_top + 2:
+                    watched.move(watched.x(), watched.y() - 4)
+                return False
+            shown_at = watched.property("_shownAt") or 0.0
+            if monotonic() - shown_at < 0.28:
+                trigger_rect = QRect(combo.mapToGlobal(QPoint(0, 0)), combo.size())
+                if trigger_rect.contains(event.globalPosition().toPoint()):
+                    return True
+        return False
+
+
+_EV_POLISH = QEvent.Type.Polish
+_EV_SHOW = QEvent.Type.Show
+_EV_PAINT = QEvent.Type.Paint
+_EV_MOUSE_PRESS = QEvent.Type.MouseButtonPress
+_EV_MOUSE_DBLCLICK = QEvent.Type.MouseButtonDblClick
+
+
 def _configure_combo_popup(combo: QComboBox) -> None:
     if combo.property("_comboPopupStyled") or combo.isEditable() or combo.property("_customPopup"):
         return
@@ -332,6 +365,9 @@ def _configure_combo_popup(combo: QComboBox) -> None:
     if container is not None and container is not combo.window():
         container.setObjectName("comboPopupFrame")
         container.setProperty("_ownerCombo", combo)
+        if not container.property("_comboPopupFilterInstalled"):
+            container.setProperty("_comboPopupFilterInstalled", True)
+            container.installEventFilter(_ComboPopupFilter(container))
         if isinstance(container, QFrame):
             container.setFrameShape(QFrame.Shape.NoFrame)
             container.setLineWidth(0)
@@ -399,39 +435,21 @@ class _MenuPainter(QObject):
     """Render crisp QMenus and manage clean QComboBox popups with double-click protection."""
 
     def eventFilter(self, watched, event):
+        if not isinstance(watched, (QMenu, QComboBox)):
+            return False
         kind = event.type()
 
         # Auto-configure non-editable QComboBox popups across the application.
-        if isinstance(watched, QComboBox) and kind in (QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.MouseButtonPress):
-            _configure_combo_popup(watched)
+        if isinstance(watched, QComboBox):
+            if kind in (_EV_POLISH, _EV_SHOW, _EV_MOUSE_PRESS):
+                _configure_combo_popup(watched)
             return False
 
-        # Clean 4px gap + accidental double-click guard on QComboBox popup containers.
-        if watched.objectName() == "comboPopupFrame":
-            combo = watched.property("_ownerCombo")
-            if isinstance(combo, QComboBox) and not combo.isEditable():
-                if kind == QEvent.Type.Show:
-                    watched.setProperty("_shownAt", monotonic())
-                    combo_top = combo.mapToGlobal(QPoint(0, 0)).y()
-                    combo_bottom = combo_top + combo.height()
-                    if watched.y() >= combo_bottom - 2:
-                        watched.move(watched.x(), watched.y() + 4)
-                    elif watched.y() + watched.height() <= combo_top + 2:
-                        watched.move(watched.x(), watched.y() - 4)
-                    return False
-                if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
-                    shown_at = watched.property("_shownAt") or 0.0
-                    if monotonic() - shown_at < 0.28:
-                        trigger_rect = QRect(combo.mapToGlobal(QPoint(0, 0)), combo.size())
-                        if trigger_rect.contains(event.globalPosition().toPoint()):
-                            return True
-            return False
-
-        if isinstance(watched, QMenu) and kind == QEvent.Type.Polish:
+        if kind == _EV_POLISH:
             _configure_menu_window(watched)
             return False
 
-        if kind != QEvent.Type.Paint or not isinstance(watched, QMenu):
+        if kind != _EV_PAINT:
             return False
         actions = [a for a in watched.actions() if a.isVisible()]
         if not isinstance(watched, CommandMenu) and any(isinstance(a, QWidgetAction) for a in actions):

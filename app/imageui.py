@@ -188,7 +188,20 @@ class ImageTools(QObject):
         self.lock.toggled.connect(lambda: self.apply_values('locked'))
         self.bar.hide()
         self.view.view_changed.connect(self.position_bar)
-        QApplication.instance().installEventFilter(self)
+        self.attach_filters()
+
+    def attach_filters(self):
+        self.detach_filters()
+        self.host.installEventFilter(self)
+        self.view.installEventFilter(self)
+        self.view.viewport().installEventFilter(self)
+
+    def detach_filters(self):
+        for target in (self.host, self.view, self.view.viewport()):
+            try:
+                target.removeEventFilter(self)
+            except RuntimeError:
+                pass
 
     @property
     def engaged(self):

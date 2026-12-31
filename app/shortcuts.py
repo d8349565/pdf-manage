@@ -145,6 +145,7 @@ class ShortcutManager(QObject):
         self._bindings = {}
         self._hints = {}
         self._updating_hints = False
+        self._revision = 0
         self._values = self._load()
 
     def _load(self):
@@ -281,6 +282,7 @@ class ShortcutManager(QObject):
             if target is not None and not sip.isdeleted(target):
                 target.setToolTip(self.hint(identifier, text))
                 target.setStatusTip(self.hint(identifier, text))
+        self._revision += 1
         self.changed.emit()
         return ''
 
@@ -514,6 +516,9 @@ def bind_window(owner, *, panel=None, command_owner=None):
         bound.add(identifier)
 
 
+_EVENT_SHOW = QEvent.Type.Show
+
+
 class _WindowInstaller(QObject):
     """Attach declared tool commands on Show; never intercept application keys."""
     def __init__(self, application):
@@ -522,7 +527,7 @@ class _WindowInstaller(QObject):
         self.pending = set()
 
     def eventFilter(self, watched, event):
-        if event.type() != QEvent.Type.Show or not isinstance(watched, QWidget):
+        if event.type() != _EVENT_SHOW or not isinstance(watched, QWidget):
             return False
         window = watched.window()
         if type(window).__name__ not in _OWNERS:

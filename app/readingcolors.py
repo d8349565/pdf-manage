@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
 
-from PyQt6.QtCore import QRunnable, QRectF, QSize, Qt
+from PyQt6.QtCore import QRect, QRunnable, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QTransform
 from PyQt6.QtWidgets import (
     QColorDialog, QDialog, QDialogButtonBox, QFormLayout,
@@ -112,14 +112,38 @@ class ReadingPixmapItem(QGraphicsPixmapItem):
         pixmap = self.pixmap()
         if pixmap.isNull():
             return
-        use_colors = self.view.reading_colors.enabled
-        image = self.view.reading_image(pixmap) if use_colors else None
-        source = image if image is not None else pixmap
+        view = self.view
+        # 若高分辨率局部精绘图层已完全覆盖当前曝光区域，直接跳过底层整页重绘。
+        if self is view._item:
+            detail = view._detail
+        else:
+            page_idx = getattr(self, "_neighbor_index", None)
+            detail = view._other_details.get(page_idx) if page_idx is not None else None
+        if detail is not None and detail is not self and detail.isVisible() and not detail.pixmap().isNull():
+            exposed_scene = self.mapRectToScene(option.exposedRect)
+            if detail.sceneBoundingRect().adjusted(1.0, 1.0, -1.0, -1.0).contains(exposed_scene):
+                return
+        use_colors = view.reading_colors.enabled
+        if use_colors:
+            source = view.reading_pixmap(pixmap)
+            is_image = isinstance(source, QImage)
+        else:
+            source = pixmap
+            is_image = False
         item_dpr = source.devicePixelRatio() or 1.0
         device = painter.device()
         device_dpr = device.devicePixelRatioF() if device is not None and device.devicePixelRatioF() > 0 else 1.0
         transform = painter.transform()
         pix_w, pix_h = source.width(), source.height()
+        exposed = option.exposedRect
+        # 仅绘制与当前曝光区域相交的子矩形，避免放大平移时扫描屏幕外像素。
+        if not exposed.isEmpty():
+            log_w, log_h = pix_w / item_dpr, pix_h / item_dpr
+            target_f = exposed.adjusted(-2.0, -2.0, 2.0, 2.0).intersected(QRectF(0.0, 0.0, log_w, log_h))
+            if target_f.isEmpty():
+                return
+        else:
+            target_f = None
         # 当源图已按屏幕物理像素 1:1 渲染（无旋转/错切、只差取整误差）时，
         # 对齐到整数物理像素直接绘制，既避免邻近采样丢列，也避免半像素偏移导致的双线性发糊。
         if (item_dpr == 1.0 and abs(transform.m12()) < 1e-6 and abs(transform.m21()) < 1e-6
@@ -134,20 +158,46 @@ class ReadingPixmapItem(QGraphicsPixmapItem):
                     painter.setTransform(QTransform(1.0 / device_dpr, 0.0, 0.0, 1.0 / device_dpr,
                                                     snapped_x, snapped_y))
                     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-                    if image is not None:
-                        painter.drawImage(0, 0, image)
+                    if target_f is not None:
+                        sub = target_f.toAlignedRect().intersected(QRect(0, 0, pix_w, pix_h))
+                        if not sub.isEmpty():
+                            if is_image:
+                                painter.drawImage(sub, source, sub)
+                            else:
+                                painter.drawPixmap(sub, source, sub)
                     else:
-                        painter.drawPixmap(0, 0, pixmap)
+                        if is_image:
+                            painter.drawImage(0, 0, source)
+                        else:
+                            painter.drawPixmap(0, 0, source)
                 finally:
                     painter.restore()
                 return
         painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            if image is not None:
-                painter.drawImage(0, 0, image)
+            if target_f is not None:
+                if item_dpr == 1.0:
+                    sub = target_f.toAlignedRect().intersected(QRect(0, 0, pix_w, pix_h))
+                    if not sub.isEmpty():
+                        if is_image:
+                            painter.drawImage(sub, source, sub)
+                        else:
+                            painter.drawPixmap(sub, source, sub)
+                else:
+                    src = QRectF(
+                        target_f.x() * item_dpr, target_f.y() * item_dpr,
+                        target_f.width() * item_dpr, target_f.height() * item_dpr,
+                    )
+                    if is_image:
+                        painter.drawImage(target_f, source, src)
+                    else:
+                        painter.drawPixmap(target_f, source, src)
             else:
-                painter.drawPixmap(0, 0, pixmap)
+                if is_image:
+                    painter.drawImage(0, 0, source)
+                else:
+                    painter.drawPixmap(0, 0, source)
         finally:
             painter.restore()
 

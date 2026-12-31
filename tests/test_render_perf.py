@@ -816,3 +816,240 @@ def test_thumbnail_completion_uses_row_index_including_duplicate_pages(window, t
     window.model._thumb_key = lambda p: pytest.fail('Completion must not scan every page')
     window.model._on_thumb(key, QImage(100, 100, QImage.Format.Format_RGB32))
     assert changed == [(0, 0), (3, 3)]
+
+
+def test_ctrl_wheel_zoom_triggers_no_toolbar_layout_or_tooltip_churn(window, tmp_path, qapp):
+    from PyQt6.QtCore import QObject, QPointF
+
+    src = tmp_path / 'zoom-churn.pdf'
+    _make_pdf(src, n=2)
+    window.resize(1280, 820)
+    window.show()
+    assert window._load_one(str(src))
+    window.refresh()
+    _settle(qapp)
+    window._set_zoom(1.0)
+    qapp.processEvents()
+
+    layouts = []
+    tooltips = []
+
+    class Probe(QObject):
+        def eventFilter(self, obj, event):
+            t = event.type()
+            if t == QEvent.Type.LayoutRequest and obj in (window.workbench_bar, window.navigation_bar, window):
+                layouts.append(obj.objectName() or type(obj).__name__)
+            elif t == QEvent.Type.ToolTipChange:
+                tooltips.append(obj.objectName() or type(obj).__name__)
+            return False
+
+    probe = Probe()
+    qapp.installEventFilter(probe)
+    try:
+        anchor = QPointF(window.preview_view.viewport().width() * 0.5,
+                         window.preview_view.viewport().height() * 0.5)
+        for step in (1, 1, 1, -1, -1, -1):
+            window._on_zoom_steps(step, anchor)
+            qapp.processEvents()
+    finally:
+        qapp.removeEventFilter(probe)
+
+    assert not layouts, f'Zooming must not trigger toolbar/window LayoutRequest: {layouts}'
+    assert not tooltips, f'Zooming must not rewrite tooltips on every tick: {tooltips}'
+
+
+def test_elided_title_label_skips_redundant_elision_and_tooltip_on_paint(qapp, monkeypatch):
+    from PyQt6.QtCore import QObject
+    from app.ui import ElidedTitleLabel
+
+    label = ElidedTitleLabel('A' * 120)
+    label.resize(160, 28)
+    label.show()
+    qapp.processEvents()
+    elided_before = label.text()
+    assert elided_before != label.fullText()
+
+    elide_calls = []
+    tooltips = []
+    original_update = label._update_elided
+    monkeypatch.setattr(label, '_update_elided', lambda: (elide_calls.append(True), original_update()))
+
+    class Probe(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.ToolTipChange:
+                tooltips.append(True)
+            return False
+
+    probe = Probe()
+    label.installEventFilter(probe)
+    try:
+        label.setFullText('A' * 120)
+        for _ in range(5):
+            label.repaint()
+            qapp.processEvents()
+    finally:
+        label.removeEventFilter(probe)
+
+    assert not elide_calls, 'Painting or setting identical fullText must not re-elide'
+    assert not tooltips, 'Painting or setting identical fullText must not rewrite tooltip'
+    assert label.text() == elided_before
+    label.close()
+
+
+def test_window_resize_syncs_zoom_before_paint(window, tmp_path, qapp):
+    from PyQt6.QtCore import QObject
+
+    src = tmp_path / 'resize-sync.pdf'
+    _make_pdf(src, n=2)
+    window.resize(1020, 700)
+    window.show()
+    assert window._load_one(str(src))
+    window.refresh()
+    _settle(qapp)
+    window._set_zoom_mode('page')
+    qapp.processEvents()
+    assert window._view_zoom_timer.interval() == 0
+
+    stale_paints = []
+
+    class PaintProbe(QObject):
+        def eventFilter(self, obj, event):
+            if obj is window.preview_view.viewport() and event.type() == QEvent.Type.Paint:
+                want = window._reading_scale(window.ws.preview_index())
+                got = window.preview_view.transform().m11()
+                if abs(want - got) > 0.002:
+                    stale_paints.append((want, got))
+            return False
+
+    probe = PaintProbe()
+    window.preview_view.viewport().installEventFilter(probe)
+    try:
+        for size in ((1160, 760), (1280, 820), (1380, 880)):
+            window.resize(*size)
+            qapp.processEvents()
+    finally:
+        window.preview_view.viewport().removeEventFilter(probe)
+
+    view = window.preview_view
+    expected = window._reading_scale(window.ws.preview_index())
+    assert not stale_paints, f'Viewport must never paint a stale zoom frame during resize: {stale_paints}'
+    assert not window._view_zoom_timer.isActive()
+    assert view.transform().m11() == pytest.approx(expected, rel=1e-3)
+
+
+def test_home_resize_activates_margins_before_paint(window, qapp):
+    from PyQt6.QtCore import QObject
+    from app.recentui import ReadingHome
+
+    window.resize(1220, 740)
+    window.show()
+    qapp.processEvents()
+    home = window.findChild(ReadingHome)
+    assert home is not None
+
+    stale = []
+
+    class HomeProbe(QObject):
+        def eventFilter(self, obj, event):
+            if obj is home and event.type() == QEvent.Type.Paint:
+                want_margin = max(20 if home.height() < 665 else 28, (home.width() - 1240) // 2)
+                want_cw = home.width() - 2 * want_margin
+                if abs(home.content.width() - want_cw) > 2:
+                    stale.append((home.width(), home.content.width(), want_cw))
+            return False
+
+    probe = HomeProbe()
+    home.installEventFilter(probe)
+    try:
+        for size in ((1300, 780), (1380, 820), (1440, 840)):
+            window.resize(*size)
+            qapp.processEvents()
+    finally:
+        home.removeEventFilter(probe)
+
+    assert not stale, f'Home page painted stale content width during resize: {stale}'
+
+
+def test_ctrl_wheel_zoom_stays_pinned_when_scrollbar_appears(window, tmp_path, qapp):
+    from PyQt6.QtCore import QPointF
+
+    src = tmp_path / 'zoom-pin.pdf'
+    _make_pdf(src, n=2)
+    window.resize(1280, 820)
+    window.show()
+    assert window._load_one(str(src))
+    window.refresh()
+    _settle(qapp)
+    window._set_zoom(1.0)
+    _settle(qapp)
+
+    view = window.preview_view
+    vp = view.viewport()
+    anchor = QPointF(vp.width() * 0.43, vp.height() * 0.37)
+    scene_pt = window._scene_anchor_at(anchor)
+
+    window._on_zoom_steps(1, anchor)
+    qapp.processEvents()
+    mapped = view.viewportTransform().map(scene_pt)
+    assert abs(mapped.x() - anchor.x()) <= 1.5
+    assert abs(mapped.y() - anchor.y()) <= 1.5
+
+
+def test_native_title_drag_and_left_top_nccalcsize_anchoring(window, monkeypatch):
+    import sys
+    if sys.platform != 'win32':
+        pytest.skip('Windows native frame test')
+    import ctypes
+    import ctypes.wintypes as wt
+    from app.ui import (HTCAPTION, WM_NCCALCSIZE, WM_NCHITTEST,
+                        WVR_ALIGNBOTTOM, WVR_ALIGNLEFT, WVR_ALIGNRIGHT, WVR_ALIGNTOP,
+                        _NCCALCSIZE_PARAMS)
+
+    window.resize(1100, 740)
+    window.show()
+    QApplication.processEvents()
+
+    # 1. HTCAPTION on empty titlebar area, client elsewhere
+    def screen_to_client(hwnd, point):
+        return 1
+
+    def client_rect(hwnd, rect):
+        r = ctypes.cast(rect, ctypes.POINTER(wt.RECT)).contents
+        r.left = r.top = 0
+        r.right, r.bottom = round(window.width() * window.devicePixelRatioF()), round(window.height() * window.devicePixelRatioF())
+        return 1
+
+    monkeypatch.setattr(ctypes.windll.user32, 'ScreenToClient', screen_to_client)
+    monkeypatch.setattr(ctypes.windll.user32, 'GetClientRect', client_rect)
+    dpr = window.devicePixelRatioF()
+    title_center = window.title_label.mapTo(window, window.title_label.rect().center())
+    msg = wt.MSG()
+    msg.hWnd = 1
+    msg.message = WM_NCHITTEST
+    msg.lParam = (round(title_center.x() * dpr) & 0xFFFF) | ((round(title_center.y() * dpr) & 0xFFFF) << 16)
+    assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, HTCAPTION)
+
+    # 2. WM_NCCALCSIZE stationary edge anchoring on left/top resize vs right/bottom resize
+    monkeypatch.setattr(ctypes.windll.user32, 'IsZoomed', lambda hwnd: 0)
+    params = _NCCALCSIZE_PARAMS()
+    params.rgrc[1] = wt.RECT(200, 200, 1200, 900)
+    # Left border drag (right edge stationary)
+    params.rgrc[0] = wt.RECT(180, 200, 1200, 900)
+    msg.message, msg.wParam, msg.lParam = WM_NCCALCSIZE, 1, ctypes.addressof(params)
+    assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, WVR_ALIGNRIGHT | WVR_ALIGNTOP)
+    # Top-left corner drag (bottom-right stationary)
+    params.rgrc[0] = wt.RECT(180, 180, 1200, 900)
+    assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, WVR_ALIGNRIGHT | WVR_ALIGNBOTTOM)
+    # Right-bottom corner drag (top-left stationary -> fast path 0)
+    params.rgrc[0] = wt.RECT(200, 200, 1240, 940)
+    assert window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(msg)) == (True, 0)
+
+
+def test_idle_subsystems_avoid_global_qapplication_filters(window, tmp_path, qapp):
+    src = tmp_path / 'idle-filters.pdf'
+    _make_pdf(src, n=2)
+    assert window._load_one(str(src))
+    window.refresh()
+    _settle(qapp)
+    assert not window.reader_interaction._global_filter
+    assert not window.immersive._global_filter
