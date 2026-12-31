@@ -53,7 +53,7 @@ Translations are stored in shared text catalogues with checks for new messages a
 | PDF comparison (experimental) | Compare two saved PDFs, inspect text changes, and jump to the original pages; optionally check layout and graphics, with offline OCR available for scanned pages |
 | Scanning | Clean backgrounds, reduce print showing through from the other side, crop paper, straighten pages, deskew scans, and remove colored handwriting. Install offline OCR to search, copy text, and export editable documents |
 | Conversion | Convert Word, images, and Markdown to PDF; export PDF to Word, Excel, TXT, and images |
-| Printing | Preview multiple PDFs and apply one set of print settings from the File menu or File Explorer. Print multiple pages per sheet, grayscale, single- or double-sided, and odd or even pages. Impose folded booklets with left or right binding and separate front/back passes. Open the system printer properties to set the tray and paper type |
+| Printing | Start a batch from the File menu or File Explorer. Add or drop more PDFs into the queue and apply one set of print settings. Choose a custom scale, multiple pages per side, grayscale, automatic or manual duplex, and odd or even pages. Print folded booklets with left or right binding and separate front/back passes. Open printer properties to set the tray and paper type |
 | Document tools | Compress PDFs and images; manage passwords and permissions; inspect signatures and protection; add page numbers, headers and footers with custom fonts and colors, text/image watermarks (multi-line, with alignment and line spacing), single-page and multi-page stamps, and cross-page stamps |
 
 </details>
@@ -64,6 +64,7 @@ The current source shows a tab close button even for a single PDF and returns to
 
 ## Common Workflows
 
+- **Customize the toolbar** — Open **View → Customize toolbar**, clear the buttons you rarely use, then choose **Save and apply**. Return here to show them again or restore defaults.
 - **My workflows** (current source). Each saved workflow has a named button on the right side of Home. Six workflows fit at once even at the minimum window size. Drop PDFs on the named button to run it and save copies immediately. Use Tools → My workflows to choose a workflow or OCR configuration for the current file. The separate editor lets you arrange steps and preview samples without saving copies. The local editor requires Microsoft Edge WebView2 Runtime. Scanned documents require the offline OCR component. See the [workflow guide in Chinese](docs/USAGE.md#我的工作流).
 
 - **Merge open PDFs:** Use the merge-open-files command in the **Page** menu, select documents, arrange their order, and save the merged result. Unsaved page and annotation edits in the selected tabs are included; the original files and tabs are retained. The current source also offers a toolbar shortcut.

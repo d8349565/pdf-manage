@@ -177,7 +177,7 @@ def _to_qimage(pix: pymupdf.Pixmap) -> QImage:
         QImage.Format.Format_RGB32)
 
 
-def _has_thin_strokes(display):
+def _has_dense_thin_strokes(display):
     """Inspect a bounded sample of the page, independent of the visible tile."""
     from pymupdf import mupdf as m
     required = 128
@@ -211,9 +211,15 @@ def _reader_min_line_width(display, scale):
     long_edge = max(rect.width, rect.height) * scale
     # Fade from the low-zoom cap near .65 px/pt to native rendering at 100% (96 dpi).
     minimum = min(.85, (long_edge - 600) / 200, 1.25 * (96 / 72 - scale))
-    if minimum <= 0 or min(rect.width, rect.height) < 1000 or not _has_thin_strokes(display):
+    if minimum <= 0 or min(rect.width, rect.height) < 1000:
         return 0
-    return minimum
+    # All tiles of this immutable display list share the same sample. A new
+    # list after editing starts fresh, without retaining the old page.
+    dense = getattr(display, '_reader_dense_thin_strokes', None)
+    if dense is None:
+        dense = _has_dense_thin_strokes(display)
+        display._reader_dense_thin_strokes = dense
+    return minimum if dense else 0
 
 
 def _draw_reader_paths(display, device, scissor, minimum):
