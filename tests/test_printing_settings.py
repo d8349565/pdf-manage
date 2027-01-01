@@ -303,9 +303,13 @@ def test_vertical_invoice_pdf_output_matches_preview_slots(printing_case, tmp_pa
             for slot, color in enumerate(expected):
                 pixel = image.pixel(image.width // 2, round(image.height * (.25 + .5 * slot)))
                 assert max(abs(actual - round(wanted * 255)) for actual, wanted in zip(pixel, color)) < 5
-            rectangles = [rect for info in page.get_images() for rect in page.get_image_rects(info[0])]
-            assert len(rectangles) == (2 if index == 0 else 1)
-            for rectangle in rectangles:
+            slots = {}
+            for info in page.get_image_info():
+                band = pymupdf.Rect(info["bbox"])
+                slot = band.y0 > page.rect.height / 2
+                slots[slot] = slots.get(slot, band) | band
+            assert len(slots) == (2 if index == 0 else 1)
+            for rectangle in slots.values():
                 assert rectangle.width / rectangle.height == pytest.approx(2.5, rel=.02)
                 assert page.rect.contains(rectangle)
     assert source.read_bytes() == original

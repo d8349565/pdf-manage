@@ -223,7 +223,10 @@ def test_worker_custom_percent_matches_preview_and_center(qapp, tmp_path):
             preview = print_content_rect(QRectF(0, 0, 210, 297), store.page_size(pages[0]), 1, 'custom', percent)
             assert preview.width() == pytest.approx(150 * percent / 100, abs=.01)
             with pymupdf.open(out) as result:
-                actual = pymupdf.Rect(result[0].get_image_info()[0]['bbox']) * (25.4 / 72)
+                actual = pymupdf.Rect(pymupdf.EMPTY_RECT())
+                for image in result[0].get_image_info():
+                    actual |= pymupdf.Rect(image['bbox'])
+                actual *= 25.4 / 72
                 assert tuple(actual) == pytest.approx(preview.getCoords(), abs=.25)
     finally:
         store.close_all()

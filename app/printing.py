@@ -71,11 +71,12 @@ DUPLEX_MODES = {
     "short_edge": QPrinter.DuplexMode.DuplexShortSide,
 }
 
-# 打印时页面光栅化的目标密度。QPrinter 默认按屏幕分辨率作画，出来的纸面是糊的；
-# 这里固定按 300 dpi 渲染位图，再由 QPainter 落到打印机自己的高分辨率画布上。
-PRINT_DPI = 300
-MAX_PRINT_PX = 5000
-MAX_PRINT_PIXELS = 32_000_000
+# 送印图像与打印机像素一一对应，避免先降低精度再放大，使细线发灰、断续。
+# 精度更高的设备按整数倍降低，条带边界仍落在设备像素上。纯图片页提高精度没有收益。
+MAX_PRINT_DPI = 720
+MAX_IMAGE_PRINT_DPI = 360
+# 缩印后仍能稳定印出的最小线宽（磅），约 0.064 毫米，且不少于一个像素。
+MIN_PRINT_LINE_PT = 0.18
 MAX_PREVIEW_PX = 1400
 MAX_PREVIEW_PIXELS = 2_000_000
 PREVIEW_CACHE_SIZE = 48
@@ -427,6 +428,36 @@ def _render_print_image(store: PdfStore, ref: PageRef, width: int, color_mode: s
     return image.convertToFormat(QImage.Format.Format_Grayscale8) if color_mode == "grayscale" else image
 
 
+def print_tiles(store: PdfStore, ref: PageRef, page_number: int, target: QRectF, cell: QRectF,
+                dpi: float, color_mode: str, cancel_check=None):
+    """产出 (图像, 设备位置, 裁切范围)。只渲染落在 cell 内的部分，Qt 与 Windows GDI 共用。"""
+    x, y = round(target.x()), round(target.y())
+    width, height = max(1, round(target.width())), max(1, round(target.height()))
+    visible = cell.intersected(QRectF(x, y, width, height))
+    if visible.isEmpty():
+        return
+    try:
+        source = store.print_source(ref, cancel_check)
+        step = max(1, math.ceil(dpi / (MAX_IMAGE_PRINT_DPI if source[-1] else MAX_PRINT_DPI) - .01))
+        region = (math.floor((visible.left() - x) / step), math.floor((visible.top() - y) / step),
+                  math.ceil((visible.right() - x) / step), math.ceil((visible.bottom() - y) / step))
+        minimum = max(1.0, MIN_PRINT_LINE_PT / 72 * dpi / step)
+        # 放大送印时驱动会插值，条带须多带两行邻近像素，绘制时再裁去。
+        bands = store.render_print_bands(source, (width / step, height / step), region, minimum,
+                                         2 if step > 1 else 0, cancel_check)
+        for image, left, top, start, end in bands:
+            # 灰度内容只送一个通道，抵消提高精度后增加的打印数据。
+            if color_mode == "grayscale" or image.allGray():
+                image = image.convertToFormat(QImage.Format.Format_Grayscale8)
+            area = QRectF(x + left * step, y + top * step, image.width() * step, image.height() * step)
+            band = QRectF(area.x(), y + start * step, area.width(), (end - start) * step)
+            yield image, area, band.intersected(cell)
+    except (OperationCancelled, GeneratorExit):
+        raise
+    except Exception as exc:
+        raise PdfError(f"工作区第 {page_number} 页渲染失败：{exc}") from exc
+
+
 def _paper_win_spec(paper: QPageSize.PageSizeId | None) -> tuple[int | None, tuple[float, float] | None]:
     if paper is None:
         return None, None
@@ -619,28 +650,20 @@ def render_pages_to_printer(
                 target = print_content_rect(cell, (width_pt, height_pt),
                                             draw_rect.width() / geometry.content_width,
                                             "fit" if options.booklet else options.scale_mode, options.scale_percent)
-                wanted = int(geometry.content_width / 25.4 * PRINT_DPI * target.width() / draw_rect.width())
-                render_w = max(1, min(wanted, int(target.width()), MAX_PRINT_PX))
-                render_w = min(render_w, max(1, int(math.sqrt(MAX_PRINT_PIXELS * width_pt / max(height_pt, 1)))))
-                try:
-                    if progress_callback:
-                        progress_callback(position, len(faces),
-                                          f"正在渲染第 {position + 1} / {len(faces)} 面（工作区第 {page_index + 1} 页）")
-                    image = _render_print_image(store, pages[page_index], render_w, options.color_mode)
-                except Exception as exc:
-                    raise PdfError(f"工作区第 {page_index + 1} 页渲染失败：{exc}") from exc
-                if image.isNull():
-                    raise PdfError(f"工作区第 {page_index + 1} 页无法渲染，打印已停止。")
-                check_cancel(cancel_check)
-                painter.save()
-                painter.setClipRect(cell, Qt.ClipOperation.IntersectClip)
-                painter.drawImage(target, image)
-                painter.restore()
+                if progress_callback:
+                    progress_callback(position, len(faces),
+                                      f"正在渲染第 {position + 1} / {len(faces)} 面（工作区第 {page_index + 1} 页）")
+                for image, area, clip in print_tiles(
+                        store, pages[page_index], page_index + 1, target, cell,
+                        draw_rect.width() / geometry.content_width * 25.4, options.color_mode, cancel_check):
+                    painter.save()
+                    painter.setClipRect(clip, Qt.ClipOperation.IntersectClip)
+                    painter.drawImage(area, image)
+                    painter.restore()
                 if options.borders:
                     color = QColor("#737373" if options.color_mode == "grayscale" else "#64748B")
                     painter.setPen(QPen(color, max(1, draw_rect.width() * .0007)))
                     painter.drawRect(cell)
-                del image
             if progress_callback and position + 1 < len(faces):
                 progress_callback(position + 1, len(faces), f"已发送 {position + 1} / {len(faces)} 面")
         check_cancel(cancel_check)

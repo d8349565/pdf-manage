@@ -35,15 +35,15 @@ def test_print_progress_covers_preparation_rendering_and_queue_submission(qapp, 
     try:
         pages = store.load(str(source))
         original_size = store.page_size
-        original_render = store.render_qimage
+        original_render = store.render_print_bands
 
         def page_size(ref):
             observed.setdefault('preparation', list(events))
             return original_size(ref)
 
-        def render(ref, width, **kwargs):
+        def render(*args, **kwargs):
             observed['rendering'] = list(events)
-            return original_render(ref, width, **kwargs)
+            return original_render(*args, **kwargs)
 
         class ObservedPainter(QPainter):
             def end(self):
@@ -51,7 +51,7 @@ def test_print_progress_covers_preparation_rendering_and_queue_submission(qapp, 
                 return super().end()
 
         monkeypatch.setattr(store, 'page_size', page_size)
-        monkeypatch.setattr(store, 'render_qimage', render)
+        monkeypatch.setattr(store, 'render_print_bands', render)
         monkeypatch.setattr('app.printing.QPainter', ObservedPainter)
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)

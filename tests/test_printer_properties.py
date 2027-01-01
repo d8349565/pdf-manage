@@ -560,7 +560,7 @@ def test_print_faces_with_devmode_aborts_and_deletes_dc_on_failure(dialog_case, 
         (210.0, 297.0, 4.0, 4.0, 4.0, 4.0), (0.0, 0.0, 1200.0, 1700.0)
     ))
     if mode == "render_error":
-        monkeypatch.setattr(store, "render_qimage", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+        monkeypatch.setattr(store, "render_print_bands", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
     else:
         monkeypatch.setattr(winprint, "_draw_qimage_to_dc", lambda *args, **kwargs: None)
 

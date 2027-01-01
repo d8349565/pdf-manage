@@ -28,9 +28,10 @@ def _source(path, width_mm, height_mm):
 
 def _printed_size(path):
     with pymupdf.open(path) as doc:
-        images = doc[0].get_image_info()
-        assert len(images) == 1
-        rect = pymupdf.Rect(images[0]['bbox'])
+        # 一页分多带送印，合并后才是内容的实际范围。
+        rect = pymupdf.Rect(pymupdf.EMPTY_RECT())
+        for image in doc[0].get_image_info():
+            rect |= pymupdf.Rect(image['bbox'])
         return rect.width * 25.4 / 72, rect.height * 25.4 / 72
 
 
@@ -74,7 +75,9 @@ def test_scale_modes_use_pdf_millimeters_instead_of_raster_pixel_size(qapp, tmp_
             factor = 1
         elif scale_mode == 'shrink':
             factor = min(factor, 1)
-        assert _printed_size(output) == pytest.approx(tuple(value * factor for value in size), abs=.25)
+        # 超出可打印区域的部分不渲染也不送印。
+        visible = tuple(min(value * factor, limit) for value, limit in zip(size, (200, 287)))
+        assert _printed_size(output) == pytest.approx(visible, abs=.25)
     finally:
         store.close_all()
 
