@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "packaging"))
 from license_bundle import collect_license_data
 from build_assets import compact_catalogue, packed_png
 from build_workflow import ASSETS as WORKFLOW_ASSETS, WEB_DIR, build_bridge
+from build_mili import build_worker, license_files as mili_licenses
 
 QT_TRANSLATIONS = {
     f"qtbase_{language.replace('-', '_')}.qm" for language in LANGUAGES if language not in ('auto', 'en')
@@ -169,11 +170,12 @@ def bundled_png(name):
 
 QT_LANGUAGES = sorted(set(LANGUAGES) - {"auto", "zh-CN"})
 workflow_binaries = build_bridge(ROOT / "build" / "workflow-webview-packaged")
+speech_worker = build_worker()
 
 a = Analysis(
     [str(ROOT / "packaging" / "run.py")],
     pathex=[str(ROOT)],
-    binaries=[(str(path), WEB_DIR) for path in workflow_binaries],
+    binaries=[(str(path), WEB_DIR) for path in workflow_binaries] + [(str(speech_worker), "app")],
     # PyMuPDF 的 Python 模块和运行 DLL 会由 Analysis 收集。不要使用
     # collect_all()，否则会重复打包 25 MB DLL，并带入仅供开发的头文件和 .lib。
     datas=[(str(ROOT / "packaging" / "app.ico"), "."),
@@ -196,6 +198,7 @@ a = Analysis(
              for name in sorted(QT_TRANSLATIONS)
              if (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)) / name).is_file()]
           + collect_license_data(ROOT)
+          + list(mili_licenses())
           + ([(str(DONATION_IMAGE), "app/assets")] if DONATION_IMAGE.is_file() else []),
     # Worker-only code and its optional dependencies stay in the OCR package.
     hiddenimports=collect_submodules("app", filter=lambda name: name not in ("app.ocr.worker", "app.ocr.field_reader"))

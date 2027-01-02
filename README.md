@@ -71,7 +71,8 @@ The current source shows a tab close button even for a single PDF and returns to
 - **Interleave two PDFs** from the **Page** menu to combine pages in A1, B1, A2, B2 order. Move B to the top to start with B. Any remaining pages follow at the end.
 - **Compare document revisions:** Choose **Tools → Compare Two PDFs (Experimental)…**, select or drop the old and new files, and inspect each difference against the original page. Save tab edits first for them to participate in the comparison. [Comparison guide (中文)](docs/PDFCOMPARE.md)
 - **Zoom and layout** — Click the fit button to switch between **Fit width** and **Fit page**. New documents remember this choice even after a restart. Double-click the zoom percentage to reset to 100%. Choose one, two, or four pages from **Page layout**. All three buttons appear when the maximized window has enough room. [Reading layouts (中文)](docs/USAGE.md#阅读布局)
-- **Read aloud** — Click the speaker icon in the toolbar to listen, or select text first to hear just that passage. Resume where you left off, set a sleep timer or change the speed. **Voice** lets you download or import an optional offline Chinese voice. Windows voices remain available as a fallback. [Reading controls (中文)](docs/USAGE.md#朗读)
+- **Read aloud** (current source and preview) — Click the speaker icon to start reading or select a passage first. Linxi, Suqing and Luchuan read Chinese and English offline without a separate voice pack. Linxi is the default at 1.1× with the original pitch. Right-click the speaker to switch voices. You can also change the speed, resume listening or set a sleep timer. If a built-in voice is unavailable, the app tries a local Windows voice. [Reading controls and upgrade notes (中文)](docs/USAGE.md#朗读)
+  After an upgrade, the app asks whether to remove a verified legacy voice pack. Keeping it is the default. Removing it leaves the built-in voices available.
 - **Page thumbnails** — Hold Ctrl and scroll over the left sidebar to resize thumbnails. Zoom out or widen the sidebar to see several pages side by side while reading.
 - **Full-screen reading** — Press F11. The toolbar at the top center hides automatically. Pause the pointer at the top edge to bring it back, then choose a layout or click the rightmost icon to exit. You can also press Esc or F11 to exit. [Full-screen controls (中文)](docs/USAGE.md#全屏与大纲侧栏)
 - **Add text** — Select **Page text box** in the review toolbar and click the page. New boxes remember the last confirmed font, size, and color. The transparent editor follows your reading colors. Saved and printed text keeps its original color. [Page text boxes (中文)](docs/USAGE.md#页面文本框)
@@ -141,6 +142,8 @@ python -m venv .venv
 
 The ZhiXu PDF home screen should open. Choose the open-file action to begin. Installing dependencies for the first time requires an internet connection; the OCR package is still installed separately.
 
+To use the built-in voices from source, set up Rust and pefile as described in the [build guide (中文)](docs/DEVELOPMENT.md#构建), then run `.venv\Scripts\python.exe packaging/build_mili.py`. The preview build already includes the speech worker.
+
 See the [development guide (中文)](docs/DEVELOPMENT.md) for building and checks, and the [repository maintenance guide (中文)](docs/REPOSITORY.md) for contribution scope. Issues and pull requests for fixes, documentation, and features are welcome. Keep real business documents, passwords, and personal settings out of public submissions.
 
 ## License
@@ -163,3 +166,5 @@ ZhiXu PDF builds on these open-source projects:
 - [Python-Markdown](https://github.com/Python-Markdown/markdown) (BSD-3-Clause) — Markdown layout and PDF conversion
 - [pywin32](https://github.com/mhammond/pywin32) (PSF) — Explorer integration and native Windows interaction
 - [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0) — optional offline OCR
+- [mili-tts](https://github.com/kevinzhow/mili-tts) and [its models](https://huggingface.co/kevinzhow/mili-tts) (Apache-2.0) — bilingual speech, context-sensitive Chinese pronunciation and the Linxi, Suqing and Luchuan voices. Thanks to Kevin Zhou and the project contributors.
+- [chibi_tts_flutter](https://github.com/kevinzhow/chibi_tts_flutter) (Apache-2.0) — Rust speech synthesis components. The [third-party notices](packaging/licenses/THIRD-PARTY.txt) list the runtime and pronunciation dictionaries.

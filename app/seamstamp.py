@@ -1,8 +1,9 @@
-"""Split or repeat one image over page edges as one editable stamp group."""
+"""Place an editable stamp group or write its appearance into the page content."""
 import base64
 import io
 import json
 import math
+from datetime import date
 from functools import lru_cache
 
 import pymupdf as p
@@ -14,6 +15,60 @@ from app.workspace import PageEdit
 
 SEAM_DATA = 'ZhiXuSeam'
 SEAM_ASSET = 'ZhiXuSeamAsset'
+DATE_FORMATS = ('cn', 'dash', 'dot')
+
+
+def date_label(iso_date, style):
+    """Always use the confirmed calendar day, including when replaying an old edit."""
+    try:
+        day = date.fromisoformat(iso_date)
+    except (ValueError, TypeError):
+        raise ValueError(tr('盖章日期无效。')) from None
+    if day.isoformat() != iso_date or style not in DATE_FORMATS:
+        raise ValueError(tr('盖章日期无效。'))
+    if style == 'cn':
+        return f'{day.year}年{day.month}月{day.day}日'
+    return iso_date if style == 'dash' else iso_date.replace('-', '.')
+
+
+def stamp_date(options):
+    if 'date' not in options:
+        return ''
+    if options.get('mode') != 'per_page' or options.get('date_position') not in ('below', 'right'):
+        raise ValueError(tr('盖章日期无效。'))
+    return date_label(options['date'], options.get('date_format'))
+
+
+@lru_cache(maxsize=16)
+def date_strip(text):
+    """Use one high-resolution transparent date for the preview and the PDF appearance."""
+    from PIL import Image, ImageDraw, ImageFont
+    from app.pdfedits import cjk_font_buffer
+    from app.systemfonts import installed_font_buffer
+    try:
+        font = ImageFont.truetype(io.BytesIO(installed_font_buffer('SimSun') or cjk_font_buffer()), 128)
+    except OSError:
+        font = ImageFont.truetype(io.BytesIO(cjk_font_buffer()), 128)
+    left, top, right, bottom = font.getbbox(text)
+    image = Image.new('RGBA', (right - left + 4, bottom - top + 4))
+    ImageDraw.Draw(image).text((2 - left, 2 - top), text, font=font, fill=(28, 28, 28, 255))
+    stream = io.BytesIO()
+    image.save(stream, 'PNG', compress_level=1)
+    return stream.getvalue(), image.width / image.height
+
+
+def stamp_layout(width, height, text='', position='below'):
+    """Keep the original stamp size. Only the combined bounds include the date."""
+    if not text:
+        return width, height, None
+    aspect = date_strip(text)[1]
+    h = min(width * .115, height * .245, width * .94 / aspect)
+    w, gap, inset = h * aspect, h * .55, h * .15
+    if position == 'right':
+        x, y = width + gap, (height - h) / 2
+        return x + w + inset, height, p.Rect(x, y, x + w, y + h)
+    x, y = (width - w) / 2, height + gap
+    return width, y + h + inset, p.Rect(x, y, x + w, y + h)
 
 
 def _unit(number):
@@ -41,6 +96,7 @@ def settings(page, annot):
             or placement == 'edge' and (not _unit(value.get('position')) or value.get('edge') not in ('left', 'right', 'top', 'bottom'))
             or placement == 'free' and (mode != 'per_page' or not _unit(value.get('x')) or not _unit(value.get('y')))):
         raise ValueError('骑缝章信息无法读取，请先撤销当前操作或使用原文件。')
+    stamp_date(value)
     return value
 
 
@@ -126,7 +182,7 @@ def remove_white_background(image):
 
 
 @lru_cache(maxsize=2)
-def image_pdf(encoded, remove_white=False):
+def image_pdf(encoded, remove_white=False, text='', position='below'):
     data = base64.b64decode(encoded, validate=True)
     width, height = validate_image(data)
     if remove_white:
@@ -139,9 +195,12 @@ def image_pdf(encoded, remove_white=False):
             remove_white_background(source).save(png, format='PNG', compress_level=1)
         data = png.getvalue()
     with p.open() as doc:
-        page = doc.new_page(width=width, height=height)
-        page.insert_image(page.rect, stream=data)
-        return doc.tobytes(), width, height
+        full_w, full_h, date_box = stamp_layout(width, height, text, position)
+        page = doc.new_page(width=full_w, height=full_h)
+        page.insert_image(p.Rect(0, 0, width, height), stream=data)
+        if date_box is not None:
+            page.insert_image(date_box, stream=date_strip(text)[0])
+        return doc.tobytes(), full_w, full_h
 
 
 def slice_rect(width, height, count, ordinal, edge, position, page_width, page_height, *, mode='seam',
@@ -177,11 +236,13 @@ def apply_seam(page, edit):
     if edit.kind == 'seam_remove':
         return
     options = dict(edit.details)
-    data, iw, ih = image_pdf(options['image'], options.get('remove_white', False))
+    text, position = stamp_date(options), options.get('date_position', 'below')
+    data, iw, ih = image_pdf(options['image'], options.get('remove_white', False), text, position)
+    width, height, _ = stamp_layout(options['width'], options['height'], text, position)
     rotation = page.rotation
     try:
         page.set_rotation(options['rotation'])
-        area, clip = slice_rect(options['width'], options['height'], options['count'],
+        area, clip = slice_rect(width, height, options['count'],
             options['ordinal'], options.get('edge', 'right'), options.get('position', .5),
             page.rect.width, page.rect.height, mode=options.get('mode', 'seam'),
             placement=options.get('placement', 'edge'), x=options.get('x'), y=options.get('y'))
@@ -189,6 +250,12 @@ def apply_seam(page, edit):
         clip = p.Rect(clip)
         clip = p.Rect(clip.x0 * iw, clip.y0 * ih, clip.x1 * iw, clip.y1 * ih)
         with p.open(stream=data, filetype='pdf') as source, p.open() as appearance:
+            if options.get('fixed'):
+                # Only this group becomes page content. Do not retain an editable
+                # annotation or a second copy of the original stamp asset.
+                page.set_rotation(0)
+                page.show_pdf_page(area, source, 0, clip=clip, rotate=options['rotation'])
+                return
             target = appearance.new_page(width=area.width, height=area.height)
             target.show_pdf_page(target.rect, source, 0, clip=clip, rotate=page.rotation)
             annot = page.add_stamp_annot(area)

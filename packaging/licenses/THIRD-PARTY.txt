@@ -38,6 +38,33 @@ windows 及 windows-*：Copyright (c) Microsoft Corporation。
 https://github.com/microsoft/windows-rs
 上述 Rust 绑定使用 MIT 许可，适用各自版权声明及同目录 MIT.txt 中的许可条款。
 
+内置离线朗读
+
+mili-tts v0.3.7，Copyright 2026 Kevin Zhou and contributors。
+中英双语主模型、林溪（linxi）、苏晴（suqing）、陆川（luchuan）音色和多音字模型
+mili-yomi-zh 随朗读程序提供。代码及上述模型采用 Apache-2.0。
+源码 https://github.com/kevinzhow/mili-tts/tree/eb536cb4498819c1717bc0d86fa89a6b5d8cde53
+模型 https://huggingface.co/kevinzhow/mili-tts/tree/c9bf052c2b6ae813397002a578d862d88e15d766
+上游许可和声明见 mili/mili-web/LICENSE、mili/mili-web/NOTICE。
+
+语音合成使用 chibi_tts_flutter 中的 chibi-core 和 chibi-tts（Apache-2.0）。
+Copyright 2026 chibi_tts_flutter Contributors，Copyright 2026 Sakasegawa。
+源码 https://github.com/kevinzhow/chibi_tts_flutter/tree/2b4649ec7bff4858688c8ae1cfc3bcd48127a730
+上游许可和修改说明见 mili/chibi-tts/LICENSE、mili/chibi-tts/NOTICE。
+
+中文分词和拼音数据来自 jieba-rs、jieba 词典、pinyin-data 和 phrase-pinyin-data。
+作者、来源及 MIT 许可全文见同目录 mili-dictionaries-MIT.txt。
+繁简转换表来自 OpenCC（Apache-2.0），见 https://github.com/BYVoid/OpenCC
+英文发音使用 CMU Pronouncing Dictionary（BSD-2-Clause）。版权、数据版本和许可
+全文见 mili/en_frontend/NOTICE。中英文前端许可分别见 mili/zh_frontend/LICENSE
+和 mili/en_frontend/LICENSE。其他 Rust 依赖声明保存在 mili/ 的对应子目录。
+
+纸序 PDF 的朗读程序源码和依赖版本见 packaging/mili_worker/ 及其中的 Cargo.lock，
+模型校验值和构建步骤见 packaging/build_mili.py。程序可调用 Windows 本机语音，
+Windows 提供的语音引擎和系统音色不随本应用分发。
+
+图标
+
 侧栏的部分操作图标来自 Tabler Icons，Copyright (c) 2020-2026 Paweł Kuna。
 图标采用 MIT 许可，适用上述图标版权声明及同目录 MIT.txt 中的许可条款。
 https://github.com/tabler/tabler-icons

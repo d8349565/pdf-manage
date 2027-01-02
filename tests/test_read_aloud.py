@@ -5,7 +5,7 @@ from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from app import readaloudui
+from app import readaloudui, voicepack
 from app.readaloud import page_sentences, speech_start
 from app.ui import MainWindow
 
@@ -57,6 +57,7 @@ def make_book(path):
 @pytest.fixture
 def reader(tmp_path, qapp, monkeypatch):
     monkeypatch.setattr(readaloudui, 'WindowsVoice', SilentVoice)
+    monkeypatch.setattr(readaloudui, 'NaturalVoice', MockNatural)
     window = MainWindow(resume_last=False)
     window.resize(1280, 850)
     window.show()
@@ -98,7 +99,7 @@ def finish_sentence(player):
 def test_single_click_starts_here_then_follows_pages_and_stops_at_image(reader):
     pages = reader.ws.pages
     player = start(reader)
-    assert player.speaker.spoken == [('First line.', '', 0)]
+    assert player.speaker.spoken == [('First line.', voicepack.LINXI, 1)]
     assert player.bar.isVisible() and player.bar.play.text() == '暂停'
     assert not player.bar.previous.isEnabled()
     first = reader.preview_view.spoken_line[1].boundingRect()
@@ -169,7 +170,7 @@ def test_voice_rate_remembered_and_switches_never_autoplay(reader, tmp_path):
     player.speed_menu()
     player.bar.speed.menu().actions()[-1].trigger()
     player.voice_menu()
-    player.bar.voice.menu().actions()[1].trigger()
+    next(a for a in player.bar.voice.menu().actions() if a.data() == 'cn').trigger()
     assert player.speaker.spoken[-1] == ('First line.', 'cn', 5)
     reader.set_work_mode(1)
     assert player.speaker.paused and player.bar.isHidden()
@@ -210,6 +211,7 @@ def test_failed_voice_can_retry_and_closing_cancels(reader, monkeypatch):
         raise OSError('unavailable')
 
     monkeypatch.setattr(readaloudui, 'WindowsVoice', unavailable)
+    reader._ensure_aloud()._change('speechVoice', voicepack.SYSTEM)
     player = start(reader)
     assert player.state == 'error' and 'Windows' in player.bar.message.toolTip()
     assert reader.preview_view.spoken_line is None
@@ -265,6 +267,60 @@ def test_double_spaced_indented_chinese_wraps_keep_one_highlight_per_line(tmp_pa
     assert speech_start(items, 49, 136, strict=True) == (1, 1)
     assert speech_start(items, 410, 136, strict=True) is None
     assert items[1].from_offset(1).boxes == items[1].boxes[1:]
+
+
+def test_chinese_clauses_highlight_only_their_own_glyphs_and_keep_lists_together():
+    clauses = ['另一方面，过去两个年度的各项准备工作都已完成，',
+               '通过多种渠道、多种形式开展培训，', '所有参与人员都按时提交了材料。']
+    body = ''.join(clauses)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=640, height=480)
+        page.insert_text((42, 80), body[:30], fontname='china-s', fontsize=15)
+        page.insert_text((42, 112), body[30:], fontname='china-s', fontsize=15)
+        items, _ = page_sentences(dict(raw=page.get_text('rawdict'), matrix=(1, 0, 0, 1, 0, 0)))
+    assert [item.text for item in items] == clauses
+    assert [len(item.boxes) for item in items] == [1, 2, 1]
+    for i, item in enumerate(items):
+        assert len(item.glyphs) == len(item.text)
+        for j, (_, (x, y, r, b)) in enumerate(item.glyphs):
+            hit = speech_start(items, (x + r) / 2, (y + b) / 2, strict=True)
+            if j + 1 == len(item.text):
+                # Clicking trailing punctuation advances to the next spoken word.
+                assert hit == (min(i + 1, len(items) - 1), 0)
+            else:
+                assert hit == (i, j)
+
+
+def test_clause_splitting_respects_short_sentences_amounts_and_parentheses():
+    from app.readaloud import _sentences
+    short = '确认完成，稍后提交。'
+    left = '根据本次调查（已经复查，还需核对）的记录，'
+    right = '本期预计总金额为12,345.67元。'
+    items = list(_sentences(short + left + right, []))
+    assert [s.text for s in items] == [short, left, right]
+
+
+def test_clause_resume_keeps_old_sentence_number_and_in_sentence_offset(reader, tmp_path):
+    path = tmp_path / 'resume-clauses.pdf'
+    first = '本次培训包含了多个独立的课程，'
+    second = '每门课都有专人负责答疑和整理资料。'
+    final = '下一句。'
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=650, height=600)
+        page.insert_text((40, 90), first + second + final, fontname='china-s', fontsize=13)
+        doc.save(path)
+    assert reader.open_files_in_tabs([str(path)])
+    p = start(reader)
+    assert p.speaker.spoken[0][0] == first
+    finish_sentence(p)
+    p.stop()
+    saved = reader.reading_history.find(str(path))['speech']
+    assert saved[:2] == [0, 0] and saved[4] == len(first)
+    p = start(reader)
+    assert p.speaker.spoken[0][0] == second
+    p.stop()
+    reader.reading_history.remember_speech(str(path), (0, 1, *saved[2:4]))
+    assert start(reader).speaker.spoken[0][0] == final
 
 
 def test_wrapped_selection_clipped_to_last_glyph_never_adds_other_text(reader, tmp_path):
@@ -474,6 +530,10 @@ def test_read_aloud_uses_stable_icons_and_accessible_names_with_large_font(reade
 class MockNatural(SilentVoice):
     closed = False
 
+    def __init__(self, voice):
+        super().__init__()
+        self.selected = voice
+
     def speak(self, text, voice, rate, boundary=''):
         self.boundary = boundary
         super().speak(text, voice, rate)
@@ -485,12 +545,12 @@ class MockNatural(SilentVoice):
         self.closed = True
 
 
-def test_pack_default_single_click_prefetch_fallback_and_choice(reader, monkeypatch):
-    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: True)
-    monkeypatch.setattr(readaloudui, 'NaturalVoice', MockNatural)
+def test_builtin_default_single_click_prefetch_fallback_and_choice(reader):
     player = start(reader)
     natural = player.speaker
     assert isinstance(natural, MockNatural)
+    assert natural.selected == voicepack.LINXI
+    assert voicepack.SPEEDS[player.rate] == 1.1
     assert natural.spoken[0][0] == 'First line.'
     for _ in range(150):
         if len(natural.pending) == 2:
@@ -506,7 +566,7 @@ def test_pack_default_single_click_prefetch_fallback_and_choice(reader, monkeypa
     player.bar.voice.menu().actions()[0].trigger()
     assert isinstance(player.speaker, MockNatural) and not player.fallback
     player.voice_menu()
-    player.bar.voice.menu().actions()[1].trigger()
+    next(a for a in player.bar.voice.menu().actions() if a.data() == voicepack.SYSTEM).trigger()
     assert type(player.speaker) is SilentVoice
     player.stop()
     assert type(start(reader).speaker) is SilentVoice
@@ -514,31 +574,73 @@ def test_pack_default_single_click_prefetch_fallback_and_choice(reader, monkeypa
 
 def test_natural_voice_startup_failure_is_automatic(reader, monkeypatch):
     class Missing(MockNatural):
-        def __init__(self):
+        def __init__(self, voice):
             raise OSError('unavailable')
 
-    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: True)
     monkeypatch.setattr(readaloudui, 'NaturalVoice', Missing)
+    reader._window_settings.setValue('reading/speechVoice', voicepack.SUQING)
     p = start(reader)
     assert p.fallback and type(p.speaker) is SilentVoice
+    assert reader._window_settings.value('reading/speechVoice') == voicepack.SUQING
+    p.voice_menu()
+    assert [a.data() for a in p.bar.voice.menu().actions() if a.isChecked()] == [voicepack.SYSTEM]
     finish_sentence(p)
     assert p.speaker.spoken[-1][0] == 'Next sentence!'
-
-
-def test_missing_package_only_downloads_on_request(reader, monkeypatch):
-    from app import voicepackui
-    calls = []
-    monkeypatch.setattr(readaloudui.voicepack, 'installed', lambda: bool(calls))
+    p.stop()
     monkeypatch.setattr(readaloudui, 'NaturalVoice', MockNatural)
-    monkeypatch.setattr(voicepackui, 'install_voice', lambda parent, local: calls.append(local) or True)
+    assert start(reader).speaker.selected == voicepack.SUQING
+
+
+@pytest.mark.parametrize('saved,expected', [
+    ('matcha-zh-en', voicepack.LINXI),
+    (voicepack.SUQING, voicepack.SUQING),
+    (voicepack.LUCHUAN, voicepack.LUCHUAN),
+    (voicepack.SYSTEM, voicepack.SYSTEM),
+    ('cn', 'cn'),
+])
+def test_only_retired_voice_migrates_and_rate_survives(reader, saved, expected):
+    settings = reader._window_settings
+    settings.setValue('reading/speechVoice', saved)
+    settings.setValue('reading/speechRate', -2)
     p = start(reader)
-    assert type(p.speaker) is SilentVoice and not calls
-    p.voice_menu()
-    action = next(a for a in p.bar.voice.menu().actions() if '下载自然女声' in a.text())
-    assert not calls
-    action.trigger()
-    assert calls == [False] and isinstance(p.speaker, MockNatural)
-    assert not p.paused and p.speaker.spoken[0][0] == 'First line.'
+    assert p.voice == settings.value('reading/speechVoice') == expected
+    assert p.rate == -2
+    assert isinstance(p.speaker, MockNatural) == (expected in voicepack.BUILTIN)
+    assert p.speaker.spoken[0] == ('First line.', expected, -2)
+
+
+def test_voice_menu_offers_only_builtins_and_windows(reader):
+    p = reader._ensure_aloud()
+    for playing in (False, True):
+        if playing:
+            start(reader)
+        p.voice_menu()
+        actions = p.bar.voice.menu().actions()
+        assert [a.data() for a in actions] == [
+            voicepack.LINXI, voicepack.SUQING, voicepack.LUCHUAN, None, voicepack.SYSTEM, 'cn', 'en']
+        assert actions[3].isSeparator()
+        assert not any(a.menu() for a in actions)
+        assert [a.data() for a in actions if a.isChecked()] == [voicepack.LINXI]
+
+
+def test_builtin_menu_switch_while_paused_preserves_position_and_speed(reader):
+    player = start(reader)
+    finish_sentence(player)
+    player.toggle()
+    player.speed_menu()
+    assert [a.data() for a in player.bar.speed.menu().actions() if a.isChecked()] == [1]
+    next(a for a in player.bar.speed.menu().actions() if a.data() == 0).trigger()
+    assert player.paused and player.rate == 0
+    for voice in (voicepack.SUQING, voicepack.LUCHUAN, voicepack.LINXI):
+        player.voice_menu()
+        actions = player.bar.voice.menu().actions()
+        assert [a.data() for a in actions if a.isChecked()] == [player.voice]
+        next(a for a in actions if a.data() == voice).trigger()
+        assert player.paused and player.speaker is None
+        player.toggle()
+        assert player.speaker.selected == voice
+        assert player.speaker.spoken == [('Next sentence!', voice, 0)]
+        player.toggle()
 
 
 def test_listening_position_and_restart(reader, qapp):
@@ -616,3 +718,121 @@ def test_repeat_header_is_skipped_but_body_remains(reader, tmp_path):
         finish_sentence(p)
     assert [s.text for s in p.sentences] == ['Keep this line.', 'Amount 1.']
     assert not reader.ws.dirty
+
+
+@pytest.mark.parametrize("punctuation", ["，", "。"])
+def test_running_edges_compare_the_entire_line(reader, tmp_path, punctuation):
+    book = tmp_path / 'edge-changes.pdf'
+    ending = '接收人员应再次确认材料与附件齐备。'
+    with pymupdf.open() as doc:
+        for topic in ('施工管理', '交通安全', '交通安全'):
+            page = doc.new_page(width=720, height=740)
+            line = topic + '部门应按照规定提交季度总结' + punctuation + ending
+            page.insert_text((35, 32), line, fontname='china-s', fontsize=12)
+            page.insert_text((35, 150), 'Read this.', fontsize=14)
+            page.insert_text((35, 723), 'Always the same.', fontsize=11)
+        doc.save(book)
+    assert reader.open_files_in_tabs([str(book)])
+    p = start(reader)
+    assert len(p.sentences) == 4
+    for _ in range(4):
+        finish_sentence(p)
+    assert [s.text for s in p.sentences] == ['交通安全部门应按照规定提交季度总结' + punctuation, ending, 'Read this.']
+    for _ in range(3):
+        finish_sentence(p)
+    assert [s.text for s in p.sentences] == ['Read this.']
+
+
+def test_long_reading_protects_tokens_and_bounds_unpunctuated_prose():
+    from app.readaloud import _sentences
+    for token in ('3,201,408.99', 'https://example.org/view?p=6&lang=en', 'v13.2.8', '2026-10-01'):
+        text = '待整理的文本' * 39 + token + '内容需要完整保留' * 9 + '。'
+        parts = list(_sentences(text, []))
+        assert ''.join(s.text for s in parts) == text
+        assert any(token in s.text for s in parts)
+        assert max(len(s.text) for s in parts) <= 64
+    for text in ('12. 项目说明', '1. Overview', '1.3. Getting started', 'No. 12 is due next week.',
+                 'A. Preparation', 'IV. Electrical safety', '与 Acme, Inc. 核对交货单。'):
+        assert [s.text for s in _sentences(text, [])] == [text]
+
+
+def test_heading_and_paragraph_boundaries_do_not_change_spoken_text():
+    from app.readaloud import _sentences
+    parts = list(_sentences('阅读计划\n先读书。再讨论。\n欢迎。', []))
+    assert [(s.text, s.boundary) for s in parts] == [
+        ('阅读计划', 'heading'), ('先读书。', ''), ('再讨论。', 'paragraph'), ('欢迎。', '')]
+
+
+def test_heading_breaks_have_stable_history_after_grouping_number_and_title():
+    from app.readaloud import _sentences
+    parts = list(_sentences('12. 协议范围\n内容不变。', []))
+    assert [s.text for s in parts] == ['12. 协议范围', '内容不变。']
+    assert parts[0].boundary == 'heading'
+    assert parts[0].history_at(4) == (1, 0)
+    assert parts[0].resume_at(1, 1) == 5
+    assert parts[1].source == (2, 0)
+
+
+@pytest.mark.parametrize('space', ['\u00a0', '\u3000', '\u2002', '\t', '  '])
+def test_pdf_heading_spaces_are_not_line_breaks(space):
+    from app.readaloud import _sentences
+    parts = list(_sentences(f'8.{space}范围\n9.\n下一段。', []))
+    assert [p.text for p in parts] == ['8. 范围', '9.', '下一段。']
+
+
+@pytest.mark.parametrize('prefix, suffix', [('12,', '340.56'), ('12', ',340.56'), ('12,340.', '56')])
+def test_grouped_amount_survives_a_pdf_wrap(prefix, suffix):
+    from app.readaloud import _passages
+    lines = []
+    for n, text in enumerate(('合计人民币' + prefix, suffix + '元。')):
+        y = 45 + n * 21
+        box = (10, y, 360, y + 16)
+        lines.append(({'bbox': box}, [({'c': c, 'bbox': box}, {}) for c in text]))
+    assert [s.text for s in _passages(lines)] == ['合计人民币12,340.56元。']
+
+
+@pytest.mark.parametrize('span', ['编号：000571', '1996 — 2003 年度', '距今约 1587 年', '20.25 万元'])
+def test_keep_numeric_context_when_splitting_long_prose(span):
+    from app.readaloud import _sentences
+    for lead in range(20, 62):
+        text = '甲' * lead + span + '乙' * 40
+        parts = list(_sentences(text, []))
+        assert any(span in p.text for p in parts)
+        assert ''.join(s.text for s in parts) == text
+        assert all(s.resume_at(*s.history_at(i)) == i for s in parts for i in range(len(s.text)))
+
+
+def test_resume_uses_original_line_joins_even_when_a_new_heading_is_detected():
+    from app.readaloud import _passages
+    entries = []
+    for y, text in ((40, '事项'), (61, '2. 说明'), (136, '后续内容。')):
+        box = (20, y, 125, y + 16)
+        entries.append(({'bbox': box}, [({'c': c, 'bbox': box}, {}) for c in text]))
+    p = _passages(entries)
+    assert [s.text for s in p] == ['事项', '2. 说明', '后续内容。']
+    assert p[1].history_at(0) == (0, 3)
+    assert p[1].resume_at(1, 0) == 3
+    assert p[2].source == (2, 0)
+
+
+def test_resume_converts_offsets_on_either_side_of_removed_layout_spaces():
+    from app.readaloud import _passages
+    entries = []
+    for y, text in ((40, '总计18,'), (61, '254.03元，已付款。')):
+        box = (20, y, 125, y + 16)
+        entries.append(({'bbox': box}, [({'c': c, 'bbox': box}, {}) for c in text]))
+    part, = _passages(entries)
+    assert part.text == '总计18,254.03元，已付款。'
+    assert part.resume_at(0, 6) == 5
+    assert part.history_at(5) == (0, 6)
+
+
+@pytest.mark.parametrize('lines', [('A. Preparation', 'B. Assembly'), ('I. Setup', 'II. Test'),
+                                   ('• Prepare files', '• Open files'), ('a) Verify', 'b) Finish')])
+def test_list_boundaries_do_not_merge_neighbouring_items(lines):
+    from app.readaloud import _passages
+    entries = []
+    for i, text in enumerate(lines):
+        box = (20, 40 + i * 22, 160, 56 + i * 22)
+        entries.append(({'bbox': box}, [({'c': c, 'bbox': box}, {}) for c in text]))
+    assert [s.text for s in _passages(entries)] == list(lines)

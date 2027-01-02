@@ -1,0 +1,17 @@
+[package]
+name = "zhixu-mili"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# Same native Rust synthesis API and bilingual frontend as the v0.3.7 demo.
+mili-web = { git = "https://github.com/kevinzhow/mili-tts.git", rev = "eb536cb4498819c1717bc0d86fa89a6b5d8cde53" }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

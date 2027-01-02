@@ -22,6 +22,7 @@ from app import APP_IS_PRERELEASE, APP_NAME, APP_EXE_NAME, APP_SLUG, APP_VERSION
 from license_bundle import verify_license_bundle
 from build_assets import compact_catalogue, packed_png
 from build_workflow import verify_workflow
+from build_mili import verify_mili
 
 
 def main() -> None:
@@ -77,14 +78,17 @@ def main() -> None:
     assert internal.is_dir(), "Missing _internal dependency directory"
     license_files = verify_license_bundle(internal)
     verify_workflow(internal)
+    verify_mili(internal)
     names = set(archive.toc) | {p.relative_to(internal).as_posix()
                                 for p in internal.rglob("*") if p.is_file()}
     assert any("qwindows.dll" in n for n in names)
     assert any("Qt6PrintSupport.dll" in n for n in names)
     for required in ("qjpeg.dll", "qtiff.dll", "qwebp.dll", "_webp.", "pythoncom", "pywintypes", "win32cred", "win32crypt",
-                     "win32job", "win32process", "Qt6Network.dll", "qschannelbackend.dll", "QtNetwork.pyd", "_imagingft"):
+                     "win32job", "win32process", "win32file", "Qt6Network.dll", "qschannelbackend.dll", "QtNetwork.pyd", "_imagingft"):
         assert any(required in n for n in names), f"Missing conversion dependency: {required}"
     python_modules = archive.open_embedded_archive("PYZ.pyz").toc
+    retired = {"app.voicepackui", "app.speechworker", "app.speechrhythm"}.intersection(python_modules)
+    assert not retired, f"Retired voice components found in package: {sorted(retired)}"
     for required in ("app.wordconvert", "app.wordui", "app.imaging", "app.pdfsecurity", "app.pdfshell", "app.pdfworker",
                      "win32com.client", "win32com.server.factory", "win32com.server.policy", "win32com.shell.shellcon",
                      "app.documentlayout", "app.documentimages", "app.ocr.export_input", "app.ocr.word_export", "app.ocr.scan_layout",
@@ -92,6 +96,8 @@ def main() -> None:
                      "app.pdf2excel.page_builder", "PIL.Image", "PIL.ImageFont", "PIL.PngImagePlugin",
                      "app.rasterpdf", "app.rasterui", "app.storage", "app.storageui", "app.updates", "markdown",
                      "app.imagecompress", "app.imagequick", "app.runtime", "app.contextmenus", "app.contextmenuui",
+                     "app.readaloudui", "app.naturalvoice", "app.speechtext", "app.voicepack",
+                     "app.oldvoice", "app.oldvoiceui",
                      "app.themes", "app.updateui", "app.immersivereading", "app.signatureinfo", "app.signatureui",
                      "app.quickstartui", "app.contributionui", "app.filesplitui",
                      "app.namedsplitui", "app.namingstudio", "app.ocr.named_split", "app.ocr.naming",
@@ -139,6 +145,7 @@ def main() -> None:
 
     (ROOT / "build").mkdir(exist_ok=True)
     report = {"ok": True, "checks": ["x64 PE resources, version, icons, packaged dependencies and license notices",
+                                    "embedded mili-tts worker and upstream license notices",
                                     "workflow editor assets, native x64 bridge and its DLL dependencies"],
               "license_files": len(license_files),
               "runtime_tests": "not_run", "functional_tests": "not_run"}

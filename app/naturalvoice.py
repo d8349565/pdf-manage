@@ -1,42 +1,23 @@
-"""Asynchronous Matcha sentence queue. Audio and text never go in command arguments."""
+"""Asynchronous local speech queue. Audio and text never go in command arguments."""
 from collections import deque
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import re
 import struct
 import sys
 from time import monotonic
 
 from PyQt6.QtCore import QCoreApplication, QProcess, QTimer
 
-from app.voicepack import voice_directory
+from app import voicepack
+from app.speechtext import bilingual_text
 
 
-_UNITS = {'kV': '千伏', 'km': '公里', 'kg': '千克', 'mm': '毫米', 'cm': '厘米',
-          'm²': '平方米', '㎡': '平方米', '℃': '摄氏度', 'kW': '千瓦', 'MB': '兆字节'}
-
-
-def spoken_text(text):
-    """Expand common office notation only in the audio copy; keep PDF positions intact."""
-    text = text.translate(str.maketrans('', '', '“”‘’「」『』'))
-    text = re.sub(r'(?<=\d),(?=\d{3}(?:[,.]|[^\d]|$))', '', text)
-    text = re.sub(r'([¥￥])\s*(\d+)(?:\.(\d{1,2}))?(?![\d.])', _yuan, text)
-    text = re.sub(r'([-−+]?\d+(?:\.\d+)?)\s*[%％]', r'百分之\1', text)
-    text = re.sub(r'(?<=\d)\s*(kV|km|kg|mm|cm|m²|㎡|℃|kW|MB)(?![a-zA-Z])',
-                  lambda m: _UNITS[m[1]], text)
-    # The packaged lexicon otherwise silently drops PDF, AI and other abbreviations.
-    return re.sub(r'[A-Za-z]+', lambda m: ' ' + ' '.join(m[0].upper()) + ' ', text).strip()
-
-
-def _yuan(match):
-    jiao, fen = (match[3] or '').ljust(2, '0')
-    return (match[2] + '元' + (jiao + '角' if jiao != '0' else '')
-            + (fen + '分' if fen != '0' else ''))
+_SAMPLE_RATE = 24000
 
 
 class PcmPlayer:
-    """Use the standard Windows audio stream, not the system TTS voice, for 16 kHz PCM."""
+    """Play the original 16-bit mono PCM without changing speed or pitch."""
     def __init__(self):
         from win32com.client.dynamic import Dispatch
         self._dispatch = Dispatch
@@ -45,7 +26,7 @@ class PcmPlayer:
 
     def play(self, pcm):
         self.stream = self._dispatch('SAPI.SpMemoryStream')
-        self.stream.Format.Type = 18  # SAFT16kHz16BitMono
+        self.stream.Format.Type = 26  # SAPI SAFT24kHz16BitMono
         self.stream.SetData(pcm)
         self.output.SpeakStream(self.stream, 3)  # asynchronous, replace previous audio
 
@@ -80,7 +61,7 @@ class _Job:
 
 class NaturalVoice:
     """One worker per listening session, current sentence plus at most two prefetched."""
-    def __init__(self):
+    def __init__(self, voice):
         self.player = PcmPlayer()
         self.paused = self.playing = False
         self.jobs = deque()
@@ -89,8 +70,10 @@ class NaturalVoice:
         self.buffer = bytearray()
         self.process = proc = QProcess(QCoreApplication.instance())
         proc.setStandardErrorFile(QProcess.nullDevice())
-        args = [] if getattr(sys, 'frozen', False) else [str(Path(__file__).resolve().parents[1] / 'run.py')]
-        proc.start(sys.executable, [*args, '--speech-worker', str(voice_directory())])
+        frozen = getattr(sys, 'frozen', False)
+        root = Path(__file__).resolve().parents[1]
+        folder = root / 'app' if frozen else root / 'build/mili/release'
+        proc.start(str(folder / 'zhixu-mili.exe'), [voicepack.BUILTIN[voice]])
 
     def _append(self, text, rate, boundary):
         self.serial += 1
@@ -119,7 +102,7 @@ class NaturalVoice:
                 raise TimeoutError('Voice worker timed out')
             if len(self.buffer) >= 8:
                 seq, size = struct.unpack_from('<II', self.buffer)
-                if seq != self.pending or not 0 < size <= 16000 * 180 * 2 or size % 2:
+                if seq != self.pending or not 0 < size <= _SAMPLE_RATE * 180 * 2 or size % 2:
                     raise ValueError('Bad speech response')
                 if len(self.buffer) >= size + 8:
                     for job in self.jobs:
@@ -134,8 +117,9 @@ class NaturalVoice:
         if self.pending is None:
             job = next((item for item in self.jobs if item.pcm is None), None)
             if job:
-                speed = {-5: .7, -2: .85, 0: 1., 2: 1.2, 5: 1.45}[job.rate]
-                payload = json.dumps([job.seq, spoken_text(job.text), speed, job.boundary]).encode('ascii') + b'\n'
+                text = bilingual_text(job.text)
+                speed = voicepack.SPEEDS[job.rate]
+                payload = json.dumps([job.seq, text, speed, job.boundary]).encode('ascii') + b'\n'
                 if proc.write(payload) != len(payload):
                     raise OSError('Voice request failed')
                 self.pending = job.seq

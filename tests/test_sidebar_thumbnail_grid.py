@@ -162,6 +162,67 @@ def test_widening_sidebar_fills_rows_without_overwriting_preference(window, qapp
     assert _assert_filled_row(view) > columns
 
 
+def test_sidebar_grid_equal_gaps_and_zoom_from_outer_margin(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=420, size=(595, 842))
+    window._sidebar_thumb_w = 150
+    window._apply_thumb_size()
+    qapp.processEvents()
+
+    def card_width():
+        assert _assert_filled_row(view) == 2
+        first, second, below = (
+            view.itemDelegate().card_rect(view.visualRect(window.model.index(i))) for i in range(3)
+        )
+        assert second.left() - first.right() == below.top() - first.bottom()
+        return first.width()
+
+    def wheel_over_margin(modifiers):
+        pos = QPoint(1, 30)
+        assert not view.viewport().geometry().contains(pos)
+        event = QWheelEvent(
+            QPointF(pos), QPointF(view.mapToGlobal(pos)), QPoint(), QPoint(0, -120),
+            Qt.MouseButton.NoButton, modifiers, Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        qapp.sendEvent(view, event)
+        qapp.processEvents()
+
+    before = card_width()
+    wheel_over_margin(Qt.KeyboardModifier.NoModifier)
+    assert view.verticalScrollBar().value() > 0
+    assert card_width() == before
+    # 同为两列时，鼠标停在视口外的留白处也能缩放。
+    wheel_over_margin(Qt.KeyboardModifier.ControlModifier)
+    assert card_width() < before
+    _ctrl_wheel(view)
+    qapp.processEvents()
+    assert card_width() == before
+
+
+def test_landscape_grid_keeps_label_clickable_below_preview(window, qapp, tmp_path):
+    view = _prepare_sidebar(window, qapp, tmp_path, width=478, pages=3, size=(842, 595))
+    window._sidebar_thumb_w = 88
+    window._apply_thumb_size()
+    qapp.processEvents()
+    assert _assert_filled_row(view) == 3
+    delegate = view.itemDelegate()
+    first, second = _first_row(view)[:2]
+    frame = delegate.card_rect(second)
+    assert frame.width() > frame.height()
+    assert frame.left() - delegate.card_rect(first).right() - 1 == view.spacing() + 2 * delegate.inset
+    assert second.bottom() - frame.bottom() >= delegate.label_height
+    label = QPoint(frame.center().x(), frame.bottom() + delegate.label_height // 2)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=label)
+    assert window.ws.preview_index() == 1
+    assert not window.ws.dirty
+
+    window.rotate(90)
+    window.refresh()
+    qapp.processEvents()
+    portrait = view.visualRect(window.model.index(1))
+    assert portrait.bottom() - delegate.card_rect(portrait).bottom() == delegate.inset
+    assert delegate.card_rect(view.visualRect(window.model.index(0))) == delegate.card_rect(first)
+
+
 def test_five_landscape_pages_fill_three_columns_and_align_last_row(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=361, pages=5, size=(620, 400))
     _ctrl_wheel(view, -1440)

@@ -86,15 +86,6 @@ def _start_pdf_warmup() -> None:
 
 
 def main() -> None:
-    if len(sys.argv) == 3 and sys.argv[1] == "--speech-worker":
-        try:
-            from app.speechworker import worker
-            worker(sys.argv[2])
-        except Exception:
-            # Let the reader resume with Windows speech without a second
-            # windowed PyInstaller error dialog from the background process.
-            raise SystemExit(1) from None
-        return
     if len(sys.argv) == 3 and sys.argv[1] == "--pdf-worker":
         from app.pdfworker import worker_main
         worker_main(sys.argv[2])
@@ -253,6 +244,9 @@ def main() -> None:
                     screen_dip=[screen.width(), screen.height()],
                     window_dip=[win.width(), win.height()])
     win.updates.start()
+    if plain and not BENCHMARK and sys.platform == 'win32':
+        from app.oldvoiceui import schedule
+        schedule(win)
     if paths or shell_mode:
         # 首屏已经是阅读区的加载状态，实际读取继续在后台进行。
         QTimer.singleShot(0, lambda w=win, files=paths: w.open_startup_files(files, shell_mode))

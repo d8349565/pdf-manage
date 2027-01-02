@@ -1,27 +1,30 @@
 """Stamp placement: one page, the same full stamp on many pages, or a seam split."""
-from app.i18n import tr, mark_text
+from app.i18n import tr, mark_text, current_language
 from app.themes import current_theme, set_theme_style
 import base64
 import math
 import uuid
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PyQt6.QtCore import QDate, QEvent, QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer
 from PyQt6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
+from PyQt6.QtWidgets import (QAbstractSpinBox, QBoxLayout, QButtonGroup, QCheckBox, QDateEdit,
+                             QDialog, QDialogButtonBox, QFileDialog,
                              QFormLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
                              QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QToolButton,
                              QVBoxLayout, QWidget)
 
 from app.imageui import load_image_asset
+from app.icons import toolbar_icon
 from app.output import OperationCancelled
 from app.pagegeometry import PT_PER_MM
-from app.pagetoolsui import ClearComboBox, ClearSpinBox, PageScope, spin_mm
+from app.pagetoolsui import ClearComboBox, ClearSpinBox, ElidedComboBox, PageScope, spin_mm
 from app.pagepreviewlist import ScrollablePagePreview, draw_fitted_page
 from app.pdfio import PdfError
 from app.progress import run_operation
 from app.runtime import preferences
-from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
-                           remove_white_background, resize_delta, resize_travel, slice_rect)
+from app.seamstamp import (DATE_FORMATS, date_label, date_strip, edge_travel, list_groups, move_travel,
+                           page_delta, prepare_group, remove_white_background, resize_delta,
+                           resize_travel, slice_rect, stamp_date, stamp_layout)
 from app.stampimages import save_stamp_image, saved_stamp_names, saved_stamp_path
 from app.stampimagesui import StampLibraryDialog
 
@@ -44,12 +47,12 @@ def _transparent_preview(image):
 
 
 def _transparency_grid():
-    colors = current_theme().colors
+    # This is a preview of ink on paper, including in the dark application theme.
     tile = QPixmap(14, 14)
-    tile.fill(QColor(colors['surface']))
+    tile.fill(Qt.GlobalColor.white)
     painter = QPainter(tile)
-    painter.fillRect(0, 0, 7, 7, QColor(colors['border']))
-    painter.fillRect(7, 7, 7, 7, QColor(colors['border']))
+    painter.fillRect(0, 0, 7, 7, QColor('#DDE5E2'))
+    painter.fillRect(7, 7, 7, 7, QColor('#DDE5E2'))
     painter.end()
     return QBrush(tile)
 
@@ -61,6 +64,37 @@ class _StampSelector(ClearComboBox):
                                             QStyle.SubControl.SC_ComboBoxEditField, self)
         option.currentText = self.fontMetrics().elidedText(
             option.currentText, Qt.TextElideMode.ElideRight, max(0, field.width() - 4))
+
+
+class _StampDateEdit(QDateEdit):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        toolbar_icon('field-date', '#3B6654', 16).paint(painter, self.width() - 21, (self.height() - 16) // 2, 16, 16)
+        painter.end()
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+def _date_position_icon(right):
+    image = QPixmap(36, 36)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(current_theme().colors['accent']), 2.7))
+    if right:
+        painter.drawRoundedRect(QRectF(3, 8, 16, 20), 3, 3)
+        painter.drawLine(23, 18, 33, 18)
+    else:
+        painter.drawRoundedRect(QRectF(5, 5, 26, 16), 3, 3)
+        painter.drawLine(8, 29, 28, 29)
+    painter.end()
+    image.setDevicePixelRatio(2)
+    return QIcon(image)
 
 
 def _stamp_mode_icon(mode):
@@ -134,7 +168,7 @@ class SeamStampDialog(QDialog):
         settings = QWidget()
         controls = QVBoxLayout(settings)
         controls.setContentsMargins(0, 0, 0, 0)
-        controls.setSpacing(12)
+        controls.setSpacing(8)
         self.group = ClearComboBox()
         self.group.addItem(tr('＋ 新增盖章'), '')
         for number, (identifier, value) in enumerate(groups.items(), 1):
@@ -168,9 +202,9 @@ class SeamStampDialog(QDialog):
         stamp_row.addWidget(self.manage_stamps)
         controls.addLayout(stamp_row)
         self.seal_preview = QLabel()
-        self.seal_preview.setMinimumHeight(122)
+        self.seal_preview.setFixedHeight(114)
         self.seal_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        set_theme_style(self.seal_preview, 'background: white; border: 1px dashed #C3D4C9; border-radius: 7px; color: #60756A;')
+        set_theme_style(self.seal_preview, 'background: rgb(255,255,255); border: 1px dashed #C3D4C9; border-radius: 7px; color: rgb(83,103,98);')
         self.seal_preview.setAccessibleName(tr('完整印章及分片线预览'))
         controls.addWidget(self.seal_preview)
         self.choose = QPushButton(tr('导入并保存…'))
@@ -216,7 +250,7 @@ class SeamStampDialog(QDialog):
         page_row.addWidget(self.single_page)
         page_row.addWidget(self.scope, 1)
         form = QFormLayout()
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(8)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow(tr('盖章方式'), self.stamp_mode)
         form.addRow(tr('盖章页面'), pages)
@@ -232,6 +266,7 @@ class SeamStampDialog(QDialog):
         self.dimensions = QLabel(tr('宽高自动保持比例'))
         set_theme_style(self.dimensions, 'color: #60756A; font-size: 11px;')
         controls.addWidget(self.dimensions)
+        self._add_stamp_options(controls)
         self.advanced_toggle = QToolButton()
         self.advanced_toggle.setText(tr('更多设置 · 默认右侧居中'))
         self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -257,10 +292,14 @@ class SeamStampDialog(QDialog):
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         set_theme_style(self.hint, 'color: #60756A; font-size: 11px;')
-        controls.addWidget(self.hint)
         self.settings_scroll.setWidget(settings)
         settings.setAutoFillBackground(False)
-        settings.setFixedWidth(max(268, min(352, import_row.sizeHint().width())))
+        for field in (self.date_edit, self.date_format):
+            field.ensurePolished()
+        field_height = max(self.date_edit.sizeHint().height(), self.date_format.sizeHint().height())
+        for field in (self.date_edit, self.date_format):
+            field.setFixedHeight(field_height)
+        settings.setFixedWidth(max(316, min(352, import_row.sizeHint().width())))
         # Leave room for the scrollbar so feedback and advanced settings never squeeze the form.
         self.settings_scroll.setFixedWidth(settings.width() + 16)
         if import_row.sizeHint().width() > settings.width():
@@ -293,7 +332,10 @@ class SeamStampDialog(QDialog):
         self.remove.clicked.connect(self.remove_group)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        footer = QHBoxLayout()
+        footer.addWidget(self.hint, 1)
+        footer.addWidget(self.buttons)
+        layout.addLayout(footer)
         self.stamp_mode.currentIndexChanged.connect(self.on_mode)
         self.edge.currentIndexChanged.connect(self.sync)
         self.scope.mode.currentIndexChanged.connect(self.sync)
@@ -306,6 +348,110 @@ class SeamStampDialog(QDialog):
         self.group.setCurrentIndex(initial)
         self.group.currentIndexChanged.connect(self.select_group)
         self.select_group()
+
+    def _add_stamp_options(self, controls):
+        self.fix_to_page = QCheckBox(tr('固定到页面'))
+        self.fix_to_page.setToolTip(tr('固定后无法再单独移动或删除印章。可撤销本次操作。'))
+        self.fix_to_page.setAccessibleDescription(self.fix_to_page.toolTip())
+        self.fix_to_page.toggled.connect(self.sync)
+        controls.addWidget(self.fix_to_page)
+
+        self.date_row = QWidget()
+        header = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.date_row)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(6)
+        self.add_date = QCheckBox(tr('附加日期'))
+        header.addWidget(self.add_date, 1)
+        self.date_positions = QWidget()
+        self.date_positions.setAccessibleName(tr('日期位置'))
+        buttons = QHBoxLayout(self.date_positions)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(0)
+        self.date_below, self.date_right = QToolButton(), QToolButton()
+        group = QButtonGroup(self.date_positions)
+        for button, label in ((self.date_below, tr('下方居中')), (self.date_right, tr('右侧'))):
+            button.setCheckable(True)
+            button.setText(label)
+            button.setAccessibleName(label)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setIcon(_date_position_icon(button is self.date_right))
+            button.setObjectName('dateRight' if button is self.date_right else 'dateBelow')
+            group.addButton(button)
+            buttons.addWidget(button)
+        self.date_below.setChecked(True)
+        self.date_right.toggled.connect(self._date_changed)
+        set_theme_style(self.date_positions, """
+            QToolButton#dateBelow, QToolButton#dateRight {
+                padding: 2px 7px; min-height: 25px; border: 1px solid #D5E2DE;
+                background: #FFFFFF; color: #475569; font-size: 13px;
+            }
+            QToolButton#dateBelow { border-radius: 0; border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+            QToolButton#dateRight { border-radius: 0; border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+            QToolButton#dateBelow:hover, QToolButton#dateRight:hover { background: #EDF5F0; }
+            QToolButton#dateBelow:checked, QToolButton#dateRight:checked {
+                background: #E4F2ED; border-color: #0F766E; color: #0F6557; font-weight: 600;
+            }
+            QToolButton#dateBelow:focus, QToolButton#dateRight:focus { border: 1px dotted #0F766E; }
+        """)
+        header.addWidget(self.date_positions)
+        if header.sizeHint().width() > 316:
+            header.setDirection(QBoxLayout.Direction.TopToBottom)
+            header.setAlignment(self.date_positions, Qt.AlignmentFlag.AlignLeft)
+        controls.addWidget(self.date_row)
+        self.date_fields = QWidget()
+        fields = QHBoxLayout(self.date_fields)
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.setSpacing(10)
+        self.date_edit = _StampDateEdit(QDate.currentDate())
+        self.date_edit.setMinimumDate(QDate(1, 1, 1))
+        self.date_edit.setDisplayFormat('yyyy/MM/dd')
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setKeyboardTracking(False)
+        self.date_format = ElidedComboBox()
+        for style in DATE_FORMATS:
+            self.date_format.addItem('', style)
+        set_theme_style(self.date_edit, """
+            QDateEdit { min-height: 28px; padding: 4px 5px; background: #FFFFFF; border: 1px solid #D5E2DE;
+                        border-radius: 5px; color: #1E293B; font-size: 13px; }
+            QDateEdit:focus { border-color: #0F766E; }
+            QDateEdit::drop-down { width: 25px; border-left: 1px solid #D7E8E4; }
+            QDateEdit::down-arrow { image: none; }
+        """)
+        for field, title in ((self.date_edit, tr('日期')), (self.date_format, tr('格式'))):
+            field.setAccessibleName(title)
+            field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            label = QLabel(title)
+            label.setBuddy(field)
+            column = QVBoxLayout()
+            column.setSpacing(3)
+            column.addWidget(label)
+            column.addWidget(field)
+            fields.addLayout(column, 1)
+        controls.addWidget(self.date_fields)
+        self.date_edit.dateChanged.connect(self._date_changed)
+        self.date_format.currentIndexChanged.connect(self._date_changed)
+        self.add_date.toggled.connect(self._date_changed)
+
+    def _date_changed(self):
+        if self.loading:
+            return
+        # Keep the mark where the user placed it when the date changes its footprint.
+        old = self.preview_options
+        if old and old.get('placement') == 'free' and self.preview.rows:
+            row = self.preview.current_source_row
+            pw, ph = self.host.store.page_size(self.pages[row if row is not None else self.preview.rows[0]])
+            w, h, _ = self._layout(self.options())
+            if w < pw and h <= ph:
+                self.free_x = max(0., min(1., self.free_x * (pw - old['width']) / (pw - w)))
+            if h < ph and w <= pw:
+                self.free_y = max(0., min(1., self.free_y * (ph - old['height']) / (ph - h)))
+        self.sync()
+        if self.sender() is self.add_date and self.add_date.isChecked():
+            QTimer.singleShot(0, self._reveal_date)
+
+    def _reveal_date(self):
+        if self.date_fields.isVisible():
+            self.settings_scroll.ensureWidgetVisible(self.date_fields, 0, 4)
 
     def show_advanced(self, checked):
         self.advanced.setVisible(checked and self.stamp_mode.currentData() == 'seam')
@@ -334,6 +480,14 @@ class SeamStampDialog(QDialog):
         self.loading = True
         self.set_saved_stamp_selection('')
         value = self.groups.get(self.group.currentData())
+        saved = value or {}
+        self.fix_to_page.setChecked(False)
+        self.add_date.setChecked(bool(saved.get('date')))
+        self.date_edit.setDate(QDate.fromString(saved['date'], Qt.DateFormat.ISODate)
+                               if saved.get('date') else QDate.currentDate())
+        default_format = 'cn' if current_language() in ('zh-CN', 'zh-TW', 'ja') else 'dash'
+        self.date_format.setCurrentIndex(self.date_format.findData(saved.get('date_format', default_format)))
+        (self.date_right if saved.get('date_position') == 'right' else self.date_below).setChecked(True)
         self.remove.setVisible(value is not None)
         if value:
             stored = value.get('mode', 'seam')
@@ -528,9 +682,20 @@ class SeamStampDialog(QDialog):
                       mode='seam' if mode == 'seam' else 'per_page')
         if self.remove_white.isChecked():
             result['remove_white'] = True
+        if self.fix_to_page.isChecked():
+            result['fixed'] = True
         if result['mode'] == 'per_page':
             result.update(placement='free', x=self.free_x, y=self.free_y)
+            if self.add_date.isChecked():
+                result.update(date=self.date_edit.date().toString(Qt.DateFormat.ISODate),
+                              date_format=self.date_format.currentData(),
+                              date_position='right' if self.date_right.isChecked() else 'below')
         return result
+
+    @staticmethod
+    def _layout(options):
+        return stamp_layout(options['width'], options['height'], stamp_date(options),
+                            options.get('date_position', 'below'))
 
     def update_preview_caption(self, row):
         if self.stamp_mode.currentData() == 'seam':
@@ -544,6 +709,16 @@ class SeamStampDialog(QDialog):
             return
         mode = self.stamp_mode.currentData()
         single = mode == 'single'
+        dated = mode != 'seam' and self.add_date.isChecked()
+        self.date_row.setVisible(mode != 'seam')
+        self.date_positions.setVisible(dated)
+        self.date_fields.setVisible(dated)
+        if dated and self.date_edit.date() != getattr(self, '_format_day', None):
+            self._format_day = self.date_edit.date()
+            iso = self.date_edit.date().toString(Qt.DateFormat.ISODate)
+            with QSignalBlocker(self.date_format):
+                for index, style in enumerate(DATE_FORMATS):
+                    self.date_format.setItemText(index, date_label(iso, style))
         self.single_page.setVisible(single)
         self.scope.setVisible(not single)
         self.advanced_toggle.setVisible(mode == 'seam')
@@ -562,7 +737,7 @@ class SeamStampDialog(QDialog):
             'per_page': tr('每个所选页面各盖一枚完整印章，可拖到页面任意位置。支持撤销；保存时另存副本。'),
             'seam': tr('同一枚章按页数分片，贴在页面边缘。支持撤销；保存时另存副本。'),
         }
-        self.hint.setText(hints[mode])
+        self.hint.setText(self.fix_to_page.toolTip() if self.fix_to_page.isChecked() else hints[mode])
         self.preview.setToolTip(tr('拖动印章可沿页面边缘移动。') if mode == 'seam'
                                 else tr('拖动印章调整位置；拖动右下角调整大小，保持原图比例。'))
         self.seal_preview.setAccessibleName(tr('完整印章预览') if mode != 'seam' else tr('完整印章及分片线预览'))
@@ -576,6 +751,12 @@ class SeamStampDialog(QDialog):
             if mode == 'seam' and len(indices) < 2:
                 raise ValueError(tr('至少选择两页；单页请使用“单页盖章”。'))
             options = self.options()
+            # The preview, hit testing and travel bounds all use the combined footprint.
+            options['width'], options['height'], self._date_box = self._layout(options)
+            text = stamp_date(options)
+            if text and text != getattr(self, '_preview_date', ''):
+                self._date_image = QImage.fromData(date_strip(text)[0])
+                self._preview_date = text
             for ordinal, row in enumerate(indices):
                 slice_rect(options['width'], options['height'], len(indices), ordinal,
                            options['edge'], options['position'], *self.host.store.page_size(self.pages[row]),
@@ -668,19 +849,19 @@ class SeamStampDialog(QDialog):
                             drag['paper'].width(), drag['paper'].height(), *drag['page'])
         if drag['kind'] == 'resize':
             aspect, limit = drag['aspect'], drag['limit']
-            minimum = self.width_input.minimum() * PT_PER_MM
+            minimum = self.width_input.minimum() * PT_PER_MM * drag['factor_x']
             if limit < minimum:
                 return
             if pos == drag['origin']:
                 self.free_x, self.free_y = drag['x'], drag['y']
                 width, height = drag['width'], drag['height']
             else:
-                target = (drag['width'] + resize_delta(dx, dy, aspect)) / PT_PER_MM
-                width_pt = round(target, self.width_input.decimals()) * PT_PER_MM
+                target = (drag['width'] + resize_delta(dx, dy, aspect)) / drag['factor_x'] / PT_PER_MM
+                width_pt = round(target, self.width_input.decimals()) * PT_PER_MM * drag['factor_x']
                 self.free_x, self.free_y, width, height = resize_travel(
                     drag['x'], drag['y'], drag['width'], drag['height'], width_pt - drag['width'],
                     *drag['page'], aspect, minimum=minimum, maximum=limit)
-            self.set_stamp_size(width, height)
+            self.set_stamp_size(width / drag['factor_x'], height / drag['factor_y'])
             self.sync()
             return
         if drag['placement'] == 'free':
@@ -710,13 +891,16 @@ class SeamStampDialog(QDialog):
                 hit = self._hit(event.position())
                 if hit:
                     if hit['kind'] == 'resize':
-                        aspect = self._aspect_ratio()
+                        aspect = hit['height'] / hit['width']
+                        factor_x = hit['width'] / self._stamp_size[0]
+                        factor_y = hit['height'] / self._stamp_size[1]
                         page_limit = min(min(w, h / aspect) for w, h in (
                             self.host.store.page_size(self.pages[row]) for row in self.preview.rows))
-                        limit_mm = min(page_limit / PT_PER_MM, self.width_input.maximum())
+                        limit_mm = min(page_limit / factor_x / PT_PER_MM, self.width_input.maximum())
                         # Round the limit down to a width the input can represent.
                         scale = 10 ** self.width_input.decimals()
-                        hit.update(aspect=aspect, limit=math.floor(limit_mm * scale) / scale * PT_PER_MM)
+                        hit.update(aspect=aspect, factor_x=factor_x, factor_y=factor_y,
+                                   limit=math.floor(limit_mm * scale) / scale * PT_PER_MM * factor_x)
                     self._drag = hit
                     self.preview.viewport().setFocus()
                     self.preview.viewport().setCursor(Qt.CursorShape.SizeFDiagCursor if hit['kind'] == 'resize'
@@ -737,7 +921,7 @@ class SeamStampDialog(QDialog):
                 if drag['placement'] == 'free':
                     self.free_x, self.free_y = drag['x'], drag['y']
                     if drag['kind'] == 'resize':
-                        self.set_stamp_size(drag['width'], drag['height'])
+                        self.set_stamp_size(drag['width'] / drag['factor_x'], drag['height'] / drag['factor_y'])
                 else:
                     self.position.setValue(round(drag['position'] * 100))
                 self.sync()
@@ -763,7 +947,10 @@ class SeamStampDialog(QDialog):
                         (fraction[2] - fraction[0]) * self.asset.width(), (fraction[3] - fraction[1]) * self.asset.height())
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawImage(target, self.asset, source)
+        if self._date_box is not None:
+            self._draw_dated(painter, target)
+        else:
+            painter.drawImage(target, self.asset, source)
         painter.setPen(QPen(QColor('#0F766E'), 1, Qt.PenStyle.DashLine))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(target)
@@ -774,10 +961,32 @@ class SeamStampDialog(QDialog):
             painter.drawRect(handle)
         painter.restore()
 
+    def _draw_dated(self, painter, target):
+        options = self.preview_options
+        sx, sy = target.width() / options['width'], target.height() / options['height']
+        width, height = self._stamp_size
+        painter.drawImage(QRectF(target.x(), target.y(), width * sx, height * sy), self.asset)
+        box = self._date_box
+        painter.drawImage(QRectF(target.x() + box.x0 * sx, target.y() + box.y0 * sy,
+                                 box.width * sx, box.height * sy), self._date_image)
+
     def update_seal_preview(self, count):
         if self.stamp_mode.currentData() != 'seam':
             count = 1
-        seal = self.asset.scaled(240, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if self.preview_options and self._date_box is not None:
+            width, height = self.preview_options['width'], self.preview_options['height']
+            scale = min(282 / width, 104 / height)
+            ratio = self.devicePixelRatioF()
+            seal = QImage(max(1, round(width * scale * ratio)), max(1, round(height * scale * ratio)),
+                          QImage.Format.Format_ARGB32_Premultiplied)
+            seal.setDevicePixelRatio(ratio)
+            seal.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(seal)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            self._draw_dated(painter, QRectF(0, 0, width * scale, height * scale))
+            painter.end()
+        else:
+            seal = self.asset.scaled(240, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         painter = QPainter(seal)
         if self.remove_white.isChecked() and not self._appearance_error:
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
@@ -828,7 +1037,9 @@ def open_seam_stamps(host):
             raise ValueError('工作区已改变，请重新操作。')
         host.ws.edit_pages(changes, action)
         host.refresh()
-        if options.get('mode') == 'seam':
+        if options.get('fixed'):
+            message = tr('印章已固定到页面')
+        elif options.get('mode') == 'seam':
             message = tr('已分片盖骑缝章')
         elif len(indices) == 1:
             message = tr('已在当前页盖章')

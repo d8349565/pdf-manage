@@ -328,6 +328,89 @@ def test_seam_simple_defaults_and_visible_native_controls(window, qapp):
     dialog.deleteLater()
 
 
+def test_stamp_date_preview_size_position_and_mode_switch(window, qapp):
+    from PyQt6.QtCore import QDate
+    from app.pagegeometry import PT_PER_MM
+    host, warnings = window
+    dialog = populated_seam_dialog(host)
+    try:
+        wait_for(qapp, lambda: dialog.preview.image_key(0) in dialog.preview.images)
+        dialog.width_input.setValue(30)
+        original = dialog.options()
+        assert not dialog.add_date.isChecked() and not dialog.fix_to_page.isChecked()
+        assert dialog.date_fields.isHidden() and 'date' not in original and 'fixed' not in original
+        start = dialog.stamp_geometry(0)['area']
+        dialog.add_date.click()
+        assert dialog.date_edit.date() == QDate.currentDate()
+        dialog.date_edit.setDate(QDate(2024, 2, 29))
+        qapp.processEvents()
+        assert dialog.date_edit.height() == dialog.date_format.height()
+        QTest.mouseClick(dialog.date_edit, Qt.MouseButton.LeftButton,
+                         pos=QPoint(dialog.date_edit.width() - 12, dialog.date_edit.height() // 2))
+        calendar = dialog.date_edit.calendarWidget()
+        assert calendar.isVisible()
+        QTest.keyClick(calendar, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert not calendar.isVisible()
+        assert [dialog.date_format.itemText(i) for i in range(3)] == ['2024年2月29日', '2024-02-29', '2024.02.29']
+        below = dialog.stamp_geometry(0)['area']
+        assert (below.x0, below.y0, below.width) == pytest.approx((start.x0, start.y0, start.width))
+        assert below.height > start.height
+        dialog.date_right.click()
+        dialog.date_format.setCurrentIndex(2)
+        dialog.fix_to_page.click()
+        right = dialog.stamp_geometry(0)['area']
+        assert (right.x0, right.y0, right.height) == pytest.approx((start.x0, start.y0, start.height))
+        assert right.width > start.width
+        assert dialog.options()['date_position'] == 'right' and dialog.options()['date_format'] == 'dot'
+        assert dialog.options()['fixed'] and dialog.options()['width'] == original['width']
+        geometry = dialog.stamp_geometry(0)
+        viewport = dialog.preview.viewport()
+        handle = geometry['stamp'].bottomRight().toPoint() - QPoint(2, 2)
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=handle)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=handle + QPoint(40, 12))
+        resized = dialog.stamp_geometry(0)['area']
+        assert resized.width > right.width
+        assert (resized.x0, resized.y0) == pytest.approx((right.x0, right.y0))
+        assert dialog.width_input.value() * PT_PER_MM == pytest.approx(dialog.options()['width'])
+        dialog.add_date.setChecked(False)
+        dialog.free_x = 1.0
+        dialog.sync()
+        dialog.add_date.setChecked(True)
+        assert dialog.stamp_geometry(0)['area'].x1 == pytest.approx(geometry['page'][0])
+        dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('seam'))
+        assert dialog.date_row.isHidden() and dialog.date_fields.isHidden()
+        assert 'date' not in dialog.options() and dialog.options()['fixed']
+        dialog.stamp_mode.setCurrentIndex(dialog.stamp_mode.findData('per_page'))
+        assert dialog.options()['date'] == '2024-02-29' and dialog.apply_button.isEnabled()
+        dialog.add_date.click()
+        assert 'date' not in dialog.options() and dialog.date_fields.isHidden()
+        assert not warnings
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
+def test_stamp_existing_date_restored_and_new_group_uses_defaults(window, qapp):
+    host, _ = window
+    existing = dict(version=1, width=90, height=90, rotation=0, image=base64.b64encode(asset()).decode(),
+                    mode='per_page', placement='free', x=.2, y=.4, count=1, ordinal=0, members=[0],
+                    date='2025-06-07', date_format='dash', date_position='right')
+    dialog = SeamStampDialog(host, {'old':existing}, [0])
+    try:
+        assert dialog.add_date.isChecked() and dialog.date_right.isChecked()
+        assert dialog.date_format.currentText() == '2025-06-07'
+        assert dialog.options()['date'] == '2025-06-07'
+        dialog.fix_to_page.setChecked(True)
+        dialog.group.setCurrentIndex(0)
+        assert not dialog.fix_to_page.isChecked() and not dialog.add_date.isChecked()
+        dialog.group.setCurrentIndex(1)
+        assert dialog.options()['date'] == '2025-06-07' and 'fixed' not in dialog.options()
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
 def test_seam_wheel_scrolls_pages_and_reuses_backgrounds(window, qapp):
     host, warnings = window
     dialog = populated_seam_dialog(host)

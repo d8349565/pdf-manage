@@ -24,6 +24,7 @@ from PyQt6.QtCore import (
     QEvent,
     QItemSelection,
     QItemSelectionModel,
+    QMargins,
     QModelIndex,
     QObject,
     QPoint,
@@ -1040,6 +1041,7 @@ def _document_paths_from_mime(mime: QMimeData) -> list[str]:
 class PageThumbDelegate(QStyledItemDelegate):
     """选中：主题色描边和角标；文档缩略图保持原色。"""
     footer_height = 0
+    label_height = 22
     inset = 3
 
     def __init__(self, parent=None):
@@ -1085,11 +1087,16 @@ class PageThumbDelegate(QStyledItemDelegate):
     def card_rect(self, slot, *, centered=True):
         pad = self.inset
         view = self.parent()
-        if centered and not view._arrange:
-            # 列槽分摊剩余空间，卡片在槽内居中，尺寸只随缩略图改变。
-            width = min(slot.width(), view.iconSize().width() + THUMB_ITEM_W_PAD)
-            slot = QRect(slot.x() + (slot.width() - width) // 2, slot.y(), width, slot.height())
-        return slot.adjusted(pad, pad, -pad, -pad - self.footer_height)
+        footer = self.footer_height
+        if not view._arrange:
+            thumb_w = view.model().icon_w if view.isWrapping() else view.iconSize().width()
+            if centered and not view.isWrapping():
+                width = min(slot.width(), thumb_w + THUMB_ITEM_W_PAD)
+                slot = QRect(slot.x() + (slot.width() - width) // 2, slot.y(), width, slot.height())
+            # 横页的页码留在原来的位置，边框只包住预览，避免小横页看起来像方块。
+            if slot.height() - THUMB_ITEM_H_PAD < thumb_w:
+                footer += self.label_height
+        return slot.adjusted(pad, pad, -pad, -pad - footer)
 
     def paint(self, painter, option, index) -> None:
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
@@ -1115,12 +1122,13 @@ class PageThumbDelegate(QStyledItemDelegate):
             painter.setBrush(idle_bg)
         painter.drawRoundedRect(QRectF(rect), 10, 10)
 
-        label_h = 22
+        label_h = self.label_height
+        label_y = option.rect.bottom() - self.inset - self.footer_height - label_h
         icon_area = QRect(
             rect.x() + 8,
             rect.y() + 8,
             max(1, rect.width() - 16),
-            max(1, rect.height() - 16 - label_h),
+            max(1, label_y + 1 - rect.y() - 16),
         )
         view = self.parent()
         resizing = view._resize_anchor is not None or view._zoom_settling
@@ -1154,7 +1162,7 @@ class PageThumbDelegate(QStyledItemDelegate):
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         painter.setFont(self._label_font(option.font, selected))
         painter.setPen(accent_color if selected else muted_color)
-        label_rect = QRect(rect.x() + 4, rect.bottom() - label_h, rect.width() - 8, label_h)
+        label_rect = QRect(rect.x() + 4, label_y, rect.width() - 8, label_h)
         painter.drawText(
             label_rect,
             int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
@@ -1657,11 +1665,19 @@ class PageListView(QListView):
             painter.drawLine(start, end)
         painter.end()
 
-    def wheelEvent(self, event: QWheelEvent) -> None:
+    def event(self, event) -> bool:
+        # 整行居中后的两侧留白属于列表本身，Qt 只为视口转发滚轮事件。
+        if (event.type() == QEvent.Type.Wheel and not self.viewportMargins().isNull()
+                and not self.viewport().geometry().contains(event.position().toPoint())):
+            self.wheelEvent(event, over_margin=True)
+            return True
+        return super().event(event)
+
+    def wheelEvent(self, event: QWheelEvent, *, over_margin=False) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._acc, steps = wheel_zoom_steps(self._acc, event.angleDelta().y())
             if steps:
-                anchor = self.indexAt(event.position().toPoint()) if not self._arrange else QModelIndex()
+                anchor = QModelIndex() if self._arrange or over_margin else self.indexAt(event.position().toPoint())
                 self.zoom_steps.emit(steps)
                 if anchor.isValid():
                     self.scrollTo(anchor, self.ScrollHint.EnsureVisible)
@@ -4466,7 +4482,7 @@ class MainWindow(QMainWindow):
         self._aloud = None
         self.aloud_button = self._icon_btn('read-aloud', tr('朗读'), self._toggle_read_aloud, source_size=ICON_PX)
         self.aloud_button.setFixedSize(28, 28)
-        self.aloud_button.setToolTip(tr('点击朗读，右键下载或切换音色'))
+        self.aloud_button.setToolTip(tr('点击朗读，右键切换音色'))
         self.aloud_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.aloud_button.customContextMenuRequested.connect(self._aloud_voices)
         document.addWidget(self.aloud_button)
@@ -6420,7 +6436,7 @@ class MainWindow(QMainWindow):
     def _arrange_width(self) -> int:
         return max(THUMB_MIN_W, int(THUMB_W * self._arrange_zoom))
 
-    def _sidebar_column_widths(self) -> tuple[int, ...]:
+    def _sidebar_grid(self) -> tuple[tuple[int, ...], QMargins]:
         # _sidebar_w 是单列净宽。加回一份内边距和间距，按每列实际占宽均分。
         pad = THUMB_ITEM_W_PAD + THUMB_LIST_SPACING
         # QListView 换行时会把恰好贴住右边界的末项移到下一行。
@@ -6428,14 +6444,22 @@ class MainWindow(QMainWindow):
         preferred = (self._sidebar_thumb_w or self._sidebar_w) + pad
         columns = max(1, min(self.model.rowCount(), space // preferred))
         if columns == 1:
-            return (self._sidebar_w,)
-        pitch, extra = divmod(space, columns)
+            return (self._sidebar_w,), QMargins()
+        # 把余宽用于放大预览和居中整行，不摊进列缝。保留四分之一给两侧，
+        # 同列数下滚轮缩放仍可见；页数不足时最多分配一列的余宽。
+        spare = space - columns * preferred
+        outside = spare - min(spare, preferred) * 3 // 4
+        margins = QMargins(outside // 2, 0, outside - outside // 2, 0)
+        pitch, extra = divmod(space - outside, columns)
         width = pitch - pad
         # 余下的像素分给最后几列，每行使用同一组列宽，末行不单独拉伸。
-        return (width,) * (columns - extra) + (width + 1,) * extra
+        widths = (width,) * (columns - extra) + (width + 1,) * extra
+        return widths, margins
 
-    def _sync_sidebar_grid(self, multi: bool) -> None:
+    def _sync_sidebar_grid(self, multi: bool, margins: QMargins) -> None:
         view = self.left_view
+        if view.viewportMargins() != margins:
+            view.setViewportMargins(margins)
         if multi == view.isWrapping():
             return
         view.setFlow(QListView.Flow.LeftToRight if multi else QListView.Flow.TopToBottom)
@@ -6445,12 +6469,13 @@ class MainWindow(QMainWindow):
         self.model.set_device_pixel_ratio(max(self.devicePixelRatioF(), 1.0))
         # 侧栏变窄时临时缩小，拉宽后恢复用户选定的大小。
         max_ratio = self.model.max_ratio()
-        columns = self._sidebar_column_widths()
+        columns, margins = self._sidebar_grid()
+        multi = len(columns) > 1
         left_w = min(self._sidebar_thumb_w or self._sidebar_w, columns[0])
         left_size = QSize(left_w, int(round(left_w * max_ratio)))
         if self.left_view.iconSize() != left_size:
             self.left_view.setIconSize(left_size)
-        self._sync_sidebar_grid(len(columns) > 1)
+        self._sync_sidebar_grid(multi, margins)
         width = self._arrange_width()
         arrange_size = QSize(width, int(round(width * THUMB_RATIO_DEFAULT)))
         if self.arrange_view.iconSize() != arrange_size:
@@ -6458,7 +6483,9 @@ class MainWindow(QMainWindow):
         if self._in_arrange():
             self.model.set_icon_width(width, True)
         else:
-            self.model.set_icon_width(left_w, False, sidebar_widths=columns)
+            # 滚轮仍按用户选择的大小步进，位图和行高按实际列宽计算。
+            render_w = columns[0] if multi else left_w
+            self.model.set_icon_width(render_w, False, sidebar_widths=columns)
         self._update_render_progress()
 
     def _in_arrange(self) -> bool:

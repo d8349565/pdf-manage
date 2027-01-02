@@ -1,9 +1,11 @@
 """One-click reading controls. Speech and its highlight never become PDF edits."""
-from PyQt6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer
+from bisect import bisect_right
+
+from PyQt6.QtCore import QEvent, QLocale, QObject, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QPainterPath, QTransform
 from PyQt6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QToolButton
 
-from app.i18n import tr
+from app.i18n import current_language, tr
 from app.icons import toolbar_icon
 from app.readaloud import WindowsVoice, selection_sentences, speech_start
 from app.rendering import RenderSignals
@@ -217,14 +219,20 @@ class ReadAloud(QObject):
         self.sentences = []
         self.notice = ''
         self.paused = False
-        self.voice = self.settings.value('reading/speechVoice', '', type=str)
+        self.voice = self.settings.value('reading/speechVoice', '', type=str) or voicepack.LINXI
+        if self.voice == 'matcha-zh-en':
+            # Migrate the retired selection without touching voice files or the user's rate.
+            self.voice = voicepack.LINXI
+            self.settings.setValue('reading/speechVoice', self.voice)
         try:
-            self.rate = self.settings.value('reading/speechRate', 0, type=int)
+            self.rate = self.settings.value('reading/speechRate', voicepack.DEFAULT_RATE, type=int)
         except (ValueError, TypeError):
-            self.rate = 0
-        self.rates = {-5: tr('慢速'), -2: tr('较慢'), 0: tr('正常') + ' (1.0×)', 2: tr('较快'), 5: tr('快速')}
+            self.rate = voicepack.DEFAULT_RATE
+        decimal = QLocale(current_language()).decimalPoint()
+        self.rates = {key: f'{factor}×'.replace('.', decimal) for key, factor in voicepack.SPEEDS.items()}
+        self.rates[voicepack.DEFAULT_RATE] = tr('1.1×（默认）')
         if self.rate not in self.rates:
-            self.rate = 0
+            self.rate = voicepack.DEFAULT_RATE
 
     def _current(self):
         return self.pages is self.host.ws.pages and not self.host._in_arrange() and not self.host._closing
@@ -241,7 +249,7 @@ class ReadAloud(QObject):
             tip = label if self.selection else label + '\n' + tr('单击正文可跳到该处朗读')
         else:
             label, icon = tr('朗读'), 'read-aloud'
-            tip = tr('点击朗读，右键下载或切换音色')
+            tip = tr('点击朗读，右键切换音色')
         button = self.host.aloud_button
         button.setAccessibleName(label)
         button.setIcon(toolbar_icon(icon, '#0F766E', button.iconSize().width()))
@@ -300,7 +308,6 @@ class ReadAloud(QObject):
         if self.selection:
             self.page = selection.page_index
             self.sentences = selection_sentences(selection)
-            self.page_offset = 0
             self.matrix = selection.snapshot['matrix']
             selection.clear()
             self.pos = 0
@@ -380,9 +387,12 @@ class ReadAloud(QObject):
         if not self.checkpoint or (not clear and self.state != 'playing'):
             return
         path, size, modified = self.checkpoint
-        value = None if clear else (self.page, self.page_offset + self.pos, size, modified)
-        if value and self.offset:
-            value += (self.offset,)
+        value = None
+        if not clear:
+            index, offset = self.sentences[self.pos].history_at(self.offset)
+            value = (self.page, index, size, modified)
+            if offset:
+                value += (offset,)
         self.host.reading_history.remember_speech(path, value)
 
     def restart(self):
@@ -429,13 +439,12 @@ class ReadAloud(QObject):
             return
         items, self.matrix = result.value
         self.sentences = self._without_repeated_edges(items)
-        self.margins = {(s.margin, s.text) for s in items if s.margin}
+        self.margins = {s.margin for s in items if s.margin}
         if not self.sentences:
             self.state = 'empty'
             self.notice = tr('本页没有可朗读的文字')
             self._update()
             return
-        self.page_offset = items.index(self.sentences[0])
         if self.origin is not None:
             transform, ok = QTransform(*self.matrix).inverted()
             point = transform.map(self.origin)
@@ -444,9 +453,8 @@ class ReadAloud(QObject):
                 self.pos, self.offset = found
         elif self.resume_pos is not None:
             pos, offset = self.resume_pos
-            self.pos = max(0, min(pos - self.page_offset, len(self.sentences) - 1))
-            if self.pos == pos - self.page_offset and offset < len(self.sentences[self.pos].text):
-                self.offset = offset
+            self.pos = max(0, bisect_right(self.sentences, self.resume_pos, key=lambda s: s.source) - 1)
+            self.offset = self.sentences[self.pos].resume_at(pos, offset)
             self.resume_pos = None
         elif self.pos < 0:
             self.pos = len(self.sentences) - 1
@@ -455,7 +463,7 @@ class ReadAloud(QObject):
             self._remember()
 
     def _without_repeated_edges(self, items):
-        return [s for s in items if (s.margin, s.text) not in self.margins] or items
+        return [s for s in items if s.margin not in self.margins] or items
 
     def _prefetch(self):
         following = self.sentences[self.pos + 1:self.pos + 3]
@@ -513,10 +521,9 @@ class ReadAloud(QObject):
         if not self.paused:
             try:
                 if self.speaker is None:
-                    if (not self.fallback and self.voice in ('', voicepack.NATURAL)
-                            and voicepack.installed()):
+                    if not self.fallback and self.voice in voicepack.BUILTIN:
                         try:
-                            self.speaker = NaturalVoice()
+                            self.speaker = NaturalVoice(self.voice)
                             self.host.statusBar().showMessage(tr('正在准备朗读…'), 2500)
                         except Exception:
                             self._fallback()
@@ -641,7 +648,7 @@ class ReadAloud(QObject):
 
     def _fallback(self):
         self.fallback = True
-        self.host.statusBar().showMessage(tr('自然女声暂时不可用，已切换到 Windows 语音。'), 6000)
+        self.host.statusBar().showMessage(tr('当前音色暂时不可用，已切换到 Windows 语音。'), 6000)
 
     def open_ocr(self):
         self.stop()
@@ -704,8 +711,8 @@ class ReadAloud(QObject):
 
     def voice_menu(self):
         menu = self.bar.voice.menu()
-        installed = voicepack.installed()
-        choices = {voicepack.NATURAL: tr('自然女声（离线）')} if installed else {}
+        choices = {voicepack.LINXI: tr('林溪（内置女声）'), voicepack.SUQING: tr('苏晴（内置女声）'),
+                   voicepack.LUCHUAN: tr('陆川（内置男声）')}
         choices[voicepack.SYSTEM] = tr('Windows 自动选择')
         try:
             system = self.speaker if isinstance(self.speaker, WindowsVoice) else WindowsVoice()
@@ -717,38 +724,17 @@ class ReadAloud(QObject):
                 choices[key] = name
         except Exception:
             pass
-        current = self.voice or (voicepack.NATURAL if installed else voicepack.SYSTEM)
-        if current not in choices or self.fallback:
+        current = self.voice
+        if current not in choices or (self.fallback and self.state == 'playing'):
             current = voicepack.SYSTEM
         self._menu(menu, choices, current, 'speechVoice')
-        menu.addSeparator()
-        download = tr('重新下载自然女声') if installed else tr('下载自然女声')
-        menu.addAction(download + ' (151 MB)').triggered.connect(lambda: self._install_voice(False))
-        menu.addAction(tr('导入离线语音包…')).triggered.connect(lambda: self._install_voice(True))
-
-    def _install_voice(self, local):
-        from app.voicepackui import install_voice
-        running = self.state == 'playing' and not self.paused
-        if running:
-            self._pause()
-        if isinstance(self.speaker, NaturalVoice):
-            self._silence()
-            self._release()
-        ok = install_voice(self.host, local=local)
-        if ok:
-            self.host.statusBar().showMessage(tr('自然女声已安装'), 4000)
-            if running:
-                self.paused = False
-            self._change('speechVoice', voicepack.NATURAL)
-            if self.state == 'error' and self._current():
-                self.toggle()
-        elif running and self._current() and self.paused:
-            self.toggle()
+        menu.insertSeparator(menu.actions()[len(voicepack.BUILTIN)])
 
     def _menu(self, menu, choices, current, key):
         menu.clear()
         for value, label in choices.items():
             action = menu.addAction(label.replace('&', '&&'))
+            action.setData(value)
             action.setCheckable(True)
             action.setChecked(current == value)
             action.triggered.connect(lambda checked, v=value: self._change(key, v))
