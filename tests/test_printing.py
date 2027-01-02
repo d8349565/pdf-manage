@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import QApplication
 from app.pdfio import PdfError, PdfStore
 from app.printing import (
     DUPLEX_MODES,
-    PRINT_DPI,
     PrintDialog,
     PrintOptions,
     apply_sheet_layout,
@@ -527,7 +526,7 @@ def test_duplex_output_keeps_each_face_orientation(qapp, tmp_path):
 
 
 def test_printed_page_is_rasterized_at_print_dpi(qapp, tmp_path):
-    """回归：默认 QPrinter 按屏幕分辨率作画，纸面会发虚。这里锁住 300 dpi 的位图密度。"""
+    """回归：默认 QPrinter 按屏幕分辨率作画，纸面会发虚。这里锁住不低于 300 dpi 的位图密度。"""
     src = tmp_path / "one.pdf"
     _make_pdf(src, [(595, 842)])
     store = PdfStore()
@@ -552,7 +551,7 @@ def test_printed_page_is_rasterized_at_print_dpi(qapp, tmp_path):
     with pymupdf.open(out_pdf) as written:
         widths = [info["width"] for info in written[0].get_image_info()]
     # A4 宽 210 毫米，300 dpi 下约 2480 像素；留足余量只防「掉回屏幕分辨率」
-    assert widths and max(widths) >= 210 / 25.4 * PRINT_DPI * 0.9
+    assert widths and max(widths) >= 210 / 25.4 * 300 * 0.9
 
     store.close_all()
 

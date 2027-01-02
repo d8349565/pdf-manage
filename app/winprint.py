@@ -177,7 +177,7 @@ class BITMAPINFOHEADER(ctypes.Structure):
 class BITMAPINFO(ctypes.Structure):
     _fields_ = [
         ("bmiHeader", BITMAPINFOHEADER),
-        ("bmiColors", wintypes.DWORD * 3),
+        ("bmiColors", wintypes.DWORD * 256),
     ]
 
 
@@ -600,9 +600,13 @@ def query_devmode_geometry(
 def _draw_qimage_to_dc(gdi, hdc, image, target_rect, clip_rect) -> None:
     from PyQt6.QtGui import QImage
 
-    rgb32 = image if image.format() == QImage.Format.Format_RGB32 else image.convertToFormat(QImage.Format.Format_RGB32)
-    src_w = rgb32.width()
-    src_h = rgb32.height()
+    # 像素一一对应时灰度只送 8 位，减少打印数据。需要驱动放大时沿用 32 位。
+    gray = (image.format() == QImage.Format.Format_Grayscale8
+            and image.width() == round(target_rect.width()) and image.height() == round(target_rect.height()))
+    pixels = image if gray or image.format() == QImage.Format.Format_RGB32 else image.convertToFormat(
+        QImage.Format.Format_RGB32)
+    src_w = pixels.width()
+    src_h = pixels.height()
     if src_w <= 0 or src_h <= 0:
         return
     dst_x = int(round(target_rect.x()))
@@ -615,11 +619,14 @@ def _draw_qimage_to_dc(gdi, hdc, image, target_rect, clip_rect) -> None:
     bmi.bmiHeader.biWidth = src_w
     bmi.bmiHeader.biHeight = -src_h  # 顶向下位图，与 QImage 内存行序一致
     bmi.bmiHeader.biPlanes = 1
-    bmi.bmiHeader.biBitCount = 32
+    bmi.bmiHeader.biBitCount = 8 if gray else 32
     bmi.bmiHeader.biCompression = BI_RGB
-    bmi.bmiHeader.biSizeImage = src_w * src_h * 4
+    bmi.bmiHeader.biSizeImage = pixels.bytesPerLine() * src_h
+    if gray:
+        bmi.bmiHeader.biClrUsed = 256
+        bmi.bmiColors[:] = [level * 0x010101 for level in range(256)]
 
-    ptr = rgb32.constBits()
+    ptr = pixels.constBits()
     bits_addr = int(ptr)
     saved = gdi.SaveDC(hdc)
     try:
@@ -708,13 +715,10 @@ def print_faces_with_devmode(
     from app.output import check_cancel
     from app.pdfio import PdfError
     from app.printing import (
-        MAX_PRINT_PIXELS,
-        MAX_PRINT_PX,
-        PRINT_DPI,
         SheetGeometry,
-        _render_print_image,
         face_cells,
         print_content_rect,
+        print_tiles,
     )
 
     check_cancel(cancel_check)
@@ -808,26 +812,20 @@ def print_faces_with_devmode(
                         "fit" if options.booklet else options.scale_mode,
                         options.scale_percent,
                     )
-                    wanted = int(geometry.content_width / 25.4 * PRINT_DPI * target.width() / draw_rect.width())
-                    render_w = max(1, min(wanted, int(target.width()), MAX_PRINT_PX))
-                    render_w = min(render_w, max(1, int(math.sqrt(MAX_PRINT_PIXELS * width_pt / max(height_pt, 1)))))
-                    try:
-                        if progress_callback:
-                            progress_callback(
-                                face_counter,
-                                total_faces,
-                                f"正在渲染第 {face_counter + 1} / {total_faces} 面（工作区第 {page_index + 1} 页）",
-                            )
-                        image = _render_print_image(store, pages[page_index], render_w, options.color_mode)
-                    except Exception as exc:
-                        raise PdfError(f"工作区第 {page_index + 1} 页渲染失败：{exc}") from exc
-                    if image.isNull():
-                        raise PdfError(f"工作区第 {page_index + 1} 页无法渲染，打印已停止。")
-                    check_cancel(cancel_check)
-                    try:
-                        _draw_qimage_to_dc(gdi, hdc, image, target, cell)
-                    except Exception as exc:
-                        raise PdfError(str(exc)) from exc
+                    if progress_callback:
+                        progress_callback(
+                            face_counter,
+                            total_faces,
+                            f"正在渲染第 {face_counter + 1} / {total_faces} 面（工作区第 {page_index + 1} 页）",
+                        )
+                    for image, area, clip in print_tiles(
+                        store, pages[page_index], page_index + 1, target, cell,
+                        draw_rect.width() / geometry.content_width * 25.4, options.color_mode, cancel_check,
+                    ):
+                        try:
+                            _draw_qimage_to_dc(gdi, hdc, image, area, clip)
+                        except Exception as exc:
+                            raise PdfError(str(exc)) from exc
                     if options.borders:
                         _draw_border_to_dc(
                             gdi,
@@ -836,7 +834,6 @@ def print_faces_with_devmode(
                             max(1, int(round(draw_rect.width() * 0.0007))),
                             options.color_mode == "grayscale",
                         )
-                    del image
 
                 if int(gdi.EndPage(hdc)) <= 0:
                     raise PdfError(f"提交第 {face_counter + 1} 页失败，请检查打印机状态。")

@@ -153,6 +153,9 @@ _PIXEL_FORMATS = {
 }
 
 
+# 单次送印渲染的像素上限。大幅面、高精度页面分带处理，内存不随纸张增大。
+PRINT_BAND_PIXELS = 8_000_000
+
 _PIL_IMAGE = None
 
 
@@ -309,6 +312,18 @@ def _reader_pixmap(display, matrix, clip, minimum, scale):
         m.fz_copy_pixmap_rect(tile, pix, bbox, m.FzDefaultColorspaces(None))
         pix = tile
     return p.Pixmap('raw', pix)
+
+
+def _print_pixmap(display, matrix, clip, minimum, scale):
+    from pymupdf import mupdf as m
+    try:
+        pix = _reader_pixmap(display, matrix, clip, minimum, scale)
+        if pix is not None:
+            return pix
+    except (AttributeError, TypeError, ValueError, RuntimeError, m.FzErrorBase):
+        # 细线处理失败时仍按原线宽送印。
+        pass
+    return display.get_pixmap(matrix=matrix, clip=clip, alpha=False)
 
 
 def _display_without_annotations(page, xrefs):
@@ -1608,6 +1623,53 @@ class PdfStore:
             display = self._reader_display_for_page(ref, page) if reader else self._display_for_page(ref, page)
             pix = _display_pixmap(display, matrix, reader=reader, clip=area * ~rotation)
         return _to_qimage(pix), (pix.x / scale, pix.y / scale), scale
+
+    def print_source(self, ref, cancel=None):
+        """取出送印所需的绘制列表、旋转矩阵和页面尺寸，并判断本页是否只有图片。"""
+        import pymupdf
+        with self._render_page(ref, cancel) as page:
+            rotation = pymupdf.Matrix(1, 1).prerotate(ref.rotation)
+            bounds = page.rect * rotation
+            rotation *= pymupdf.Matrix(1, 0, 0, 1, -bounds.x0, -bounds.y0)
+            images_only = {item[0] for item in page.get_bboxlog()} == {'fill-image'}
+            return self._display_for_page(ref, page), rotation, (bounds.width, bounds.height), images_only
+
+    def render_print_bands(self, source, size, region, min_line_width, overlap=0, cancel=None):
+        """把页面按 size 像素逐带渲染，产出 (图像, 左, 上, 本带起始行, 结束行)。
+
+        region 为需要的像素范围，空白带跳过。图像上下各多出 overlap 行，供放大插值使用。
+        """
+        import pymupdf
+        display, rotation, page_size, _images_only = source
+        scale_x, scale_y = size[0] / page_size[0], size[1] / page_size[1]
+        matrix = rotation * pymupdf.Matrix(scale_x, scale_y)
+        left, top = max(0, region[0]), max(0, region[1])
+        right, bottom = min(math.ceil(size[0]), region[2]), min(math.ceil(size[1]), region[3])
+        if right <= left or bottom <= top:
+            return
+        # 均分行数，不留很窄的末带。GDI 放大过小的图像时会改用另一种插值。
+        count = math.ceil((right - left) * (bottom - top) / PRINT_BAND_PIXELS)
+        rows = math.ceil((bottom - top) / count)
+        try:
+            for start in range(top, bottom, rows):
+                check_cancel(cancel)
+                end = min(start + rows, bottom)
+                # 略向内收，避免浮点取整多出一行，使相邻条带重叠。
+                clip = pymupdf.Rect(left + .01, max(top, start - overlap) + .01,
+                                    right - .01, min(bottom, end + overlap) - .01) * ~matrix
+                # 每带只占用一次渲染锁，不长时间挡住阅读窗口。
+                with cancellable_lock(self._native_lock, cancel):
+                    pix = _print_pixmap(display, matrix, clip, min_line_width, min(scale_x, scale_y))
+                    # Pixmap.is_unicolor 逐像素循环，整页要几十秒。直接比较内存。
+                    if pix.samples_mv == b'\xff' * len(pix.samples_mv):
+                        continue
+                    x, y, image = pix.x, pix.y, _to_qimage(pix)
+                    del pix
+                if image.isNull():
+                    raise PdfError("无法渲染页面")
+                yield image, x, y, start, end
+        finally:
+            self.trim_raster_cache()
 
     def _clear_edit_caches(self):
         with self._native_lock, self._draft_lock:
