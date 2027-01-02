@@ -18,6 +18,10 @@ python -m venv .venv
 
 ## 构建
 
+内置朗读使用 [mili-tts v0.3.7](https://github.com/kevinzhow/mili-tts/tree/v0.3.7) 的原生 Rust 接口。打包时自动构建。从源码体验内置音色时，请先准备 Windows x64 Rust 稳定工具链和下文的 pefile 依赖，再执行 `.venv\Scripts\python.exe packaging/build_mili.py`。首次构建会获取锁定的 Rust 依赖，下载并校验约 7.4 MB 的模型。缓存齐全后可加 `--offline`。
+
+生成的 `build/mili/release/zhixu-mili.exe` 包含双语主模型、三种音色和多音字模型，随主程序打包。朗读时通过本机管道传递文字和 24 kHz 单声道音频。内置朗读不可用时，程序会尝试使用 Windows 本机语音。构建和运行均不再依赖独立朗读语音包，离线 OCR 组件仍按原流程管理。
+
 “我的工作流”使用 PyQt6 原生窗口、WebView2 子窗口和随应用提供的 HTML。源码下使用这个功能时，需要 Windows x64、Microsoft Edge WebView2 运行时和 Rust 稳定工具链。构建程序会自动编译桥接库。开发时请在首次运行或更改桥接源码后执行以下命令。
 
 ```powershell

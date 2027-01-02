@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QGridLayout, QLabel
 SUPPORTERS = (
     '御**行', 'A**N', '小*明', '范**', 'l**o',
     '开', '不**名', '杜**', '何***默', 'A****e',
+    'C*******g',
 )
 
 # All motifs use the same 64-unit artboard and rounded ink strokes.

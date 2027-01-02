@@ -19,7 +19,8 @@ COMPONENTS = {
     "PyInstaller": "https://github.com/pyinstaller/pyinstaller/tree/v{version}",
 }
 REQUIRED_NOTICES = ("LICENSE", "PROJECT.txt", "MIT.txt", "AGPL-3.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt",
-                    "THIRD-PARTY.txt", "MuPDF-NOTICE.txt", "SOURCES.txt", "python/LICENSE.txt")
+                    "THIRD-PARTY.txt", "MuPDF-NOTICE.txt", "SOURCES.txt", "python/LICENSE.txt",
+                    "mili-dictionaries-MIT.txt")
 
 
 def collect_license_data(root):
@@ -72,6 +73,10 @@ def collect_license_data(root):
         lines += [f"{name} {package.version} ({license_name})",
                   source_url.format(version=package.version, series=".".join(package.version.split(".")[:2])),
                   f"许可与版权声明：dependencies/{name}/", ""]
+    lines += ["内置离线朗读（mili-tts）",
+              "程序源码与锁定依赖：packaging/mili_worker/，模型来源和校验值：packaging/build_mili.py。",
+              "本版使用的语音引擎、模型和 chibi 运行库的固定版本链接见 THIRD-PARTY.txt 的“内置离线朗读”。",
+              "上游许可和版权声明见 mili/ 及 mili-dictionaries-MIT.txt。", ""]
     output = root / "build/licenses/SOURCES.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")

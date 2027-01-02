@@ -65,6 +65,9 @@
 !/packaging/workflow_webview/Cargo.toml
 !/packaging/workflow_webview/Cargo.lock
 !/packaging/workflow_webview/src/*.rs
+!/packaging/mili_worker/Cargo.toml
+!/packaging/mili_worker/Cargo.lock
+!/packaging/mili_worker/src/*.rs
 
 # 对外维护说明；旧开发记录、验收记录和截图留在本机。
 /docs/**

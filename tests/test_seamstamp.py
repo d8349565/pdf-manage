@@ -10,8 +10,8 @@ from PyQt6.QtWidgets import QApplication
 
 from app.output import OperationCancelled
 from app.pdfio import PdfError, PdfStore
-from app.seamstamp import (edge_travel, list_groups, move_travel, page_delta, prepare_group,
-                           resize_delta, resize_travel, slice_rect)
+from app.seamstamp import (date_label, edge_travel, list_groups, move_travel, page_delta, prepare_group,
+                           resize_delta, resize_travel, slice_rect, stamp_date, stamp_layout)
 from app.workspace import Workspace
 
 
@@ -273,6 +273,120 @@ def test_free_stamp_persists_on_rotated_pages_of_different_sizes(tmp_path, qapp)
         assert ws.pages == refs
         ws.undo_stack.redo()
         assert ws.pages == [changes[i] for i in range(3)]
+    finally:
+        store.close_all()
+
+
+@pytest.mark.parametrize('position,style,label', [
+    ('below', 'cn', '2024年2月29日'), ('right', 'dash', '2024-02-29'), ('below', 'dot', '2024.02.29')])
+def test_dated_stamp_roundtrip_and_fix_only_selected_group(tmp_path, qapp, position, style, label):
+    src, marked, fixed = (tmp_path / name for name in ('source.pdf', 'marked.pdf', 'fixed.pdf'))
+    create_pages(src, 4)
+    store = PdfStore()
+    _, encoded = seal_image()
+    options = dict(mode='per_page', placement='free', x=.8, y=.75, width=90, height=60,
+                   date='2024-02-29', date_format=style, date_position=position, image=encoded)
+    assert stamp_date(options) == label
+    full_w, full_h, date_box = stamp_layout(90, 60, label, position)
+    assert date_box.y0 > 60 if position == 'below' else date_box.x0 > 90
+    try:
+        pages = store.load(str(src))
+        other = dict(image=encoded, width=30, height=20, mode='per_page', placement='free', x=.05, y=.05)
+        pages[0] = prepare_group(store, pages, [0], other, 'other')[0]
+        edits = prepare_group(store, pages, range(4), options, 'dated')
+        store.write([edits[i] for i in range(4)], str(marked))
+        reopened = store.load(str(marked))
+        saved = list_groups(store, reopened)['dated']
+        assert saved['members'] == list(range(4)) and saved['date_position'] == position
+        assert stamp_date(saved) == label and saved['image'] == encoded
+        changes = prepare_group(store, reopened, range(4), dict(options, fixed=True), 'dated',
+                                previous=saved['members'])
+        ws = Workspace()
+        ws.open_replace(reopened, str(marked))
+        ws.edit_pages(changes, '固定到页面')
+        assert list_groups(store, ws.pages).keys() == {'other'}
+        ws.undo_stack.undo()
+        assert list_groups(store, ws.pages).keys() == {'other', 'dated'}
+        ws.undo_stack.redo()
+        with pytest.raises(PdfError, match='副本'):
+            store.write(ws.pages, str(marked))
+        store.write(ws.pages, str(fixed))
+        assert list_groups(store, store.load(str(fixed))).keys() == {'other'}
+        with p.open(marked) as before, p.open(fixed) as after:
+            for index, page in enumerate(after):
+                assert f'Generated page {index+1}' in page.get_text()
+                assert len(list(page.annots())) == int(index == 0)
+                area, _ = slice_rect(full_w, full_h, 4, index, 'right', .5, page.rect.width,
+                                     page.rect.height, mode='per_page', placement='free', x=.8, y=.75)
+                def render(source, box, annots):
+                    pix = source.get_pixmap(clip=box, matrix=p.Matrix(3, 3), annots=annots)
+                    return Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
+                original = render(before[index], area, True)
+                result = render(page, area, False)
+                diff = ImageChops.difference(result, original).convert('L')
+                assert sum(i * count for i, count in enumerate(diff.histogram())) < 2 * diff.width * diff.height
+                pixels = render(page, date_box + (area.x0, area.y0, area.x0, area.y0), False)
+                assert pixels.convert('L').getextrema()[0] < 80
+    finally:
+        store.close_all()
+
+
+def test_fixed_seam_has_no_editable_stamp_or_extra_asset(tmp_path, qapp):
+    src, fixed = tmp_path / 'source.pdf', tmp_path / 'fixed.pdf'
+    create_pages(src, 4)
+    store = PdfStore()
+    _, encoded = seal_image()
+    options = dict(image=encoded, width=120, height=80, edge='right', position=.5, fixed=True)
+    try:
+        pages = store.load(str(src))
+        edits = prepare_group(store, pages, range(4), options, 'seal')
+        store.write([edits[i] for i in range(4)], str(fixed))
+        assert not list_groups(store, store.load(str(fixed)))
+        with p.open(fixed) as doc:
+            for page in doc:
+                assert not list(page.annots()) and page.get_image_info()
+            assert all('ZhiXuSeam' not in doc.xref_object(x) for x in range(1, doc.xref_length()))
+        with pytest.raises(ValueError):
+            stamp_date(dict(options, date='2024-02-29', date_position='below', date_format='cn'))
+        with pytest.raises(ValueError):
+            date_label('2023-02-29', 'cn')
+    finally:
+        store.close_all()
+
+
+def test_fixing_existing_stamp_keeps_other_page_objects(tmp_path, qapp):
+    src, marked, fixed = (tmp_path / name for name in ('form.pdf', 'marked.pdf', 'fixed.pdf'))
+    with p.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 50), 'Selectable text')
+        page.add_text_annot((50, 80), 'Keep this comment')
+        page.insert_link({'kind': p.LINK_URI, 'uri': 'https://example.com/', 'from': p.Rect(40, 30, 120, 50)})
+        field = p.Widget()
+        field.field_type = p.PDF_WIDGET_TYPE_TEXT
+        field.field_name, field.field_value = 'reference', 'Editable'
+        field.rect = p.Rect(40, 110, 200, 130)
+        page.add_widget(field)
+        doc.save(src)
+    store = PdfStore()
+    _, encoded = seal_image()
+    options = dict(mode='per_page', placement='free', x=.5, y=.5, width=90, height=60, image=encoded)
+    try:
+        pages = store.load(str(src))
+        old = prepare_group(store, pages, [0], options, 'old')
+        store.write([old[0]], str(marked))
+        reopened = store.load(str(marked))
+        options.update(fixed=True, date='2027-01-01', date_position='below', date_format='cn')
+        changes = prepare_group(store, reopened, [0], options, 'old', previous=[0])
+        store.write([changes[0]], str(fixed))
+        with p.open(fixed) as doc:
+            page = doc[0]
+            assert 'Selectable text' in page.get_text()
+            assert [a.info['content'] for a in page.annots()] == ['Keep this comment']
+            assert [f.field_value for f in page.widgets()] == ['Editable']
+            assert [link['uri'] for link in page.get_links()] == ['https://example.com/']
+            assert all('ZhiXuSeam' not in doc.xref_object(x) for x in range(1, doc.xref_length()))
+            assert all(doc.xref_stream(x) != base64.b64decode(encoded)
+                       for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
     finally:
         store.close_all()
 

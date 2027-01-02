@@ -71,7 +71,8 @@
 - **逐页交叉合并**：在“页面 → 交叉合并两个 PDF”选择两份文件，可按 A1、B1、A2、B2 的顺序合并。把 B 移到列表首位即可让 B 先出页，多出的页接在最后。
 - **对比新旧文档**：从“工具 → 两份 PDF 对比（实验）”选择或拖入旧版、新版，逐项查看差异并回到原页核对。当前标签中的修改需先保存，才会参与对比。[对比说明](docs/PDFCOMPARE.md)
 - **缩放与翻页**　单击顶部适配按钮切换“适合宽度”和“适合页面”。新打开的文档沿用上次选择，重启后也保留。双击缩放百分比恢复 100%。用“页面布局”切换单页、双页或四页。最大化且空间足够时，三个按钮会展开。[阅读布局](docs/USAGE.md#阅读布局)
-- **朗读**　点顶部喇叭图标就能听，选中文字时只读选区。支持续听、定时停止和调速。点“音色”可单独下载或导入离线自然女声，未安装时用 Windows 本机语音。[朗读操作](docs/USAGE.md#朗读)
+- **朗读**（当前源码和预览版）　点顶部喇叭即可从当前页开始朗读，先选中文字就只读选区。内置林溪、苏晴、陆川三种离线音色，支持中英混读，无需下载或导入语音包。默认使用林溪、1.1 倍速和原声音高。右键点喇叭可切换音色，朗读时可调速、续听或定时停止。内置音色不可用时，程序会尝试用 Windows 本机语音接着读。[朗读操作与升级说明](docs/USAGE.md#朗读)
+  升级后如检测到完整的旧语音包，程序会询问是否删除，默认保留。删除旧包不影响内置朗读。
 - **页面缩略图**　在左侧页面栏按住 Ctrl 滚动滚轮可缩放缩略图。缩小缩略图或拉宽侧栏，阅读时就能并排查看多页。
 - **全屏阅读**　按 F11 进入全屏。顶部居中的工具栏会自动收起。将鼠标移到屏幕上边缘，稍停即可切换布局或点击最右侧的图标退出全屏。也可按 Esc 或 F11 退出。[全屏与大纲侧栏](docs/USAGE.md#全屏与大纲侧栏)
 - **添加文字**　在审阅栏选择“文本框”，点击页面输入。新框沿用上次确认的字体、字号和颜色。透明编辑框跟随阅读配色，保存和打印保留原色。[页面文本框](docs/USAGE.md#页面文本框)
@@ -141,6 +142,8 @@ python -m venv .venv
 
 成功后会打开纸序 PDF 首页，可从“打开文件”开始使用。首次安装依赖需要联网，OCR 包仍需单独安装。
 
+从源码使用内置音色前，请按[构建说明](docs/DEVELOPMENT.md#构建)准备 Rust 和 pefile，再运行 `.venv\Scripts\python.exe packaging/build_mili.py`。预览版已包含朗读程序，可直接使用。
+
 构建和检查方法见[开发说明](docs/DEVELOPMENT.md)，提交范围见[仓库维护说明](docs/REPOSITORY.md)。欢迎通过 Issue 或 Pull Request 反馈问题、改进文档与功能；公开提交请勿包含真实业务文档、密码或个人配置。
 
 ## 开源协议
@@ -163,3 +166,5 @@ python -m venv .venv
 - [Python-Markdown](https://github.com/Python-Markdown/markdown) (BSD-3-Clause) — Markdown 排版转 PDF
 - [pywin32](https://github.com/mhammond/pywin32) (PSF) — Windows 右键菜单与系统原生交互
 - [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0) — 离线文字识别（可选组件）
+- [mili-tts](https://github.com/kevinzhow/mili-tts) 和[配套模型](https://huggingface.co/kevinzhow/mili-tts) (Apache-2.0) — 中英混读、多音字处理及林溪、苏晴、陆川三种音色。感谢 Kevin Zhou 和项目贡献者。
+- [chibi_tts_flutter](https://github.com/kevinzhow/chibi_tts_flutter) (Apache-2.0) — 内置朗读使用的 Rust 语音合成组件。运行库和发音词典的来源见[第三方声明](packaging/licenses/THIRD-PARTY.txt)。

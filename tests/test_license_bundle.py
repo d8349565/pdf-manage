@@ -41,6 +41,9 @@ def test_collect_real_notices_and_reject_an_incomplete_bundle(legal_program):
     assert "MIT License" in (internal / "licenses/MIT.txt").read_text(encoding="utf-8")
     sources = (internal / "licenses/SOURCES.txt").read_text(encoding="utf-8")
     assert "AGPL-3.0-only" in sources
+    assert "mili-tts" in sources and "mili-dictionaries-MIT.txt" in sources
+    dictionaries = (internal / "licenses/mili-dictionaries-MIT.txt").read_text(encoding="utf-8")
+    assert all(name in dictionaries for name in ("jieba-rs", "Sun Junyi", "mozillazg", "Permission is hereby granted"))
     from pymupdf import mupdf_version
     assert f"PyMuPDF {version('PyMuPDF')}" in sources and f"MuPDF {mupdf_version}" in sources
     (internal / "licenses/AGPL-3.0.txt").unlink()
