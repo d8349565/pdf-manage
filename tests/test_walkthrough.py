@@ -1094,7 +1094,11 @@ def test_drag_marker_matches_insertion_side(window, tmp_path, qapp, arrange, sou
     if arrange:
         half_gap = view.spacing() // 2
         marker = QPoint(rect.right() + 1 + half_gap if after else rect.left() - half_gap, rect.center().y())
-        footer_y = rect.bottom() - view.itemDelegate().footer_height // 2
+        delegate = view.itemDelegate()
+        label_y = rect.bottom() - delegate.footer_height - delegate.inset - delegate.label_height // 2
+        assert view.indexAt(QPoint(rect.center().x(), label_y)).row() == row
+        assert marked.pixelColor(marker.x(), label_y) != QColor(ui_color("#0D9488"))
+        footer_y = rect.bottom() - delegate.footer_height // 2
         assert marked.pixelColor(marker.x(), footer_y) != QColor(ui_color("#0D9488"))
     else:
         marker = QPoint(rect.center().x(), rect.bottom() - 4 if after else rect.top() + 4)
@@ -1149,10 +1153,12 @@ def test_drag_highlight_tracks_card_immediately_without_relayout(window, tmp_pat
     resets = []
     window.model.modelReset.connect(lambda: resets.append('reset'))
     window.model.layoutChanged.connect(lambda: resets.append('layout'))
+    delegate = view.itemDelegate()
+    pad = delegate.inset
     for row in (0, 2, 1):
         view._set_drop_row(row)
         slot = view.visualRect(window.model.index(row))
-        card = QRectF(slot.adjusted(3, 3, -3, -3 - view.itemDelegate().footer_height))
+        card = QRectF(slot.adjusted(pad, pad, -pad, -pad - delegate.label_height - delegate.footer_height))
         assert view._highlight_rect == card
     assert resets == []
     view._set_drop_row(None)

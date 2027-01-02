@@ -170,10 +170,11 @@ def test_sidebar_grid_equal_gaps_and_zoom_from_outer_margin(window, qapp, tmp_pa
 
     def card_width():
         assert _assert_filled_row(view) == 2
+        delegate = view.itemDelegate()
         first, second, below = (
-            view.itemDelegate().card_rect(view.visualRect(window.model.index(i))) for i in range(3)
+            delegate.card_rect(view.visualRect(window.model.index(i))) for i in range(3)
         )
-        assert second.left() - first.right() == below.top() - first.bottom()
+        assert second.left() - first.right() == below.top() - first.bottom() - delegate.label_height
         return first.width()
 
     def wheel_over_margin(modifiers):
@@ -198,7 +199,7 @@ def test_sidebar_grid_equal_gaps_and_zoom_from_outer_margin(window, qapp, tmp_pa
     assert card_width() == before
 
 
-def test_landscape_grid_keeps_label_clickable_below_preview(window, qapp, tmp_path):
+def test_sidebar_grid_keeps_label_below_preview_across_rotation(window, qapp, tmp_path):
     view = _prepare_sidebar(window, qapp, tmp_path, width=478, pages=3, size=(842, 595))
     window._sidebar_thumb_w = 88
     window._apply_thumb_size()
@@ -209,7 +210,7 @@ def test_landscape_grid_keeps_label_clickable_below_preview(window, qapp, tmp_pa
     frame = delegate.card_rect(second)
     assert frame.width() > frame.height()
     assert frame.left() - delegate.card_rect(first).right() - 1 == view.spacing() + 2 * delegate.inset
-    assert second.bottom() - frame.bottom() >= delegate.label_height
+    assert second.bottom() - frame.bottom() == delegate.inset + delegate.label_height
     label = QPoint(frame.center().x(), frame.bottom() + delegate.label_height // 2)
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=label)
     assert window.ws.preview_index() == 1
@@ -219,7 +220,10 @@ def test_landscape_grid_keeps_label_clickable_below_preview(window, qapp, tmp_pa
     window.refresh()
     qapp.processEvents()
     portrait = view.visualRect(window.model.index(1))
-    assert portrait.bottom() - delegate.card_rect(portrait).bottom() == delegate.inset
+    portrait_frame = delegate.card_rect(portrait)
+    assert portrait.bottom() - portrait_frame.bottom() == delegate.inset + delegate.label_height
+    portrait_label = QPoint(portrait_frame.center().x(), portrait_frame.bottom() + delegate.label_height // 2)
+    assert view.indexAt(portrait_label).row() == 1
     assert delegate.card_rect(view.visualRect(window.model.index(0))) == delegate.card_rect(first)
 
 

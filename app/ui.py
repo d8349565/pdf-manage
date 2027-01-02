@@ -1087,16 +1087,11 @@ class PageThumbDelegate(QStyledItemDelegate):
     def card_rect(self, slot, *, centered=True):
         pad = self.inset
         view = self.parent()
-        footer = self.footer_height
-        if not view._arrange:
-            thumb_w = view.model().icon_w if view.isWrapping() else view.iconSize().width()
-            if centered and not view.isWrapping():
-                width = min(slot.width(), thumb_w + THUMB_ITEM_W_PAD)
-                slot = QRect(slot.x() + (slot.width() - width) // 2, slot.y(), width, slot.height())
-            # 横页的页码留在原来的位置，边框只包住预览，避免小横页看起来像方块。
-            if slot.height() - THUMB_ITEM_H_PAD < thumb_w:
-                footer += self.label_height
-        return slot.adjusted(pad, pad, -pad, -pad - footer)
+        if centered and not view._arrange and not view.isWrapping():
+            width = min(slot.width(), view.iconSize().width() + THUMB_ITEM_W_PAD)
+            slot = QRect(slot.x() + (slot.width() - width) // 2, slot.y(), width, slot.height())
+        # 边框只包住预览。框下的页码仍可点击，整理页面再为操作栏留出位置。
+        return slot.adjusted(pad, pad, -pad, -pad - self.label_height - self.footer_height)
 
     def paint(self, painter, option, index) -> None:
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
@@ -1122,13 +1117,11 @@ class PageThumbDelegate(QStyledItemDelegate):
             painter.setBrush(idle_bg)
         painter.drawRoundedRect(QRectF(rect), 10, 10)
 
-        label_h = self.label_height
-        label_y = option.rect.bottom() - self.inset - self.footer_height - label_h
         icon_area = QRect(
             rect.x() + 8,
             rect.y() + 8,
             max(1, rect.width() - 16),
-            max(1, label_y + 1 - rect.y() - 16),
+            max(1, rect.height() - 16),
         )
         view = self.parent()
         resizing = view._resize_anchor is not None or view._zoom_settling
@@ -1162,7 +1155,7 @@ class PageThumbDelegate(QStyledItemDelegate):
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         painter.setFont(self._label_font(option.font, selected))
         painter.setPen(accent_color if selected else muted_color)
-        label_rect = QRect(rect.x() + 4, label_y, rect.width() - 8, label_h)
+        label_rect = QRect(rect.x() + 4, rect.bottom(), rect.width() - 8, self.label_height)
         painter.drawText(
             label_rect,
             int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
@@ -1465,7 +1458,11 @@ class PageListView(QListView):
         if index not in indexes:
             index = indexes[0]
         # 抓取已显示的缩略图，不为拖动重新解析或渲染 PDF。
-        rect = self._drag_rect(index).intersected(self.viewport().rect())
+        rect = self._drag_rect(index)
+        if self._arrange:
+            # 拖动预览仍带着页码，落点高亮只跟随缩略图边框。
+            rect.adjust(0, 0, 0, self.itemDelegate().label_height)
+        rect = rect.intersected(self.viewport().rect())
         if rect.isEmpty():
             return
         pix = self.viewport().grab(rect)
